@@ -1679,3 +1679,22 @@ test("tell: only the control has it, and only with ids; the executor's session g
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal(joined().some((c) => c.includes("send --json")), false);
 });
+
+test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
+  const before = d.journal.entries().length;
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: true });
+  const added = d.journal.entries().slice(before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].op, "tell");
+  assert.equal(added[0].outcome, "ok");
+  assert.equal(added[0].to, E1);
+  assert.equal(added[0].caller, CONTROL);
+  assert.equal(added[0].summary, "qa-stopped T-2");
+  assert.equal(added[0].text, null);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("[forge] qa: stop."));
+  // Refused (a form that is wrong): journaled as refused.
+  await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] });
+  assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
+});

@@ -572,7 +572,9 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
+      // Un `tell` : ce qui est dit et de quel ticket, jamais la ligne tapée (l'hôte l'écrit, mais le journal garde des faits).
+      : req?.op === "tell" ? `${req.what} ${req.ticket}` : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -664,7 +666,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
       }
-      return { reply: () => ({ ok: true, told }), quiet: true };
+      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
+      return { reply: () => ({ ok: true, told }) };
     }
     case "usage": {
       requireExecutor(req.executor);
