@@ -30,20 +30,29 @@ test("an escaped or entity-encoded @ or # is refused", () => {
   assert.equal(problems("fix", "see other/repo&#35;4").length, 1);
   assert.equal(problems("fix", "see other/repo&#x23;4").length, 1);
 });
-test("a disguised first letter, slash, digit or dot is refused, in the title and in the body", () => {
+test("a mention whose first letter is a character reference is refused, in the title and in the body", () => {
   assert.equal(problems("fix", "cc @&#111;ctocat").length, 1); // not a mention to the regex
   assert.equal(problems("fix", "cc &#x6f;ctocat and &commat;x").length, 1);
   assert.equal(problems("fix &#64;octocat").length, 1);
+});
+test("a disguised slash, digit or dot of a reference is refused, in the body", () => {
   assert.equal(problems("fix", "see other&sol;repo#4").length, 1);
   assert.equal(problems("fix", "see other&#47;repo#4").length, 1);
   assert.equal(problems("fix", "see other/repo#&#52;").length, 1);
   assert.equal(problems("fix", "see other\\/repo#4").length, 1);
+});
+test("a disguised github.com address is refused, as text, link destination or href", () => {
   assert.equal(problems("fix", "see https://github&period;com/other/repo/pull/9").length, 1);
   assert.equal(problems("fix", "see [x](https://github&#46;com/other/repo/pull/9)").length, 1);
   assert.equal(problems("fix", 'see <a href="https://github&#x2e;com/other/repo/pull/9">x</a>').length, 1);
   assert.equal(problems("fix", "see https://github\\.com/other/repo/pull/9").length, 1);
   assert.equal(problems("fix", "see [x](https://github\\.com/other/repo/pull/9)").length, 1);
-  assert.equal(problems("fix\\#1").length, 1);
+});
+test("a disguised reference or address is refused in the title", () => {
+  assert.equal(problems("see other&sol;repo#4").length, 1);
+  assert.equal(problems("see other/repo#&#52;").length, 1);
+  assert.equal(problems("see https://github&#46;com/other/repo/pull/9").length, 1);
+  assert.equal(problems("see https://github\\.com/other/repo/pull/9").length, 1);
 });
 test("a reference to another repository is refused, as an issue, a commit or a URL", () => {
   assert.equal(problems("fix", "see other/repo#4").length, 1);
