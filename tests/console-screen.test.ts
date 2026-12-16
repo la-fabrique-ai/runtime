@@ -6008,3 +6008,50 @@ test("a setting of Pilot applied with its answer lost is owed its restart once r
     assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
   }
 });
+
+// The bug: a reading sent before Pilot's restart, back after it, took the restart's result away and offered the
+// restart again in both places; a second click restarted Pilot twice.
+test("a reading sent before Pilot's restart never takes its result away, from either place", async (t) => {
+  for (const place of ["settings", "suivi"] as const) {
+    const h = harness();
+    H.popover = openList;
+    t.after(() => { delete H.popover; });
+    const opencode = { agent: "opencode", model: null, effort: null };
+    let roles: any = { pilot: claude, dev: claude, qa: claude };
+    let session: any = claude;
+    let lose = false, hold = false;
+    const late: (() => void)[] = [];
+    const view = () => ({ ...agentsView("forge-a", roles), running: { "agent-control": session } });
+    h.state.engine = (action: string, payload: any) => {
+      if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return lose ? unknownOutcome : { data: view() }; }
+      if (action === "agents.restartPilot") { session = roles.pilot; return { data: null }; }
+      if (action === "agents.read") { const seen = view(); return hold ? new Promise((resolve) => late.push(() => resolve({ data: seen }))) : { data: seen }; }
+      if (action === "host.size") return failed; // the sizes are not this test's subject
+      return new Promise(() => {});
+    };
+    const page = twoServers(h);
+    page.listsOf("forge-a").team = [];
+    page.listsOf("forge-a").agents = view();
+    page.agentsState("forge-a").view = view();
+    const set = (profile: unknown) => h.act(page, () => place === "settings" ? page.setAgent("forge-a", "pilot", profile, h.cx) : page.assign("forge-a", "pilot", profile, h.cx));
+    const suivi = () => { page.page = "development"; return h.draw(page); };
+    const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+    const button = place === "settings" ? "agents-restart-pilot" : "suivi-restart-pilot-forge-a";
+    set(codex); // confirmed: the restart is offered
+    await flush();
+    lose = true; hold = true;
+    set(opencode); // applied, its answer lost: the reading that follows sees OpenCode set and Claude's session, and is held
+    await flush();
+    lose = false;
+    if (place === "settings") settings(); else suivi();
+    await h.click(page, button); // the restart already offered
+    await flush();
+    hold = false;
+    for (let turn = 0; turn < 4 && late.length; turn++) { for (const answer of late.splice(0)) answer(); await flush(); }
+    for (const drawn of [suivi(), settings()]) {
+      assert.match(textIn(drawn), /a redémarré/, place);
+      assert.equal(find(drawn, "suivi-restart-pilot-forge-a") ?? find(drawn, "agents-restart-pilot"), undefined, place);
+    }
+    assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
+  }
+});

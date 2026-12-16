@@ -3843,10 +3843,12 @@ export default class Console extends View {
     lists.assigning = "pilot";
     lists.assignFailed = false;
     lists.assignNote = "Le Pilote redémarre…";
+    this.pilotRestartSent(host);
     cx.notify();
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       lists.assigning = undefined;
+      this.pilotRestartSent(host);
       // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
       if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
       if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
@@ -7168,6 +7170,15 @@ export default class Console extends View {
   /** What the last try to restart Pilot gave on a host, said in both places until Pilot's setting changes again. */
   pilotRestartSaid = new Map<string, { text: string; warn: boolean }>();
 
+  /**
+   * A restart sent or answered: a reading sent before it is older than it (it saw the former session), and the
+   * restart's own result settles what a lost answer had left unsure.
+   */
+  pilotRestartSent(host: string) {
+    this.agentsTouched(host);
+    this.pilotUnsure.delete(host);
+  }
+
   /** The result of a restart, kept for the host: what either place said of an earlier operation gives way to it. */
   sayPilotRestart(host: string, text: string, warn: boolean) {
     this.pilotRestartSaid.set(host, { text, warn });
@@ -7267,10 +7278,12 @@ export default class Console extends View {
     state.busy = "restart";
     state.note = "Le Pilote redémarre…";
     state.warn = false;
+    this.pilotRestartSent(host);
     cx.notify();
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       state.busy = null;
+      this.pilotRestartSent(host);
       if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
       if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
       else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
