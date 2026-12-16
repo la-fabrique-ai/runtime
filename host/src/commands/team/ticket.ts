@@ -38,6 +38,15 @@ export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
 // nombre de correctifs, ce qui n'est pas fini et les fichiers de mission. Lu
 // par le canal du Pilote, en aiuser, comme `forge team status`.
+// Une liste illisible compte comme présente : forge ship demande, et la lecture du ticket ne tombe pas avec elle.
+function hasLaunch(): boolean {
+  try {
+    return readLaunch() !== null;
+  } catch {
+    return true;
+  }
+}
+
 export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
   const read = async (argv: string[]): Promise<unknown | number> => {
@@ -74,7 +83,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     lastQa: lastVerdict(ticketComments(id, t))?.verdict ?? null,
     // Le dernier commit vu en aperçu, et si le projet a de quoi en faire un : forge ship compare.
     previewed: lastPreviewed(ticketComments(id, t), id),
-    launch: readLaunch() !== null,
+    launch: hasLaunch(),
   }));
   return 0;
 }

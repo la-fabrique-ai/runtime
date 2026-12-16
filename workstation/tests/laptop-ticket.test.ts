@@ -37,3 +37,12 @@ test("parseTicket refuses a reply whose last QA is missing or unknown", () => {
   }
   assert.equal(parseTicket({ ...REPLY, lastQa: "ko" }, "web", "forge-local").lastQa, "ko");
 });
+
+// Raison 2 : le commit vu en aperçu devient un argument de git : 40 hexadécimaux ou rien.
+test("parseTicket refuses a previewed commit that is not a full commit id, and reads an older host as none", () => {
+  for (const bad of [{ previewed: "--all" }, { previewed: "abc" }, { launch: "yes" }]) {
+    assert.throws(() => parseTicket({ ...REPLY, ...bad }, "web", "forge-local"), /not a ticket/);
+  }
+  const t = parseTicket(REPLY, "web", "forge-local");
+  assert.deepEqual([t.previewed, t.launch], [null, false]);
+});

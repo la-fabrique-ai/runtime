@@ -180,7 +180,8 @@ not the container's: each step and service gets
 forwarded port, which the project reads at build time. Services reach each
 other inside the container on their own ports.
 
-The host notes the commit it shows on the ticket (`[forge preview] T-24 at
+Once the commit is in the container, before any step runs, the host notes it
+on the ticket (`[forge preview] T-24 at
 <commit>`, a note of the orchestrator). `forge ship` compares it with the top
 of the stack it signs: another commit, or none previewed while the host has a
 launch list, and it asks first. A preview of `--main` notes nothing.

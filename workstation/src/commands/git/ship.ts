@@ -28,11 +28,22 @@ type Step = { plan: TaskPlan; merged: boolean; subtask: TicketStack["subtasks"][
 // pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
 // ships nothing.
 async function confirmPreviewed(ctx: Context, root: string, remote: string, t: TicketStack): Promise<void> {
-  const top = await resolveRef(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)));
-  if (top === null || top === t.previewed || (t.previewed === null && !t.launch)) return;
-  const what = t.previewed === null
-    ? `${t.id} was never previewed (its top is ${top.slice(0, 12)})`
-    : `what you ship is not what was previewed: ${t.previewed.slice(0, 12)} previewed, ${top.slice(0, 12)} now`;
+  const ref = (s: TicketStack["subtasks"][number]) => agentRef(remote, s.branch.slice("agent/".length));
+  const top = await resolveRef(ctx, root, ref(t.subtasks.at(-1)!));
+  if (top === null || (t.previewed === null && !t.launch)) return;
+  let what: string;
+  if (t.previewed === null) what = `${t.id} was never previewed (its top is ${top.slice(0, 12)})`;
+  else if (top !== t.previewed) what = `what you ship is not what was previewed: ${t.previewed.slice(0, 12)} previewed, ${top.slice(0, 12)} now`;
+  else {
+    // The same top, and every branch below inside it: a lower branch that moved since is not what was seen.
+    const moved: string[] = [];
+    for (const s of t.subtasks.slice(0, -1)) {
+      const r = await ctx.exec(["git", "merge-base", "--is-ancestor", ref(s), top], { cwd: root });
+      if (r.code !== 0) moved.push(s.branch);
+    }
+    if (moved.length === 0) return;
+    what = `${moved.join(", ")} moved since the preview of ${top.slice(0, 12)}`;
+  }
   const yes = await ctx.prompt.pick(`${what}: ship it anyway?`, ["yes", "no"]);
   if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id} is not what was previewed, and shipping it was not confirmed`);
 }

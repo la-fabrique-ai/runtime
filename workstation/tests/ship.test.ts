@@ -403,3 +403,14 @@ test("a stack whose top is not the commit previewed ships only after a yes; the 
   assert.equal(await shipNow(same), 0);
   assert.ok(shippedSent(same));
 });
+
+// Raison 4 : le même haut, mais une branche du dessous qui a bougé depuis l'aperçu, demande aussi.
+test("a lower branch that moved since the preview asks, though the top is the commit previewed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const top = git(layout.container, "rev-parse", "refs/heads/agent/T-1.2");
+  layout.commit(layout.container, "agent/T-1.1", "c.txt");
+  await fetched();
+  const no = teamContext({ rules: [ticket({ previewed: top, launch: true })], answers: [2] });
+  await assert.rejects(shipNow(no), /not what was previewed/);
+  assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
+});
