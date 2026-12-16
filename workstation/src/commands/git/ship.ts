@@ -241,7 +241,13 @@ async function startingPoint(
   const merged = waited.status === "done" || (pr.merged && pr.open === undefined);
   // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
   ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);
-  return merged ? { base, below: { prBase: t.base.slice("origin/".length), merged: true } } : { base };
+  if (merged) return { base, below: { prBase: t.base.slice("origin/".length), merged: true } };
+  // Not merged: the awaited ticket's branch is the PR base, and `below` says so, so that a re-ship checks the
+  // branch it stands on is still under the ticket's own (a rewrite of the awaited ticket is seen, not skipped).
+  if (!(await refExists(ctx, root, githubRef(branch)))) {
+    throw new ForgeError(`${branch} (the top of ${ticket}) is not in your clone's refs of origin: run forge fetch ${ticket}, nothing shipped`);
+  }
+  return { base, below: { prBase: branch, merged: false } };
 }
 
 // The spec file of a ticket whose repository has a specDir: the spec, then its

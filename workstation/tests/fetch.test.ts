@@ -398,3 +398,24 @@ test("forge fetch T-3 --json: a ticket that starts from another ticket's branch 
   assert.equal(read.baseSha, sha(`refs/remotes/${C}/agent/T-2.1`));
   assert.equal(read.headSha, sha(`refs/remotes/${C}/agent/T-3.1`));
 });
+
+// T-23 : forge review d'un ticket qui part de la branche d'un autre relit de cette branche au sommet du ticket.
+test("forge review of a ticket that starts from another's branch reviews from that branch's top", async () => {
+  saveHost(host("forge-local"));
+  layout.commit(layout.container, "agent/T-2.1", "a.txt");
+  git(layout.container, "checkout", "-q", "-b", "agent/T-3.1", "agent/T-2.1");
+  writeFileSync(join(layout.container, "c.txt"), "c\n");
+  git(layout.container, "add", "c.txt");
+  git(layout.container, "commit", "-q", "-m", "c");
+  git(layout.container, "checkout", "-q", "main");
+  const seen = join(tmp, "seen.txt");
+  mkdirSync(join(tmp, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(tmp, ".config", "agent-forge", "review.json"), JSON.stringify({
+    command: ["sh", "-c", 'printf "%s\\n" "$@" > "$0"', seen, "--range={base}...{head}"],
+  }));
+  const ctx = teamContext({ rules: [taskBase(""), ticketReply({ stacks: [{ repository: T, base: "origin/main", specDir: null,
+    startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
+  assert.equal(await cmdReview(ctx, "T-3", { cwd: layout.clone }), 0);
+  assert.equal(readFileSync(seen, "utf8").trim(), `--range=refs/remotes/${C}/agent/T-2.1...refs/remotes/${C}/agent/T-3.1`);
+  assert.ok(!ctx.calls.some((c) => c.join(" ").includes("refs/remotes/origin/main")), "the base branch of the repository is not fetched");
+});

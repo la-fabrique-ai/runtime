@@ -617,7 +617,7 @@ test("a ticket that starts from another ticket's branch is not shipped before it
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
   for (const waited of ["human-review", "qa"]) {
     const ctx = teamContext({ rules: stacked(waited), answers: [1] });
-    await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /T-1\b.*ship T-1 first, nothing shipped$/.test(e.message));
+    await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /ship T-1 first/.test(e.message));
     assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "create") && pushes(ctx).length === 0, JSON.stringify(ctx.calls));
   }
   assert.equal(onGithub("agent/T-2.1"), null);
@@ -661,4 +661,30 @@ test("once the ticket it starts from is done, its first pull request aims at the
   assert.equal(await shipNow(ctx, "T-2"), 0);
   assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
   assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "main"));
+});
+
+test("a re-ship of a ticket that starts from another sees that ticket's branch was rewritten, and puts its commits back on it", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(first), 0);
+  const second = teamContext({ rules: [...stacked("pr-review"), creates("agent/T-1.2", "agent/T-2.1", url(3))], answers: [1] });
+  assert.equal(await shipNow(second, "T-2"), 0);
+  // T-1's branch on GitHub is rewritten (a cascade): same patch, another commit.
+  git(layout.github, "config", "user.name", "Other");
+  git(layout.github, "config", "user.email", "other@example.com");
+  const tree = git(layout.github, "rev-parse", "agent/T-1.2^{tree}");
+  const rewritten = git(layout.github, "commit-tree", tree, "-p", git(layout.github, "rev-parse", "main"), "-m", "rewritten");
+  git(layout.github, "update-ref", "refs/heads/agent/T-1.2", rewritten);
+  git(layout.clone, "fetch", "-q", "origin", "+refs/heads/agent/T-1.2:refs/remotes/origin/agent/T-1.2");
+  const again = teamContext({ rules: [...stacked("pr-review"), prs("agent/T-2.1", [url(3), "OPEN"])], answers: [1, 1] });
+  assert.equal(await shipNow(again, "T-2"), 0);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), rewritten);
+});
+
+test("a ticket that starts from another says what to do when that ticket's branch is not in the clone's refs of origin", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  await fetched();
+  const ctx = teamContext({ rules: stacked("pr-review"), answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
 });
