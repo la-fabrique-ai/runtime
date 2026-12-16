@@ -175,7 +175,9 @@ goes to which port of the container, and the first page opens in a browser
 of its own: Chrome (or Chromium, Brave, Edge) with a new, empty profile in a
 private temporary folder, deleted when the preview stops. The page shares no
 cookie, storage, cache, extension or permission with your browsers or the
-console's, and reaches nothing of the console. Without such a browser, the
+console's, and reaches nothing of the console; a download stays in that
+profile and asks first. A profile a stopped preview could not delete is
+deleted by the next `forge preview`. Without such a browser, the
 terminal gives the address to open in a private window. The terminal's window
 stays over the console: closing it stops the preview.
 

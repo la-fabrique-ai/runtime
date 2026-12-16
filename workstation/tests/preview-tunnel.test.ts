@@ -148,3 +148,22 @@ test("forge preview refuses a host without a launch list, and a no runs nothing"
   assert.equal(await cmdPreview(no, undefined, { host: "forge-local", main: true, deps }), 1);
   assert.deepEqual(runs, []);
 });
+
+// Raison 1 : la fenêtre de Voir fermée (un signal) arrête le run, puis ferme le navigateur et son profil.
+test("a signal stops the run, then closes the preview's browser", async () => {
+  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  let finish!: (code: number) => void;
+  let stop!: () => void;
+  let closed = 0, opened = 0;
+  const done = cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps: {
+    pipe: pipes().spawn,
+    run: () => ({ done: new Promise((r) => { finish = r; }), kill: () => finish(130) }),
+    probe: async () => true,
+    open: () => { opened++; return { close: async () => { closed++; } }; },
+    onSignal: (s) => { stop = s; return () => {}; },
+  } });
+  await until(() => opened > 0);
+  stop();
+  assert.equal(await within(done), 130);
+  assert.equal(closed, 1);
+});

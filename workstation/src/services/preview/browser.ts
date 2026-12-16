@@ -3,9 +3,9 @@
 // l'aperçu s'arrête. Aucun cookie, stockage, cache, extension ni permission de l'humain ; rien de la console
 // (son navigateur, terminal-browser, partage un seul profil entre toutes ses fenêtres et n'en a pas d'autre).
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 
 const MAC_APPS = [
   "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -28,7 +28,8 @@ const runnable = (path: string): boolean => {
 export function findChrome(env: NodeJS.ProcessEnv = process.env, platform = process.platform, can = runnable): string | null {
   const candidates = platform === "darwin"
     ? ["/Applications", join(env.HOME ?? "", "Applications")].flatMap((d) => MAC_APPS.map((a) => join(d, a)))
-    : (env.PATH ?? "").split(delimiter).filter((d) => d !== "").flatMap((d) => LINUX_BINS.map((b) => join(d, b)));
+    // Seulement des dossiers absolus : un « . » du PATH lancerait un exécutable du dossier courant.
+    : (env.PATH ?? "").split(delimiter).filter((d) => isAbsolute(d)).flatMap((d) => LINUX_BINS.map((b) => join(d, b)));
   return candidates.find(can) ?? null;
 }
 
@@ -44,6 +45,26 @@ export function chromeArgs(dir: string, url: string, platform = process.platform
   ];
 }
 
+const PREFIX = "forge-preview-browser-";
+
+/** Deletes the throwaway profiles that a preview ended without its cleanup left (named by their process). */
+export function sweepProfiles(dir = tmpdir(), alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } }): void {
+  for (const name of readdirSync(dir)) {
+    const m = new RegExp(`^${PREFIX}([1-9][0-9]*)-`).exec(name);
+    if (m && !alive(Number(m[1]))) rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+// Les téléchargements restent dans le profil (Chrome les mettrait dans ~/Downloads), et chacun demande.
+function preferences(profile: string): void {
+  const downloads = join(profile, "Downloads");
+  mkdirSync(join(profile, "Default"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({
+    download: { default_directory: downloads, prompt_for_download: true, directory_upgrade: true },
+    savefile: { default_directory: downloads },
+  }), { mode: 0o600 });
+}
+
 export type IsolatedBrowser = { profile: string; close(): Promise<void> };
 
 /** Opens `url` in a throwaway profile; close() ends that browser and deletes its profile. Null without a browser. */
@@ -53,7 +74,8 @@ export function openIsolated(url: string, say: (line: string) => void, binary: s
     return null;
   }
   // mkdtemp : un dossier neuf, 0700, que personne d'autre n'a vu.
-  const profile = mkdtempSync(join(tmpdir(), "forge-preview-browser-"));
+  const profile = mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`));
+  preferences(profile);
   const child = spawn(binary, chromeArgs(profile, url), { stdio: "ignore" });
   let exited = false;
   const gone = new Promise<void>((resolve) => {
@@ -67,7 +89,11 @@ export function openIsolated(url: string, say: (line: string) => void, binary: s
       if (!exited) child.kill("SIGTERM");
       await Promise.race([gone, new Promise((r) => setTimeout(r, 5000).unref())]);
       if (!exited) child.kill("SIGKILL");
-      rmSync(profile, { recursive: true, force: true });
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {
+        say(`The preview's browser profile could not be deleted yet: the next forge preview deletes it (${profile}).`);
+      }
     },
   };
 }

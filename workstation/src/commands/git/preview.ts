@@ -18,7 +18,7 @@ import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { openIsolated } from "../../services/preview/browser.ts";
+import { openIsolated, sweepProfiles } from "../../services/preview/browser.ts";
 import { openTunnel, previewControlPath, previewSsh, sshPipe, type PipeSpawner } from "../../services/preview/tunnel.ts";
 import { sshOption } from "../../services/install/ssh-config.ts";
 
@@ -30,6 +30,8 @@ export type PreviewDeps = {
   probe?: (url: string) => Promise<boolean>;
   // Ouvre la page dans un navigateur isolé ; close() le ferme et efface son profil.
   open?: (url: string) => { close(): Promise<void> } | null;
+  // Ce qui arrête l'aperçu de l'extérieur (Ctrl-C, la fenêtre de Voir fermée) : appelle `stop`, rend de quoi s'en détacher.
+  onSignal?: (stop: () => void) => () => void;
   // L'attente entre deux essais d'une page.
   pollMs?: number;
 };
@@ -56,6 +58,7 @@ export async function cmdPreview(
   }
 
   const deps = opts.deps ?? {};
+  if (deps.open === undefined) sweepProfiles();
   const forwarded = forwardedPorts(launch);
   const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, ctx.err), ctx.err);
   const ports = [...tunnel.mac].map(([c, m]) => `${c}=${m}`).join(",");
@@ -64,15 +67,18 @@ export async function cmdPreview(
   let over = false;
   const finished = run.done.finally(() => { over = true; });
   let browser: { close(): Promise<void> } | null = null;
+  // Un signal arrête le run ; le finally ferme alors le navigateur, son profil et le relais.
+  const detach = (deps.onSignal ?? processSignals)(() => run.kill());
   try {
     const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over).then((b) => { browser = b; });
     const code = await finished;
     await ready;
     return code;
   } finally {
-    await (browser as { close(): Promise<void> } | null)?.close();
+    detach();
     tunnel.close();
     closeConnection(host);
+    await (browser as { close(): Promise<void> } | null)?.close();
   }
 }
 
@@ -130,4 +136,12 @@ function closeConnection(host: LaptopHost): void {
   if (!existsSync(previewControlPath(host))) return;
   const child = spawn("ssh", ["-o", sshOption("ControlPath", previewControlPath(host)), "-O", "exit", host.name], { stdio: "ignore" });
   child.on("error", () => {});
+}
+
+// SIGHUP (la fenêtre de Voir fermée), SIGINT (Ctrl-C sans terminal distant), SIGTERM : sans eux, Node sortirait
+// sans son finally, et le profil du navigateur resterait.
+function processSignals(stop: () => void): () => void {
+  const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+  for (const s of signals) process.on(s, stop);
+  return () => { for (const s of signals) process.off(s, stop); };
 }

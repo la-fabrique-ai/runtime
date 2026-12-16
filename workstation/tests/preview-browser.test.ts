@@ -1,10 +1,10 @@
 // Le navigateur de l'aperçu (spec 2026-12-14-host-preview-design.md, §8) : un profil neuf, privé, jetable.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromeArgs, findChrome, openIsolated } from "../src/services/preview/browser.ts";
+import { chromeArgs, findChrome, openIsolated, sweepProfiles } from "../src/services/preview/browser.ts";
 
 // Raison 1 : la page des agents s'ouvre dans un profil à elle, dans un dossier neuf et privé, sans
 // extension ni synchronisation ni trousseau de l'humain ; fermé, le navigateur s'arrête et le profil s'efface.
@@ -22,6 +22,9 @@ test("the preview's page opens in a fresh private profile, which closing ends an
     assert.equal(statSync(b.profile).mode & 0o777, 0o700);
     for (const a of ["--disable-extensions", "--disable-sync", "--deny-permission-prompts"]) assert.ok(args.includes(a), a);
     assert.equal(args.at(-1), "http://localhost:49213/app");
+    // Les téléchargements restent dans le profil jetable, et demandent.
+    const prefs = JSON.parse(readFileSync(join(b.profile, "Default", "Preferences"), "utf8"));
+    assert.deepEqual([prefs.download.default_directory, prefs.download.prompt_for_download], [join(b.profile, "Downloads"), true]);
     await b.close();
     assert.equal(existsSync(b.profile), false);
   } finally {
@@ -42,7 +45,22 @@ test("findChrome picks a Chromium-family browser, and without one nothing opens"
   assert.equal(findChrome({ HOME: "/h" }, "darwin", (p) => p === brave), brave);
   assert.equal(findChrome({ PATH: "/a:/b" }, "linux", (p) => p === "/b/chromium"), "/b/chromium");
   assert.equal(findChrome({ PATH: "/a" }, "linux", () => false), null);
+  // Un dossier relatif du PATH n'est jamais cherché.
+  assert.equal(findChrome({ PATH: ".:bin" }, "linux", () => true), null);
   const said: string[] = [];
   assert.equal(openIsolated("http://localhost:1/", (l) => said.push(l), null), null);
   assert.match(said[0]!, /private window/);
+});
+
+// Raison 1 : un profil laissé par un aperçu qui n'a pas fini proprement s'efface au suivant ; celui d'un aperçu
+// qui tourne encore reste.
+test("a profile left by a preview that is gone is deleted, one of a running preview stays", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-sweep-"));
+  try {
+    for (const n of ["forge-preview-browser-111-a", "forge-preview-browser-222-b", "other-111-c"]) mkdirSync(join(dir, n));
+    sweepProfiles(dir, (pid) => pid === 222);
+    assert.deepEqual(readdirSync(dir).sort(), ["forge-preview-browser-222-b", "other-111-c"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
