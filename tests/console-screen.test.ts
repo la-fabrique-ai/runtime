@@ -5619,6 +5619,12 @@ const agentsView = (host: string, roles: Record<string, { agent: string; model: 
   host, roles, tickets: {}, credentials: { claude: true, codex: true, opencode: false }, running: {},
 });
 const claude = { agent: "claude", model: null, effort: null }, codex = { agent: "codex", model: null, effort: null };
+/** A list of choices drawn open: its trigger and its options are in the drawing, to be found and clicked. */
+const openList = (id: string) => {
+  const box = element().id(id);
+  const list: any = { __node: box.__node, open: () => list, on_open_change: () => list, trigger: (el: unknown) => { box.child(el); return list; }, content: (el: unknown) => { box.child(el); return list; } };
+  return list;
+};
 
 // The bug: Paramètres kept the project chosen on its page after another server was chosen on the rail, and wrote to it.
 test("a server chosen on the rail takes Paramètres with it: nothing is written to the server chosen on the page before", async () => {
@@ -5676,7 +5682,7 @@ test("a tool set in Paramètres is the one Suivi builds its next choice on", asy
 // nothing again; and a place that had said nothing yet did not offer the restart the other had asked for.
 test("Pilot's restart is offered in Suivi and in Paramètres once its setting changed in either, and in neither once restarted", async (t) => {
   const h = harness();
-  H.popover = (id: string) => element().id(id); // the lists of choices, drawn closed
+  H.popover = openList;
   t.after(() => { delete H.popover; });
   let roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = (action: string, payload: any) => {
@@ -5719,7 +5725,7 @@ test("Pilot's restart is offered in Suivi and in Paramètres once its setting ch
 // The bug: while one place wrote, the other still offered its choices, and a click there was dropped without a word.
 test("while a setting is written from one place, the other sends nothing and offers no restart", async (t) => {
   const h = harness();
-  H.popover = (id: string) => element().id(id);
+  H.popover = openList;
   t.after(() => { delete H.popover; });
   const roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = () => new Promise(() => {}); // the write stays unanswered
@@ -5733,16 +5739,26 @@ test("while a setting is written from one place, the other sends nothing and off
   assert.equal(page.agentsWriting("forge-a"), true);
   const before = sets();
   page.page = "settings"; page.settingsTab = "models";
-  const offer = find(h.draw(page), "agents-restart-pilot");
+  const locked = h.draw(page);
+  const offer = find(locked, "agents-restart-pilot");
   assert.ok(offer, "la relance reste annoncée");
   assert.equal(offer.click, undefined, "mais grisée tant que l’écriture est en cours");
+  // A real choice of Paramètres: Codex, in the tool's list of the role shown, is drawn without its click.
+  const toolOptions = (find(locked, "agents-pilot-tool")?.kids ?? []).flatMap((kid: any) => [kid, ...kid.kids, ...kid.kids.flatMap((k: any) => k.kids)]).filter((node: any) => /-option-/.test(node.id ?? ""));
+  assert.ok(toolOptions.length > 1, "les outils sont listés");
+  assert.deepEqual(toolOptions.map((node: any) => node.click), toolOptions.map(() => undefined));
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
   assert.equal(sets(), before);
   // The other way: Paramètres writes, Suivi offers no restart.
   page.listsOf("forge-a").assigning = undefined;
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
   page.page = "development";
-  assert.equal(find(h.draw(page), "suivi-restart-pilot-forge-a"), undefined);
+  const suivi = h.draw(page);
+  assert.equal(find(suivi, "suivi-restart-pilot-forge-a"), undefined);
+  // A real choice of Suivi: the Codex chip is drawn, without its click.
+  const chip = find(suivi, "suivi-tool-forge-a-dev-codex");
+  assert.ok(chip);
+  assert.equal(chip.click, undefined);
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx));
   assert.equal(sets(), before + 1);
 });
@@ -5818,3 +5834,84 @@ test("the launch list of the page on screen is read once the inventory names its
   await flush();
   assert.deepEqual(reads(), ["forge-a"]);
 });
+
+// The bug: an acknowledgement lost left the count of writes as it was, and a reading sent before the write, back after
+// the reading that reconciled, put the former tool in both places; the next choice wrote it on the host.
+test("after a write whose answer is lost, an older reading never replaces what was read back from the host", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  const offered = { claude: [], codex: [{ name: "gpt", efforts: ["low"] }], opencode: [] };
+  const late: (() => void)[] = [];
+  let lose = true;
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { sent.push(payload); roles = { ...roles, [payload.target]: payload.profile }; if (lose) { lose = false; return unknownOutcome; } return { data: agentsView("forge-a", roles) }; }
+    if (action === "host.size") return { data: {} };
+    if (action === "agents.read") {
+      const held = roles;
+      // The catalogue (no `models: false`) is the slow one: it answers when the test lets it, with what it read then.
+      if (payload.models === false) return { data: agentsView("forge-a", held) };
+      return new Promise((resolve) => late.push(() => resolve({ data: { ...agentsView("forge-a", held), models: offered } })));
+    }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  h.act(page, () => page.readAgents("forge-a", h.cx)); // Paramètres: Claude shown, its catalogue still read
+  h.act(page, () => page.readFacts("forge-a", h.cx, true)); // Suivi
+  await flush();
+  assert.equal(page.agentsState("forge-a").view.roles.dev.agent, "claude");
+  h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // applied on the host, its answer lost; Suivi reads again
+  await flush();
+  assert.equal(page.listsOf("forge-a").agents.roles.dev.agent, "codex");
+  for (let turn = 0; turn < 4 && late.length; turn++) { for (const answer of late.splice(0)) answer(); await flush(); } // the old catalogue, then those read again
+  for (const held of [page.listsOf("forge-a").agents, page.agentsState("forge-a").view]) assert.equal(held.roles.dev.agent, "codex");
+  assert.ok(page.agentsState("forge-a").view.models, "le catalogue tardif enrichit toujours les choix");
+  const now = page.listsOf("forge-a").agents.roles.dev;
+  h.act(page, () => page.assign("forge-a", "dev", { ...now, effort: "low" }, h.cx));
+  await flush();
+  assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" });
+});
+
+// The bugs: the note beside the restart said the contrary of the button in the other place; a refused restart took the offer away.
+test("the note about Pilot's restart follows the restart owed, in both places; a refused restart stays offered", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  let roles = { pilot: claude, dev: claude, qa: claude };
+  let restart: unknown = { data: null };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
+    if (action === "agents.restartPilot") return restart;
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  const owed = /garde sa session et son outil/, done = /a redémarré/;
+  h.act(page, () => page.assign("forge-a", "pilot", codex, h.cx)); // set in Suivi
+  await flush();
+  assert.match(textIn(suivi()), owed);
+  assert.match(textIn(settings()), owed);
+  await h.click(page, "agents-restart-pilot"); // restarted from Paramètres
+  assert.doesNotMatch(textIn(suivi()), owed);
+  assert.match(textIn(settings()), done);
+  h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx)); // set again in Suivi: Paramètres no longer says it has restarted
+  await flush();
+  assert.match(textIn(settings()), owed);
+  assert.doesNotMatch(textIn(settings()), done);
+  // Refused: the reason is said and the restart stays offered, here and in Suivi.
+  restart = { error: { code: "refused", message: "Le Pilote est occupé." } };
+  await h.click(page, "agents-restart-pilot");
+  assert.match(textIn(settings()), /Le Pilote est occupé/);
+  assert.ok(find(settings(), "agents-restart-pilot")?.click);
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  // Not confirmed: the offer goes, the terminal is to be looked at.
+  restart = unknownOutcome;
+  await h.click(page, "suivi-restart-pilot-forge-a");
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
+});
+
