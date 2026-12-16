@@ -148,6 +148,7 @@ async function run(
     const error = await refreshWithAgent(ctx, host, r.name);
     repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
     say(error === null ? `${r.name}: refreshed` : `${r.name}: not refreshed: ${error}`);
+    // A cloud host never gets the agent: running forge sync again cannot fix it (its line says: a deploy key).
     if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
   const tickets: TicketPass[] = [];
