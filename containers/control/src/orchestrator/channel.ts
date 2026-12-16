@@ -511,7 +511,7 @@ async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
     if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
       await tickets.addComment({
         ticket: ticket.id, author: "orchestrator", kind: "note", subtask: first.id,
-        text: `${note}.\nIt was not rebased onto its new base, an executor holds it: once it is done, ask for a rebase of ${first.id}, or the ticket ships those commits.\n`,
+        text: `${note}\nIt was not rebased onto its new base because an executor holds it: until it is rebased, the ticket carries those commits and forge ship lists them as its own.\n`,
       });
     }
     d.log(`replace ${ticket.id}: ${first.id} is in-dev, not rebased`);

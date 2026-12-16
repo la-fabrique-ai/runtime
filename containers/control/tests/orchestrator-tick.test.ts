@@ -2091,6 +2091,7 @@ test("the awaited ticket cancelled, the wait removed while the first sub-task is
   await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
   const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
   await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-3", on: "T-1" }), "human");
+  await handleChannel(d, JSON.stringify({ op: "depends-add", id: "T-3", on: "T-2" }), "human").catch(() => {});
   assert.equal(await status(tickets, "T-3.1"), "in-dev");
   const notes = (await tickets.listComments({ ticket: "T-3" })).comments.filter((c) => c.text.startsWith("[forge replace] T-3.1"));
   assert.equal(notes.length, 1);
