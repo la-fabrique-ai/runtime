@@ -473,7 +473,7 @@ base already keeps.
 
 The orchestrator holds this, not a model's judgement. When a QA says ok but a
 `équipe` or `QA` line has no valid "faite" line in the reports (a developer's
-report for `équipe`, the QA's last report for `QA`), the ticket **stays in `qa`**
+report for `équipe`, the QA's last report for `QA`; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
 and a request opens for you, `[forge checks] Required checks not done:` with the
 missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`) to go on without
 them, this once: the answer is written in the ticket, and the ticket goes to

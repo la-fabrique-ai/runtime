@@ -11,7 +11,7 @@
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
 import type { Comment, Request } from "./model.ts";
 import { HUMAN_AUTHOR } from "./preparation.ts";
-import { VERDICT_AUTHOR } from "./verdicts.ts";
+import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 
 export type Who = "équipe" | "QA" | "humain";
 export type RequiredCheck = { id: string; who: Who; text: string };
@@ -87,7 +87,11 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   const required = requiredChecks(spec).filter((c) => c.who !== "humain");
   if (required.length === 0) return [];
   const team = new Set<string>();
-  for (const c of comments) {
+  // Un cycle de correctifs rouvre les vérifications de l'équipe : seules comptent
+  // les lignes « faite » écrites après le dernier verdict `fixes`, comme pour la QA.
+  const fixed = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && /: fixes$/.test(c.text.split("\n", 1)[0] ?? "") && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
+  for (const [i, c] of comments.entries()) {
+    if (i < fixed) continue;
     // Seul le compte rendu d'un exécuteur compte : pas l'orchestrateur, le Pilote,
     // l'humain, ni les commentaires GitHub des pairs (auteur `peer`, genre note).
     if ((c.kind === "note" || c.kind === "qa-report") && !NOT_EXECUTOR.has(c.author)) for (const id of doneIn(c.text)) team.add(id);

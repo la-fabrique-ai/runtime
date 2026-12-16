@@ -67,3 +67,11 @@ test("la dispense vaut pour son cycle : elle survit aux QA relancées, pas à l'
   // Le cycle fermé : la demande d'avant ne compte plus.
   assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), closed, verdict("2026-01-04T00:00:00Z")], [waived]).map((x) => x.id), ["V1", "V2"]);
 });
+
+// Règle 3 : une transition. Après un correctif, la vérification « faite » du cycle d'avant redevient manquante.
+test("après un verdict fixes, une ligne « faite » d'avant ne compte plus ; celle d'après oui", () => {
+  const dev = c("b", "note", "- V1: faite | t | r | abc1234");
+  const fixes = c("orchestrator", "note", "[forge qa] ko event 1: fixes\n");
+  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), ["V1"]);
+  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("b", "note", "- V1: faite | t | r | def5678"), c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), []);
+});
