@@ -243,7 +243,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
-| `problems` | strings | tickets the base could not read, one line each |
+| `problems` | strings | one line each: the tickets the base could not read, and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, and what to do; a host of containers only never gets it) |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
@@ -676,6 +676,13 @@ Left out of the verb, which `forge team project-read` still gives the guide:
 `version`, `kept` (the other keys of the project) and `publicKeys` (the public
 half of the deploy keys the host created). The verb is a read, forwards no
 agent and starts no connection.
+
+`forge team project-waits` reads the same shape on its standard input and writes
+nothing: its line is `{"version": 1, "waits": ["WAITING: …"]}`, one line per
+VM the host would make wait for memory (a container never waits), from the instances in place
+(`[]` when all fits, or when the host has no project yet). `forge project`
+prints them before asking to write; a host that does not know the verb gives
+no preview.
 
 `forge team project-write` reads the same shape on its standard input, a
 `deployKey` being `true` (keep it), `false` (none) or `"create"` (create it

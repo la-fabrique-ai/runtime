@@ -195,3 +195,64 @@ test("the retry never creates a container: only a VM waits", async () => {
   await createWaitingExecutors(ctx, cfg({ memory: "2GiB" }), { ramBytes: 1000 * GIB, create: async (_c, _f, m) => { created.push(m.name); } });
   assert.deepEqual(created, []);
 });
+
+// ---- L'état en dépassement et le démarrage de l'hôte (T-18.2).
+import { bootDecision, overbooking } from "../src/services/project/team-memory.ts";
+
+// Règle 7 : la somme que le problème affiché lit ; la même arithmétique que le converge.
+test("an overbooked state is seen by its figures; a stopped instance and a state that fits are not", () => {
+  const entries = [
+    e("control", { kind: "control", inPlace: 2 * GIB }),
+    e("exec-1", { inPlace: 24 * GIB }),
+    e("exec-2", { inPlace: 8 * GIB }),
+    e("exec-3", { inPlace: 8 * GIB, running: false }),
+  ];
+  const o = overbooking(entries, [{ name: "stray", bytes: 2 * GIB, vm: false }], 32 * GIB, 2 * GIB)!;
+  // 2 + 24 + 8 + 2 (outside) = 36 against 30.
+  assert.equal(o.promisedBytes, 36 * GIB);
+  assert.equal(o.overBytes, 6 * GIB);
+  assert.equal(o.running[0].name, "exec-1");
+  assert.equal(overbooking(entries, [], 40 * GIB, 2 * GIB), null);
+});
+
+// Règle 3 (la revue de l'humain) : seule une VM attend ; un container compte, mais passe toujours.
+test("a container never waits and still counts; a VM waits beside it", () => {
+  const entries = [
+    e("control", { kind: "control", inPlace: 2 * GIB, target: 2 * GIB }),
+    e("exec-1", { exists: false, running: false, target: 24 * GIB, vm: false }),
+    e("exec-2", { exists: false, running: false, target: 8 * GIB }),
+  ];
+  const plan = planMemory(entries, 0, 32 * GIB, 2 * GIB);
+  assert.equal(waits(plan, "exec-1"), false);
+  assert.equal(waits(plan, "exec-2"), true);
+  // The container's 24 counted before the VM was checked: 2 + 24 + 8 > 30.
+  assert.equal(plan.promisedBytes, 26 * GIB);
+  const grow = planMemory([e("exec-1", { inPlace: 8 * GIB, target: 40 * GIB, vm: false })], 0, 32 * GIB, 2 * GIB);
+  assert.equal(waits(grow, "exec-1"), false);
+});
+
+// Règle 3 : un état en dépassement n'est un problème que si une VM tourne dedans.
+test("an overbooked host of containers only is no problem; one VM in the sum makes it one", () => {
+  const containers = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB }), e("exec-1", { inPlace: 30 * GIB, vm: false })];
+  assert.equal(overbooking(containers, [{ name: "stray", bytes: 4 * GIB, vm: false }], 32 * GIB, 2 * GIB), null);
+  assert.ok(overbooking(containers, [{ name: "stray", bytes: 4 * GIB, vm: true }], 32 * GIB, 2 * GIB));
+  assert.ok(overbooking([...containers, e("exec-2", { inPlace: 1 * GIB })], [], 32 * GIB, 2 * GIB));
+  // A stopped VM is not running in the sum.
+  assert.equal(overbooking([...containers, e("exec-2", { inPlace: 1 * GIB, running: false })], [], 32 * GIB, 2 * GIB), null);
+});
+
+// Règle 3 : au démarrage, ce qui ne tient pas reste arrêté, le contrôle jamais.
+test("at the host's start an executor starts only while the sum fits; a control not yet back is reserved", () => {
+  const stopped = (n: string) => e(n, { running: false, inPlace: 8 * GIB });
+  // 32 GiB, 2 reserved: 30 available. Control (2, still stopped) + exec-1 running (8) + 8 = 18, then 26.
+  const entries = [e("control", { kind: "control", running: false, inPlace: 2 * GIB }),
+    e("exec-1", { inPlace: 8 * GIB }), stopped("exec-2"), stopped("exec-3"), stopped("exec-4")];
+  assert.deepEqual(bootDecision(entries, 0, 32 * GIB, 2 * GIB, "exec-2"), { start: true });
+  const d = bootDecision(entries.map((x) => x.name === "exec-2" ? { ...x, running: true } : x), 0, 32 * GIB, 2 * GIB, "exec-3");
+  assert.deepEqual(d, { start: true });
+  const full = bootDecision(entries.map((x) => x.name === "exec-2" || x.name === "exec-3" ? { ...x, running: true } : x), 0, 32 * GIB, 2 * GIB, "exec-4");
+  // 2 + 8 + 8 + 8 + 8 = 34 against 30.
+  assert.deepEqual(full, { start: false, needBytes: 8 * GIB, missingBytes: 4 * GIB });
+  // A container is never left stopped by this rule.
+  assert.deepEqual(bootDecision(entries.map((x) => x.name === "exec-4" ? { ...x, vm: false } : x), 0, 32 * GIB, 2 * GIB, "exec-4"), { start: true });
+});

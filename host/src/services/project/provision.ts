@@ -347,6 +347,26 @@ async function applyMemory(ctx: Context, name: string, wanted: string | null): P
     wanted === null ? configUnset(ctx, name, "limits.memory") : configSet(ctx, name, "limits.memory", wanted));
 }
 
+// Au démarrage de l'hôte, Incus ne relance que le contrôle (T-18.2) : les
+// exécuteurs repartent par le service de l'API (startAfterBoot), un à un, tant que
+// la somme des limites plus la réserve tient. Sans cela Incus les relancerait tous
+// d'un coup, et un état en dépassement reviendrait tel quel. Le contrôle est
+// toujours relancé : jamais lui qui reste arrêté. Posé à la création et à chaque
+// converge ; se change à chaud, sans redémarrage.
+const BOOT_KEY = "boot.autostart";
+// `null` : la clé n'est pas posée (le profil dit vrai) ; un exécuteur en container, qui n'attend
+// jamais, garde ce comportement d'avant, et une clé `false` posée par un converge précédent s'enlève.
+async function applyBoot(ctx: Context, name: string, autostart: boolean | null): Promise<void> {
+  if (autostart === null) {
+    if ((await configGet(ctx, name, BOOT_KEY)) === "") return;
+    await mustSucceed(`unset ${name}'s ${BOOT_KEY}`, configUnset(ctx, name, BOOT_KEY));
+    return;
+  }
+  const wanted = String(autostart);
+  if ((await configGet(ctx, name, BOOT_KEY)) === wanted) return;
+  await mustSucceed(`set ${name}'s ${BOOT_KEY}`, configSet(ctx, name, BOOT_KEY, wanted));
+}
+
 // ---------------------------------------------------------------- exécuteurs
 
 export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { kvm?: string } = {}): Promise<void> {
@@ -370,6 +390,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     "-c", `${PROVISIONING_KEY}=${m.name}`,
     "-c", `${PROVISIONING_WORKSPACE_KEY}=${reuse ? "kept" : "new"}`,
     "-c", "user.forge.role=executor",
+    ...(vm ? ["-c", `${BOOT_KEY}=false`] : []),
   ];
   if (p.executors.memory !== null) keys.push("-c", `limits.memory=${p.executors.memory}`);
   const cpu = vm ? vmCpuKey(cfg, p) : p.executors.cpu;
@@ -402,6 +423,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
 export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { busy?: boolean; holdMemory?: boolean } = {}): Promise<{ instructionsChanged: boolean }> {
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
+  await applyBoot(ctx, m.name, vm ? false : null);
   const present = new Set(await deviceNames(ctx, m.name));
   const added = Object.fromEntries(Object.entries(p.repositories)
     .filter(([name]) => !present.has(originDevice(name)) || !present.has(teamDevice(name))));
@@ -912,7 +934,7 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   briefsDir(p);
 
   const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];
-  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", ...limit], []);
+  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", "-c", `${BOOT_KEY}=true`, ...limit], []);
   // L'utilisateur de l'orchestrateur et setfacl ne se voient que dans un
   // container de l'image : sans eux, celui qu'on vient de lancer est retiré, rien
   // n'y a été monté ni poussé.
@@ -947,6 +969,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await checkStudioMounts(ctx, p, m.name);
   await ensureRunning(ctx, m.name);
   await applyMemory(ctx, m.name, p.control.memory);
+  await applyBoot(ctx, m.name, true);
   await requireOrchestratorImage(ctx, m.name);
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, m.name);
   else await dropAdapter(ctx, m.name).then(() => ensureTicketBase(ctx, p, m.name));

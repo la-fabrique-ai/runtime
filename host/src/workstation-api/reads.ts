@@ -31,6 +31,7 @@ import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Rev
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { readControl } from "./control.ts";
+import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 import { pausedFor } from "../container-api/pause-marks.ts";
 
@@ -109,7 +110,8 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   for (const { stack, rebasing, ...line } of tickets) {
     lines.push({ ...line, ...(await baseState(ctx, p, stack, rebasing === true)) });
   }
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems };
+  // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;

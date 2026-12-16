@@ -173,7 +173,7 @@ export function waitingLines(plan: MemoryPlan, entries: MemoryEntry[]): string[]
 // la mémoire des instances qui tournent hors d'elle. `busy` : une VM d'exécuteur
 // qui tient une mission (elle garde sa limite en place).
 export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instances: Instance[], ramBytes: number,
-  busy: (i: Instance) => boolean): { entries: MemoryEntry[]; outsideBytes: number } {
+  busy: (i: Instance) => boolean): { entries: MemoryEntry[]; outsideBytes: number; outside: { name: string; bytes: number; vm: boolean }[] } {
   const byName = new Map(instances.map((i) => [i.name, i]));
   const declared = new Set(members.map((m) => m.name));
   const entries = members.map((m): MemoryEntry => {
@@ -187,9 +187,69 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
       held: i !== undefined && i.type === "virtual-machine" && m.kind === "executor" && busy(i),
     };
   });
-  const outsideBytes = instances.filter((i) => !declared.has(i.name) && i.status !== "Stopped")
-    .reduce((sum, i) => sum + inPlaceBytes(cfg, i.config, ramBytes), 0);
-  return { entries, outsideBytes };
+  const outside = instances.filter((i) => !declared.has(i.name) && i.status !== "Stopped")
+    .map((i) => ({ name: i.name, bytes: inPlaceBytes(cfg, i.config, ramBytes), vm: i.type === "virtual-machine" }));
+  return { entries, outsideBytes: outside.reduce((sum, o) => sum + o.bytes, 0), outside };
+}
+
+// ---------------------------------------------------------------- l'état en dépassement et le démarrage de l'hôte (T-18.2)
+
+export type Overbooking = {
+  ramBytes: number; reserveBytes: number; roomBytes: number; promisedBytes: number; overBytes: number;
+  // Les instances qui tournent et ce que leur limite en place promet, la plus grosse d'abord.
+  running: { name: string; kind: "control" | "executor" | "outside"; bytes: number; vm: boolean }[];
+};
+
+// L'état d'aujourd'hui, sans rien de voulu : la somme des limites en place des
+// instances qui tournent dépasse-t-elle ce que l'hôte a pour elles ? null si non.
+// Même arithmétique que planMemory (celle des entrées de memoryInputs), lue par
+// le problème affiché ; le converge, lui, ne lit que ce qui change.
+export function overbooking(entries: MemoryEntry[], outside: { name: string; bytes: number; vm: boolean }[], ramBytes: number, reserveBytes: number): Overbooking | null {
+  const running = [
+    ...entries.filter((e) => e.exists && e.running).map((e) => ({ name: e.name, kind: e.kind, bytes: e.inPlace, vm: e.vm })),
+    ...outside.map((o) => ({ name: o.name, kind: "outside" as const, bytes: o.bytes, vm: o.vm })),
+  ].sort((a, b) => b.bytes - a.bytes);
+  const promisedBytes = running.reduce((s, r) => s + r.bytes, 0);
+  const roomBytes = Math.max(0, ramBytes - reserveBytes);
+  if (promisedBytes <= roomBytes) return null;
+  // Un hôte tout en containers n'a rien à lever : seul le dépassement qu'une VM tient est un problème.
+  if (!running.some((r) => r.vm)) return null;
+  return { ramBytes, reserveBytes, roomBytes, promisedBytes, overBytes: promisedBytes - roomBytes, running };
+}
+
+// La ligne du problème : les chiffres, et quoi faire. Rien ne s'arrête tout seul :
+// une VM qui tient une mission ne se coupe pas sous l'humain.
+export function overbookingLine(o: Overbooking): string {
+  const biggest = o.running.find((r) => r.kind === "executor" && r.vm) ?? o.running.find((r) => r.vm)!;
+  return `memory: the running instances' limits add up to ${gib(o.promisedBytes)}, ${gib(o.overBytes)} more than the ${gib(o.roomBytes)} ` +
+    `this host has for them (${gib(o.ramBytes)} of RAM, ${gib(o.reserveBytes)} kept for the host): the host can run out of memory. ` +
+    `Free some by ending the mission of ${biggest.name} (${gib(biggest.bytes)}, the biggest) and stopping it (incus stop ${biggest.name}), ` +
+    `or lower project.executors.memory or executors.count; then run forge team converge, which starts only what fits.`;
+}
+
+export type BootDecision = { start: true } | { start: false; needBytes: number; missingBytes: number };
+
+// Au démarrage de l'hôte, Incus ne relance que le contrôle (boot.autostart) ; les
+// exécuteurs arrêtés repartent un à un, par le service de l'API, tant que la
+// règle tient. Un contrôle pas encore revenu compte quand même (il ne reste
+// jamais arrêté) : ce qu'on démarre ne lui prend pas sa place.
+// `name` : l'exécuteur arrêté dont on décide ; il compte à sa limite en place,
+// celle qu'il aura en repartant.
+export function bootDecision(entries: MemoryEntry[], outsideBytes: number, ramBytes: number, reserveBytes: number, name: string): BootDecision {
+  const e = entries.find((x) => x.name === name);
+  // Seule une VM reste arrêtée : un container (Incus le relance seul) repart comme avant.
+  if (e === undefined || !e.exists || e.running || !e.vm) return { start: true };
+  const roomBytes = Math.max(0, ramBytes - reserveBytes);
+  const promised = outsideBytes + entries.reduce((s, x) => s + (x.kind === "control" && x.exists && !x.running ? x.inPlace
+    : x.exists && x.running ? x.inPlace : 0), 0);
+  return promised + e.inPlace <= roomBytes ? { start: true }
+    : { start: false, needBytes: e.inPlace, missingBytes: promised + e.inPlace - roomBytes };
+}
+
+export function bootLeftLine(name: string, d: Extract<BootDecision, { start: false }>): string {
+  return `${name} was left stopped at the host's start: its ${gib(d.needBytes)} would pass the host by ${gib(d.missingBytes)} ` +
+    `(the limits in place plus the host's reserve). The control container is never the one left stopped. ` +
+    `Free memory, or lower the executors' memory, then run forge team converge.`;
 }
 
 // Ce que la VM `name` peut prendre MAINTENANT : seul compte ce qui est en place (limites des instances qui

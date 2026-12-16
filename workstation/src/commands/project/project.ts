@@ -475,7 +475,25 @@ function remember(host: LaptopHost, p: Project): void {
   if (fresh !== undefined) saveHost({ ...fresh, project: { repositories: Object.keys(p.repositories) } });
 }
 
+// Ce que le projet voulu ferait attendre pour la mémoire (T-18.2) : l'hôte le calcule
+// depuis ses instances, sans rien écrire. Un hôte plus ancien ne connaît pas le verbe :
+// pas d'aperçu, jamais un refus d'écrire.
+async function warnWaits(ctx: Context, host: LaptopHost, p: Project): Promise<void> {
+  let waits: string[] = [];
+  try {
+    const { value } = await hostLine(ctx, host, ["project-waits"], JSON.stringify(p));
+    if (Array.isArray(value.waits)) waits = value.waits.filter((x): x is string => typeof x === "string");
+  } catch (e) {
+    if (e instanceof HostUnreachable) throw e;
+  }
+  if (waits.length === 0) return;
+  ctx.out("");
+  ctx.out(`WARNING: while ${host.name} applies this change, not everything fits in its memory, so some instances wait:`);
+  for (const line of waits) ctx.out(printableText(line));
+}
+
 async function write(ctx: Context, host: LaptopHost, p: Project, written: () => void = () => {}): Promise<boolean> {
+  await warnWaits(ctx, host, p);
   if (!(await yes(ctx, `Write this project on ${host.name}?`))) return false;
   const { value } = await hostLine(ctx, host, ["project-write"], JSON.stringify(p));
   remember(host, p);

@@ -99,6 +99,25 @@ test("a first run with one repository, the default size and a briefs folder in t
   assert.ok(check.includes("-A"), check.join(" "));
 });
 
+// Raison 2 (T-18.2) : ce que l'hôte dit attendre se montre avant d'écrire, sans refuser ; un hôte qui ne connaît pas le verbe n'en montre rien.
+test("what the host says would wait for memory is shown before the write, and an older host shows nothing", async () => {
+  const answers = [null, null, 1, 1, 2, 1, 1, 1, null, null, 1];
+  const waiting = fakeHost(null);
+  const ctx = fakeContext({
+    rules: [{ match: "'project-waits'", stdout: `${JSON.stringify({ version: 1, waits: ["WAITING: agent-executor-2's creation needs 8.0 GiB and 4.0 GiB of memory are missing."] })}\n` },
+      ...waiting.rules, ...IN_CLONE(), ...GH_READY],
+    answers,
+  });
+  assert.equal(await run(ctx), 0);
+  assert.match(text(ctx), /WAITING: agent-executor-2/);
+  assert.equal(waiting.host.written.length, 1);
+  const older = fakeHost(null);
+  const ctx2 = fakeContext({ rules: [{ match: "'project-waits'", code: 1, stderr: "unknown subcommand" }, ...older.rules, ...IN_CLONE(), ...GH_READY], answers });
+  assert.equal(await run(ctx2), 0);
+  assert.doesNotMatch(text(ctx2), /WAITING/);
+  assert.equal(older.host.written.length, 1);
+});
+
 // The kind is asked only of a host that says vm: true (#347); the first run above, from a host that does not say it, asks nothing.
 test("a host that can start VMs is asked the kind: VMs write the kind, the disk and the packages", async () => {
   const { rules, host } = fakeHost(null, { vm: true });

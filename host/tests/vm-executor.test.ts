@@ -273,3 +273,32 @@ test("removing a leftover VM executor removes its secret", async () => {
   assert.equal(await cmdTeam(ctx, ["remove", name], { force: true }), 0);
   assert.equal(existsSync(secretPath(name)), false);
 });
+
+// Raison 1 (T-18.2) : « jamais le contrôle laissé arrêté » tient à ces deux clés.
+test("converge keeps the control container autostarting and the executors out of Incus's autostart", async () => {
+  vmProject({ memory: "4GiB" });
+  const fake = vmHost();
+  existingVm(fake);
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
+  const inst = fake.instances.get("agent-forge")!;
+  assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
+  assert.equal(inst.get(EXEC)!.config["boot.autostart"], "false");
+});
+
+// Règle 3 (la revue de l'humain) : le redémarrage un à un ne vaut que pour les VM ; un container garde l'autostart d'Incus.
+test("converge leaves a container executor to Incus's autostart, and lifts a false a former converge set", async () => {
+  vmProject({ kind: "container", memory: "4GiB" });
+  const fake = vmHost();
+  const disk = { type: "disk" };
+  fake.addInstance("agent-forge", EXEC, {
+    status: "Running", profiles: ["agent-forge"],
+    config: { "user.forge.role": "executor", "limits.memory": "4GiB", "boot.autostart": "false" },
+    devices: { workspace: disk, "origin-web": disk, "team-web": disk, "origin-api": disk, "team-api": disk },
+  });
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  await cmdTeam(ctx, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 });
+  const inst = fake.instances.get("agent-forge")!;
+  assert.equal(inst.get(EXEC)!.config["boot.autostart"], undefined);
+  assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
+});

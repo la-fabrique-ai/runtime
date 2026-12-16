@@ -155,6 +155,16 @@ all. A port the list does not name is never forwarded. A service reads the
 address the Mac shows for a forwarded port in `FORGE_PREVIEW_URL_<port>`.
 An example list, and what a preview does: [Previewing a ticket](preview.md).
 
+When you change the sizes of a project that already runs, `forge project` asks
+the host what the change would make wait before it asks to write (only VM
+executors wait; a project of container executors has nothing to preview): an executor
+that holds a mission keeps its old size until it is free and restarted, so the
+new ones cannot all be created at once. The guide prints the `WAITING:` lines
+(which instance, what, how much memory is missing) and still lets you write;
+`forge team up` then creates what waits as the room appears
+([executors](executors.md#vm-executors)). A host older than this check gives no
+preview.
+
 The sizes `forge project` offers rest on one measure, on a real host after two
 days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
 container, 2.36 GiB for the executor that did the work (file cache included,
