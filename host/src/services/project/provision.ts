@@ -14,6 +14,7 @@ import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/syst
 import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
@@ -517,6 +518,11 @@ const packagesPending = (p: ProjectConfig, i: Instance): boolean =>
 // est libre, au plus tard à l'attribution suivante. La marque ne part qu'une fois
 // la VM revenue, pour qu'aucune mission n'arrive pendant le redémarrage.
 // Rend vrai quand tous ses partages sont là.
+// Relue à l'instant : une pause posée pendant l'appel l'emporte sur le démarrage.
+async function pausedNow(ctx: Context, name: string): Promise<boolean> {
+  return pauseMarked((await listInstancesOrFail(ctx)).find((i) => i.name === name)?.config);
+}
+
 // `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
 // que l'hôte installera au redémarrage de la VM libre) ; une VM libre l'ignore.
 async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = []): Promise<boolean> {
@@ -528,7 +534,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     const waits = [...pending, ...extra];
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${waits.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
-    await startVm(ctx, name);
+    if (!(await pausedNow(ctx, name))) await startVm(ctx, name);
     return !pending.includes("shares");
   }
   if (pending.length > 0) {
@@ -548,6 +554,9 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     }
     await addShares(ctx, p, name, join(workspacesDir(), name), new Set(Object.keys(found.devices)));
   }
+  // En pause (forge team pause, peut-être pendant ce redémarrage) : ses réglages sont posés, elle reste
+  // arrêtée ; forge team resume la démarre.
+  if (await pausedNow(ctx, name)) return true;
   await startVm(ctx, name);
   // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
   if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
