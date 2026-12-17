@@ -9,7 +9,7 @@ import { VersionMismatch } from "../../ui/diagnostic.ts";
 import { remoteExec } from "../host/remote.ts";
 import { Unreachable } from "../host/reading.ts";
 import type { LaptopHost } from "../host/state.ts";
-import { chooseLevel, endPushed, knownClone, pushRepository, type DeclaredRepository, type Level } from "./mirror-push.ts";
+import { chooseLevel, endPushed, knownClone, pushRepository, withinBudget, type DeclaredRepository, type Level } from "./mirror-push.ts";
 
 const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
 
@@ -73,19 +73,6 @@ export type Prepared = {
   // Level 2 repositories this pass could not push.
   late: Late[];
 };
-
-// The same context, whose commands share one budget: past it, a command is not started and answers as a
-// timeout (code 124), and one running is cut at what is left.
-function withinBudget(ctx: Context, budgetMs: number): Context {
-  const end = Date.now() + budgetMs;
-  const bounded = Object.create(ctx) as Context;
-  bounded.exec = async (argv, opts = {}) => {
-    const left = end - Date.now();
-    if (left <= 0) return { code: 124, stdout: "", stderr: "the time given to push the mirrors is spent\n", timedOut: true };
-    return ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? left, left) });
-  };
-  return bounded;
-}
 
 // Pushes every level 2 repository (or the `only` ones) from this machine, with no agent. A host that cannot
 // say what it declares is not an error here: the command goes on as before, with the agent.

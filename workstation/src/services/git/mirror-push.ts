@@ -52,11 +52,37 @@ export async function knownClone(ctx: Context, host: LaptopHost, r: DeclaredRepo
 const NS = "refs/forge/mirror";
 const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
 
+// The same context, whose commands share one budget: past it, a command is not started and answers as a
+// timeout (code 124), and one running is cut at what is left.
+export function withinBudget(ctx: Context, budgetMs: number): Context {
+  const end = Date.now() + budgetMs;
+  const bounded = Object.create(ctx) as Context;
+  bounded.exec = async (argv, opts = {}) => {
+    const left = end - Date.now();
+    if (left <= 0) return { code: 124, stdout: "", stderr: "the time given to push the mirrors is spent\n", timedOut: true };
+    return ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? left, left) });
+  };
+  return bounded;
+}
+
+// All the commands of one repository's push (the host's and the git ones) share this time: a push that hangs
+// (a stalled connection, a host that does not answer) ends as a failure that says so, instead of holding the
+// pass (`forge sync --watch`, `forge pilot`, `forge team up`) for ever.
+export const PUSH_BUDGET_MS = 5 * 60_000;
+
+// Why a command failed: the time when it was cut, else the last line of its error.
+const why = (r: { stderr: string; code: number; timedOut?: boolean }) =>
+  r.timedOut === true ? `timed out (${r.stderr.trim() ? said(r.stderr, r.code) : `the ${PUSH_BUDGET_MS / 1000} s given to push a repository are spent`})` : said(r.stderr, r.code);
+
+// A git run in the human's clone never runs a hook of that clone (a hook, a reference-transaction one
+// included, is code the clone's owner or a checkout could have planted) nor its file-system monitor.
+const safe = (...args: string[]): string[] => ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+
 // `gh` sert l'identifiant à git ; la liste est remise à zéro avant (un assistant du clone ne reçoit rien) ;
 // HTTPS seulement ; aucune question au terminal ; aucun hook d'entretien en fond.
 const readOptions = (): string[] => [
   "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null",
+  "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 ];
 const READ_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
 
@@ -91,27 +117,29 @@ async function readFailure(ctx: Context, clone: string, url: string, r: Declared
 // La branche par défaut du dépôt distant ; "" pour un dépôt sans commit.
 async function defaultBranch(ctx: Context, clone: string, url: string): Promise<{ branch: string } | { error: string }> {
   const r = await ctx.exec(["git", ...readOptions(), "ls-remote", "--symref", url, "HEAD"], { cwd: clone, env: READ_ENV });
-  if (r.code !== 0) return { error: said(r.stderr, r.code) };
+  if (r.code !== 0) return { error: why(r) };
   const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(r.stdout);
   return { branch: m?.[1] ?? "" };
 }
 
 // Rafraîchit le miroir de l'hôte d'un dépôt de niveau 2 ; null quand c'est fait, sinon pourquoi pas.
-export async function pushRepository(ctx: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
+export async function pushRepository(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
+  const ctx = withinBudget(outer, PUSH_BUDGET_MS);
   const url = urlOf(r.repo);
   // Le miroir vide et la note de l'hôte (une fois : « kept » ensuite).
   const init = await remoteExec(ctx, host, ["forge-host", "team", "receive", "init", r.name]);
-  if (init.code !== 0) return said(init.stderr, init.code);
+  if (init.code !== 0) return why(init);
 
   const fetched = await ctx.exec(["git", ...readOptions(), "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--prune", "--no-write-fetch-head", url,
     `+refs/heads/*:${NS}/heads/*`, `+refs/tags/*:${NS}/tags/*`], { cwd: clone, env: READ_ENV });
+  if (fetched.timedOut === true) return `reading ${printableText(r.repo)} with gh failed: ${why(fetched)}`;
   if (fetched.code !== 0) return readFailure(ctx, clone, url, r, fetched.stderr, fetched.code);
 
   // Les branches des agents sont à l'hôte (son miroir d'équipe) : elles ne sont jamais poussées.
-  const agent = await ctx.exec(["git", "for-each-ref", "--format=%(refname)", `${NS}/heads/agent/`], { cwd: clone });
-  if (agent.code !== 0) return said(agent.stderr, agent.code);
+  const agent = await ctx.exec(safe("for-each-ref", "--format=%(refname)", `${NS}/heads/agent/`), { cwd: clone });
+  if (agent.code !== 0) return why(agent);
   for (const ref of agent.stdout.split("\n").filter((l) => l.startsWith(`${NS}/heads/agent/`))) {
-    await ctx.exec(["git", "update-ref", "-d", ref], { cwd: clone });
+    await ctx.exec(safe("update-ref", "-d", ref), { cwd: clone });
   }
 
   const head = await defaultBranch(ctx, clone, url);
@@ -119,13 +147,14 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
 
   // La poussée : par l'alias de l'hôte, donc sa connexion partagée, sans agent ; `--receive-pack` lance la
   // commande de l'hôte (git y ajoute un chemin, qu'elle ignore). Forcée : le miroir suit GitHub.
-  const pushed = await ctx.exec(["git", "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--prune", "--force", "--no-verify",
+  const pushed = await ctx.exec([...safe("push"), "--quiet", "--prune", "--force", "--no-verify",
     `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, `ssh://${host.name}/${r.name}`,
     `${NS}/heads/*:refs/heads/*`, `${NS}/tags/*:refs/tags/*`],
   { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0" } });
   if (pushed.code !== 0) {
+    if (pushed.timedOut === true) return `pushing to ${host.name} failed: ${why(pushed)}`;
     // Un clone superficiel n'a pas les objets d'un historique entier : l'hôte refuse la mise à jour.
-    const shallow = await ctx.exec(["git", "rev-parse", "--is-shallow-repository"], { cwd: clone });
+    const shallow = await ctx.exec(safe("rev-parse", "--is-shallow-repository"), { cwd: clone });
     if (shallow.code === 0 && shallow.stdout.trim() === "true") {
       return `pushing to ${host.name} failed: the clone ${printableText(clone)} is shallow, so its history cannot be pushed; run git -C ${printableText(clone)} fetch --unshallow, ` +
         `or ${fallback(r.name)} (git said: ${said(pushed.stderr, pushed.code)})`;
@@ -134,13 +163,13 @@ export async function pushRepository(ctx: Context, host: LaptopHost, r: Declared
   }
 
   const def = await remoteExec(ctx, host, ["forge-host", "team", "receive", "default", r.name], head.branch);
-  if (def.code !== 0) return said(def.stderr, def.code);
+  if (def.code !== 0) return why(def);
   return null;
 }
 
 // Un dépôt que l'hôte note poussé par cette machine, et qui n'a plus de voie 2 (`gh` déconnecté, clone perdu) :
 // la note tombe, l'hôte le relit lui-même (clé de déploiement) ou à la demande.
 export async function endPushed(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "receive", "end", name]);
-  return r.code === 0 ? null : said(r.stderr, r.code);
+  const r = await remoteExec(withinBudget(ctx, PUSH_BUDGET_MS), host, ["forge-host", "team", "receive", "end", name]);
+  return r.code === 0 ? null : why(r);
 }
