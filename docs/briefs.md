@@ -105,5 +105,5 @@ cut into tickets. A ticket counts for the entry it cites (a path in a folder cou
 **What the Pilot does with it.** For a folder, the Pilot cuts the main text
 into tickets and reads the annexes with it: never one ticket per annex. For a
 folder with no recognised main text it reads the files and asks you where the
-text is. The console lists the entries, grouped by set then project, with their
+text is. The console lists the entries, grouped by project, then by set, with their
 state ([the Briefs page](console.md)).

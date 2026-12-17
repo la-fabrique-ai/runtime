@@ -20,6 +20,7 @@ sends any of them by hand.
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
 | `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
+| `forge briefs entries <set> [--host <name>]` | a set's entries and where each stands | none of its own: `brief.read`, `tickets.list` |
 | `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
 | `forge call launch.read`, `forge call launch.write --params-file <file\|->` | the project's launch list, kept on the host (`launch.json`), or a change of it (`null` removes it); the console's **Paramètres** page uses the same verbs | `launch.read`, `launch.write` |
