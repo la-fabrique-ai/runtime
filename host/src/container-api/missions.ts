@@ -50,7 +50,7 @@ import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
-import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
@@ -98,7 +98,8 @@ export type MissionRequest =
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
   // d'origine a cette branche, ou `branch` quand il est donné (première installation, §6.1).
-  | { op: "base"; repository: string; branch: string | null }
+  // `contains` (T-28) : des commits (de fusion de pull requests) ; la réponse dit lesquels le miroir a dans cette branche.
+  | { op: "base"; repository: string; branch: string | null; contains: string[] | null }
   | { op: "seen"; branches: { repository: string; branch: string }[] }
   // L'hôte seul écrit dans le dossier des briefs (relecture de la PR 215) : un
   // brief du Pilote, et les liens d'un ticket.
@@ -126,7 +127,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -392,7 +393,11 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (typeof json.repository !== "string" || !REPO_NAME.test(json.repository)) throw new ForgeError("base: repository must be a repository name");
       const branch = json.branch ?? null;
       if (branch !== null && !isGitRef(branch)) throw new ForgeError("base: branch must be a branch name");
-      return { op: "base", repository: json.repository, branch: branch as string | null };
+      const contains = json.contains ?? null;
+      if (contains !== null && (!Array.isArray(contains) || contains.length > BASE_CONTAINS_MAX || !contains.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o)))) {
+        throw new ForgeError(`base: contains must be a list of at most ${BASE_CONTAINS_MAX} commit ids`);
+      }
+      return { op: "base", repository: json.repository, branch: branch as string | null, contains: contains as string[] | null };
     }
     case "seen":
       return { op: "seen", branches: parseSeenBranches(json.branches) };
@@ -712,7 +717,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const note = pushedNote(p, req.repository);
       const pushedMs = note?.pushedAt ? Date.parse(note.pushedAt) : Number.NaN;
       const pushed = note === null ? {} : { pushedAt: Number.isNaN(pushedMs) ? null : pushedMs };
-      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched, ...pushed }), quiet: true };
+      // `contains` (T-28, seulement s'il est demandé) : ceux de ces commits que la branche contient. C'est ce qui
+      // prouve une fusion, un squash ou un rebase ; l'instant du fetch n'est plus nécessaire quand ils y sont.
+      const held = req.contains === null || !present ? null : await mirrorContains(d.ctx, origin, `refs/heads/${wanted}`, req.contains);
+      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched, ...pushed, ...(held === null ? {} : { contains: held }) }), quiet: true };
     }
     case "refresh": {
       const r = await refreshKeyed(d.ctx, p, d.now());
@@ -1494,6 +1502,19 @@ export async function mirrorTip(ctx: Context, mirror: string, ref: string): Prom
     { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
   if (r.timedOut) throw new ForgeError(`git rev-parse in ${mirror} timed out after ${GIT_MS / 1000} s`);
   return r.code === 0 ? r.stdout.trim() : null;
+}
+
+// Ceux de `oids` qui sont ancêtres de `ref` (ou `ref` elle-même) dans le miroir ; un objet que le miroir n'a pas
+// n'y est pas.
+export async function mirrorContains(ctx: Context, mirror: string, ref: string, oids: string[]): Promise<string[]> {
+  const held: string[] = [];
+  for (const oid of oids) {
+    const r = await ctx.exec(["git", `--git-dir=${mirror}`, "merge-base", "--is-ancestor", oid, ref],
+      { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
+    if (r.timedOut) throw new ForgeError(`git merge-base in ${mirror} timed out after ${GIT_MS / 1000} s`);
+    if (r.code === 0) held.push(oid);
+  }
+  return held;
 }
 
 // La fusion d'essai du haut d'une pile avec la pointe de sa base (décision 48),

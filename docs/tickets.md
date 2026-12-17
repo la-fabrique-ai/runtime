@@ -145,8 +145,15 @@ forge briefs show shop         # a brief set's files; shop/<path> prints a text 
 
 A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
 while T-5 is not launched. Its preparation goes on as usual; its launch waits
-until every ticket it waits for is `done` (merged), then forge refreshes the
-mirrors and launches it by itself, from the main that holds that work. Until
+until every ticket it waits for is `done` (merged), then forge launches it by
+itself, as soon as the origin mirror holds that work. `forge sync` reads the
+merge commit of each merged pull request on GitHub (whether it was merged,
+squashed or rebased, it is the commit that landed in the base) and hands it to
+the host: the ticket starts when the base branch of the mirror contains it,
+whenever the mirror was last fetched. When forge has no merge commit for the
+work (a ticket marked merged without `forge sync`, a host from before this
+rule), the ticket starts once the mirror was fetched after the last wait was
+seen satisfied. Until
 then `forge tickets`, `forge ticket`, `forge team status` and the console say
 `held back, not launched: waits for T-3 dev`, which is not the same as a
 ticket waiting for an executor. (For the moment between the last wait

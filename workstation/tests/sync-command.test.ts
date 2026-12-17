@@ -77,6 +77,46 @@ test("a pass refreshes the repository without a key (agent forwarded), leaves th
   assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), ["T-4.1"]);
 });
 
+// T-28 : la fusion que le miroir doit contenir, que la PR soit fusionnée, squashée ou rebasée : le commit que GitHub dit.
+test("the merge commit of each merged pull request goes to the host with the ids; a host from before gets the ids alone", async () => {
+  const oid = "d".repeat(40);
+  const merged: ExecRule = { match: "--head agent/T-4.1 --state", stdout: JSON.stringify([
+    { url: "https://github.com/o/web/pull/1", state: "MERGED", baseRefName: "main", mergeCommit: { oid } },
+  ]) };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, merged, ...prs({ "agent/T-4.2": "OPEN" }), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("'pr-states' 'T-4'"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { merged: ["T-4.1"], commits: { "T-4.1": [oid] } });
+  const old = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, merged, ...prs({ "agent/T-4.2": "OPEN" }),
+    { match: "pr-states", code: 1, stderr: "forge team pr-states reads a JSON array of sub-task ids on stdin" }] });
+  await assert.rejects(() => cmdSync(old, [], { host: "forge-local" }));
+  const sent = old.calls.map((c, n) => [c.join(" "), old.execOptions[n]?.input] as const).filter(([c]) => c.includes("'pr-states' 'T-4'"));
+  assert.deepEqual(sent.map(([, input]) => JSON.parse(input!)), [{ merged: ["T-4.1"], commits: { "T-4.1": [oid] } }, ["T-4.1"]]);
+});
+
+// T-28 (règle 3) : seul un commit arrivé dans la base est noté ; un commit fusionné ailleurs ne retient pas le ticket.
+test("a merge commit that never reached the base is not sent; a branch with two pull requests into the base sends both", async () => {
+  const a = "a".repeat(40), b = "b".repeat(40), c = "c".repeat(40);
+  const sentFor = async (list: object[], extra: ExecRule[] = []) => {
+    const rule: ExecRule = { match: "--head agent/T-4.1 --state", stdout: JSON.stringify(list) };
+    const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, rule, ...extra, ...prs({ "agent/T-4.2": "OPEN" }), PR_STATES] });
+    assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+    const i = ctx.calls.findIndex((x) => x.join(" ").includes("'pr-states' 'T-4'"));
+    return JSON.parse(ctx.execOptions[i]!.input!);
+  };
+  // Merged into the branch below (diverged from main), then a second pull request into main.
+  assert.deepEqual(await sentFor([
+    { url: "https://github.com/o/web/pull/1", state: "MERGED", baseRefName: "agent/T-3.9", mergeCommit: { oid: a } },
+    { url: "https://github.com/o/web/pull/2", state: "MERGED", baseRefName: "main", mergeCommit: { oid: b } },
+  ], [{ match: `gh api repos/o/web/compare/main...${a}`, stdout: "diverged\n" }]),
+  { merged: ["T-4.1"], commits: { "T-4.1": [b] } });
+  // Two pull requests into the base: both are required.
+  assert.deepEqual(await sentFor([
+    { url: "https://github.com/o/web/pull/1", state: "MERGED", baseRefName: "main", mergeCommit: { oid: a } },
+    { url: "https://github.com/o/web/pull/2", state: "MERGED", baseRefName: "main", mergeCommit: { oid: c } },
+  ]), { merged: ["T-4.1"], commits: { "T-4.1": [a, c] } });
+});
+
 test("every pull request merged: the ticket is done; --json is one versioned line and nothing else", async () => {
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
     ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });

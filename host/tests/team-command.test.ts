@@ -927,6 +927,29 @@ test("team pr-states sends the JSON list read on stdin through the reserved chan
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { done: false });
 });
 
+test("team pr-states sends the merge commits of { merged, commits } too (T-28)", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"done":false}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  const oid = "c".repeat(40);
+  assert.equal(await cmdTeam(ctx, ["pr-states", "T-1"], { stdin: async () => JSON.stringify({ merged: ["T-1.1"], commits: { "T-1.1": [oid] } }) }), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "pr-states", id: "T-1", merged: ["T-1.1"], commits: { "T-1.1": [oid] } });
+});
+
+test("team pr-states resends the ids alone when an older control refuses the commits field (T-28, contract)", async () => {
+  const client: ExecRule[] = [
+    { match: "human-client.ts", input: "\"commits\"", code: 1, stdout: '{"ok":false,"error":"pr-states: unknown field commits"}\n', stderr: "pr-states: unknown field commits\n" },
+    { match: "human-client.ts", stdout: '{"ok":true,"done":false}\n' },
+  ];
+  const { ctx } = project(inControl(), [...ORCH_IDS, ...client]);
+  const oid = "c".repeat(40);
+  assert.equal(await cmdTeam(ctx, ["pr-states", "T-1"], { stdin: async () => JSON.stringify({ merged: ["T-1.1"], commits: { "T-1.1": [oid] } }) }), 0);
+  const sent = ctx.calls.flatMap((c, i) => (c.join(" ").includes("human-client.ts") ? [JSON.parse(ctx.execOptions[i]!.input!)] : []));
+  assert.deepEqual(sent, [{ op: "pr-states", id: "T-1", merged: ["T-1.1"], commits: { "T-1.1": [oid] } }, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }]);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { done: false });
+  assert.equal(ctx.err_lines.length, 0);
+});
+
 // Conflits et rafraîchissement, tâche 5 : l'état de la base de chaque ticket, et ses dépôts pour forge sync.
 test("tickets.list says, from the host's mirrors, whether each ticket's stack is on its base's tip, behind it, or being rebased", async () => {
   const OLD = "1".repeat(40);

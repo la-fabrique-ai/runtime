@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
+import { mergedText } from "../../../shared/src/ticket/merged.ts";
 import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
@@ -136,8 +137,14 @@ class FakeHost implements HostApi {
   // L'instant du dernier fetch du miroir ; `undefined` : un hôte qui ne le dit pas.
   fetchedAt: number | null | undefined = 0;
   pushedAt: number | null | undefined = undefined;
-  async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null }> {
-    return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }), ...(this.pushedAt !== undefined && { pushedAt: this.pushedAt }) };
+  // T-28 : les commits de fusion que le miroir contient (parmi ceux qu'on lui demande) ; `undefined` : un hôte qui ne le dit pas.
+  mirrorHolds: string[] | undefined = undefined;
+  async base(_repository?: string, _branch?: string, contains?: string[]): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[] }> {
+    return {
+      base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }),
+      ...(this.pushedAt !== undefined && { pushedAt: this.pushedAt }),
+      ...(this.mirrorHolds !== undefined && contains !== undefined && { contains: contains.filter((o) => this.mirrorHolds!.includes(o)) }),
+    };
   }
   // Ce que rend `replace`, par branche (T-42) ; par défaut un conflit : un agent.
   // `replacedBranches` : les branches que le programme a replacées.
@@ -1919,6 +1926,80 @@ test("a pushed mirror is held until a push is received after the waits, never fo
   host.pushedAt = 3000; // un envoi après : il part
   clock = 3500;
   assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+
+// T-28 : le miroir qui contient la fusion ne retient pas le ticket, quelle que soit l'heure de son dernier fetch.
+const MERGE = "a".repeat(40);
+async function mergedWithCommits(tickets: Connector, id: string, oid: string): Promise<void> {
+  await tickets.setTicketStatus({ id, status: "done" });
+  const sub = (await tickets.listSubtasks({ ticket: id }))[0]!;
+  await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: sub.id, text: mergedText([sub.id], new Map([[sub.id, [oid]]])) });
+}
+
+test("a mirror that holds the merge commit does not hold the ticket back, fetched before the wait was seen satisfied; one that lacks it does", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await mergedWithCommits(tickets, "T-1", MERGE);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 500; // avant l'instant où l'attente est vue satisfaite : la comparaison des heures retiendrait
+  const satisfied = new Map<string, number>();
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => 5000 });
+  host.mirrorHolds = [];
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  // Même rafraîchi après, un miroir sans la fusion retient : c'est le contenu qui décide.
+  host.fetchedAt = 9000;
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.fetchedAt = 500;
+  host.mirrorHolds = [MERGE];
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("an older host, or a merge with no recorded commit, keeps the comparison of times", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await mergedWithCommits(tickets, "T-1", MERGE);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.mirrorHolds = undefined; // un hôte d'avant : pas de `contains`
+  host.fetchedAt = 500;
+  const satisfied = new Map<string, number>();
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => 5000 });
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.fetchedAt = 9000;
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+  // Aucun commit noté (un ticket livré d'avant) : même un miroir qui « contient » ne dispense pas du fetch.
+  const { tickets: t2 } = await setup();
+  await waiter(t2, ["T-1"]);
+  await t2.setTicketStatus({ id: "T-1", status: "done" });
+  host.mirrorHolds = [MERGE];
+  host.fetchedAt = 500;
+  assert.equal(assignedTo(await turn({ tickets: t2, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 })).includes("T-3.1"), false);
+});
+
+test("a sub-task merged through two pull requests holds the ticket until the mirror has both merge commits", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: "T-1.1", text: mergedText(["T-1.1"], new Map([["T-1.1", [MERGE, "b".repeat(40)]]])) });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 500;
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
+  host.mirrorHolds = [MERGE]; // la première seulement
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.mirrorHolds = [MERGE, "b".repeat(40)];
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("a repository where the awaited tickets have no sub-task is not held back, whatever the last fetch", async () => {
+  const { tickets } = await setup();
+  const w = await tickets.createTicket({ title: "w", description: "d", priority: 4, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: w.id, status: "done" });
+  await waiter(tickets, [w.id]);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.mirrorHolds = [];
+  host.fetchedAt = 500; // avant l'instant de l'attente satisfaite
+  const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
+  assert.equal(assignedTo(r).includes("T-4.1"), true);
 });
 
 test("a ticket whose awaited ticket is cancelled does not start, and the problem names it", async () => {

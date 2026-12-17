@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { commitsOf } from "../shared/src/ticket/merged.ts";
 import { openMarkdownBase } from "../containers/control/src/tickets/markdown-base.ts";
 import type { Connector } from "../containers/control/src/tickets/connector.ts";
 import { HostError, type HostApi } from "../containers/control/src/orchestrator/host-client.ts";
@@ -885,6 +886,21 @@ test("pr-states records a merged sub-task once, refuses an id not of the ticket,
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: [s2.id] }), { ok: true, done: true });
   assert.deepEqual(await ask(d, { op: "pr-states", id: "T-1", merged: [] }), { ok: false, error: "pr-states is not a verb of the channel", code: "refused" });
+});
+
+// T-28 : les commits de fusion que forge sync transmet sont gardés avec la fusion, sans doublon, et vérifiés.
+test("pr-states keeps the merge commits it is given, once, for a merged sub-task only", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  const oid = "b".repeat(40);
+  for (const bad of [{ "T-1.1": ["not-a-commit"] }, { "T-9.9": [oid] }, [oid]]) {
+    assert.equal((await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"], commits: bad })).ok, false);
+  }
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.length, 0);
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"], commits: { "T-1.1": [oid] } }), { ok: true, done: true });
+  assert.deepEqual([...commitsOf((await tickets.listComments({ ticket: "T-1" })).comments)], [["T-1.1", [oid]]]);
 });
 
 // Première installation, plan 1, tâche 2 : ni ticket ni pile sur une base absente.

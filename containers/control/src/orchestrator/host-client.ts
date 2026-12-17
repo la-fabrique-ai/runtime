@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
+import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -64,7 +65,9 @@ export interface HostApi {
   // hôte plus ancien. `pushedAt` : pour un dépôt que la machine de l'humain pousse, l'instant (ms) du
   // dernier envoi reçu (null avant le premier) ; il remplace `fetchedAt`, qu'un envoi n'écrit pas.
   // Absent d'un hôte plus ancien ou d'un dépôt qui n'est pas poussé.
-  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null }>;
+  // `contains` (T-28) : ceux des commits donnés que la branche du miroir contient ; absent d'un hôte plus ancien,
+  // et quand aucun commit n'est donné.
+  base(repository: string, branch?: string, contains?: string[]): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[] }>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -341,17 +344,38 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
-    base: (repository, branch) => run({ op: "base", repository, ...(branch === undefined ? {} : { branch }) }, (r) => {
-      if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
-      if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
-      if (r.pushedAt !== undefined && r.pushedAt !== null && typeof r.pushedAt !== "number") throw new Error("base invalide");
-      return {
-        base: r.base as string | null,
-        present: r.present,
-        ...(r.fetchedAt !== undefined && { fetchedAt: r.fetchedAt as number | null }),
-        ...(r.pushedAt !== undefined && { pushedAt: r.pushedAt as number | null }),
-      };
-    }),
+    base: async (repository, branch, contains) => {
+      const ask = async (withContains: boolean, ids = contains) => run({
+        op: "base", repository, ...(branch === undefined ? {} : { branch }), ...(withContains ? { contains: ids } : {}),
+      }, (r) => {
+        if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
+        if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
+        if (r.pushedAt !== undefined && r.pushedAt !== null && typeof r.pushedAt !== "number") throw new Error("base invalide");
+        if (r.contains !== undefined && !(Array.isArray(r.contains) && r.contains.every(isStr))) throw new Error("base invalide");
+        return {
+          base: r.base as string | null, present: r.present,
+          ...(r.fetchedAt !== undefined && { fetchedAt: r.fetchedAt as number | null }),
+          ...(r.pushedAt !== undefined && { pushedAt: r.pushedAt as number | null }),
+          ...(r.contains !== undefined && { contains: r.contains as string[] }),
+        };
+      });
+      if (contains === undefined || contains.length === 0) return ask(false);
+      try {
+        // Une liste plus longue que la limite de l'hôte se demande par morceaux, les réponses réunies.
+        let first: Awaited<ReturnType<typeof ask>> | undefined;
+        const held: string[] = [];
+        for (let i = 0; i < contains.length; i += BASE_CONTAINS_MAX) {
+          const r = await ask(true, contains.slice(i, i + BASE_CONTAINS_MAX));
+          first ??= r;
+          held.push(...(r.contains ?? []));
+        }
+        return { ...first!, ...(first!.contains !== undefined && { contains: held }) };
+      } catch (e) {
+        // Un hôte d'avant T-28 refuse le champ : il répond comme avant, sans `contains`.
+        if (e instanceof HostError && /base: unknown field/.test(e.message)) return ask(false);
+        throw e;
+      }
+    },
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),

@@ -765,7 +765,8 @@ each named by a repository of the project and never by a path:
 Once noted, the host tries nothing for that repository: `forge team sync`, the converge and
 `forge project`'s check neither read GitHub nor ask for the agent. `forge team repositories` says it, per
 repository, with `"lfs"`, `"pushed": true|false` and `"pushedAt"` (the date of the last push the host received, or
-`null`); all three are optional for a reader that does not know them. A note stops counting when the
+`null`; a push counts only if the mirror accepted a reference or was already up to date, since `receive-pack` exits 0 even
+when it refused every reference); all three are optional for a reader that does not know them. A note stops counting when the
 repository gets a deploy key or `lfs`: the host then deletes it, so removing the key later does not bring
 back the old dates (run `init` again). The note file (`pushed.json`) is updated under a lock, so
 concurrent pushes lose no date.

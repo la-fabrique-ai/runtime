@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../../shared/src/system/context.ts";
 import { ensureEmptyMirror, receivePackArgv } from "../../src/services/git/mirror.ts";
+import { pushWasAccepted } from "../../src/commands/team/receive.ts";
 
 let root: string;
 let work: string;
@@ -86,4 +87,25 @@ test("an object that names a path of the git directory (a config, a hook) is ref
   git(["update-ref", "refs/heads/evil", sh(["commit-tree", tree, "-m", "evil"])], work);
   assert.equal(push("refs/heads/evil", "refs/heads/evil").ok, false);
   assert.ok(!refs().includes("refs/heads/evil"));
+});
+
+// `receive-pack` exits 0 whatever it refused: what the push got is in the report it sends, read from the packet trace.
+function pushTraced(src: string, dst: string): { accepted: boolean; status: number | null } {
+  const trace = join(root, `trace-${Math.random().toString(36).slice(2)}`);
+  const r = spawnSync("git", ["push", `--receive-pack=env GIT_TRACE_PACKET=${trace} ${receivePackArgv(mirror).slice(0, -1).join(" ")}`, mirror, `${src}:${dst}`],
+    { cwd: work, encoding: "utf8" });
+  return { accepted: pushWasAccepted(trace), status: r.status };
+}
+
+test("a push counts when a reference was accepted or the mirror was already up to date, not when all were refused", () => {
+  const accepted = pushTraced("HEAD", "refs/heads/traced");
+  assert.deepEqual(accepted, { accepted: true, status: 0 });
+  // Nothing to send: the mirror already has it.
+  assert.equal(pushTraced("HEAD", "refs/heads/traced").accepted, true);
+  // A hidden reference: refused, yet the server exits 0.
+  const hidden = pushTraced("HEAD", "refs/pull/1/head");
+  assert.equal(hidden.accepted, false);
+  assert.notEqual(hidden.status, 0);
+  // Mixed: one accepted is enough.
+  assert.equal(pushTraced("HEAD", "refs/heads/traced2").accepted, true);
 });

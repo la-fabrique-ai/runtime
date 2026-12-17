@@ -6,7 +6,9 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { HOST_GIT_CWD, ensureEmptyMirror, pointMirrorHead, receivePackArgv } from "../../services/git/mirror.ts";
 import { recordBase } from "../../services/git/repo-base.ts";
 import { eligibleForPush, isPushed, markPushed, markPushReceived, unmarkPushed } from "../../services/project/pushed.ts";
@@ -48,10 +50,18 @@ export async function receiveCommand(
   if (!existsSync(mirror)) throw new ForgeError(`${repo} has no mirror yet: forge team receive init ${repo}`);
 
   if (action === "pack") {
-    // stdout porte le protocole git : rien n'y est écrit avant ni pendant.
-    const code = await ctx.attach(receivePackArgv(mirror), { env: { GIT_TERMINAL_PROMPT: "0" }, cwd: HOST_GIT_CWD });
-    if (code === 0) markPushReceived(repo, now);
-    return code;
+    // stdout porte le protocole git : rien n'y est écrit avant ni pendant. `receive-pack` sort 0 même quand il
+    // refuse toutes les références (historique refusé par fsck, référence cachée) : le rapport qu'il envoie au
+    // client (`ok <réf>` / `ng <réf>`) est lu dans la trace des paquets, écrite dans un fichier à lui.
+    const traceDir = mkdtempSync(join(tmpdir(), "forge-receive-"));
+    const trace = join(traceDir, "packets");
+    try {
+      const code = await ctx.attach(receivePackArgv(mirror), { env: { GIT_TERMINAL_PROMPT: "0", GIT_TRACE_PACKET: trace }, cwd: HOST_GIT_CWD });
+      if (code === 0 && pushWasAccepted(trace)) markPushReceived(repo, now);
+      return code;
+    } finally {
+      rmSync(traceDir, { recursive: true, force: true });
+    }
   }
 
   // default : la branche par défaut du dépôt distant, ou rien pour un dépôt sans commit.
@@ -68,4 +78,21 @@ export async function receiveCommand(
   markPushReceived(repo, now);
   ctx.out(JSON.stringify({ version: 1, repository: repo, base: branch === "" ? null : branch }));
   return 0;
+}
+
+// Une poussée compte quand le miroir a reçu au moins une référence (`ok`), ou qu'il était déjà à jour (le client
+// n'a demandé aucune mise à jour). Elle ne compte pas quand elle a des demandes et que toutes sont refusées
+// (`ng`), ni sans trace lisible : sans preuve, `pushedAt` n'avance pas et un ticket attend le prochain fetch.
+export function pushWasAccepted(tracePath: string): boolean {
+  let text: string;
+  try { text = readFileSync(tracePath, "utf8"); } catch { return false; }
+  const lines = text.split("\n");
+  // Les demandes du client : `receive-pack< <ancien> <nouveau> <réf>` ; le rapport du serveur : `receive-pack> ok|ng <réf>`.
+  // Les motifs sont ancrés au début de la ligne : seul le préfixe que git écrit lui-même (heure, source) peut précéder
+  // `packet:`. Un texte qui contient le motif plus loin (un message de référence, une erreur) n'est pas un paquet.
+  const packet = (rest: string) => new RegExp(`^(?:\\S+ +\\S+:\\d+ +)?packet: +receive-pack${rest}`);
+  const asked = lines.some((l) => packet("< [0-9a-f]{40,64} [0-9a-f]{40,64} ").test(l));
+  if (lines.some((l) => packet("> ok ").test(l))) return true;
+  // Sans demande, le client n'avait rien à envoyer, mais il faut avoir vu l'annonce des références (la trace a servi).
+  return !asked && lines.some((l) => packet("> ").test(l));
 }

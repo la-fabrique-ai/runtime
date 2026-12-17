@@ -26,6 +26,14 @@ script). It changes no status. Two lines you may meet:
   ticket's base branch is not on GitHub (or not in the host's mirror yet).
   A ticket made without a base takes the repository's default branch, so
   this happens with a base named by hand.
+- `its mirror does not have the merged work of the tickets it waits for yet`: the
+  ticket waits for a merged ticket and the origin mirror does not hold its merge
+  commit yet. A repository with a deploy key is refreshed by the host alone (at
+  most every five minutes, checked at each orchestrator turn); one without
+  needs `forge sync` from your machine. `its mirror was not fetched since the
+  tickets it waits for were merged` is the same wait when forge has no merge
+  commit to look for (a ticket merged before `forge sync` recorded them, or a
+  host to update): it ends at the next fetch.
 
 One executor refuses every mission (`executor-failing`, `cannot prepare the clone of
 web: …`): the host could not prepare its clone, and the mission went to another executor.

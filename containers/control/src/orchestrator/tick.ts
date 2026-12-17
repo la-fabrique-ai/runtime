@@ -23,7 +23,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { PASSED_QA, mirrorStale, stackedOn, waitsOf } from "./waits.ts";
+import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -459,7 +459,7 @@ async function retainedByWaits(
     if (!satisfied.has(ticket.id)) satisfied.set(ticket.id, at);
     let why: string | null;
     try {
-      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!);
+      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!, await mergeProofOf(d.tickets, ticket));
     } catch (e) {
       if (!(e instanceof HostError)) throw e;
       why = `host: ${e.message}`;
