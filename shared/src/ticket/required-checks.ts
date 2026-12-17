@@ -187,6 +187,23 @@ export function proofsNote(spec: string | null): string | null {
   return `[forge proofs] ${mine.length} left for the human\n${mine.map((c) => `- ${c.id}: ${c.text}`).join("\n")}\n`;
 }
 
+// La trace d'une spec écrite qui retire une vérification exigée ou l'affaiblit
+// (équipe ou QA vers humain) : forge ne refuse rien, il écrit au ticket une note
+// `[forge checks] spec changed:` aux lignes nommées, que le compte rendu de
+// relecture met en tête. Un ajout ou un durcissement ne se signale pas.
+export const SPEC_CHANGED_LINE = "[forge checks] spec changed:";
+export function weakenedChecks(before: string | null, after: string | null): string[] {
+  const next = new Map(requiredChecks(after).map((c) => [c.id, c]));
+  const out: string[] = [];
+  for (const c of requiredChecks(before)) {
+    const n = next.get(c.id);
+    if (n === undefined) out.push(`${c.id} removed (was [${c.who}] ${c.text})`);
+    else if (c.who !== "humain" && n.who === "humain") out.push(`${c.id} weakened: [${c.who}] to [humain] (${c.text})`);
+  }
+  return out;
+}
+export const specChangedNote = (lines: string[]): string => `${SPEC_CHANGED_LINE}\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
+
 // Ce que le Pilote écrit quand l'humain les dit faites ou abandonnées :
 // `[forge proofs] done V3, V4`, `[forge proofs] abandoned all`. Auteur `pilot` seul.
 const RESOLVE = /^\[forge proofs\] (?:done|abandoned) (all|V[1-9][0-9]{0,3}(?:, V[1-9][0-9]{0,3})*)$/;

@@ -144,6 +144,22 @@ test("write-mission refuses a spec whose required checks do not read, and keeps 
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "## Vérifications exigées\n- **V1** [equipe] a\n" }), { ok: true });
 });
 
+test("write-mission accepts a spec that weakens a required check, and writes the trace note", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  const w = (text: string) => ask(d, { op: "write-mission", id, file: "spec", text });
+  const notes = async () => (await tickets.listComments({ ticket: id })).comments.filter((c) => c.text.startsWith("[forge checks] spec changed:"));
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [équipe] c\n");
+  assert.equal((await notes()).length, 0);
+  // Tightening and adding are not reported.
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [équipe] c\n- V4 [humain] d\n");
+  assert.equal((await notes()).length, 0);
+  assert.deepEqual(await w("## Vérifications exigées\n- V1 [humain] a\n- V3 [équipe] c\n- V4 [humain] d\n"), { ok: true });
+  const [n] = await notes();
+  assert.match(n!.text, /V1 weakened[^\n]*\n- V2 removed/);
+});
+
 const STACK = [{ repository: "web", title: "T one", text: "one" }, { repository: "api", title: "T two", text: "two" }, { repository: "web", title: "T three", text: "three" }];
 
 test("create-stack: ranks 1, 2, 3, positions 1, 1, 2, all ready, ticket dev", async () => {

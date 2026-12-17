@@ -495,6 +495,12 @@ per proof with what to try, and `forge ticket` prints them at the head, under
 left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
 `[forge proofs] done V3` or `[forge proofs] abandoned all`).
 
+The Pilot may rewrite the spec after its approval, and forge refuses nothing
+there. When a written spec removes a required check or weakens it (`équipe` or
+`QA` to `humain`), the orchestrator writes a note `[forge checks] spec changed:`
+naming each line, and the review report puts it first under `Needs your attention`.
+Adding a check or tightening one is not reported.
+
 ## Your review
 
 `forge tickets` lists the tickets under way and says which wait for you

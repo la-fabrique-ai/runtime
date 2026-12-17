@@ -810,6 +810,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // (skill review), pour que la QA d'après teste contre la bonne.
       await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
       if (file === "spec") refuseUnreadChecks(body, "write-mission");
+      if (file === "spec") await traceWeakened(tickets, id, body);
       await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true };
@@ -1736,11 +1737,20 @@ function refuseUnreadChecks(spec: string, verb: string): void {
   if (issues.length > 0) throw new ChannelError(`${verb}: the required checks of the spec do not read:\n${issues.map((i) => `- ${i}`).join("\n")}`);
 }
 
+// Une spec qui retire ou affaiblit une vérification exigée n'est pas refusée : la
+// note au ticket nomme les lignes, avant l'écriture (un tour rejoué la reprend, il
+// ne la perd pas), et le compte rendu de relecture la met en tête.
+async function traceWeakened(tickets: Connector, id: string, next: string): Promise<void> {
+  const lines = weakenedChecks((await tickets.readMission({ ticket: id })).spec, next);
+  if (lines.length > 0) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: specChangedNote(lines) });
+}
+
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
 
 async function afterApproval(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
   const { tickets } = d;
   if (v.file === "spec") {
+    await traceWeakened(tickets, id, v.text!);
     await tickets.writeMission({ ticket: id, file: "spec", text: v.text! });
     await tickets.setPreparation({ ticket: id, phase: "splitting" });
     return {};

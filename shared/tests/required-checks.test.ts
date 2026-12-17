@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
@@ -120,4 +120,12 @@ test("seul un exécuteur d'une mission du ticket prouve ; la QA seule prouve les
 
 test("une dispense écrite en minuscules se lit", () => {
   assert.deepEqual([...dispensedBy([asked("dispense: v1, v2")]).ids], ["V1", "V2"]);
+});
+
+test("une spec qui retire ou affaiblit une vérification se signale, un ajout ou un durcissement non", () => {
+  const before = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c\n";
+  assert.deepEqual(weakenedChecks(before, "## Vérifications exigées\n- V1 [QA] a\n- V2 [QA] b\n- V3 [équipe] c\n- V4 [humain] d\n"), []);
+  assert.deepEqual(weakenedChecks(before, "## Vérifications exigées\n- V1 [humain] a\n- V3 [humain] c\n").map((l) => l.split(" ", 2).join(" ")), ["V1 weakened:", "V2 removed"]);
+  assert.equal(weakenedChecks(before, "# Spec\n").length, 3);
+  assert.deepEqual(weakenedChecks(null, before), []);
 });

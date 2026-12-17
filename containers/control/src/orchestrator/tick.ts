@@ -24,7 +24,7 @@ import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, 
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { CHECKS_CONTEXT, CLOSED_LINE, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsNote, requiredChecks, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsNote, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -1329,7 +1329,9 @@ async function enterHumanReview(
   }
   const subs = await tickets.listSubtasks({ ticket });
   const { comments } = await tickets.listComments({ ticket });
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes, proofs: humanProofs(spec) });
+  // Les retraits et affaiblissements écrits par la spec, d'abord dans l'attention.
+  const changed = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith(SPEC_CHANGED_LINE)).map((c) => c.text.trim());
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes], proofs: humanProofs(spec) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus

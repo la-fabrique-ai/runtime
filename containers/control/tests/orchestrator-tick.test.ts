@@ -2755,6 +2755,17 @@ test("une vérification exigée faite et une preuve de l'humain : human-review, 
   assert.ok(reviews[0]!.text.includes("- V3: a real key"), reviews[0]!.text);
 });
 
+test("une note « spec changed » du ticket est en tête de Needs your attention du compte rendu", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge checks] spec changed:\n- V2 removed (was [QA] b)\n" });
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  const review = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.text.startsWith("[forge review]"))!;
+  const attention = review.text.slice(review.text.indexOf("## Needs your attention"));
+  assert.ok(attention.indexOf("V2 removed") > 0 && attention.indexOf("V2 removed") < attention.indexOf("## What was done"), review.text);
+});
+
 test("la dispense de l'humain fait continuer sans nouvelle QA ; une autre réponse relance la QA", async () => {
   const { tickets, host, cursor } = await inQaWithSpec(SPEC);
   host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
