@@ -1186,3 +1186,17 @@ test("cancel-subtask is a reserved verb: the Pilot's channel does not take it", 
   const r = await ask(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true });
   assert.equal(r.ok, false);
 });
+
+test("cancel-subtask: a fix of the sub-task counts as stacked on it and needs confirm too", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "refused", /T-1\.3 is stacked on T-1\.1/);
+});
+
+test("cancel-subtask: the last live sub-task is not cancelled alone, the ticket would stay in dev with nothing to do", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "refused", /last live sub-task/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+});

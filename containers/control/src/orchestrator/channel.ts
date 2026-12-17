@@ -1127,6 +1127,10 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     throw new ChannelError(`cancel-subtask: ${dependents.map((x) => x.id).join(", ")} ${dependents.length === 1 ? "is" : "are"} stacked on ${s.id}; ` +
       "send confirm once you have seen them: they go on without it", "refused");
   }
+  // Le dernier travail vivant du ticket : sans lui, rien ne le ferait avancer. Ce geste-là est `ticket.cancel`.
+  if (s.status !== "cancelled" && live(subtasks).every((x) => x.id === s.id)) {
+    throw new ChannelError(`cancel-subtask: ${s.id} is the last live sub-task of ${id}: cancel the ticket instead`, "refused");
+  }
   if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer", "refused");
   let holder: string | undefined;
   try {

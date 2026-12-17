@@ -24,7 +24,7 @@ const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
 };
 
 const QUESTIONS = [{ text: "How many rows?", context: "None in the brief.", recommended: "20" }];
-const ITEMS = [{ repository: "web", title: "The pager", text: "Add the pager.", covers: ["20 rows"] }];
+const ITEMS = [{ repository: "web", title: "The pager", text: "Add the pager.", covers: ["20 rows"] }, { repository: "web", title: "The sort", text: "Add the sort.", covers: ["20 rows"] }];
 
 test("every gesture's real answer from the channel, through the host's code, passes its verb's schema", async () => {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-gesture-contract-")));
@@ -76,7 +76,7 @@ test("every gesture's real answer from the channel, through the host's code, pas
   await play("approve", { id: "T-1", file: "spec", revision: 2 });
   await pilot({ op: "propose-split", id: "T-1", subtasks: ITEMS, note: "One step." });
   await play("approve", { id: "T-1", file: "split", revision: 1 });
-  await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change." });
+  await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change.", confirm: true });
   await play("cancel", { id: "T-2" });
 
   assert.deepEqual([...seen].sort(), [...GESTURE_OPS].sort());

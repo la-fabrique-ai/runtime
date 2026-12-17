@@ -32,7 +32,8 @@ export const cancelledText = (subtask: string, reason: string): string => `[forg
 export function cancelledReasonOf(comments: Comment[], subtask: string): string | null {
   let last: string | null = null;
   for (const c of comments) {
-    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer") continue;
+    // Seul le canal réservé de l'humain l'écrit : un autre auteur n'en est pas une raison.
+    if (c.kind !== "note" || c.author !== "human") continue;
     const lines = c.text.split("\n");
     if (CANCELLED_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = lines.slice(1).join("\n").trim();
   }
