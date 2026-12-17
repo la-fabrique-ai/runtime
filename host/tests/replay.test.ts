@@ -327,3 +327,27 @@ test("hostile : un commit à en-tête inconnu (gpgsig, mergetag…) ne se rejoue
   assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", "refs/heads/agent/hd"), sha);
 });
+
+test("un merge=union posé par un agent ne résout pas un conflit : il reste un conflit", async () => {
+  const s = scenario("union", { file: "a.txt", text: "from main\n" }, [
+    { file: ".gitattributes", text: "a.txt merge=union\n", msg: "chore: attributes" }, { file: "a.txt", text: "from branch\n", msg: "feat: clash" },
+  ]);
+  setBuilt(s.branch, main1);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "conflict");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});
+
+test("une date d'auteur avant 1973 est rejouée telle quelle", async () => {
+  const s = scenario("old", { file: "c2.txt", text: "c\n" }, []);
+  g(work, "checkout", "-q", "-B", "tmp-old2", main1);
+  write("old.txt", "1\n");
+  g(work, "add", "-A");
+  execFileSync("git", ["commit", "-q", "-m", "feat: old"], { cwd: work, env: { ...ENV, GIT_AUTHOR_DATE: "@86400 +0000" } });
+  publish("agent/old2");
+  recordBranch({ branch: "agent/old2", repository: REPO, ticket: "T-1", subtask: "old2", base: "origin/main", executor: null });
+  setBuilt("agent/old2", main1);
+  assert.equal((await replayBranch(ctx, REPO, "agent/old2", "origin/main")).kind, "replaced");
+  assert.equal(bare(repoTeamMirror(REPO), "log", "-1", "--format=%at", "refs/heads/agent/old2"), "86400");
+  void s;
+});

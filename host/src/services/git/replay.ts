@@ -106,6 +106,14 @@ export async function replayBranch(
     return r.stdout;
   };
 
+  // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
+  // des arbres fusionnés. Une autre version de git pourrait le lire ; un
+  // `merge=union` posé par un agent résoudrait alors un conflit en silence. La
+  // source d'attributs est donc fixée à l'arbre vide (git ≥ 2.40 ; ignorée avant).
+  const emptyTree = (await must("empty tree", git(GIT_MS, ["hash-object", "-t", "tree", "--stdin"], { input: "" }))).trim();
+  if (!isSha(emptyTree)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a tree id`);
+  const mergeEnv = { GIT_ATTR_SOURCE: emptyTree };
+
   const oldTip = (await must("rev-parse", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]))).trim();
   // La pointe de la base, lue dans le miroir où elle vit.
   let onto: string;
@@ -157,7 +165,7 @@ export async function replayBranch(
 
     // La fusion à trois voies de ce commit sur le nouveau parent, la base étant
     // son parent d'origine : ce que `git rebase` fait, sans arbre de travail.
-    const merged = await git(GIT_MS, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${parents[0]!}`, parent, sha!]);
+    const merged = await git(GIT_MS, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${parents[0]!}`, parent, sha!], { env: mergeEnv });
     if (merged.timedOut) throw new ForgeError(`cannot replace ${branch}: merge-tree timed out`);
     if (merged.code === 1) return needs("conflict", `${sha!.slice(0, 12)} conflicts with ${parent.slice(0, 12)}`);
     if (merged.code !== 0) throw new ForgeError(`cannot replace ${branch}: merge-tree: ${merged.stderr.trim().split("\n")[0] || `exit code ${merged.code}`}`);
@@ -184,7 +192,8 @@ export async function replayBranch(
     parent = (await must("commit-tree", git(GIT_MS, ["commit-tree", tree, "-p", parent, "-F", "-"], {
       input: commit.message,
       env: {
-        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!, GIT_AUTHOR_DATE: `${at} ${az}`,
+        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!, // `@` : sans lui, git lit un nombre court (avant 1973) comme une date écrite.
+        GIT_AUTHOR_DATE: `@${at} ${az}`,
         GIT_COMMITTER_NAME: cn!, GIT_COMMITTER_EMAIL: ce!,
       },
     }))).trim();
