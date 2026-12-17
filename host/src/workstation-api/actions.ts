@@ -67,7 +67,12 @@ export function actionsOf(t: Reading): Action[] {
     const alive = (t.subtasks ?? []).filter((s) => s.status !== "cancelled");
     for (const s of alive.filter((x) => x.status !== "done")) {
       const above = alive.filter((x) => (s.kind === "implementation" && x.kind === "implementation" && x.repository === s.repository && x.position > s.position) || (x.kind === "fix" && x.fixes === s.id));
-      out.push({ verb: "ticket.cancel-subtask", params: above.length === 0 ? { subtask: s.id } : { subtask: s.id, confirm: true, stacked: above.map((x) => x.id).join(", ") } });
+      // Un correctif commencé (le sien, ou ceux de la sous-tâche) laisse ses commits sur la branche corrigée.
+      const partial = [s, ...above].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
+      out.push({ verb: "ticket.cancel-subtask", params: {
+        subtask: s.id, ...(above.length === 0 ? {} : { confirm: true, stacked: above.map((x) => x.id).join(", ") }),
+        ...(partial.length === 0 ? {} : { partial: partial.join(", ") }),
+      } });
     }
   }
   // 7. Tout ticket ni fini ni annulé.

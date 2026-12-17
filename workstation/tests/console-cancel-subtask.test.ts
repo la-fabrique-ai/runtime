@@ -31,7 +31,7 @@ function drawing() {
         if (name === "__node") return mine;
         if (name === "id") return (id: string) => { mine.id = id; found.push(mine); return self; };
         if (name === "on_click") return (fn: (event: unknown, cx: unknown) => void) => { mine.click = (cx) => fn({}, cx); return self; };
-        if (name === "child" || name === "children") return (...kids: any[]) => { for (const k of kids.flat()) if (typeof k === "string") mine.label = k; return self; };
+        if (name === "child" || name === "children") return (...kids: any[]) => { for (const k of kids.flat()) if (typeof k === "string") { mine.label = k; if (!found.includes(mine)) found.push(mine); } return self; };
         return () => self;
       },
     });
@@ -68,6 +68,23 @@ test("cancellable names what the channel counts as stacked: the later implementa
   assert.deepEqual(stacked["T-9.1"], ["T-9.2", "T-9.4"]); // not T-9.5, a fix of the one above it; not T-9.3, another repository
   assert.deepEqual(stacked["T-9.2"], ["T-9.5"]);
   assert.deepEqual(stacked["T-9.4"], []); // a fix has nothing on it
+});
+
+// T-48.18: the yes of a sub-task whose fix is under way says that the fix's commits stay on the fixed branch.
+test("cancellable names the fixes under way, and the confirmation says their commits stay", () => {
+  const { one, draw, press, type } = screen([
+    sub("T-9.1", { status: "in-dev" }), sub("T-9.4", { kind: "fix", fixes: "T-9.1", status: "in-dev" }), sub("T-9.5", { kind: "fix", fixes: "T-9.1" }),
+  ]);
+  const partial = Object.fromEntries(one.cancellable("T-9").map((o: any) => [o.id, o.partial]));
+  assert.deepEqual(partial, { "T-9.1": ["T-9.4"], "T-9.4": ["T-9.4"], "T-9.5": [] });
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.4");
+  type("Plus utile.");
+  assert.ok(draw().some((d) => d.label?.includes("restent sur la branche corrigée")));
+  press("subtask-cancel-keep");
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.5");
+  assert.ok(!draw().some((d) => d.label?.includes("restent sur la branche corrigée")));
 });
 
 test("pick, give the reason, answer no: the choice is dropped and nothing is sent", () => {

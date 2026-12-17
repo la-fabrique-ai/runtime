@@ -9750,7 +9750,7 @@ export default class Console extends View {
   }
 
   /** The sub-tasks the human can still cancel on this page (ready or under way), each with the ones stacked on it. */
-  cancellable(key: string): { id: string; status: string; stacked: string[] }[] {
+  cancellable(key: string): { id: string; status: string; stacked: string[]; partial: string[] }[] {
     const detail = this.detail;
     if (!detail || detail.issueKey !== key || !detail.plan) return [];
     const all = detail.plan.tickets;
@@ -9763,7 +9763,9 @@ export default class Console extends View {
         ...all.filter((x, i) => i > index && x.kind !== "fix" && x.repository === t.repository),
         ...all.filter((x) => x.kind === "fix" && x.fixes === t.id),
       ].map((x) => x.id);
-      return { id: t.id, status: t.status ?? "ready", stacked };
+      // A fix under way (this one, or one that goes with it) may have left commits on the branch it fixes: they stay there.
+      const partial = [t, ...all.filter((x) => x.kind === "fix" && x.fixes === t.id)].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
+      return { id: t.id, status: t.status ?? "ready", stacked, partial };
     });
   }
 
@@ -9788,9 +9790,10 @@ export default class Console extends View {
       const one = options.find((o) => o.id === mine.subtask);
       const reason = this.cancelSubReason?.value().trim() ?? "";
       const stacked = one?.stacked ?? [];
+      const partial = one?.partial ?? [];
       return h_flex().flex_none().items_center().gap(8)
         .child(div().w(260).child(this.cancelSubReason ? Input.new(this.cancelSubReason) : div()))
-        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}`))
+        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
         .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, stacked.length > 0, cx)))
         .child(button("subtask-cancel-keep", "Non", false, (cx) => { this.cancelSub = null; cx.notify(); }));
     }

@@ -330,7 +330,7 @@ lists its sub-tasks that are ready or under way; choose one, type why, and **Oui
 The reason is written on the ticket, the executor that holds the sub-task is released, and the ticket goes on. The sub-tasks
 stacked on it are named before the yes and are confirmed with it; they continue without it. A sub-task already done is not
 cancelled. The last live sub-task of the ticket is refused (cancel the ticket instead); the fixes of the cancelled
-sub-task go with it, and the stacked ones named before the yes are those forge counts.
+sub-task go with it, and the stacked ones named before the yes are those forge counts. When a fix is under way (the one chosen, or one that goes with it), the yes also says that its commits already on the fixed branch stay there.
 
 **The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket. A sub-task an agent returned as without object (`forge-team no-object`) is a line of "needs your attention" with the agent's reason, a fix you asked for first; the console shows nothing else for it, the sub-task being `cancelled`.
 

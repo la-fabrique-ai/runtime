@@ -61,6 +61,10 @@ test("a ticket in dev offers to cancel each live sub-task not done; the ones sta
     { verb: "ticket.cancel-subtask", params: { subtask: "T-1.1", confirm: true, stacked: "T-1.2" } },
     { verb: "ticket.cancel-subtask", params: { subtask: "T-1.2" } },
   ]);
+  // T-48.18: a fix under way, or the fixes of the one cancelled, may have left commits on the fixed branch: the action says it.
+  const fx = (id: string, status: string) => ({ id, status, kind: "fix", repository: "web", position: 5, fixes: "T-1.1" });
+  const withFix = actionsOf(reading({ status: "dev", subtasks: [sub("T-1.1", 1, "in-dev"), fx("T-1.5", "in-dev"), fx("T-1.6", "ready")] })).filter((a) => a.verb === "ticket.cancel-subtask");
+  assert.deepEqual(withFix.map((a) => [a.params.subtask, a.params.partial ?? null]), [["T-1.1", "T-1.5"], ["T-1.5", "T-1.5"], ["T-1.6", null]]);
   // Not in dev: nothing to cancel by sub-task.
   assert.equal(verbs(reading({ status: "qa", subtasks: [sub("T-1.1", 1, "in-dev")] })).includes("ticket.cancel-subtask"), false);
 });

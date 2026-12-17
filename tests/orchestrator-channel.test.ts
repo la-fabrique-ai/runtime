@@ -1219,3 +1219,22 @@ test("cancel-subtask: the question the cancelled sub-task left open holds nothin
   const shown = await ask(d, { op: "ticket", id: "T-1" }) as unknown as { requests: unknown[] };
   assert.deepEqual(shown.requests, []);
 });
+
+// T-48.18, règle 3 : un correctif commencé a pu laisser des commits sur la branche corrigée ; l'annuler les laisse, et le ticket le dit.
+test("cancel-subtask: a fix under way, cancelled alone or with its target, leaves a note that its commits stay; a fix not started leaves none", async () => {
+  const { d, tickets } = await underway();
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
+  const kept = async () => (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled-kept]"));
+  // Not started: nothing to keep.
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: fix.id, reason: "Not needed." })).ok, true);
+  assert.equal((await kept()).length, 0);
+  // Started, cancelled with its target: one note, naming it, replayed without a second.
+  const second = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 10, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "another" });
+  await tickets.setSubtaskStatus({ id: second.id, status: "in-dev" });
+  const req = { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Its target is gone.", confirm: true };
+  assert.equal((await human(d, req)).ok, true);
+  await human(d, req);
+  const notes = await kept();
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0]!.text.includes(second.id) && notes[0]!.text.includes("stay on the branch"));
+});

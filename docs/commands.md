@@ -207,7 +207,7 @@ A command that leaves something for you to do ends on a separate final block: a 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
 
 Cancelling a sub-task under way (**Cancel sub-task** in the menu of a ticket in `dev`) asks which one, why, and a yes that
-names the sub-tasks stacked on it; they go on without it. It is not a command of its own either; a script sends
+names the sub-tasks stacked on it; they go on without it. When a fix is under way (the one cancelled, or one that goes with its target), the yes also says that the commits it already made stay on the branch it fixes: nothing is undone, and the ticket keeps a note saying so. If the executor could not be released, the next turn of the orchestrator releases it, again each turn while it still holds the cancelled sub-task. It is not a command of its own either; a script sends
 `forge call ticket.cancel-subtask` (see [Reading from your machine](reading.md)).
 
 Answering, cancelling, retrying and the gestures of a screen (preparing a

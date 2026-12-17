@@ -29,6 +29,11 @@ export const noObjectText = (subtask: string, reason: string): string => `[forge
 // T-48 : une sous-tâche annulée par l'humain (ticket.cancel-subtask), avec sa raison. Même forme.
 const CANCELLED_MARK = /^\[forge cancelled\] (\S+)$/;
 export const cancelledText = (subtask: string, reason: string): string => `[forge cancelled] ${subtask}\n\n${reason}`;
+// T-48.18 : un correctif commencé a déjà pu laisser des commits sur la branche qu'il corrige ; l'annuler, ou
+// l'emporter avec sa cible, ne les défait pas. Dit à l'humain avant son oui et dans le ticket.
+export const keptCommitsText = (fixes: string[]): string =>
+  `${fixes.join(", ")} ${fixes.length === 1 ? "was" : "were"} under way: the commits ${fixes.length === 1 ? "it" : "they"} already made stay on the branch ${fixes.length === 1 ? "it fixes" : "they fix"}, nothing is undone`;
+export const KEPT_COMMITS_MARK = "[forge cancelled-kept]";
 export function cancelledReasonOf(comments: Comment[], subtask: string): string | null {
   let last: string | null = null;
   for (const c of comments) {
