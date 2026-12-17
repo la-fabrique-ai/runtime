@@ -10,6 +10,7 @@ import { execAdapter, serveLine } from "../src/tickets/adapter-protocol.ts";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 import type { Connector } from "../src/tickets/connector.ts";
+import { mergedText } from "../../../shared/src/ticket/merged.ts";
 import { fakeContext } from "../../../tests/lib/fake-context.ts";
 
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
@@ -135,4 +136,92 @@ test("the tickets and ticket reads say what a ticket waits for, which wait is sa
   assert.equal((await pilot(d, { op: "ticket", id: "T-3" })).retained, false);
   const none = await pilot(d, { op: "ticket", id: "T-1" });
   assert.deepEqual([none.dependsOn, none.retained], [[], false]);
+});
+
+// T-23 : un ticket commencé dont le ticket attendu est annulé choisit, dans toute phase (règle 3).
+async function startedOnCancelled(phase: "dev" | "qa" | "human-review" | "pr-review") {
+  const { d, tickets } = await setup();
+  for (const id of ["T-1", "T-2", "T-3"]) {
+    await tickets.createSubtask({ ticket: id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "S", text: "s" });
+  }
+  for (const id of ["T-1", "T-2", "T-3"]) await tickets.setTicketStatus({ id, status: "dev" });
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: ["T-1"] });
+  await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-3", status: phase });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  return { d, tickets };
+}
+
+test("a started ticket whose awaited ticket is cancelled starts from the default branch: replaced, in every phase", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { d, tickets } = await startedOnCancelled(phase);
+    assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, already: false, dependsOn: [], phase: null, wake: false });
+    const s = (await tickets.listSubtasks({ ticket: "T-3" }))[0]!;
+    assert.deepEqual([s.status, s.reason], ["ready", "rebase"], phase);
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, "dev", phase);
+  }
+});
+
+test("a started ticket whose awaited ticket is cancelled waits for another ticket only once it passed its QA", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const early = await human(d, { op: "depends-add", id: "T-3", on: "T-2" });
+  assert.deepEqual([early.ok, early.code], [false, "refused"]);
+  await tickets.setTicketStatus({ id: "T-2", status: "human-review" });
+  assert.equal((await human(d, { op: "depends-add", id: "T-3", on: "T-2" })).ok, true);
+  // Le ticket annulé reste attendu : rien n'est replacé encore.
+  assert.equal((await tickets.listSubtasks({ ticket: "T-3" }))[0]!.status, "done");
+  assert.deepEqual(await human(d, { op: "depends-remove", id: "T-3", on: "T-1" }), { ok: true, already: false, dependsOn: ["T-2"], phase: null, wake: false });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-3" }))[0]!.reason, "rebase");
+});
+
+test("a started ticket whose awaited ticket is cancelled cannot wait for a ticket of another repository", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const other = await tickets.createTicket({ title: "other", description: "", repositories: [{ name: "api", base: "main" }] });
+  await tickets.setTicketStatus({ id: other.id, status: "human-review" });
+  const r = await human(d, { op: "depends-add", id: "T-3", on: other.id });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.match(String(r.error), /own repository/);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
+});
+
+test("a started ticket whose awaited ticket is not cancelled keeps what it waits for", async () => {
+  const { d, tickets } = await startedOnCancelled("qa");
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  const r = await human(d, { op: "depends-remove", id: "T-3", on: "T-1" });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+});
+
+test("the Pilot cannot change what a started ticket waits for, even when the awaited ticket is cancelled", async () => {
+  const { d, tickets } = await startedOnCancelled("human-review");
+  const r = await pilot(d, { op: "set-depends-on", id: "T-3", on: [] });
+  assert.deepEqual([r.ok, r.code], [false, "refused"]);
+  assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
+});
+
+// `ticket.read` annonce la branche du ticket attendu comme candidate (`startsFrom`, règle 2) tant que ce ticket
+// existe : pile fusionnée, ticket replacé sur la base, ticket attendu réécrit ou terminé n'y changent rien ;
+// la machine de l'humain décide de la limite. Elle est le sommet de la pile ENTIÈRE.
+test("ticket read always says the waited ticket's top as the candidate, whatever the state of its stack", async () => {
+  const { d, tickets } = await setup(2);
+  const sub = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  const top = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 1, kind: "implementation", title: "A top", text: "s" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  const read = async (id = "T-2") => (await pilot(d, { op: "ticket", id })).startsFrom;
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  assert.equal(await read(), `agent/${top.id}`);
+  // T-2 commencé (replacé sur la base, par exemple) : la candidate est la même.
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
+  assert.equal(await read(), `agent/${top.id}`);
+  // Une partie de la pile attendue fusionnée, puis toute la pile, le ticket attendu terminé : la candidate reste le sommet.
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: sub.id, text: mergedText([sub.id]) });
+  assert.equal(await read(), `agent/${top.id}`);
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: top.id, text: mergedText([top.id]) });
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  assert.equal(await read(), `agent/${top.id}`);
+  // Un ticket attendu réécrit par un correctif : le sommet de la pile est toujours une sous-tâche d'implémentation.
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "fix", fixes: top.id, title: "A fix", text: "s" });
+  assert.equal(await read(), `agent/${top.id}`);
+  // Un ticket qui n'attend rien ne part de rien.
+  assert.equal(await read("T-1"), null);
 });

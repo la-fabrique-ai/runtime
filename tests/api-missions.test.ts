@@ -1413,8 +1413,9 @@ function realMirrors() {
   const branch = (name: string, from: string, file: string, text: string) => {
     g(work, "checkout", "-q", "-B", name, from);
     writeFileSync(join(work, file), text);
-    g(work, "commit", "-q", "-am", name);
-    g(work, "push", "-q", team, `${name}:refs/heads/${name}`);
+    g(work, "add", "-A");
+    g(work, "commit", "-q", "-m", name);
+    g(work, "push", "-q", team, `+${name}:refs/heads/${name}`);
     return g(work, "rev-parse", "HEAD");
   };
   // The base moves on origin/main.
@@ -1454,6 +1455,48 @@ test("stack: a base that did not move is current; one that moved on another file
   assert.equal(merges(), 1);
   m.moveBase("a.txt", "uno\ntwo\nthree\n");
   assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, false]]);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back only when that branch is rewritten or conflicts, not when it only moved", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  const b = [{ repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true }];
+  const current = async (fromTicket = true) => (await stackStates(createContext(), [{ ...b[0]!, fromTicket }]))[0]!.current;
+  assert.equal(await current(), true);
+  // The base moved on another file: tip equality would say stale, a ticket that starts from it keeps its place.
+  m.branch("agent/T-1.1", "agent/T-1.1", "c.txt", "c\n");
+  assert.equal(await current(false), false);
+  assert.equal(await current(), true);
+  // The base moved on the same lines: a conflict.
+  m.branch("agent/T-1.1", "agent/T-1.1", "a.txt", "uno\ntwo\nthree\n");
+  assert.equal(await current(), false);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back when that branch is rewritten, even without a conflict", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "d.txt", "d\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  m.branch("agent/T-1.1", "main", "b.txt", "b rewritten\n");
+  const [state] = await stackStates(createContext(), [{ repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true }]);
+  assert.equal(state!.current, false);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back when the top of its own stack conflicts with the base, not only its first branch", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "d.txt", "d\n");
+  m.branch("agent/T-3.2", "agent/T-3.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  m.branch("agent/T-1.1", "agent/T-1.1", "a.txt", "uno\ntwo\nthree\n");
+  const first = { repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true };
+  assert.equal((await stackStates(createContext(), [first]))[0]!.current, true);
+  assert.equal((await stackStates(createContext(), [{ ...first, top: "agent/T-3.2" }]))[0]!.current, false);
 });
 
 test("stack: a conflict that comes only from the top sub-task marks the bottom branch not current; a base branch gone is an error naming it", async () => {

@@ -5,7 +5,7 @@ import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
-import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
 import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
@@ -22,7 +22,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { mirrorStale, waitsOf } from "./waits.ts";
+import { PASSED_QA, mirrorStale, startsFrom, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -53,7 +53,7 @@ export type TickReport = {
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
 // `pending` : les revues de l'humain déposées dont les correctifs ne sont pas encore créés (T-26).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[] };
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[]; from: string | null };
 
 // Le temps laissé à l'agent de QA, prévenu que sa QA n'a plus d'objet, pour rendre les
 // constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
@@ -272,16 +272,115 @@ async function started(tickets: Connector, c: Candidate, begun: Set<string>): Pr
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
 }
 
+// La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
+// attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
+async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Promise<string | null> {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1) return null;
+  try {
+    const waited = await tickets.getTicket({ id: on[0]! });
+    const started = begun || (await tickets.listRuns({ ticket: ticket.id })).length > 0;
+    if (waited.status === "cancelled" && !started) return null;
+    const subtasks = await tickets.listSubtasks({ ticket: waited.id });
+    const merged = mergedOf((await tickets.listComments({ ticket: waited.id })).comments);
+    return startsFrom(ticket, { ticket: waited, subtasks, merged }, started);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return null;
+  }
+}
+
+// Le ticket attendu a-t-il (re)passé sa QA ? Tant qu'il est en `dev` ou `qa`, ses branches sont encore
+// réécrites par les correctifs : le ticket qui en part n'est pas replacé (T-23, jamais avant sa QA).
+async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boolean> {
+  try {
+    return PASSED_QA.includes((await tickets.getTicket({ id: (ticket.dependsOn ?? [])[0]! })).status);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return false;
+  }
+}
+
+// L'index de la plus basse branche à rebaser, ou -1. La première branche d'un ticket qui part d'un
+// autre (`fromTicket`) est ignorée tant que le ticket attendu n'a pas repassé sa QA.
+function staleIndex(states: { current: boolean }[], hold: boolean): number {
+  return states.findIndex((x, i) => !x.current && !(hold && i === 0));
+}
+
+// Un ticket attendu annulé (T-23) : le ticket qui l'attend, dans toute phase (dev, qa, human-review,
+// pr-review), s'arrête et la question va à l'humain : repartir de la branche par défaut (le ticket
+// est replacé dessus, sans les commits du ticket annulé), attendre un autre ticket, ou annuler.
+// Une demande de la première sous-tâche, écrite une fois par ticket attendu, répondue ou non :
+// rien n'est jeté sans sa réponse. Les trois choix sont des gestes de l'humain (`depends-remove`,
+// `depends-add`, `cancel`) que le canal accepte aussi pour un ticket commencé.
+const CANCELLED_WAIT = "[forge wait] cancelled ";
+async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: string[], report: TickReport): Promise<boolean> {
+  let opened = false;
+  try {
+    const subtasks = live(await tickets.listSubtasks({ ticket: ticket.id }));
+    const first = subtasks.sort((a, b) => a.position - b.position)[0];
+    if (first === undefined) return false;
+    // Seule une demande de développeur (sur une sous-tâche) compte : une question du Pilote, avec ou sans
+    // contexte, ne fait pas taire celle de l'annulation.
+    const asked = (await tickets.listRequests({ ticket: ticket.id })).filter(fromDeveloper).map((r) => r.text.split("\n", 1)[0]);
+    for (const id of cancelled) {
+      if (asked.includes(`${CANCELLED_WAIT}${id}`)) continue;
+      await tickets.openRequest({
+        ticket: ticket.id, subtask: first.id, recommended: "Start from the default branch: remove the wait on the cancelled ticket",
+        text: `${CANCELLED_WAIT}${id}\n${id} is cancelled and ${ticket.id} waits for it` +
+          `${(ticket.dependsOn ?? []).length === 1 ? ", starting from its branch" : ""}. Decide: start from the default branch ` +
+          `(depends-remove ${id}: ${ticket.id} is rebased onto it, without the commits of ${id}), wait for another ticket ` +
+          `(depends-add that ticket, then depends-remove ${id}), or cancel ${ticket.id} too. Nothing is thrown away before your answer.\n`,
+      });
+      opened = true;
+    }
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${ticket.id}: question about ${cancelled.join(", ")}, cancelled: ${message(e)}`);
+  }
+  return opened;
+}
+
+// La question de l'annulation, dans toute phase (T-23) : un ticket de `dev`, `qa`, `human-review` ou
+// `pr-review` qui attend un ticket annulé s'arrête sur une demande ouverte (la photographie la compte
+// dans `waiting` : ni mission, ni QA ; `watchStacks` ne le renvoie pas au rebase). Une demande déjà
+// écrite, répondue ou non, n'est pas réécrite.
+const ASKED_PHASES = ["dev", "qa", "human-review", "pr-review"];
+async function askAboutCancelledBases(d: TickDeps, picture: Picture[], report: TickReport): Promise<void> {
+  let all: Ticket[];
+  try {
+    all = (await d.tickets.listTickets({})).tickets;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return;
+  }
+  const byId = new Map(all.map((t) => [t.id, t]));
+  for (const ticket of all) {
+    if (!ASKED_PHASES.includes(ticket.status)) continue;
+    const gone = (ticket.dependsOn ?? []).filter((id) => byId.get(id)?.status === "cancelled");
+    if (gone.length === 0 || !(await askAboutCancelled(d.tickets, ticket, gone, report))) continue;
+    const p = picture.find((x) => x.ticket.id === ticket.id);
+    if (p === undefined) continue;
+    try {
+      p.requests = await d.tickets.listRequests({ ticket: ticket.id });
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+    }
+  }
+}
+
 // Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
 // le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
 // retient le ticket et le dit.
 async function retainedByWaits(
-  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[] }[], begun: Set<string>, report: TickReport,
+  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[]; from: string | null }[], begun: Set<string>, report: TickReport,
 ): Promise<Set<string>> {
   const out = new Set<string>();
   const satisfied = d.satisfied ?? new Map<string, number>();
-  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0 && !begun.has(p.ticket.id));
-  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id)) satisfied.delete(id);
+  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0);
+  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id && !begun.has(id))) satisfied.delete(id);
   if (waiters.length === 0) return out;
   let byId: Map<string, Ticket>;
   try {
@@ -289,16 +388,26 @@ async function retainedByWaits(
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `tickets waited for: ${message(e)}`);
-    return new Set(waiters.map((p) => p.ticket.id));
+    return new Set(waiters.filter((p) => !begun.has(p.ticket.id)).map((p) => p.ticket.id));
   }
   const at = (d.now ?? Date.now)();
-  for (const { ticket } of waiters) {
+  for (const { ticket, from } of waiters) {
+    // Un ticket commencé (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu
+    // par une attente ; le ticket annulé dont il part l'arrête par la question de l'humain.
+    let started = begun.has(ticket.id);
     try {
-      if ((await d.tickets.listRuns({ ticket: ticket.id })).length > 0) continue;
+      started = started || (await d.tickets.listRuns({ ticket: ticket.id })).length > 0;
     } catch (e) {
       if (!local(e)) throw e;
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
       out.add(ticket.id);
+      continue;
+    }
+    // (Un ticket attendu annulé : la question a déjà été posée par `askAboutCancelledBases`.)
+    if (started) continue;
+    // Il part de la branche du ticket attendu (T-23) : ni la fusion ni le miroir ne le retiennent.
+    if (from !== null) {
+      satisfied.delete(ticket.id);
       continue;
     }
     const w = waitsOf(ticket, byId);
@@ -426,6 +535,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // 2. Photographie.
+  const begun = d.begun ?? new Set<string>();
   const executors = await host.status();
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
@@ -437,9 +547,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const from = await stackedOn(tickets, ticket, begun.has(ticket.id) || subtasks.some((x) => x.status === "in-dev" || x.status === "done"));
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments), from,
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -449,7 +560,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // Les tickets commencés, vus avant la reprise (la pause de la squad, plus bas).
-  const begun = d.begun ?? new Set<string>();
   for (const p of picture) if (p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")) begun.add(p.ticket.id);
 
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
@@ -467,6 +577,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
+  await askAboutCancelledBases(d, picture, report);
   const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
 
   // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
@@ -673,7 +784,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
-    const stale = states.findIndex((x) => !x.current);
+    const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
     if (stale >= 0) {
       touched.add(q.ticket.id);
       // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
@@ -1003,7 +1114,7 @@ async function recover(
   let base: string;
   let branch: string;
   try {
-    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged);
+    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged, entry.from);
     branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
@@ -1245,7 +1356,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
       continue;
     }
-    const watched = stacksToWatch([{ ticket, subtasks, merged }]);
+    const watched = stacksToWatch([{ ticket, subtasks, merged, from: await stackedOn(tickets, ticket, true) }]);
     say(report, "ticket-invalid", ...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
     for (const q of watched.candidates) {
       let states;
@@ -1256,7 +1367,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
         continue;
       }
-      const stale = states.findIndex((x) => !x.current);
+      const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) continue;
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour

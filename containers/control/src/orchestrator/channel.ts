@@ -36,6 +36,7 @@ import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
+import { PASSED_QA, candidateBranch } from "./waits.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -425,14 +426,41 @@ function dependsList(v: unknown, what: string): string[] {
 // lancé, un adaptateur qui ne tient pas la donnée, puis ceux de checkDependsOn
 // (inconnu, lui-même, boucle, annulé), pour tout adaptateur : le canal les vérifie
 // avant d'écrire.
-async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string): Promise<Ticket> {
+// Un ticket commencé (T-23) dont un ticket attendu est annulé change son attente, dans toute phase
+// (dev, qa, human-review, pr-review) : c'est la réponse de l'humain à la question de l'annulation
+// (repartir de la branche par défaut, ou attendre un autre ticket). Il n'ajoute qu'un ticket qui a
+// passé sa QA (la branche d'où il sera replacé existe), et, une fois l'annulé retiré, il est replacé
+// (`replaceOnNewBase`) : un ticket commencé qui change d'attente sans cela reste refusé.
+async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: string, human = false): Promise<Ticket> {
   const { tickets } = d;
   const t = await tickets.getTicket({ id });
   const same = (t.dependsOn ?? []).length === next.length && next.every((x) => (t.dependsOn ?? []).includes(x));
   if (same) return t;
   // Un ticket préparé et retenu (`dev`, rien de confié ni ouvert) n'est pas encore lancé : son attente se change.
-  if (t.status !== "todo" && t.status !== "spec" && !(t.status === "dev" && (await notBegun(tickets, id)))) {
-    throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
+  const unlaunched = t.status === "todo" || t.status === "spec" || (t.status === "dev" && (await notBegun(tickets, id)));
+  let recovers = false;
+  if (!unlaunched) {
+    const all = (await tickets.listTickets({})).tickets;
+    const byId = new Map(all.map((x) => [x.id, x]));
+    // Seul l'humain répond à la question : le Pilote (`set-depends-on`) ne change jamais l'attente d'un ticket commencé.
+    const base = human && ["dev", "qa", "human-review", "pr-review"].includes(t.status) &&
+      (t.dependsOn ?? []).some((x) => byId.get(x)?.status === "cancelled");
+    if (!base) throw new ChannelError(`${id} is ${t.status}: what a ticket waits for changes only before it is launched`, "refused");
+    const added = next.filter((x) => !(t.dependsOn ?? []).includes(x));
+    const early = added.find((x) => !PASSED_QA.includes(byId.get(x)?.status ?? ""));
+    if (early !== undefined) {
+      throw new ChannelError(`${id} is started: it can wait only for a ticket that passed its QA, and ${early} did not`, "refused");
+    }
+    // Le ticket de remplacement part du sommet de sa pile : il doit être du même dépôt que celui-ci.
+    const mine = t.repositories.map((r) => r.name);
+    const other = added.find((x) => {
+      const theirs = byId.get(x)?.repositories.map((r) => r.name) ?? [];
+      return theirs.length !== mine.length || !theirs.every((n) => mine.includes(n));
+    });
+    if (other !== undefined) {
+      throw new ChannelError(`${id} is started: it can wait only for a ticket of its own repository (${mine.join(", ")}), and ${other} is not`, "refused");
+    }
+    recovers = !next.some((x) => byId.get(x)?.status === "cancelled");
   }
   if (tickets.setTicketDependsOn === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
@@ -448,7 +476,59 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   if (r === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
   }
+  if (human && !unlaunched) await answerCancelledQuestions(d, r, t.dependsOn ?? []);
+  if (recovers) await replaceOnNewBase(d, r);
   return r;
+}
+
+// Le geste de l'humain est la réponse à la question de l'annulation (`[forge wait] cancelled <id>`,
+// tick.ts) pour chaque ticket annulé qu'il retire de l'attente : sa demande est répondue, sinon elle
+// resterait ouverte et le ticket, compté en attente de l'humain, ne recevrait aucune mission.
+async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: string[]): Promise<void> {
+  const left = ticket.dependsOn ?? [];
+  const removed = had.filter((x) => !left.includes(x));
+  if (removed.length === 0) return;
+  for (const q of await d.tickets.listRequests({ ticket: ticket.id, open: true })) {
+    const head = q.text.split("\n", 1)[0] ?? "";
+    const id = removed.find((x) => head === `[forge wait] cancelled ${x}`);
+    if (id === undefined || q.subtask === null) continue;
+    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n` });
+  }
+}
+
+// Un ticket commencé dont le ticket de base annulé vient d'être remplacé (T-23) : sa première
+// sous-tâche, posée sur les commits du ticket annulé, repart en rebase (`git rebase --onto <nouvelle
+// base> <ancienne>` : l'hôte retient l'ancienne), et le ticket repasse en `dev`, puis par la QA. La
+// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas finie, que la
+// photographie remet en `dev`. Rien n'est replacé quand elle n'a aucun travail (jamais confiée), ni
+// quand un exécuteur la tient (`in-dev`) : il n'est pas arraché à sa mission.
+async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
+  const { tickets } = d;
+  if (ticket.repositories.length !== 1) return;
+  const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+  const merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+  const first = stackOf(subtasks, ticket.repositories[0]!.name, merged)[0];
+  if (first === undefined) return;
+  const worked = first.status === "done" || first.status === "in-dev" ||
+    (first.status === "ready" && (await tickets.listRuns({ ticket: ticket.id })).some((r) => r.subtask === first.id));
+  if (!worked) return;
+  if (first.status === "in-dev") {
+    // Un exécuteur la tient : elle garde les commits du ticket annulé, que `forge ship` listerait comme
+    // ceux du ticket. Le dire (une fois) : l'humain la replace d'une correction une fois la mission finie.
+    const note = `[forge replace] ${first.id} is under way and still carries the commits of the cancelled ticket`;
+    const { comments } = await tickets.listComments({ ticket: ticket.id });
+    if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
+      await tickets.addComment({
+        ticket: ticket.id, author: "orchestrator", kind: "note", subtask: first.id,
+        text: `${note}\nIt was not rebased onto its new base because an executor holds it: until it is rebased, the ticket carries those commits and forge ship lists them as its own.\n`,
+      });
+    }
+    d.log(`replace ${ticket.id}: ${first.id} is in-dev, not rebased`);
+    return;
+  }
+  await tickets.setSubtaskStatus({ id: first.id, status: "ready", reason: "rebase" });
+  if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
+  d.log(`replace ${ticket.id}: ${first.id} to rebase onto its new base`);
 }
 
 // Aucune sous-tâche confiée ou finie, aucun passage : le ticket n'a pas encore reçu d'exécuteur.
@@ -479,7 +559,7 @@ async function changeDepends(d: ChannelDeps, id: string, on: unknown, add: boole
   const already = add ? had.includes(on) : !had.includes(on);
   const next = add ? (already ? had : [...had, on]) : had.filter((x) => x !== on);
   if (!already) {
-    await writeDependsOn(d, id, next, what);
+    await writeDependsOn(d, id, next, what, true);
     d.log(`${what} ${id}: ${on}`);
   }
   // La réponse d'un geste (décision 98), avec la liste qui en résulte.
@@ -662,8 +742,17 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Ce qu'il attend (T-12) : l'état de chaque ticket attendu, et s'il est retenu par eux.
       const waits = waitLines(ticket, new Map((ticket.dependsOn ?? []).length === 0 ? [] : (await tickets.listTickets({})).tickets.map((t) => [t.id, t])));
       const retained = isRetained(ticket, waits, subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0);
+      // `startsFrom` (T-23) : la branche du ticket attendu, candidate (le sommet de sa pile entière), tant que
+      // ce ticket existe : la pile fusionnée, le ticket replacé ou le ticket attendu réécrit n'y changent rien.
+      // Le contrôle ne décide pas de la limite : `forge ship`, `fetch` et `review` la décident (T-23.2).
+      let from: string | null = null;
+      const on = ticket.dependsOn ?? [];
+      if (on.length === 1) {
+        const waited = await tickets.getTicket({ id: on[0]! }).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
+        if (waited !== null) from = candidateBranch(ticket, { ticket: waited, subtasks: await tickets.listSubtasks({ ticket: waited.id }) });
+      }
       return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions, dependsOn: waits, retained };
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained, startsFrom: from };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };

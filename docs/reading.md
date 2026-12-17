@@ -346,6 +346,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   `[forge fixes] received`; `wait` is one of the `pendingWait` values of `forge tickets --json`,
   and `closed` says the ticket is cancelled or done, so the review will never be created);
   an empty list when none wait; absent from an older host's answer.
+- `startsFrom` (T-23): `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
@@ -544,7 +545,7 @@ and never checked; the loop sends none).
 | `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
 | `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version; the split's approval creates the stack from it and launches the ticket (`dev`) |
 | `ticket.cancel` `{id}` | any status but `done` | cancels the ticket; whoever sends it asked the human first. A `done` ticket is refused with `phase` |
-| `ticket.depends-add` `{id, on}`, `ticket.depends-remove` `{id, on}` | `todo` or `spec` (not launched) | makes the ticket wait for the ticket `on`, or stop; refused with `refused`: an unknown ticket, the ticket itself, a loop, a cancelled ticket, a ticket base that does not keep the data; `already` is true when the wait was already there (or already gone), and nothing is written then |
+| `ticket.depends-add` `{id, on}`, `ticket.depends-remove` `{id, on}` | `todo` or `spec` (not launched); a started ticket (`dev`, `qa`, `human-review`, `pr-review`) only while it waits for a cancelled ticket, and then it can add only a ticket that passed its QA; once the cancelled one is gone the ticket is rebased onto its new base | makes the ticket wait for the ticket `on`, or stop; refused with `refused`: an unknown ticket, the ticket itself, a loop, a cancelled ticket, a ticket base that does not keep the data; `already` is true when the wait was already there (or already gone), and nothing is written then |
 | `ticket.priority` `{id, priority}` | any status but `done` and `cancelled` | sets the priority, an integer from 0 (none) to 4 (1 the most urgent); it counts at the next distribution, a mission under way is never taken back. Refused with `phase` on a `done` or `cancelled` ticket, with `refused` for a value outside 0 to 4 or when the connector's adapter does not take priority changes |
 | `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 

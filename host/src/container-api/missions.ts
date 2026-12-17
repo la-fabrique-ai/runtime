@@ -166,7 +166,7 @@ function parseStack(v: unknown): StackBranch[] {
   return v.map((b, i) => {
     const where = `stack: branches[${i}]`;
     if (!isObj(b)) throw new ForgeError(`${where} must be an object`);
-    unknownFields(where, b, ["repository", "branch", "base", "top"]);
+    unknownFields(where, b, ["repository", "branch", "base", "top", "fromTicket"]);
     const { repository, branch, base } = b;
     const top = b.top ?? null;
     if (top !== null && (typeof top !== "string" || !top.startsWith("agent/") || !isSubtaskId(top.slice("agent/".length)))) {
@@ -178,7 +178,10 @@ function parseStack(v: unknown): StackBranch[] {
     }
     if (typeof base !== "string") throw new ForgeError(`${where}.base must be a string`);
     checkBase(base, branch.slice("agent/".length), "stack");
-    return { repository, branch, base, top: top as string | null };
+    const fromTicket = b.fromTicket ?? false;
+    if (typeof fromTicket !== "boolean") throw new ForgeError(`${where}.fromTicket must be a boolean`);
+    if (fromTicket && base.startsWith("origin/")) throw new ForgeError(`${where}.fromTicket needs a base that is a branch of another ticket`);
+    return { repository, branch, base, top: top as string | null, ...(fromTicket && { fromTicket }) };
   });
 }
 
@@ -1424,6 +1427,17 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
     const builtOn = record?.builtOn ?? null;
     if (!b.base.startsWith("origin/")) {
       const baseTip = await tip(team, `refs/heads/${b.base}`);
+      if (b.fromTicket === true && builtOn !== null && baseTip !== null && baseTip !== builtOn) {
+        // La base est le sommet d'un autre ticket (T-23) : elle a avancé. Replacer seulement si elle a été
+        // réécrite (builtOn n'en est plus un ancêtre) ou si la fusion d'essai entre en conflit.
+        // Le sommet de la pile attendue de ce ticket (pas sa première branche) : c'est lui qui sera livré.
+        const own = await tip(team, `refs/heads/${b.top ?? b.branch}`);
+        const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", builtOn, baseTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS });
+        let clean = false;
+        if (a.code === 0 && own !== null) clean = (await trialMerge(ctx, b.repository, baseTip, own, `${b.top ?? b.branch} with ${b.base}`, builtOn)) === "clean";
+        out.push({ branch: b.branch, current: clean, builtOn, behind: true });
+        continue;
+      }
       out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn, behind: false });
       continue;
     }

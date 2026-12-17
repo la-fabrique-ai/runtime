@@ -55,8 +55,12 @@ export function activeSubtask(subtasks: Subtask[]): Subtask | null {
 // positions gardent leurs trous : rien n'est renuméroté.
 // Une sous-tâche fusionnée sort de la pile : la première qui ne l'est pas a la
 // base du dépôt.
-export function missionBase(ticket: Ticket, subtasks: Subtask[], s: Subtask, merged: Set<string> = new Set()): string {
-  if (s.kind === "fix") return missionBase(ticket, subtasks, fixedBy(subtasks, s, merged), merged);
+// `from` (T-23) : la branche du ticket attendu d'où le ticket part (`startsFrom`) ; la première
+// sous-tâche de la pile s'y pose au lieu de la base du dépôt.
+export function missionBase(
+  ticket: Ticket, subtasks: Subtask[], s: Subtask, merged: Set<string> = new Set(), from: string | null = null,
+): string {
+  if (s.kind === "fix") return missionBase(ticket, subtasks, fixedBy(subtasks, s, merged), merged, from);
   const below = stackOf(subtasks, s.repository, merged).filter((x) => x.position < s.position).at(-1);
   // Une sous-tâche se pose sur celle d'en dessous une fois finie : un rang qui
   // passe avant la position la poserait sur un travail pas fini, que l'hôte
@@ -65,6 +69,7 @@ export function missionBase(ticket: Ticket, subtasks: Subtask[], s: Subtask, mer
     throw new RuleError(`${s.id} comes before ${below.id} by its rank, but sits above it in the stack, and ${below.id} is not done: fix their ranks or positions`);
   }
   if (below !== undefined) return `agent/${below.id}`;
+  if (from !== null) return from;
   const repo = ticket.repositories.find((r) => r.name === s.repository);
   if (!repo) throw new RuleError(`repository ${s.repository} is not declared on the ticket`);
   if (repo.base.startsWith("stack:")) throw new RuleError(`base ${repo.base} of ${s.repository} is a stack, not supported yet`);
@@ -75,13 +80,13 @@ export function missionBase(ticket: Ticket, subtasks: Subtask[], s: Subtask, mer
 // l'ordre d'entrée (priorité) est conservé, une erreur de règle devient un problème.
 // Un ticket de `waiting` (une question attend l'humain) n'en donne aucun.
 export function candidates(
-  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string> }[],
+  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string>; from?: string | null }[],
   held: Set<string>,
   waiting: Set<string> = new Set(),
 ): { candidates: Candidate[]; problems: string[] } {
   const out: Candidate[] = [];
   const problems: string[] = [];
-  for (const { ticket, subtasks, merged = new Set<string>() } of tickets) {
+  for (const { ticket, subtasks, merged = new Set<string>(), from = null } of tickets) {
     if (waiting.has(ticket.id)) continue;
     if (subtasks.length > 0 && live(subtasks).length === 0) {
       problems.push(`${ticket.id}: every sub-task is cancelled: cancel the ticket or add sub-tasks`);
@@ -91,7 +96,7 @@ export function candidates(
     if (!subtask || subtask.status !== "ready" || held.has(subtask.id)) continue;
     try {
       out.push({
-        ticket, subtask, base: missionBase(ticket, subtasks, subtask, merged),
+        ticket, subtask, base: missionBase(ticket, subtasks, subtask, merged, from),
         kind: subtask.reason === "rebase" ? "rebase" : "dev", branch: branchOf(subtasks, subtask, merged),
       });
     } catch (e) {
@@ -106,11 +111,11 @@ export function candidates(
 // une sous-tâche d'implémentation ; l'ordre d'entrée (priorité) est conservé.
 // Un ticket de plusieurs dépôts n'en a pas encore (partie 4).
 export function qaCandidates(
-  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string> }[],
+  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string>; from?: string | null }[],
 ): { candidates: QaCandidate[]; problems: string[] } {
   const out: QaCandidate[] = [];
   const problems: string[] = [];
-  for (const { ticket, subtasks, merged = new Set<string>() } of tickets) {
+  for (const { ticket, subtasks, merged = new Set<string>(), from = null } of tickets) {
     if (!finished(subtasks)) continue;
     if (ticket.repositories.length > 1) {
       problems.push(`${ticket.id}: several repositories: QA comes with part 4`);
@@ -123,8 +128,14 @@ export function qaCandidates(
       const top = stack[stack.length - 1]!;
       // Une branche posée sur l'origine se fusionne à l'essai par le haut de sa pile (décision 48).
       const branches = stack.map((s) => {
-        const base = missionBase(ticket, subtasks, s, merged);
-        return { repository: s.repository, branch: `agent/${s.id}`, base, top: base.startsWith("origin/") ? `agent/${top.id}` : null };
+        const base = missionBase(ticket, subtasks, s, merged, from);
+        return {
+          repository: s.repository, branch: `agent/${s.id}`, base,
+          // Le haut de la pile : pour l'origine, et pour la première branche d'un ticket qui part d'un autre.
+          top: base.startsWith("origin/") || (from !== null && base === from) ? `agent/${top.id}` : null,
+          // La première branche d'un ticket qui part d'un autre : replacée seulement sur une base réécrite ou un conflit.
+          ...(from !== null && base === from && { fromTicket: true }),
+        };
       });
       const fixes = live(subtasks).filter((s) => s.kind === "fix" && s.repository === repository).sort((a, b) => a.rank - b.rank);
       out.push({ ticket, top, base: branches[branches.length - 1]!.base, stack: branches, subtasks: stack, fixes });
@@ -140,7 +151,7 @@ export function qaCandidates(
 // piles, comme pour une QA, pour que l'hôte dise si l'une entre en conflit avec
 // sa base (décision 48).
 export function stacksToWatch(
-  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string> }[],
+  tickets: { ticket: Ticket; subtasks: Subtask[]; merged?: Set<string>; from?: string | null }[],
 ): { candidates: QaCandidate[]; problems: string[] } {
   return qaCandidates(tickets);
 }

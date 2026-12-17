@@ -14,6 +14,7 @@ import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, ty
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
+import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 // Un tour : les tests passent leurs dépendances telles quelles.
 const turn = tick;
 // Les lignes des problèmes d'un tour, telles que le journal les écrit.
@@ -148,7 +149,9 @@ class FakeHost implements HostApi {
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
   }
+  stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
+    this.stackCalls.push(...branches);
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
     return branches.map((b) => ({ branch: b.branch, current: true, builtOn: null, behind: false, ...this.stackStates.get(b.branch) }));
   }
@@ -1926,6 +1929,202 @@ test("a ticket already started is not held by a wait added later", async () => {
   await tickets.setTicketDependsOn!({ id: "T-2", dependsOn: ["T-1"] });
   const r = await turn({ tickets, host, cursor, satisfied: new Map() });
   assert.deepEqual(assignedTo(r), ["T-2.2"]);
+});
+
+// T-23 : un ticket qui en attend un seul part du sommet de sa pile, dès sa QA passée (règle 3).
+async function waited(tickets: Connector, status: "dev" | "qa" | "human-review" | "pr-review" | "done" | "cancelled"): Promise<void> {
+  // T-1 (une sous-tâche) finie, dans l'état voulu ; T-2 reste en dev et occupe un exécuteur de moins.
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-1", status });
+}
+const baseOf = (host: FakeHost, subtask: string) => host.assigned.find((x) => x.mission.subtask === subtask)?.mission.base;
+
+test("a ticket that waits for one ticket starts from its top once that ticket has passed its QA, not before", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  host.fetchedAt = 1e15;
+  for (const before of ["dev", "qa"] as const) {
+    await waited(tickets, before);
+    const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+    assert.equal(assignedTo(r).includes("T-3.1"), false, before);
+  }
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  assert.ok(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() })).includes("T-3.1"));
+  assert.equal(baseOf(host, "T-3.1"), "agent/T-1.1");
+});
+
+test("several awaited tickets: the ticket stays held until they are merged, whatever their state", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1", "T-2"]);
+  await waited(tickets, "human-review");
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  host.fetchedAt = 1e15;
+  assert.equal(assignedTo(await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() })).includes("T-3.1"), false);
+});
+
+test("a ticket that starts from another is put back on it when it conflicts with the rewritten branch, and not otherwise", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await waited(tickets, "human-review");
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  host.finish(host.assigned.find((x) => x.mission.subtask === "T-3.1")!.to);
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal((await tickets.getTicket({ id: "T-3" })).status, "qa");
+  await tickets.setTicketStatus({ id: "T-3", status: "human-review" });
+  // La base n'a pas changé de sens : rien ne bouge.
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal((await tickets.getTicket({ id: "T-3" })).status, "human-review");
+  // Le ticket attendu est réécrit : la branche d'en dessous n'est plus sa base.
+  host.stackStates.set("agent/T-3.1", { current: false, builtOn: "old" });
+  host.executors.forEach((e) => { e.mission = null; e.session = "idle"; });
+  host.assigned.length = 0;
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "ready");
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "in-dev");
+  assert.deepEqual(host.assigned.filter((x) => x.mission.ticket === "T-3").map((x) => [x.mission.kind, x.mission.subtask, x.mission.base]), [["rebase", "T-3.1", "agent/T-1.1"]]);
+});
+
+test("a ticket that starts from another is not put back while that ticket is back in dev or qa, only once it passed its QA again", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await waited(tickets, "human-review");
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  host.finish(host.assigned.find((x) => x.mission.subtask === "T-3.1")!.to);
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  await tickets.setTicketStatus({ id: "T-3", status: "human-review" });
+  // The host says the first branch is stale (its base was rewritten or conflicts), the awaited ticket is back in dev.
+  host.stackStates.set("agent/T-3.1", { current: false, builtOn: "old" });
+  host.stackCalls.length = 0;
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "done");
+  assert.equal(host.stackCalls.some((b) => b.branch === "agent/T-3.1" && b.fromTicket === true), true);
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "done");
+  // Its QA passed again: the stale branch is put back.
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(await status(tickets, "T-3.1"), "ready");
+});
+
+test("the awaited ticket cancelled: a ticket that has not started stops with a question, asked once", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  for (let i = 0; i < 2; i++) await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  const asked = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.text.startsWith("[forge wait] cancelled T-1"));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.subtask, "T-3.1");
+  assert.equal(assignedTo({ assigned: host.assigned.map((x) => ({ subtask: x.mission.subtask })) }).includes("T-3.1"), false);
+});
+
+test("the awaited ticket cancelled after the ticket started from it: it stops with a question, nothing is thrown away", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 2, rank: 2, kind: "implementation", title: "Second", text: "s2" });
+  await waited(tickets, "human-review");
+  const host = new FakeHost(["a", "b", "c", "d"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  host.finish(host.assigned.find((x) => x.mission.subtask === "T-3.1")!.to);
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  host.assigned.length = 0;
+  await turn({ tickets, host, cursor, satisfied: new Map() });
+  assert.equal(host.assigned.some((x) => x.mission.subtask === "T-3.2"), false);
+  assert.equal((await tickets.listRequests({ ticket: "T-3", open: true })).length, 1);
+  assert.equal(await status(tickets, "T-3.1"), "done");
+});
+
+test("the awaited ticket cancelled: a ticket in any phase stops on the question, asked once, and nothing is launched for it", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 2, rank: 2, kind: "implementation", title: "Second", text: "s2" });
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    if (phase !== "dev") await tickets.setSubtaskStatus({ id: "T-3.2", status: "done" });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    for (let i = 0; i < 2; i++) await turn({ tickets, host, cursor, satisfied: new Map() });
+    const asked = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.text.startsWith("[forge wait] cancelled T-1"));
+    assert.equal(asked.length, 1, phase);
+    assert.equal(asked[0]!.subtask, "T-3.1", phase);
+    assert.equal(host.assigned.some((x) => x.mission.ticket === "T-3"), false, phase);
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, phase, phase);
+  }
+});
+
+test("the awaited ticket cancelled, then the wait removed by the human: the ticket is rebased onto the default branch, in every phase", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.equal((await tickets.listRequests({ ticket: "T-3", open: true })).length, 1, phase);
+    const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+    const r = await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-3", on: "T-1" }), "human");
+    assert.equal((r as { ok: boolean }).ok, true, phase);
+    assert.equal((await tickets.listRequests({ ticket: "T-3", open: true })).length, 0, phase);
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.deepEqual(host.assigned.filter((x) => x.mission.ticket === "T-3").map((x) => [x.mission.kind, x.mission.subtask, x.mission.base]), [["rebase", "T-3.1", "origin/main"]], phase);
+  }
+});
+
+test("the awaited ticket cancelled, the wait removed while the first sub-task is in-dev: it is not rebased, and the ticket says so once", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setSubtaskStatus({ id: "T-3.1", status: "in-dev" });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+  await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-3", on: "T-1" }), "human");
+  await handleChannel(d, JSON.stringify({ op: "depends-add", id: "T-3", on: "T-2" }), "human").catch(() => {});
+  assert.equal(await status(tickets, "T-3.1"), "in-dev");
+  const notes = (await tickets.listComments({ ticket: "T-3" })).comments.filter((c) => c.text.startsWith("[forge replace] T-3.1"));
+  assert.equal(notes.length, 1);
+});
+
+test("a Pilot question that starts like the cancellation question does not silence it", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.openRequest({ ticket: "T-3", subtask: null, text: "[forge wait] cancelled T-1\nnoise\n", context: "ctx" });
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 1e15;
+  await turn({ tickets, host, cursor: memCursor(), satisfied: new Map() });
+  const asked = (await tickets.listRequests({ ticket: "T-3" })).filter((r) => r.subtask === "T-3.1" && r.text.startsWith("[forge wait] cancelled T-1"));
+  assert.equal(asked.length, 1);
+});
+
+test("the awaited ticket cancelled, then the ticket cancelled by the human: nothing is launched for it", async () => {
+  for (const phase of ["dev", "qa", "human-review", "pr-review"] as const) {
+    const { tickets } = await setup();
+    await waiter(tickets, ["T-1"]);
+    await tickets.setSubtaskStatus({ id: "T-3.1", status: "done" });
+    await tickets.setTicketStatus({ id: "T-3", status: phase });
+    await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const host = new FakeHost(["a", "b", "c", "d"]);
+    const cursor = memCursor();
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    const d = { tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+    await handleChannel(d, JSON.stringify({ op: "cancel", id: "T-3" }), "human");
+    await turn({ tickets, host, cursor, satisfied: new Map() });
+    assert.equal((await tickets.getTicket({ id: "T-3" })).status, "cancelled", phase);
+    assert.equal(host.assigned.some((x) => x.mission.ticket === "T-3"), false, phase);
+  }
 });
 
 // L'ordre de distribution (T-15) : priorité 1 à 4, puis 0, puis le numéro ;
