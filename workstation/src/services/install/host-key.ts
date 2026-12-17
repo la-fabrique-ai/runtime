@@ -27,23 +27,33 @@ export type CertificateProbe = "holds" | "refused" | "unreachable";
 // Would OpenSSH accept this host on the strength of a certificate signed by `authority`? Asked on a
 // scratch known_hosts that holds the `@cert-authority` line and nothing else (no pinned key: a host
 // without a valid certificate is refused, not accepted). No key is offered (PreferredAuthentications=none),
-// so a host that is not what it says learns nothing and the agent is never touched: the host key is
-// checked first, and what comes after is "Permission denied" for a host that passed.
+// so the agent is never touched.
+//
+// What decides is never text the peer can write. ssh's own debug log goes to a file of ours (-E): ssh
+// writes there, with every control character of what it logs escaped (so no one line can be forged), and
+// the peer's pre-auth banner and error text go to stderr, which is not read. The proof is the one line ssh
+// logs when the host key check passes on a certificate, `Host '<address>' is known and matches the
+// ED25519-CERT host certificate.`: it holds nothing the peer sends, and the only known_hosts line it can
+// match is our authority.
 export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string): Promise<CertificateProbe> {
   const line = authorityLine(host, authority);
   if (line === null) return "refused";
   const dir = mkdtempSync(join(tmpdir(), "forge-probe-"));
   try {
     const known = join(dir, "known_hosts");
+    const log = join(dir, "ssh.log");
     writeFileSync(known, `${line}\n`, { mode: 0o600 });
     const r = await ctx.exec([
-      "ssh", "-F", "/dev/null", "-o", `UserKnownHostsFile=${known}`, "-o", "GlobalKnownHostsFile=/dev/null",
+      "ssh", "-v", "-E", log, "-F", "/dev/null", "-o", `UserKnownHostsFile=${known}`, "-o", "GlobalKnownHostsFile=/dev/null",
       "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none",
       "-o", "ConnectTimeout=10", "-p", String(host.port), "-l", host.user, host.address, "--", "true",
     ], { timeoutMs: 30_000 });
-    // Past the host-key check ssh asks for authentication, and gets none to offer.
-    if (/permission denied/i.test(r.stderr)) return "holds";
-    if (/host key verification failed|no ed25519 host key is known|host key for .* has changed/i.test(r.stderr)) return "refused";
+    if (r.timedOut) return "unreachable";
+    const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+    const proof = `debug1: Host '${hostPattern(host)}' is known and matches the ED25519-CERT host certificate.`;
+    if (text.split("\n").includes(proof)) return "holds";
+    // Refused: ssh got as far as the host key and turned it down. Only the log says so, as well.
+    if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) return "refused";
     return "unreachable";
   } finally {
     rmSync(dir, { recursive: true, force: true });

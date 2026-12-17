@@ -14,7 +14,7 @@ for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_PANE_ID", "HERDR_SOCKET_P
 // `input` : la règle ne prend qu'un appel dont l'entrée contient ce texte (le verbe d'une requête de `forge rpc`).
 export type ExecRule = {
   match: string; input?: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean;
-  respond?: (opts: ExecOptions | undefined) => void;
+  respond?: (opts: ExecOptions | undefined, argv: string[]) => void;
 };
 
 export type FakeOptions = {
@@ -65,7 +65,7 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
     const joined = argv.join(" ");
     for (const rule of rules) {
       if (joined.includes(rule.match) && (rule.input === undefined || (callOpts?.input ?? "").includes(rule.input))) {
-        rule.respond?.(callOpts);
+        rule.respond?.(callOpts, argv);
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }

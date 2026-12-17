@@ -32,8 +32,23 @@ const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherOtherOtherOtherOther
 const ADDRESS = "203.0.113.10";
 const AGENT: ExecRule = { match: "ssh-add -L", stdout: `${KEY}\n` };
 // What OpenSSH says about the host key: accepted on the certificate (then no key to offer), or refused.
-const CERTIFIED: ExecRule = { match: "PreferredAuthentications=none", code: 255, stderr: "forge@203.0.113.10: Permission denied (publickey).\n" };
-const UNCERTIFIED: ExecRule = { match: "PreferredAuthentications=none", code: 255, stderr: "No ED25519 host key is known for 203.0.113.10 and you have requested strict checking.\nHost key verification failed.\n" };
+// ssh -E <file> is where the probe reads its answer: the debug log ssh itself writes, never the text on stderr.
+const sshLog = (argv: string[]): string => argv[argv.indexOf("-E") + 1];
+const CERTIFIED: ExecRule = {
+  match: "PreferredAuthentications=none", code: 255, stderr: "forge@203.0.113.10: Permission denied (publickey).\n",
+  respond: (_o, argv) => writeFileSync(sshLog(argv), `debug1: Server host certificate: ssh-ed25519-cert-v01@openssh.com SHA256:x\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\n`),
+};
+const UNCERTIFIED: ExecRule = {
+  match: "PreferredAuthentications=none", code: 255, stderr: "No ED25519 host key is known for 203.0.113.10 and you have requested strict checking.\nHost key verification failed.\n",
+  respond: (_o, argv) => writeFileSync(sshLog(argv), "debug1: Server host key: ssh-ed25519 SHA256:x\n"),
+};
+// A peer without a certificate that prints what a certified host would: in its banner (stderr), and in what the
+// log keeps of its text, with a newline escaped as ssh does. Nothing of that decides.
+const LIAR: ExecRule = {
+  match: "PreferredAuthentications=none", code: 255,
+  stderr: `Permission denied (publickey).\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\n`,
+  respond: (_o, argv) => writeFileSync(sshLog(argv), `debug1: Server host key: ssh-ed25519 SHA256:x\ndebug1: Authentications that can continue: x\\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\\n\n`),
+};
 const SCAN: ExecRule = { match: "ssh-keyscan", stdout: `${ADDRESS} ${HOST_KEY}\n` };
 const FINGERPRINT: ExecRule = { match: "ssh-keygen -l -f", stdout: "256 SHA256:abcdefghijklmnop (ED25519)\n" };
 const HELLO = rpcAnswers("hello", { protocol: 1, commit: null, verbs: [] });
@@ -73,6 +88,13 @@ test("an attached host counts as installed: start, update and init test stepsFor
   await cmdAttach(ctx, ADDRESS, { platform: "linux" });
   const [h] = loadHosts();
   assert.ok(stepsFor(h.kind).every((s) => h.done.includes(s)), h.done.join(","));
+});
+
+test("a peer without a certificate that prints the words of a certified host is not taken for one (rule 1)", async () => {
+  const ctx = fakeContext({ rules: attachRules(LIAR, SCAN, FINGERPRINT), answers: ["", "acme", false] });
+  assert.equal(await cmdAttach(ctx, ADDRESS, { platform: "linux" }), 1);
+  assert.match(ctx.out_lines.join("\n"), /SHA256:abcdefghijklmnop/);
+  assert.equal(written(), false);
 });
 
 test("an uncertified host: the fingerprint is shown, a no writes nothing, a yes pins the key", async () => {

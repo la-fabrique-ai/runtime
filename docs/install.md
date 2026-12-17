@@ -307,7 +307,9 @@ Host forge-local
 - forge writes your home's full path where this shows `~`.
 - `HostKeyAlias` and `accept-new`: the VM's port and host key change when it
   is recreated, so its key is pinned under a stable name. A remote host's
-  block has neither: OpenSSH asked about its key at the first connection.
+  block has neither, and says `StrictHostKeyChecking yes`: its key is the one
+  `forge install` or `forge attach` pinned, or one its certificate vouches for,
+  and a key ssh does not know is refused, never asked about.
 - `IdentityFile` names the public half of your GitHub key, which stays in
   your agent; `IdentitiesOnly` offers only that key.
 - An `IdentityAgent` line comes before `ForwardAgent` when your ssh uses
