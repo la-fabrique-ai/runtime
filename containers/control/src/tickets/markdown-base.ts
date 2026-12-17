@@ -212,6 +212,9 @@ export interface MarkdownBase extends Connector {
   // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
   // lecture de l'epic : ticket.md ne change que s'ils ont changé.
   setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
+  // L'UUID décide, la clé suit : une tâche déjà importée revue sous une autre clé
+  // (backlog renommé) met à jour la clé et le backlog enregistrés, ticket et reçu.
+  setStudioKey(origin: string, ticket: string, uuid: string, key: string, backlog: string): boolean;
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -706,6 +709,26 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const next = { "studio-sprint": sprint?.name ?? "", "studio-sprint-state": sprint?.state ?? "", "studio-rank": rank ?? "" };
       if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
       replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+      return true;
+    },
+    setStudioKey(origin, ticket, uuid, key, backlog) {
+      if (!isTicketId(ticket) || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio key target");
+      const path = join(ticketDir(ticket), "ticket.md");
+      requireTicket(ticket);
+      const current = readDocument(path);
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
+        throw new StudioBaseError("Studio key: the ticket's provenance changed.");
+      }
+      if (current.fields["studio-key"] === key && current.fields["studio-backlog"] === backlog) return false;
+      const next = { "studio-key": key, "studio-backlog": backlog };
+      replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+      // Le reçu garde la même identité : sans cela, une restauration du ticket
+      // redonnerait l'ancienne clé.
+      const receipt = join(receipts(origin), uuid + ".md");
+      if (existsSync(receipt)) {
+        const r = readDocument(receipt);
+        if (r.fields["studio-id"] === uuid && r.fields.id === ticket) replaceFile(receipt, formatDocument({ ...r.fields, ...next }, r.body));
+      }
       return true;
     },
     recoverStudioImports(origin) {

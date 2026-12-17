@@ -563,11 +563,12 @@ setting.
 - **The squad's pause is never lifted by an error.** A failed read of the squad,
   a 404 included, keeps the last known state and reports a problem. "No pause"
   is read only from an answer that says so.
-- **After the fix, sending resumes by itself.** Run `forge connect studio`
-  again with the new backlog key. Runtime does not rewrite the `studio-key` and
-  `studio-backlog` of a ticket already imported: a ticket whose recorded key no
-  longer answers keeps waiting and keeps reporting the problem until the human
-  corrects it.
+- **After the fix, everything resumes by itself.** Run `forge connect studio`
+  again with the new backlog key. When the import sees a task it already
+  knows (by its UUID, from the same origin) under another key, it updates the
+  `studio-key` and `studio-backlog` recorded in the ticket, so the journey
+  events, agent-run reports and publications that were waiting go to the new
+  key. No prefix to declare and no file to edit by hand.
 - **What was lost before the fix is not redone.** Events and reports that an
   earlier version dropped on a 404 are not rebuilt.
 
