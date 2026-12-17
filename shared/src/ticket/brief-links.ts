@@ -12,7 +12,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { ConnectorError, isTicketId } from "./model.ts";
 
-export type BriefLink = { path: string; hash: string | null };
+// `version` : le numéro que l'hôte donnait au brief du fichier quand le lien a pris ce hash (T-41) ; absent d'un lien
+// posé avant les numéros.
+export type BriefLink = { path: string; hash: string | null; version?: number };
 
 // Le nom d'un jeu : celui d'un dépôt (REPO_NAME de project-config.ts).
 const SET_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -120,10 +122,11 @@ export function readLinks(store: string, ticket: string): BriefLink[] {
   }
   const links = (v as { version?: unknown; links?: unknown })?.links;
   if ((v as { version?: unknown })?.version !== 1 || !Array.isArray(links) ||
-    !links.every((l) => splitStorePath((l as BriefLink)?.path) !== null && ((l as BriefLink).hash === null || typeof (l as BriefLink).hash === "string"))) {
+    !links.every((l) => splitStorePath((l as BriefLink)?.path) !== null && ((l as BriefLink).hash === null || typeof (l as BriefLink).hash === "string") &&
+      ((l as BriefLink).version === undefined || (Number.isSafeInteger((l as BriefLink).version) && (l as BriefLink).version! >= 0)))) {
     throw damaged();
   }
-  return (links as BriefLink[]).map((l) => ({ path: l.path, hash: l.hash }));
+  return (links as BriefLink[]).map((l) => (l.version === undefined ? { path: l.path, hash: l.hash } : { path: l.path, hash: l.hash, version: l.version }));
 }
 
 export function writeLinks(store: string, ticket: string, links: BriefLink[]): void {

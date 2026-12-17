@@ -126,7 +126,7 @@ async function dispatch(
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, model: relay.model, effort: relay.effort });
-    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json, brief: laptop.brief });
+    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json, brief: laptop.brief, force });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
       // forge ticket <id> prs (lot 5), or one ticket whole.

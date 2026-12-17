@@ -34,6 +34,7 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
     return remove(ctx, folder, opts);
   }
   if ((sub !== "push" && sub !== "pull") || args.length > 2) throw new ForgeError(USAGE);
+  if (opts.force && sub !== "push") throw new ForgeError(`--force only goes with push: forge briefs push --brief <brief> --force\n${USAGE}`);
   if (opts.brief !== undefined && sub !== "push") throw new ForgeError(`--brief only goes with push: forge briefs push --brief <brief>\n${USAGE}`);
   // Sans dossier : celui que forge project a retenu pour l'hôte, et son jeu.
   if (folder === undefined) {

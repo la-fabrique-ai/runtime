@@ -48,17 +48,18 @@ export function briefsReceiveRefused(): never {
   throw new ForgeError("this host keeps a version for each brief and no longer takes a whole set: update forge on your machine (forge update), then forge briefs push");
 }
 
-// `forge team briefs-push <set> <seen>` : l'archive, d'abord dans un fichier du dossier des briefs, remplace les
+// `forge team briefs-push <set> <seen> [force]` : l'archive, d'abord dans un fichier du dossier des briefs, remplace les
 // briefs qu'elle porte ; une ligne JSON dit ce qui a changé et la version de chacun.
-export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | undefined, seenText: string | undefined, read: () => Promise<Buffer>): Promise<number> {
+export async function briefsPush(ctx: Context, p: ProjectConfig, set: string | undefined, seenText: string | undefined, flag: string | undefined, read: () => Promise<Buffer>): Promise<number> {
   const store = briefsDir(p);
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
+  if (flag !== undefined && flag !== "force") throw new ForgeError(`briefs-push takes no argument ${JSON.stringify(flag)}: update forge on your machine`);
   const seen = parseSeen(seenText);
   const archive = join(store, `.incoming-${randomUUID()}.tar`);
   let received: Pushed;
   try {
     writeFileSync(archive, await read(), { mode: 0o600, flag: "wx" });
-    received = readable(() => pushEntries(store, set, archive, seen));
+    received = readable(() => pushEntries(store, set, archive, seen, flag === "force"));
   } finally {
     rmSync(archive, { force: true });
   }

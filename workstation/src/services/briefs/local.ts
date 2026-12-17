@@ -10,11 +10,11 @@ import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { laptopDataDir } from "../install/paths.ts";
 
 export const USAGE = `Usage: forge briefs [--host <name>]
-       forge briefs push [<folder>] [--name <set>] [--brief <brief>] [--host <name>]
+       forge briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--host <name>]
        forge briefs pull [<folder>] [--name <set>] [--host <name>]
        forge briefs show <set>[/<path>] [--json] [--host <name>]
        forge briefs entries <set> [--host <name>]
-       forge briefs remove <set> [--host <name>]   (asks first)`;
+       forge briefs remove <set>[/<brief>] [--host <name>]   (asks first)`;
 
 // What a push sent, per host and set, in forge's data on this machine: never in
 // the human's folder, where a `git add .` would commit it. A record an earlier
@@ -60,7 +60,7 @@ export function changedBriefs(dir: string, paths: string[], record: Record_ | nu
 
 export const MIB = 1024 * 1024;
 
-export type BriefsOptions = { host?: string; name?: string; json?: boolean; brief?: string };
+export type BriefsOptions = { host?: string; name?: string; json?: boolean; brief?: string; force?: boolean };
 
 export function setName(dir: string, wanted: string | undefined): string {
   const name = wanted ?? basename(dir).toLowerCase();

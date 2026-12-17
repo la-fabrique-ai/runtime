@@ -221,7 +221,14 @@ export async function pushBriefs(forge: Forge, folder: string, name?: string): P
     if (!result.timedOut && result.code === 127) throw new CommandError(UNREACHABLE);
     if (result.timedOut || result.code !== 1) throw unknown;
     const reason = result.stderr.split("\n").filter(line => !line.startsWith("pilot_notice_unconfirmed:")).join("\n").trimStart().replace(/^Error: /, "");
-    if (!result.stdout && reason.startsWith("brief_push_refused:")) throw new CommandError(REFUSED);
+    if (!result.stdout && reason.startsWith("brief_push_refused:")) {
+      // L'hôte tient une version que ce poste n'a pas vue (T-41) : le même remède que le terminal, rapatrier d'abord.
+      if (/forge briefs pull first/.test(reason)) {
+        const named = [...reason.matchAll(/(?:^|[;:] )([A-Za-z0-9._ -]+) is at version \d+ on the host/g)].map((m) => m[1]!);
+        throw new CommandError(`Dépôt refusé : l’hôte a une version${named.length === 1 ? "" : "s"} plus récente${named.length === 1 ? "" : "s"} ${named.length > 0 ? `de « ${named.join(" », « ")} » ` : "d’un brief "}que cette machine n’a pas vue${named.length === 1 ? "" : "s"}. Rapatriez d’abord avec « forge briefs pull », puis déposez à nouveau.`, "brief_stale");
+      }
+      throw new CommandError(REFUSED);
+    }
     try { await listBriefs(forge, set); } catch { throw unknown; }
     // A previous deposit may have left a readable set under this name. Only the
     // post-acknowledgement receipt diagnostic establishes this push reached the host.

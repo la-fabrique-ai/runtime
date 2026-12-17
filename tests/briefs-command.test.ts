@@ -136,7 +136,7 @@ test("a folder that is not a set name needs --name; a file over 25 MiB is refuse
   assert.ok(!ctx.calls.some((c) => c[0] === "ssh"), "nothing sent");
 });
 
-test("a pull writes the Pilot's new file, then refuses one that changed here since the push, and writes nothing at all", async () => {
+test("a pull from a host before versions writes the Pilot's new file, then leaves a brief that changed here too, said, and writes the others", async () => {
   const dir = folder("specs", { "a.md": "a" });
   // A record left in the folder by an earlier forge: read, then moved to forge's data.
   writeFileSync(join(dir, ".forge-briefs.json"), JSON.stringify({ set: "specs", host: "forge-local", files: { "a.md": hashFile(join(dir, "a.md")) } }));
@@ -157,10 +157,12 @@ test("a pull writes the Pilot's new file, then refuses one that changed here sin
   writeFileSync(join(dir, "a.md"), "mine");
   writeFileSync(join(pilot, "other.md"), "other");
   const second = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: sendArchive(["a.md", "other.md"]) }] });
-  await assert.rejects(cmdBriefs(second, ["pull", dir], { host: "forge-local" }), /a\.md changed here since your last push/);
-  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine");
-  assert.ok(!existsSync(join(dir, "other.md")), "nothing written");
-  assert.ok(!second.calls.some((c) => c.join(" ").includes("briefs-sent")));
+  assert.equal(await cmdBriefs(second, ["pull", dir], { host: "forge-local" }), 1);
+  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine", "never overwritten");
+  assert.equal(readFileSync(join(dir, "other.md"), "utf8"), "other");
+  assert.ok(second.out_lines.some((l) => l.includes("forge briefs show specs/a.md")), second.out_lines.join("\n"));
+  const sentCall = second.calls.findIndex((c) => c.join(" ").includes("'briefs-sent' 'specs'"));
+  assert.deepEqual(JSON.parse(second.execOptions[sentCall]!.input!).map((f: { path: string }) => f.path), ["other.md"], "only what was written is confirmed");
 });
 
 // Relecture de la PR 215, point 3 : jamais d'écriture à travers un lien du dossier de l'humain.
@@ -271,11 +273,11 @@ test("a record an older forge wrote (files, no versions) is read as version 0 of
 test("a pull keeps the versions of the record, and takes the host's version of a brief only when this folder holds exactly what the host holds of it", async () => {
   const dir = folder("specs", { "a.md": "a", "d/x.md": "x" });
   savedRecord(dir, { "a.md": "a.md", "d/x.md": "d/x.md" }, { "a.md": 1, d: 1 });
-  const pilot = folder("pilot", { "d/new.md": "new" });
+  const pilot = folder("pilot", { "d/new.md": "new", "d/x.md": "x" });
   const a = hashFile(join(dir, "a.md"));
   const hosts = JSON.stringify({ entries: { "a.md": { version: 2, files: { "a.md": a } }, d: { version: 3, files: { "d/x.md": hashFile(join(dir, "d/x.md")), "d/new.md": hashFile(join(pilot, "d/new.md")) } } } });
   const ctx = hybridContext({ rules: [
-    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/new.md"]) },
+    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/x.md", "d/new.md"]) },
     { match: "'briefs-versions' 'specs'", stdout: `${hosts}\n` },
   ] });
   assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);

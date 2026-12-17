@@ -232,8 +232,11 @@ function parseWritten(r: Obj): { tickets: string[] } {
 function parseLinksReply(r: Obj): BriefLink[] {
   if (!exact(r, ["ok", "links"]) || !Array.isArray(r.links)) throw new Error("réponse brief-links invalide");
   return (r.links as unknown[]).map((l) => {
-    if (!exact(l, ["path", "hash"]) || !isStr(l.path) || !(l.hash === null || isStr(l.hash))) throw new Error("lien invalide");
-    return { path: l.path, hash: l.hash as string | null };
+    // `version` : le numéro du brief que l'hôte a donné au lien (T-41) ; absent d'un hôte d'avant.
+    const withVersion = isObj(l) && "version" in l;
+    if (!exact(l, withVersion ? ["path", "hash", "version"] : ["path", "hash"]) || !isStr(l.path) || !(l.hash === null || isStr(l.hash)) ||
+      (withVersion && !(Number.isSafeInteger(l.version) && (l.version as number) >= 0))) throw new Error("lien invalide");
+    return withVersion ? { path: l.path, hash: l.hash as string | null, version: l.version as number } : { path: l.path, hash: l.hash as string | null };
   });
 }
 

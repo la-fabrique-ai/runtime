@@ -35,6 +35,7 @@ function nextChange(store: string): number {
 // chaque fichier du jeu nouveau. Rien de lié n'a changé : null, rien n'est écrit.
 export function recordChange(
   store: string, set: string, before: string, diff: { changed: string[]; removed: string[]; added?: string[] }, after: Map<string, string>,
+  versions?: Record<string, number>,
 ): ChangeRecord | null {
   const touched = new Map<string, { path: string; what: What }[]>();
   const candidates: [string, What][] = [
@@ -76,7 +77,12 @@ export function recordChange(
   // Le lien prend le nouveau hash tout de suite : l'avant est dans le changement.
   for (const { ticket, paths } of tickets) {
     const now = new Map(paths.map((x) => [x.path, x.what === "removed" ? null : after.get(x.path.slice(set.length + 1)) ?? null]));
-    writeLinks(store, ticket, readLinks(store, ticket).map((l) => (now.has(l.path) ? { path: l.path, hash: now.get(l.path)! } : l)));
+    // Et le numéro que le brief a maintenant (T-41) : le ticket dit de quelle version il part.
+    writeLinks(store, ticket, readLinks(store, ticket).map((l) => {
+      if (!now.has(l.path)) return l;
+      const version = versions?.[l.path.slice(set.length + 1).split("/")[0]!];
+      return version === undefined ? { path: l.path, hash: now.get(l.path)! } : { path: l.path, hash: now.get(l.path)!, version };
+    }));
   }
   return { change: n, tickets: tickets.map((t) => ({ ticket: t.ticket, paths: t.paths.map((x) => x.path) })) };
 }
