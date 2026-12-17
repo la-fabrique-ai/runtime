@@ -4,6 +4,7 @@ import { createBriefSync } from "./briefs.ts";
 import { createAgentRunReport, type AgentRunQueue } from "./agent-runs.ts";
 import { createJourneyReport, type JourneyStore } from "./journey.ts";
 import { createSquadPauseRead, type SquadPause } from "./squad-pause.ts";
+import { organisationGuard } from "./organisation.ts";
 import { briefChanged } from "../orchestrator/channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
@@ -262,7 +263,7 @@ export class StudioDemand {
 const CONTINUES_MS = 1_000;
 
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
-  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand(),
+  publish: (problems: string[]) => void, sendRaw = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand(),
   agentRuns?: AgentRunQueue, journey?: JourneyStore, pause?: SquadPause): Promise<void> {
   let run: ((signal: AbortSignal, force: boolean) => Promise<ImportResult & { continues: boolean }>) | undefined;
   // Les demandes en cours de service, et si leur première passe est faite.
@@ -272,6 +273,8 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
+          // Un jeton d'une autre organisation que celle de la config n'envoie rien (organisation.ts).
+          const send = organisationGuard(settings, sendRaw);
           // La pause de la squad d'abord (squad-pause.ts) : l'orchestrateur attend sa lecture.
           const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [
             ...(pause ? [createSquadPauseRead(settings, pause, send)] : []),

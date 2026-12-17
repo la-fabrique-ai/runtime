@@ -46,7 +46,11 @@ of `forge tickets`.
 
 Studio import problems use the code `studio-import`. A rate-limit message gives
 the wait in seconds. The bridge retries automatically, within an hour. If a
-ticket belongs to another Studio origin, check the host's `project.tickets.studio.origin`
+token belongs to another organisation of the Studio than
+`project.tickets.studio.organisation`, run `forge connect studio` with a token
+of that organisation. If the Studio names no organisation for the token while
+the bridge names one, check that the Studio is the right one and still has
+organisations, then run `forge connect studio` again. If a ticket belongs to another Studio origin, check the host's `project.tickets.studio.origin`
 and `project.tickets.base`. Restore the matching configuration or use a separate
 Markdown base for the new origin, then run `forge team up`.
 [Studio import settings](project.md#import-tasks-from-le-studio)

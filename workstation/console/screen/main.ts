@@ -479,7 +479,7 @@ export function forgeFacts(size: HostSize | undefined, agents: AgentsView | unde
     ...(agents ? [["Connexions", (Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).map((tool) => `${TOOL_NAMES[tool]} : ${agents.credentials[tool] ? "oui" : "non"}`).join(" · ")] as [string, string]] : []),
     ...own.map((line) => ["Réglage d’un ticket", line] as [string, string]),
     ...(size?.packages.length ? [["Paquets ajoutés", size.packages.join(", ")] as [string, string]] : []),
-    ...(size?.studio ? [["Studio", [size.studio.origin, ...(size.studio.backlog ? [`backlog ${size.studio.backlog}`] : []), ...(size.studio.epic ? [`epic ${size.studio.epic}`] : [])].join(" · ")] as [string, string]] : []),
+    ...(size?.studio ? [["Studio", [size.studio.origin, ...(size.studio.organisation ? [`organisation ${size.studio.organisation}`] : []), ...(size.studio.backlog ? [`backlog ${size.studio.backlog}`] : []), ...(size.studio.epic ? [`epic ${size.studio.epic}`] : [])].join(" · ")] as [string, string]] : []),
   ];
 }
 

@@ -95,7 +95,7 @@ export interface HostSize {
   /** The system packages added to the executors. */
   packages: string[];
   /** The Studio the tickets come from, when the project is connected to one. */
-  studio?: { origin: string; backlog: string | null; epic: string | null };
+  studio?: { origin: string; backlog: string | null; epic: string | null; organisation?: string };
 }
 
 export interface IssueDetail extends IssueSummary {

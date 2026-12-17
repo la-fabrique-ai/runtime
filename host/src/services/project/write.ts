@@ -41,7 +41,7 @@ export type ProjectRead = {
   bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
   // Le pont du Studio, sans le chemin du jeton (forge connect studio).
-  studio: { origin: string; backlog: string; epic: string; repository: string } | null;
+  studio: { origin: string; backlog: string; epic: string; repository: string; organisation?: string } | null;
 };
 
 type Raw = Record<string, unknown>;
@@ -104,7 +104,8 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
     }
   }
   const s = p.tickets.studio;
-  const studio = s === undefined ? null : { origin: s.origin, backlog: s.backlog, epic: s.epic, repository: s.repository };
+  const studio = s === undefined ? null : { origin: s.origin, backlog: s.backlog, epic: s.epic, repository: s.repository,
+    ...(s.organisation !== undefined && { organisation: s.organisation }) };
   return { version: 1, project, kept: keptKeys(readRaw(path).raw.project as Raw), vm, host, bases, read, publicKeys, studio };
 }
 

@@ -268,12 +268,15 @@ It asks for the instance's URL and an API token, nothing else. Use a token
 with the write scope: its owner needs permission to read the backlog, comment
 on tasks and transition their status. A read-only token still imports tasks
 and leaves publications pending; the command says so and asks first. The
-command checks the token against the Studio, takes the backlog when the token
+command checks the token against the Studio and names the organisation the
+token belongs to, when the Studio has organisations (a token sees the backlogs
+of one organisation only), takes the backlog when the token
 reads only one (otherwise you pick it), lists the backlog's open epics for you
 to pick, and takes the project's repository when there is only one. The host
 keeps the token in a private file next to its configuration (directory 0700,
 file 0600, outside every directory mounted in a container) and writes
-`project.tickets.studio`; then `forge team up` installs the token in the
+`project.tickets.studio`, with the token's organisation (`organisation`, its
+slug) when the Studio gave one; then `forge team up` installs the token in the
 control container for `forge-orch`. The control must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
@@ -296,7 +299,20 @@ the import retries the interrupted request. A scan stops and reports a
 pagination problem after 1,000 pages if more remain.
 
 To change the token, the URL or the epic, run `forge connect studio` again and
-choose to change it. To disable the bridge, run it again and choose
+choose to change it. A new token for the same Studio must belong to the same
+organisation: the command refuses one of another organisation, since the
+tasks already imported are out of its reach. To move the project to another
+organisation, disconnect first, then connect again.
+
+When `project.tickets.studio` names an organisation, the control checks the
+token against it (`GET /api/v1/me`) before the bridge sends anything with it.
+A token of another organisation sends nothing: `forge tickets` reports that it
+belongs to another organisation, and you reconnect with a token of the right
+one (`forge connect studio`). Once written, the organisation stays required:
+a token for which the Studio names no organisation sends nothing either, and
+`forge tickets` reports it. A bridge without `organisation` (connected to a
+Studio from before organisations, or by an older forge) is not checked; run
+`forge connect studio` again to record it. To disable the bridge, run it again and choose
 disconnect: this removes the `studio` member, the token file and the control
 container's credential.
 
@@ -341,6 +357,9 @@ The same settings, without the command:
      "credential": "~/.config/studio-example/api-token"
    }
    ```
+
+   `"organisation": "<slug>"` is optional: the slug of the Studio organisation
+   the token must belong to (the bridge refuses a token of another one).
 
 3. From your computer, run `forge team up --host "$host"`. The host needs a
    version of forge that includes the bridge. Converge installs the token
