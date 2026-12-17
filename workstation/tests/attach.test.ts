@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdAttach } from "../src/commands/machine/attach.ts";
 import { cmdDetach } from "../src/commands/machine/detach.ts";
-import { cmdInstall } from "../src/commands/machine/install.ts";
+import { cmdInstall, stepsFor } from "../src/commands/machine/install.ts";
 import { hostDir, knownHostsPath, loadHosts } from "../src/services/host/state.ts";
 import { VERBS, type VerbName } from "../../shared/src/workstation-api/verbs.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
@@ -66,6 +66,13 @@ test("attach on a certified host sends only reads of the protocol, and runs noth
   const known = readFileSync(knownHostsPath(), "utf8");
   assert.match(known, new RegExp(`^@cert-authority ${ADDRESS} ${KEY.split(" ").slice(0, 2).join(" ")} `, "m"));
   assert.ok(!known.includes(HOST_KEY));
+});
+
+test("an attached host counts as installed: start, update and init test stepsFor against done", async () => {
+  const ctx = fakeContext({ rules: attachRules(CERTIFIED), answers: ANSWERS });
+  await cmdAttach(ctx, ADDRESS, { platform: "linux" });
+  const [h] = loadHosts();
+  assert.ok(stepsFor(h.kind).every((s) => h.done.includes(s)), h.done.join(","));
 });
 
 test("an uncertified host: the fingerprint is shown, a no writes nothing, a yes pins the key", async () => {
