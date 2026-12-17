@@ -664,7 +664,7 @@ Nothing is written and no agent is forwarded.
              "executors": {"count": 1, "memory": "4GiB", "kind": "container", "disk": null, "packages": []},
              "control": {"memory": "2GiB"}},
  "vm": false,
- "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640},
+ "host": {"memoryBytes": 17179869184, "cpus": 4, "reserveBytes": 671088640, "rootDisk": "50GiB"},
  "bases": {"web": "main"},
  "read": {"web": true},
  "studio": null}
@@ -679,7 +679,9 @@ Nothing is written and no agent is forwarded.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
   `/dev/kvm`), probed at each read.
 - `host`: the host's memory and CPUs, and what it keeps for itself
-  (`reserveBytes`, the sum of its reserved slices).
+  (`reserveBytes`, the sum of its reserved slices), and `rootDisk`, the disk of the profile
+  (`limits.rootDisk`), which a VM gets when the project sets none. A host older than this field
+  does not give it: the guide then shows no figure for the profile's disk.
 - `bases`: each repository's base branch, the configured or the recorded one,
   `null` when none is known yet.
 - `read`: whether the host has read each repository once (its origin mirror

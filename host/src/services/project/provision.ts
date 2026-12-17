@@ -339,12 +339,12 @@ async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "co
   await mustSucceed("record forge mode marker",
     execAsAgent(ctx, m.name, `echo '${MODE}' > /home/aiuser/.claude/forge-mode`));
   await mustSucceed("record forge mode", configSet(ctx, m.name, "user.forge.mode", MODE));
-  ctx.out("Stamping the image build this container came from...");
+  ctx.out(`Stamping the image build this ${kind === "vm" ? "VM" : "container"} came from...`);
   await mustSucceed("stamp image commit", configSet(ctx, m.name, "user.forge.image_commit", await latestImageCommit(ctx, kind)));
   ctx.out("Recording forge metadata...");
   await mustSucceed("clear provisioning marker", configUnset(ctx, m.name, PROVISIONING_KEY));
   if (workspace) await mustSucceed("clear provisioning marker", configUnset(ctx, m.name, PROVISIONING_WORKSPACE_KEY));
-  ctx.out(`Container ${m.name} provisioned.`);
+  ctx.out(`${kind === "vm" ? "VM" : "Container"} ${m.name} provisioned.`);
 }
 
 // La limite mémoire de la config sur un container déjà là : une taille changée

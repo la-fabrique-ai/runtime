@@ -32,7 +32,7 @@ export async function removeCommand(ctx: Context, p: ProjectConfig, name: string
   if (held !== null) throw new ForgeError(`${shown} holds a mission (${printableText(held.subtask)}): nothing removed. Release it first: forge team release ${shown}.`);
   const workspace = join(workspacesDir(), name);
   if (!force) {
-    const yes = await ctx.prompt.confirm(`Remove ${shown}? Its container goes; its workspace stays in ${workspace}.`);
+    const yes = await ctx.prompt.confirm(`Remove ${shown}? Its ${instance.type === "virtual-machine" ? "VM" : "container"} goes; its workspace stays in ${workspace}.`);
     if (yes !== true) {
       ctx.out(yes === null ? `Nothing removed. Without a terminal: forge team remove ${shown} --force.` : "Nothing removed.");
       return 1;

@@ -37,7 +37,7 @@ export type GuideProject = {
 // `vm` : l'hôte peut lancer une VM (le pilote qemu d'Incus et /dev/kvm), sondé à chaque lecture.
 export type ProjectRead = {
   version: 1; project: GuideProject | null; kept: string[]; vm: boolean;
-  host: { memoryBytes: number; cpus: number; reserveBytes: number };
+  host: { memoryBytes: number; cpus: number; reserveBytes: number; rootDisk: string };
   bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
   // Le pont du Studio, sans le chemin du jeton (forge connect studio).
@@ -84,7 +84,7 @@ function keptKeys(project: Raw): string[] {
 
 export async function readProject(ctx: Context, path: string, opts: { kvm?: string } = {}): Promise<ProjectRead> {
   const cfg = parseConfig(path, readRaw(path).raw);
-  const host = { memoryBytes: totalmem(), cpus: cpus().length, reserveBytes: await hostReserveBytes(ctx) };
+  const host = { memoryBytes: totalmem(), cpus: cpus().length, reserveBytes: await hostReserveBytes(ctx), rootDisk: cfg.limits.rootDisk };
   const vm = (await vmSupport(ctx, opts.kvm === undefined ? {} : { kvm: opts.kvm })).ok;
   const p = cfg.project;
   if (p === null) return { version: 1, project: null, kept: [], vm, host, bases: {}, read: {}, publicKeys: {}, studio: null };

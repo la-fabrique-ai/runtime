@@ -111,7 +111,7 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   passwordless `sudo` in a VM, but the text does not promise it: a rule of
   the repository (a hook refusing `sudo`) still holds. The Pilot's
   instructions say whether the executors are VMs or containers.
-- `disk`: the size of each VM's root disk; the profile's otherwise.
+- `disk`: the size of each VM's root disk; the profile's otherwise. `forge project` asks it as a number of GiB (`80` is written `80GiB`), like the memory.
 - `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
   if the profile has one, else, from 4 host CPUs, the range `1-(N-1)` (`1-7` on 8
   CPUs: CPU 0 stays with the host), else the host's CPUs minus one, at least 1,

@@ -35,7 +35,8 @@ export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean
   }
 }
 
-type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string; restart?: string };
+// `vm` : un exécuteur VM (absent pour un container, et d'un hôte plus ancien).
+type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string; restart?: string; vm?: boolean };
 
 // The host's status is an object with `members`; an older host printed the
 // members as a bare array, which still gives the names (and no `present`).
@@ -82,10 +83,12 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
   const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
   const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);
   for (const name of added) ctx.out(`Added Herdr App machine ${name}.`);
-  for (const name of replaced) ctx.out(`Replaced Herdr App machine ${name}: its container was recreated.`);
+  // The word for what a machine is: a VM executor says VM, the others container.
+  const noun = (name: string): string => (rows.find((r) => r.name === name)?.vm === true ? "VM" : "container");
+  for (const name of replaced) ctx.out(`Replaced Herdr App machine ${name}: its ${noun(name)} was recreated.`);
   for (const name of removed) ctx.out(`Removed Herdr App machine ${name}.`);
   for (const name of stale) {
-    ctx.err(`NOTE: Herdr App's machine ${name} still points at the container's previous core: click "Connect" on it in Herdr App.`);
+    ctx.err(`NOTE: Herdr App's machine ${name} still points at the ${noun(name)}'s previous core: click "Connect" on it in Herdr App.`);
   }
   if (added.length + replaced.length + removed.length + stale.length === 0) ctx.out("Herdr App's machines are up to date.");
   // A VM that holds a mission waits for a restart: the host does it once the mission is released, and
