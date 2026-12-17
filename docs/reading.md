@@ -890,7 +890,8 @@ per request with the same `id`, in the order they finish. What a session never c
   protocol version, known verb, params, `by`, the project the host has, the verb's budget. Nothing a line says is
   kept for the next one (`by` included);
 - it runs as the same user and the same program, with no elevation, and no SSH agent (the client opens it with
-  `ForwardAgent no`); a verb that needs the agent is refused in it (`refused`);
+  `ForwardAgent no`); a verb that needs the agent, and any write, is refused in it (`refused`): a session serves
+  reads only;
 - it closes by itself: no request or answer pending for 60 s, 10 minutes after it opened, after 200 requests (the
   201st is refused and ends it), a line longer than a request (answered `usage`, then it ends), or the end of its
   input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first

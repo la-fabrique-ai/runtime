@@ -151,6 +151,11 @@ function sessionRefusal(line: string): RpcError | null {
   }
   if (!isObject(raw)) return null;
   if (typeof raw.id !== "string" || raw.id === "" || raw.id.length > 64) return new RpcError("usage", "a request in a session carries an id of 1 to 64 characters");
+  // Une session ne sert que des lectures : un geste a sa demande seule (le client n'en envoie pas ici, et l'hôte ne
+  // le suppose pas).
+  if (typeof raw.verb === "string" && isVerb(raw.verb) && VERBS[raw.verb].kind !== "read") {
+    return new RpcError("refused", `${raw.verb} is a write: a session serves reads only, send it as a request of its own`);
+  }
   if (needsAgent(raw.verb)) return new RpcError("refused", `${String(raw.verb)} needs your SSH agent, which a session never has: send it as a request of its own`);
   return null;
 }

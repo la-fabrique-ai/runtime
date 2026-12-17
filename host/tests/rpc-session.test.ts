@@ -67,6 +67,12 @@ test("a verb that wants the SSH agent is refused in a session, which never has i
   assert.equal(lines[0]!.error.code, "refused");
   assert.deepEqual(seen, []);
 });
+test("a write is refused in a session, whatever the client sends", async () => {
+  seen.length = 0;
+  const { lines } = await run([`${req({ id: "a", verb: "ticket.cancel", params: { id: "T-1" } })}\n`]);
+  assert.equal(lines[0]!.error.code, "refused");
+  assert.deepEqual(seen, []);
+});
 test("`by` belongs to its own line: the next line without one has none", async () => {
   seen.length = 0;
   await run([`${req({ id: "a", verb: "status", by: "someone" })}\n${req({ id: "b", verb: "status" })}\n`]);
