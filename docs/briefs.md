@@ -88,3 +88,16 @@ starts afresh.
 attachments included, read-only under `/etc/forge/mission/briefs/` (at most
 50 MiB per ticket): a QA checks a screen against its mockup. The image renders
 PDF pages (`poppler-utils`).
+
+## What a brief is in a set
+
+A brief is an *entry* of a set, not the set: a file at the set's root, or a folder of the root with its main
+text and annexes. The set only groups. Nothing is declared: the shape of the folder says it.
+
+The main text of a folder is, among the files at the folder's own root (never those of its sub-folders):
+`brief.md`, else `README.md` (case does not matter), else the only Markdown file there. With several Markdown
+files and neither name, or none, or a file that is not text, the folder has no recognised main text: it is
+still an entry, with its files, and `forge briefs entries` says so. The other files are annexes: read, never
+cut into tickets. A ticket counts for the entry it cites (a path in a folder counts for the folder).
+
+`forge briefs entries <set>` lists a set's entries and where each stands, for whoever has no console.
