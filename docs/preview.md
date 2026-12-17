@@ -10,7 +10,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 - **On the host**, in `agent-preview`: one container per project, built at the
   first preview from the executors' image. It gets the executors' network
-  rules (strict when they are) and environment file (`executors.env`), the
+  rules (strict when they are), the
   repositories' mirrors read-only, and nothing else: no agent login, no git
   identity, no SSH agent, no way to call the host. Each preview starts from
   its clean snapshot, clones the commit it shows, runs, then stops. One
@@ -64,7 +64,50 @@ with a file such as:
   **Voir** is then greyed.
 
 The preview no longer reads `project.executors.env` (see [the project](project.md)):
-the variables of a repository's preview are kept apart, with that repository.
+the variables of a repository's preview are kept apart, with that repository
+([below](#the-environment-of-a-repository)).
+
+## The environment of a repository
+
+An application reads its variables from `.env` files at precise places of its
+repository. Each repository of the project has its own, in the
+**Prévisualisation** tab of **Paramètres** ([the console](console.md#project-settings)),
+or with `forge call preview-env.write`:
+
+- **Files**: each has a location in the repository (`apps/api/.env`,
+  `apps/front/.env.local`) and its variables, typed one by one (a name, a value;
+  add, change, remove a line) or filled at once by pasting the content of a
+  `.env`.
+- **Variables without a file**: exported to every step and service of that
+  repository.
+- **Addresses**: a value may cite `${FORGE_PREVIEW_URL_<port>}`
+  (`API_URL=${FORGE_PREVIEW_URL_4000}`), which the host replaces at each launch
+  by the address the browser sees for that port. Nothing else is read: no
+  `$(…)`, no other `$VAR`; a port the launch list does not forward stays as
+  written.
+- **Test values only.** The code the agents wrote runs in the preview and reads
+  these files: never a production key or a real secret (forge cannot check it,
+  and says so where the values are typed). The values are shown on screen, for
+  you to read and correct.
+- **Where they live.** On the host, in `preview-env.json` (mode 600, in the
+  configuration folder, which no container mounts). Only the human's protocol
+  (`preview-env.read`, `preview-env.write`) and a launch read them: never an
+  executor, the control container or the Pilot. At a launch they reach the
+  preview container on standard input, never an argument, and forge never
+  prints a value in the terminal or its log.
+- **Where they are written.** Before the steps, in the preview's copy of the
+  repository, by a script of the container run as the agent's user. The
+  location must stay inside the clone: no `..`, no `.git`, no empty segment, no
+  symbolic link on the way or at the file (even one the repository contains),
+  or the launch stops before anything runs. The repository itself, its mirrors
+  and the executors' clones are never touched. A file the repository already has
+  at that location is replaced by the one from the settings, and the terminal
+  says so.
+- **Git must ignore the file.** After writing, the host runs `git check-ignore`
+  on the previewed commit (it reads the `.gitignore` files of the tree and runs
+  nothing of the repository). A location git does not ignore is a **warning at
+  every launch, never a refusal**, in the terminal and on the settings screen,
+  with the line to add to the `.gitignore` (a ticket does it, not forge).
 
 ## Running it
 
@@ -162,6 +205,10 @@ above).
 
 ## When something goes wrong
 
+- **A variable is missing in the app**: the terminal says how many files and
+  variables the settings gave, never their values; check the location (relative
+  to the repository's root) and whether it says a file of the repository was
+  replaced.
 - **Voir is greyed**: the ticket's repository has no launch list (`forge call launch.read --params '{"repository":"web"}'`); a preview of a repository without one is refused.
 - **`the preview needs … and this host has …`**: answer yes to the pause, or
   free memory yourself, or lower `preview.memory`.

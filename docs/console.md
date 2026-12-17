@@ -251,11 +251,16 @@ Développement, QA), as `forge agents` reads and sets them (`agents.read`,
 its own setting is named, since it overrides its roles'. Suivi's panel sets the
 same three roles.
 
-**Prévisualisation** is the preview's **launch list** (`launch.read`,
-`launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
+**Prévisualisation** is, for each repository of the project (a repository
+chooser at the top of the tab when there are several), its preview: the
+**launch list** (`launch.read`, `launch.write`), what **Voir** runs for a ticket
+of that repository ([Previewing a ticket](preview.md#the-launch-list)), and its
+**variables d'environnement** (`preview-env.read`, `preview-env.write`,
+[the environment of a repository](preview.md#the-environment-of-a-repository)):
 
-- Without one, the page says so and **Voir** stays greyed; **Écrire la liste**
-  opens the fields.
+- Without a list, the page says so and **Voir** stays greyed for the tickets of
+  that repository (a preview of one is refused); **Écrire la liste** opens the
+  fields.
 - **Modifier** opens the list's fields: a line per preparation step (name,
   folder, command) and per service (name, folder, command, the address of its
   page, other ports such as `4000, 8025`). `+` adds a line, `×` removes one, an
@@ -268,11 +273,21 @@ same three roles.
   checks it again. A refused list stays in the fields, with the first fault
   and where it is.
 - **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
-  **Voir** is greyed again.
+  **Voir** is greyed again for that repository.
+- **Variables**: one block per file (its location in the repository, then a
+  line per variable, a name and a value, with `+ Ajouter une variable` and `×`),
+  and one block for the variables without a file. **Remplir les lignes** takes a
+  pasted `.env` and fills the lines of its block (a name already there takes
+  the pasted value). **Enregistrer** writes the whole set; **Supprimer les
+  variables** asks first. The values are shown. The screen says, where they are
+  typed, that they are test values only, and a location git did not ignore at
+  the last launch carries a warning with the line to add to the `.gitignore`.
+- A host from before the per-repository verbs refuses them, or does not know the
+  variables' verbs: the tab then shows the reason and writes nothing, and never
+  the list of another repository.
 
-There is no preview of the project's base branch any more: what is previewed is
-a ticket, with the launch list of its repository. Until the tab shows one list
-per repository, it reads and writes the project's first repository's.
+There is no preview of the project's base branch: what is previewed is a ticket,
+with the launch list of its repository.
 
 ## Follow a ticket
 
