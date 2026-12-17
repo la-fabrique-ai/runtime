@@ -188,6 +188,11 @@ or lower `project.executors.memory`; the host starts the VM by itself within a m
 once). A VM you paused is not in this list: `forge team resume <executor>` checks the room and says what is
 missing.
 
+A paused VM stays stopped through `forge project` and `forge team apply`: they treat it as busy, mark it, and
+never start it, so they never check its memory. The one gesture that starts it without `resume`, and without the
+memory check, is your `git fetch` of its clone (`forge-host upload-pack`): resume it first when the host is short
+of memory.
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH

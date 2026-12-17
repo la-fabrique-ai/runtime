@@ -116,9 +116,13 @@ forge team resume agent-executor-2
   `resume`.
 - The orchestrator's release that keeps the commits (`publish`) does not start a
   stopped paused executor to copy them: it is refused, the mission is kept, and
-  it is released or returned once the executor has been resumed. The host's
-  `forge upload-pack` follows the same rule for the host's own copy; the human's
-  `git fetch` may still start a paused executor.
+  it is released or returned once the executor has been resumed.
+- A paused executor counts as busy for a change of settings: `forge project` and
+  `forge team apply install|restart` mark it (packages, restart) and never start
+  it, so they never need its memory; the restart is done after its `resume`, at
+  the latest when the next mission is assigned. One gesture of yours still starts
+  a stopped executor without `resume`, and without the memory check: a
+  `git fetch` of its clone (`forge-host upload-pack`, a plain `incus start`).
 
 When an assignment is refused with « has commits that `team/<branch>` does not
 have, and the reverse » (new work of a development or fix mission, never handed
@@ -340,7 +344,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | `forge-host team preview start\|stop` | The project's preview container, `agent-preview`: `start` builds it if it is missing or its settings changed, puts it back in its clean state (nothing the last preview wrote stays), starts it and gives it the executors' environment file; `stop` stops it. An instance of that name that is not forge's preview container is refused and left alone |
 | `forge-host team preview run <ticket>\|--main [--ports <c>=<m>,…]` | Runs the project's launch list in the preview container, on the top of the ticket's stack (from the agents' mirror) or the first repository's base (`--main`): its steps one after the other, then its services together, each as the agent's user, with each line of their output on your terminal, made printable. When the host has less free memory than `preview.memory`, it proposes to pause the project's executors one by one (free ones first, then the session started last), each after a yes and its rest, and resumes them when the preview stops; a no, or no terminal to ask, refuses before starting anything and names the executor to pause. `--ports` gives the address the Mac shows for a forwarded port (`FORGE_PREVIEW_URL_<c>`), a port the list forwards only. One run at a time on the host: another is refused while it lives. Ctrl-C, or the end of the terminal, at any step, stops the services and the container; so does a step past 30 minutes, or 30 minutes without a browser connection. Once its pages answer, it notes the commit on the ticket with its repository, once per commit |
 | `forge-host team preview pipe <port>` | One connection to a port the running preview forwards, carried by its standard input and output to the service through `forge-pipe` in the preview container. Refused when no preview runs or the port is not one the launch list forwards. `forge preview` runs one per connection of the browser |
-| `forge-host team apply install\|restart…` | Apply now, to the VM executors already there, only what a change of their settings asks (called by `forge project`): `install` the apt packages, `restart` for memory, CPUs or disk. A VM that holds a mission is marked instead and done once it is free; no file, clone or token is touched (`team converge` does that) |
+| `forge-host team apply install\|restart…` | Apply now, to the VM executors already there, only what a change of their settings asks (called by `forge project`): `install` the apt packages, `restart` for memory, CPUs or disk. A VM that holds a mission, or that is paused, is marked instead (a paused VM is never started here) and done once it is free; no file, clone or token is touched (`team converge` does that) |
 | `forge-host team assign`, `release`, `pause`, `resume`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, pause it at rest and resume it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
 | `forge-host team briefs-push <set> <seen> [force]` | What `forge briefs push` runs on the host: the archive of the briefs sent on stdin, `<seen>` a JSON object of each brief's name and the version this machine saw (a number, or `null`); the host replaces those briefs if their versions match, else refuses and writes nothing. `force` (after a yes) only lifts the refusal of the files the Pilot wrote and nobody pulled; the versions are always checked. `briefs-receive`, its whole-set predecessor, is refused |
 | `forge-host team briefs-send <set> [<briefs>]` | The archive on stdout of the files the Pilot wrote and nobody pulled, and of every file of the briefs named (a JSON array of brief names, which `forge briefs pull` fills with those that changed on the host); an older host ignores the names and sends the Pilot's files only |
