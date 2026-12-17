@@ -16,7 +16,7 @@ export async function cmdHosts(ctx: Context, opts: { json?: boolean; fingerprint
     if (host === undefined) throw new ForgeError(`forge hosts --fingerprint takes the name of a host of this machine: ${loadHosts().map((h) => h.name).join(", ") || "none"}`);
     const prints = await pinnedFingerprints(ctx, host);
     if (prints.length === 0) {
-      ctx.err(`${host.name}: no key pinned in forge's known_hosts (a certified host has none: its key is checked by your key's certificate).`);
+      ctx.err(`${host.name}: no key pinned in forge's known_hosts (a host attached through its certificate has none: its key is checked by the certificate of your key, so there is no fingerprint to compare. Attach the other machine the same way).`);
       return 1;
     }
     for (const p of prints) ctx.out(`${host.name} ${p}`);
