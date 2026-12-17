@@ -148,8 +148,7 @@ test("forge api serve with no project keeps running, and stops cleanly on SIGTER
     child.on("close", (code) => { exited = code; });
     let out = "";
     child.stdout.on("data", (c) => (out += c));
-    // Le démarrage d'un programme TypeScript sous la charge d'une suite entière dépasse 5 s : on attend
-    // la ligne jusqu'à 60 s, et sans elle le SIGTERM tuerait le programme avant son gestionnaire.
+    // 60 s : sous la charge de la suite entière le démarrage dépasse 5 s, et un SIGTERM avant le gestionnaire tue le programme (code null).
     for (let i = 0; i < 1200 && !out.includes("serving 0 socket(s)") && exited === undefined; i++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(out.includes("serving 0 socket(s)"), `the service never became ready: ${out}`);
     await new Promise((r) => setTimeout(r, 300));
