@@ -84,7 +84,8 @@ export const MISSION_KEY = "user.forge.mission";
 export type MissionRequest =
   | { op: "status" }
   | { op: "assign"; to: string; mission: MissionSpec }
-  | { op: "release"; to: string }
+  // `publish` (T-48.10) : avant de libérer, les commits de la mission tenue que le miroir d'équipe n'a pas y sont copiés (comme `ask`) : la sous-tâche redonnée à un autre exécuteur repart d'eux.
+  | { op: "release"; to: string; publish?: true }
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
@@ -129,7 +130,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -377,7 +378,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     case "assign":
       return { op: "assign", to: to(), mission: parseMission(json.mission, secrets) };
     case "release":
-      return { op: "release", to: to() };
+      if (json.publish !== undefined && json.publish !== true) throw new ForgeError("release: publish must be true when present");
+      return json.publish === true ? { op: "release", to: to(), publish: true } : { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
     case "replace": {
@@ -660,7 +662,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "release": {
       requireExecutor(req.to);
       const { to } = req;
-      await exclusive(() => withMissionLock(() => release(bounded(d.ctx), to), { target: to }));
+      await exclusive(() => withMissionLock(async () => {
+        if (req.publish) await publishHeldWork(bounded(d.ctx), to);
+        await release(bounded(d.ctx), to);
+      }, { target: to }));
       // Libre, elle repart redémarrer si elle attendait (au mieux, sans attendre).
       restartAfterRelease(restarter(d), member(p, to));
       return { reply: () => ({ ok: true }) };
@@ -1449,6 +1454,26 @@ async function release(ctx: Context, to: string): Promise<void> {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(`WARNING: could not empty ${to}'s mission files: the next assign replaces them.`);
   }
+}
+
+// Un retrait par l'orchestrateur (T-48.10) ne perd jamais un travail commité : les commits de la
+// mission tenue (dev ou rebase) que le miroir d'équipe n'a pas y sont copiés avant la libération,
+// comme le fait `ask`. L'exécuteur suivant, ce même exécuteur ou un autre, repart de cette
+// branche (prepareBranch). Un refus ici (copie impossible) empêche la libération : la mission
+// reste tenue et l'orchestrateur le dit, plutôt que de laisser des commits que seul ce clone a.
+// Les changements suivis non commités ne sont pas copiés : ils restent dans le clone, qui est
+// alors `unknown` pour tout nouvel assign tant que quelqu'un ne les a pas commités ou défaits.
+async function publishHeldWork(ctx: Context, to: string): Promise<void> {
+  const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === null || m === "unreadable" || m.kind === "qa") return;
+  const git = gitIn(ctx, to, m.repository);
+  const stacked = m.base.startsWith("agent/");
+  await mustSucceed(stacked ? "git fetch team" : "git fetch origin", git(FETCH_MS, "fetch", stacked ? "team" : "origin"));
+  const from = stacked ? `team/${m.base}` : m.base;
+  const count = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`));
+  if (!(Number.parseInt(count.stdout.trim(), 10) > 0)) return;
+  await copyToTeamMirror(ctx, to, m.repository, m.branch);
+  await recordPublished(ctx, git, m);
 }
 
 // Le contrat de `session` (orchestrator/host.ts) : `none` seulement pour un

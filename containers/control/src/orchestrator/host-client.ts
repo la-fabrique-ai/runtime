@@ -11,7 +11,7 @@ import type {
 // Format sur le fil, une ligne JSON dans chaque sens :
 //   {"op":"status"}                                  -> {"ok":true,"executors":[ExecutorStatus…]}
 //   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true,"cleared":["<chemin sous le clone>"…]} (cleared : facultatif, les verrous git orphelins levés)
-//   {"op":"release","to":…}                          -> {"ok":true}
+//   {"op":"release","to":…,"publish"?:true}          -> {"ok":true} (publish : T-48.10, les commits non rendus de la mission sont copiés dans le miroir d'équipe avant)
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…,"top"?:…,"fromTicket"?:<bool>}…]}   (fromTicket : T-23, la base est le sommet d'un autre ticket)
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
@@ -49,7 +49,7 @@ export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
   // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
   assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
-  release(to: string): Promise<void>;
+  release(to: string, opts?: { publish?: boolean }): Promise<void>;
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
@@ -349,7 +349,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       // Les noms viennent du clone d'un agent : seuls des chemins simples et courts, au plus vingt et un, passent.
       return { cleared: (r.cleared as string[]).filter((n) => /^(?:\.git\/[A-Za-z0-9._@+\/-]{1,200}|\d{1,6} more)$/.test(n)).slice(0, 21) };
     }),
-    release: (to) => run({ op: "release", to }, () => undefined),
+    release: (to, opts) => run({ op: "release", to, ...(opts?.publish && { publish: true }) }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),

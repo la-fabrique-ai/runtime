@@ -61,8 +61,8 @@ class FakeHost implements HostApi {
     if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
     return this.cleared === null ? undefined : { cleared: this.cleared };
   }
-  async release(to: string): Promise<void> {
-    this.calls.push(`release ${to}`);
+  async release(to: string, opts?: { publish?: boolean }): Promise<void> {
+    this.calls.push(`release ${to}${opts?.publish ? " publish" : ""}`);
     const e = this.executors.find((x) => x.name === to)!;
     e.mission = null;
     e.session = "idle";
@@ -2742,6 +2742,8 @@ test("T-48: a turn ended without handing in is nudged once, then the mission is 
     assert.match(p?.text ?? "", /agent-executor|\ba\b/);
     const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("ended without handing in"));
     assert.equal(notes.length, round);
+    // Le retrait copie d'abord le travail commité non rendu : il n'est jamais perdu avec le clone.
+    assert.equal(host.calls.filter((c) => c === "release a publish").length, round);
     if (round === 1) {
       // La sous-tâche est redonnée, à une session neuve.
       assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 2);

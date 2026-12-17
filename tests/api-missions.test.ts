@@ -963,6 +963,26 @@ test("ask on a dirty clone, without a mission, from the control, or holding a se
   assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
 });
 
+// T-48.10, règle 3 : un retrait par l'orchestrateur (`release` avec `publish`) ne perd pas un travail commité.
+test("release with publish copies the unreturned commits to the team mirror first; an ordinary release copies nothing", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1, publish: true }), { ok: true });
+  assert.ok(mirrorFetch());
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  // Rien de commité : rien n'est copié, et la mission part.
+  hold(E2, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E2, publish: true }), { ok: true });
+  assert.ok(!mirrorFetch());
+  // Un `release` ordinaire ne copie rien.
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.ok(!mirrorFetch());
+  refused(await call(CONTROL, { op: "release", to: E1, publish: "yes" }), /publish must be true/);
+});
+
 // --------------------------------------------------------------- no-object : rien à changer (T-48)
 
 // Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la

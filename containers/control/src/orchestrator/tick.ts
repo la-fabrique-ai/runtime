@@ -245,8 +245,8 @@ async function closeRuns(
 
 // Une libération par l'orchestrateur, hors d'un done ou d'un ask : le passage
 // ouvert finit `released`.
-async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string): Promise<void> {
-  await host.release(executor);
+async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string, publish = false): Promise<void> {
+  await host.release(executor, publish ? { publish: true } : undefined);
   await closeRuns(tickets, report, ticket, { executor }, "released");
 }
 
@@ -1044,7 +1044,7 @@ async function watchUnreturned(
         ticket: m.ticket, author: REPORT_AUTHOR, kind: "note", subtask: s.id,
         text: `[forge] ${facts}; mission released${first ? ", the sub-task is given again once" : ", the sub-task is set aside until the human retries it"}`,
       });
-      await releaseRun(tickets, host, report, ex.name, m.ticket);
+      await releaseRun(tickets, host, report, ex.name, m.ticket, true);
     } catch (e) {
       if (!local(e) && !(e instanceof HostError)) throw e;
       say(report, codeOf(e), `${where}: ${message(e)}`);
