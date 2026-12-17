@@ -4840,7 +4840,7 @@ test("the side menu: the project of the server shown with its tickets under way,
 });
 
 test("who has a ticket in hand: the human first, then a problem, then an agent at work, then the Pilot's preparation, else nobody yet", () => {
-  const situationOf = rest.situationOf as (t: Record<string, unknown>) => { tone: string; since?: string };
+  const situationOf = rest.situationOf as (t: Record<string, unknown>) => { tone: string; text: string; since?: string };
   const working = [{ subtask: "T-5.2", executor: "agent-executor-1", kind: "dev" as const }];
   const tone = (t: Record<string, unknown>) => situationOf(t).tone;
   assert.equal(tone({ waits: "review", problems: [{ text: "x" }], working }), "human");
@@ -4851,6 +4851,11 @@ test("who has a ticket in hand: the human first, then a problem, then an agent a
   // The time is forge's: the wait's for the human, the preparation's for the Pilot; none is made up for an agent.
   assert.equal(situationOf({ waits: "review", waitingSince: "2026-12-06T05:19:25Z" }).since, "2026-12-06T05:19:25Z");
   assert.equal(situationOf({ working }).since, undefined);
+  // The proofs left to the human (T-27) ride on the line of a ticket that waits for them, and on no other.
+  const text = (t: Record<string, unknown>) => situationOf(t).text;
+  assert.notEqual(text({ waits: "review", proofsLeft: 2 }), text({ waits: "review" }));
+  assert.notEqual(text({ waits: "review", proofsLeft: 2 }), text({ waits: "review", proofsLeft: 1 }));
+  assert.equal(text({ working, proofsLeft: 2 }), text({ working }));
 });
 
 test("Suivi: the team of the forge shown, its Pilot first then each executor; one on a mission shows its ticket and opens it, a free one says so", async () => {
