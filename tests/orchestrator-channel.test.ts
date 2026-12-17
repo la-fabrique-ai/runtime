@@ -1285,6 +1285,17 @@ test("cancel-subtask is a reserved verb: the Pilot's channel does not take it", 
   assert.equal(r.ok, false);
 });
 
+test("cancel-subtask: a sub-task with a pull request is refused without confirm, nothing written, and cancelled with it", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "api", position: 1, rank: 3, kind: "implementation", title: "Elsewhere", text: "s3" });
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "refused", /pull request/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.some((c) => c.text.startsWith("[forge cancelled]")), false);
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true })).ok, true);
+});
+
 test("cancel-subtask: a fix of the sub-task counts as stacked on it and needs confirm too", async () => {
   const { d, tickets } = await underway();
   await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
