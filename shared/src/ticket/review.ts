@@ -149,7 +149,7 @@ export function qaTextsToWrite(pile: string[], comments: Comment[], texts: { sub
   for (const t of texts) {
     if (!pile.includes(t.subtask)) continue;
     const old = stored.find((p) => p.subtask === t.subtask);
-    if (old !== undefined && old.title === t.title && old.body === t.body) continue;
+    if (old !== undefined && old.title === parseProposal(t.title)?.title && old.body === t.body.trim()) continue;
     out.push({ subtask: t.subtask, text: proposalText(t.subtask, { title: t.title, body: t.body }) });
   }
   return out;
