@@ -333,7 +333,7 @@ ticket again.
 lists its sub-tasks that are ready or under way; choose one, type why, and **Oui, annuler** sends
 `ticket.cancel-subtask` to the host (as **Cancel sub-task** in the loop of `forge` does, which also asks a reason and a yes).
 The reason is written on the ticket, the executor that holds the sub-task is released, and the ticket goes on. The sub-tasks
-stacked on it are named before the yes and are confirmed with it; they continue without it. A sub-task that has a pull request names it before the yes, which confirms it too: the pull request leaves the stack without being closed. A sub-task already done is not
+stacked on it are named before the yes and are confirmed with it; they continue without it. A sub-task that has a pull request names it before the yes, which confirms it too: the pull request leaves the stack without being closed. The pull request is read from the plan (`ticket.read`), so a delivered sub-task sent back `ready` still names it. The yes confirms what was drawn: if the stack or the pull request changed before the click, nothing is sent and the screen draws the new one. A sub-task already done is not
 cancelled. The last live sub-task of the ticket is refused (cancel the ticket instead); the fixes of the cancelled
 sub-task go with it, and the stacked ones named before the yes are those forge counts. When a fix is under way (the one chosen, or one that goes with it), the yes also says that its commits already on the fixed branch stay there.
 

@@ -107,7 +107,7 @@ test("pick, give the reason, answer no: the choice is dropped and nothing is sen
 // (the channel refuses it without); without the yes nothing is sent.
 test("a sub-task with a pull request: the yes names it and sends confirm, a no sends nothing", () => {
   const url = "https://example.test/pull/7";
-  const { one, draw, press, type } = screen([sub("T-9.1"), sub("T-9.2", { repository: "other" })], [{ id: "T-9.1", branch: "b", steps: [], pr: { number: 7, url } }]);
+  const { one, draw, press, type } = screen([sub("T-9.1", { pr: url }), sub("T-9.2", { repository: "other" })]);
   const sent: unknown[][] = [];
   one.cancelSubtask = (...args: unknown[]) => sent.push(args);
   assert.deepEqual(one.cancellable("T-9").map((o: any) => [o.id, o.stacked, o.pr]), [["T-9.1", [], url], ["T-9.2", [], null]]);
@@ -121,5 +121,47 @@ test("a sub-task with a pull request: the yes names it and sends confirm, a no s
   press("subtask-cancel-T-9.1");
   type("Plus rien à changer.");
   press("subtask-cancel-confirm");
-  assert.equal(sent[0]![3], true); // confirm
+  assert.deepEqual(sent[0]![3], { stacked: [], pr: url }); // the yes carries what was shown; confirm follows from it
+});
+
+// T-55.1 (second round): the pull request comes from the plan the engine builds (`missionOf`), not from a run. A delivered
+// sub-task sent back `ready` has no run (the engine forgets `seen` for any status but in-dev and done) and keeps its pull request.
+test("a ready sub-task that keeps its pull request, as the engine builds it, is named and confirmed", async () => {
+  const { missionOf } = await import("../console/engine/from-runtime.ts");
+  const url = "https://example.test/pull/7";
+  const row = (id: string, position: number, over: object = {}) => ({ id, ticket: "T-9", kind: "implementation", status: "ready", position, rank: "a", repository: "runtime", text: id, title: id, pr: null, branch: null, fixes: null, ...over });
+  const whole: any = {
+    ticket: { id: "T-9", title: "Neuf", status: "dev" }, mission: { spec: "x", split: null }, subtasks: [row("T-9.1", 1, { pr: url }), row("T-9.2", 2)],
+    requests: [], comments: [], problems: [], actions: [],
+  };
+  const detail = missionOf(whole, "develop" as any, {}, []);
+  assert.equal(detail.development?.tickets.length ?? 0, 0); // no run: the old reading could not have found the pull request
+  const { one, press, type } = screen([]);
+  one.detail = detail;
+  assert.deepEqual(one.cancellable("T-9").map((o: any) => [o.id, o.pr]), [["T-9.1", url], ["T-9.2", null]]);
+  const sent: unknown[][] = [];
+  one.cancelSubtask = (...args: unknown[]) => sent.push(args);
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.1");
+  type("Replacée à la main.");
+  press("subtask-cancel-confirm");
+  assert.deepEqual(sent[0]!.slice(3, 4), [{ stacked: ["T-9.2"], pr: url }]);
+});
+
+// The yes confirms what was drawn: a pull request recorded between the drawing and the click sends nothing.
+test("the yes sends nothing when the stack or the pull request changed since it was shown", () => {
+  const { one, draw, press, type } = screen([sub("T-9.1"), sub("T-9.2")]);
+  const sent: unknown[][] = [];
+  one.call = undefined;
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.1");
+  type("Plus utile.");
+  const yes = draw().find((d) => d.id === "subtask-cancel-confirm")!; // drawn with T-9.2 stacked, no pull request
+  one.detail = { ...one.detail, plan: plan([sub("T-9.1", { pr: "https://example.test/pull/7" }), sub("T-9.2")]) };
+  one.spawned = false;
+  const cx = { notify() {}, spawn: () => { sent.push([]); } };
+  yes.click!(cx);
+  assert.deepEqual(sent, []);
+  assert.match(one.cancelSubError, /a changé/);
+  assert.equal(one.cancelSub.phase, "reason");
 });

@@ -125,6 +125,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         title: title || subtask.id, change: rest, how: "", covers: [],
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
         ...(subtask.repository ? { repository: subtask.repository } : {}),
+        ...(subtask.kind === "implementation" && subtask.pr ? { pr: subtask.pr } : {}),
       };
     }),
   };
