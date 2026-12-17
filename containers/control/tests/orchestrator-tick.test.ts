@@ -17,6 +17,8 @@ import { clearWaits, fileCursor, MAX_RELEASE_FAILURES, PREPARE_ASIDE_MS, PREPARE
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
+import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
+import { reviewOf } from "../../../shared/src/ticket/review.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
@@ -1095,6 +1097,27 @@ test("QA ko : un constat de la relecture de la pile, sans défaut lancé, crée 
     ["implementation", null, "src/b.ts:3: a secret is logged"],
   ]);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+});
+
+// T-52 (règle 3) : la proposition de suite se garde dans le ticket, une fois, sans ticket créé ; un ko
+// qui crée des correctifs ne l'écrit pas (la QA repasse).
+const FOLLOW = { title: "Minor points", priority: 3, why: "one place", addTo: null, points: [{ file: "docs/a.md", text: "align" }] };
+test("QA ok avec une proposition de suite : gardée une fois, montrée au rapport de revue, aucun ticket créé", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { verdict: "ok", defects: [], followUp: FOLLOW });
+  await turn({ tickets, host, cursor });
+  const { comments } = await tickets.listComments({ ticket: "T-2" });
+  assert.equal(followUpOf(comments)?.state, "pending");
+  assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
+  assert.match(reviewOf(comments)!.text, /## Follow-up proposal[\s\S]*docs\/a\.md: align/);
+  assert.equal((await tickets.listTickets({})).tickets.some((t) => t.title === "Minor points"), false);
+});
+
+test("QA ko qui crée des correctifs : la proposition de suite n'est pas écrite", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+  await turn({ tickets, host, cursor });
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments), null);
 });
 
 test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne change rien", async () => {

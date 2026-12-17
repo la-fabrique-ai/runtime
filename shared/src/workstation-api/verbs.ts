@@ -99,6 +99,12 @@ export const VERBS = {
   "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
   // La priorité d'un ticket, de 0 (aucune) à 4 (1 la plus urgente) ; refusée si l'adaptateur du gestionnaire ne la change pas.
   "ticket.priority": write(30_000, z.strictObject({ id: ticketId, priority: z.number().int().min(0).max(4) }), r.gestureResult, GESTURE),
+  // T-52 : l'humain accepte (en la modifiant s'il veut) ou refuse la proposition de ticket de suite de la QA ;
+  // `proposal` : le commentaire qu'il a vu (`stale` si une autre l'a remplacé). Seul ce geste crée le ticket.
+  "ticket.follow-up-accept": write(30_000, z.strictObject({
+    id: ticketId, proposal: z.string().min(1), title: z.string().min(1).max(200).optional(), text: text.optional(), priority: z.number().int().min(0).max(4).optional(),
+  }), r.gestureResult, GESTURE),
+  "ticket.follow-up-refuse": write(30_000, z.strictObject({ id: ticketId, proposal: z.string().min(1) }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.

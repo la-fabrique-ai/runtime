@@ -4,6 +4,7 @@ import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import { dispensedChecks, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import type { Request, Run } from "../../../../shared/src/ticket/model.ts";
@@ -84,6 +85,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     proofsLeft: proofsLeft(comments),
     dispensed: dispensedChecks(mission.spec, comments, requests, runs),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
+    followUp: followUpOf(comments),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;

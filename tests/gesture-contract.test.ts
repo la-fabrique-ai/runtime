@@ -14,6 +14,7 @@ import { HANDLERS } from "../host/src/workstation-api/handlers.ts";
 import { GESTURE_OPS } from "../host/src/workstation-api/ticket-workflow.ts";
 import { HUMAN_CLIENT } from "../host/src/services/project/provision.ts";
 import { VERBS, type VerbName } from "../shared/src/workstation-api/verbs.ts";
+import { proposedText } from "../shared/src/ticket/follow-up.ts";
 import { fakeContext } from "./lib/fake-context.ts";
 import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
@@ -21,6 +22,7 @@ const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
   "request-change": "ticket.request-change", approve: "ticket.approve", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
   retry: "ticket.retry", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
+  "follow-up-accept": "ticket.follow-up-accept", "follow-up-refuse": "ticket.follow-up-refuse",
 };
 
 const QUESTIONS = [{ text: "How many rows?", context: "None in the brief.", recommended: "20" }];
@@ -77,6 +79,12 @@ test("every gesture's real answer from the channel, through the host's code, pas
   await pilot({ op: "propose-split", id: "T-1", subtasks: ITEMS, note: "One step." });
   await play("approve", { id: "T-1", file: "split", revision: 1 });
   await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change.", confirm: true });
+  // La proposition de suite de la QA (T-52) : acceptée, puis une autre refusée.
+  const f = { title: "Tidy", priority: 3, why: "same files", addTo: null, points: [{ file: "a.ts", text: "rename" }] };
+  const one = await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: proposedText("1", f) });
+  await play("follow-up-accept", { id: "T-1", proposal: one.id });
+  const two = await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: proposedText("2", f) });
+  await play("follow-up-refuse", { id: "T-1", proposal: two.id });
   await play("cancel", { id: "T-2" });
 
   assert.deepEqual([...seen].sort(), [...GESTURE_OPS].sort());

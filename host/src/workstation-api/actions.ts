@@ -12,6 +12,8 @@ type Reading = {
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
+  // La proposition de ticket de suite de la QA (T-52) ; absente d'un ticket qui n'en a pas.
+  followUp?: { comment: string; state: string } | null;
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
     spec: { revisions: { revision: number }[] }; split: { revisions: { revision: number }[] };
@@ -58,6 +60,11 @@ export function actionsOf(t: Reading): Action[] {
   if (prep !== null && prep.phase !== "launched") {
     out.push({ verb: "ticket.tell", params: {} });
     if (!out.some((a) => a.verb === "ticket.note")) out.push({ verb: "ticket.note", params: {} });
+  }
+  // 5 bis. Une proposition de suite que l'humain n'a pas décidée : il l'accepte (en la modifiant s'il veut) ou la refuse.
+  if (t.followUp != null && t.followUp.state === "pending") {
+    out.push({ verb: "ticket.follow-up-accept", params: { proposal: t.followUp.comment } });
+    out.push({ verb: "ticket.follow-up-refuse", params: { proposal: t.followUp.comment } });
   }
   // 6. Quelque chose attend.
   if (t.problems.length > 0) out.push({ verb: "ticket.retry", params: {} });

@@ -89,6 +89,14 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     ctx.out(`Proofs left for you (${proofs.length}):`);
     for (const l of proofs) ctx.out(`  ${p(l)}`);
   }
+  // The QA's follow-up proposal (T-52): written by an agent, shown as text; nothing is created until you accept.
+  if (reply.followUp != null) {
+    const f = reply.followUp;
+    ctx.out("");
+    ctx.out(`Follow-up proposed by the QA: ${p(f.title)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse` : f.state === "refused" ? "refused, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
+    ctx.out(`  ${f.addTo === null ? "a new ticket that starts from this one" : `add the points to ${p(f.addTo)}, not yet started`}; priority ${f.priority === null ? "not advised" : f.priority}; ${p(f.why)}`);
+    for (const pt of f.points) ctx.out(`  - ${p(pt.file)}: ${p(pt.text)}`);
+  }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
   const prep = reply.preparation ?? null;

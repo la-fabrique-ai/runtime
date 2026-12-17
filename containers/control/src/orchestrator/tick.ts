@@ -12,7 +12,8 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import { followUpOf, lastProposedBody, proposedText } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -1268,6 +1269,17 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
   }
 }
 
+// La proposition de ticket de suite de la QA (T-52), gardée en note `[forge follow-up]` de l'orchestrateur :
+// un texte d'agent que seul l'humain transforme en ticket, jamais l'orchestrateur. La même proposition que la
+// dernière écrite (une QA rejouée, ou refaite après un « non ») n'est pas réécrite. Une QA qui repasse
+// sans proposition garde la précédente : l'humain l'a peut-être sous les yeux.
+async function writeFollowUp(tickets: Connector, ticket: string, event: string, f: QaFollowUp): Promise<void> {
+  const text = proposedText(event, f);
+  const { comments } = await tickets.listComments({ ticket });
+  if (lastProposedBody(comments) === text.split("\n").slice(1).join("\n")) return;
+  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+}
+
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
@@ -1466,6 +1478,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
+  if (qa.followUp !== undefined && outcome !== "fixes") await writeFollowUp(tickets, ev.ticket, String(ev.id), qa.followUp);
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   let entered = false;
   if (outcome === "fixes") {
@@ -1562,7 +1575,7 @@ async function enterHumanReview(
   const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
   // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
   const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: followUpOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus

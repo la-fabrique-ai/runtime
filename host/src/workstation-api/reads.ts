@@ -20,6 +20,7 @@ import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
+import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf, reviewOf } from "../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
@@ -266,6 +267,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
     reviewReport: reviewOf(comments),
     prProposals: proposalsOf(comments),
+    // La proposition de ticket de suite de la QA et ce que l'humain en a fait (T-52) ; null sans proposition.
+    followUp: followUpOf(comments),
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
     preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
   };

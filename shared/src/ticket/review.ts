@@ -17,6 +17,7 @@
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { itemsOf, reviewsOf } from "./deposit.ts";
+import { followUpLines, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
 const PR_MARK = /^\[forge pr\] (\S+)$/;
@@ -183,6 +184,9 @@ export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
   // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
   proofs?: string[];
+  // La proposition de ticket de suite de la QA (T-52), avec ce que l'humain en a fait ; un bloc de plus, que
+  // les agents n'écrivent pas : il porte les points mineurs que la QA ne retient pas.
+  followUp?: StoredFollowUp | null;
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -232,6 +236,14 @@ export function assembleReview(a: {
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
+    ...(a.followUp == null ? [] : [
+      "## Follow-up proposal",
+      "",
+      "Written by the QA, not decided: nothing is created until the human accepts it. What the human decided is on the ticket (forge ticket, the console).",
+      "",
+      ...followUpLines(a.followUp, false),
+      "",
+    ]),
   ].join("\n");
 }
 
