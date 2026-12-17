@@ -80,6 +80,13 @@ class FakeHost implements HostApi {
     e.session = "done";
     this.events_.push({ id: this.events_.length + 1, kind: "ask", executor: name, ticket: m.ticket, subtask: m.subtask, text, recommended, mission: m.kind });
   }
+  // L'agent rend sa sous-tâche comme sans objet, avec sa raison (T-48).
+  noObject(name: string, text: string): void {
+    const e = this.executors.find((x) => x.name === name)!;
+    const m = e.mission!;
+    e.session = "done";
+    this.events_.push({ id: this.events_.length + 1, kind: "no-object", executor: name, ticket: m.ticket, subtask: m.subtask, text, mission: m.kind });
+  }
   finish(name: string, o: { report?: string } = {}): void {
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
@@ -650,6 +657,68 @@ test("ask: the request is opened, the emitter released, the sub-task ready; the 
   const next = await turn({ tickets, host, cursor });
   assert.deepEqual(next.assigned.map((x) => x.subtask), ["T-2.1"]);
   assert.ok(host.assigned.at(-1)!.mission.instruction.includes("Which limit?"));
+});
+
+// T-48, règles 3 et 6 : le 17 décembre, une sous-tâche sans objet tenait son exécuteur sans fin, faute de sortie.
+test("no-object: the reason is written in the ticket, the sub-task closed, the executor released, the ticket goes on; read again, nothing more", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.noObject("a", "The limit is already enforced in api.ts:12.");
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.closedWithoutObject, ["T-2.1"]);
+  assert.equal(await status(tickets, "T-2.1"), "cancelled");
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object] T-2.1"));
+  assert.equal(notes.length, 1);
+  assert.deepEqual([notes[0]!.author, notes[0]!.subtask, notes[0]!.text.includes("api.ts:12")], ["a", "T-2.1", true]);
+  assert.ok(host.calls.includes("release a"));
+  // Le ticket continue : la sous-tâche suivante est confiée, sans attendre celle qui est sans objet.
+  assert.deepEqual(r.assigned.map((x) => x.subtask), ["T-2.2"]);
+  // La QA, plus tard, lit la raison dans sa mission.
+  host.finish(host.executors.find((e) => e.mission?.subtask === "T-2.2")!.name);
+  host.finish("b"); // T-1.1
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  await turn({ tickets, host, cursor });
+  const qa = host.assigned.find((a) => a.mission.kind === "qa" && a.mission.ticket === "T-2");
+  assert.ok(qa !== undefined && qa.mission.instruction.includes("## Returned without object") && qa.mission.instruction.includes("api.ts:12"));
+  // Relu (curseur perdu) : aucun second commentaire.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 1);
+});
+
+test("no-object of a sub-task the ticket no longer holds in dev (done, or taken by another) changes nothing", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.finish("a");
+  await turn({ tickets, host, cursor });
+  host.executors.find((e) => e.name === "a")!.mission = { kind: "dev", ticket: "T-2", subtask: "T-2.1", repository: "web", branch: "agent/T-2.1", base: "origin/main" };
+  host.noObject("a", "late");
+  await turn({ tickets, host, cursor });
+  assert.equal(await status(tickets, "T-2.1"), "done");
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 0);
+});
+
+test("the replacement without agent: a branch whose commits are all in its base is closed without object, no mission; the QA starts on the rest", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", { kind: "no-object", onto: "a".repeat(40), commits: 1 });
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.closedWithoutObject, ["T-2.1"]);
+  assert.deepEqual(host.assigned, []);
+  assert.equal((await sub2(tickets, "T-2.1")).status, "cancelled");
+  const note = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.text.startsWith("[forge no-object] T-2.1"));
+  assert.ok(note !== undefined && note.author === "orchestrator" && note.text.includes("already in"));
+  // Le tour suivant relit la pile sans elle.
+  host.stackStates.clear();
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: false });
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
 });
 
 test("ask: a recommended answer of several lines goes into the request's text, under Recommended answer:", async () => {

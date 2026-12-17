@@ -15,11 +15,28 @@
 // Les agents écrivent des sections `## <titre>` dans leur compte rendu : voir
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
+import { itemsOf, reviewsOf } from "./deposit.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
 const PR_MARK = /^\[forge pr\] (\S+)$/;
 const REVIEW_MARK = "[forge review]";
 const REPORT_MARK = /^\[forge report\] (\S+)$/;
+// T-48 : une sous-tâche rendue sans objet par son agent, avec sa raison. Même forme que
+// `[forge report]` ; le connecteur n'apprend rien (la sous-tâche est `cancelled`).
+const NO_OBJECT_MARK = /^\[forge no-object\] (\S+)$/;
+export const noObjectText = (subtask: string, reason: string): string => `[forge no-object] ${subtask}\n\n${reason}`;
+
+// Les sous-tâches rendues sans objet, avec la raison de l'agent (la dernière de chacune).
+export function noObjectsOf(comments: Comment[]): { subtask: string; reason: string }[] {
+  const by = new Map<string, string>();
+  for (const c of comments) {
+    if (c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    const m = NO_OBJECT_MARK.exec(lines[0] ?? "");
+    if (m) by.set(m[1]!, lines.slice(1).join("\n").trim());
+  }
+  return [...by].map(([subtask, reason]) => ({ subtask, reason }));
+}
 
 // Une section `## <titre>` d'un compte rendu : son titre, en minuscules et sans
 // ponctuation finale, et son texte. Le texte avant le premier titre n'est pas une section.
@@ -148,7 +165,17 @@ const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
 }): string {
-  const attention: string[] = [...a.notes.map((n) => `- ${indent(n)}`)];
+  // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
+  // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
+  const asked = new Set(reviewsOf(a.comments).flatMap((r) => [...itemsOf(a.comments, r.id).values()]));
+  const none = noObjectsOf(a.comments);
+  const line = (n: { subtask: string; reason: string }, what: string) =>
+    `- ${n.subtask}: ${what} was returned as without object, nothing was changed for it. Its reason: ${indent(n.reason)}`;
+  const attention: string[] = [
+    ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
+    ...a.notes.map((n) => `- ${indent(n)}`),
+    ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
+  ];
   const done: string[] = [];
   const verified: string[] = [];
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));

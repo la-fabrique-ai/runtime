@@ -12,7 +12,7 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -20,7 +20,7 @@ import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError,
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
-import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
+import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
@@ -38,6 +38,8 @@ export type Cursor = { read(): CursorState; write(s: CursorState): void };
 
 export type TickReport = {
   completed: string[];
+  // Les sous-tâches closes sans objet ce tour-ci (T-48), par leur agent ou par l'hôte.
+  closedWithoutObject: string[];
   // Les branches replacées par le programme de l'hôte ce tour-ci, sans mission (T-42).
   replaced: string[];
   assigned: { subtask: string; executor: string }[];
@@ -479,7 +481,7 @@ async function retainedByWaits(
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], replaced: [], assigned: [], recovered: [], problems: [], mirrorWaits: [], qa: [], closedRuns: [], lost: [] };
+  const report: TickReport = { completed: [], closedWithoutObject: [], replaced: [], assigned: [], recovered: [], problems: [], mirrorWaits: [], qa: [], closedRuns: [], lost: [] };
   try {
     await run(d, report);
   } catch (e) {
@@ -551,6 +553,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (!seen.has(ev.id)) {
       try {
         if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
+        else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report);
         else await onDone(tickets, host, ev, report);
       } catch (e) {
@@ -1024,6 +1027,51 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   }
 }
 
+// Une sous-tâche sans objet (T-48) : l'agent qui la tient l'a rendue avec sa raison, ou l'hôte a vu que
+// tous les commits de sa branche sont déjà dans sa base. Dans cet ordre, chaque étape sans effet si on la
+// rejoue : la raison écrite dans le ticket (`[forge no-object] <sous-tâche>`, que la QA et le compte rendu
+// de relecture lisent), le passage fermé, la sous-tâche `cancelled` (elle sort de sa pile : sans commit à
+// livrer, il n'y a pas de PR), l'exécuteur libéré. Le ticket continue : fini, il passe `qa`.
+async function closeWithoutObject(
+  tickets: Connector, host: HostApi, report: TickReport, ticket: string, s: Subtask, reason: string, author: string, executor: string | null,
+): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket });
+  const last = noObjectsOf(comments).find((n) => n.subtask === s.id);
+  if (last === undefined || last.reason !== reason.trim()) {
+    await tickets.addComment({ ticket, author, kind: "note", subtask: s.id, text: noObjectText(s.id, reason.trim()) });
+  }
+  await closeRuns(tickets, report, ticket, executor === null ? { subtask: s.id } : { executor, subtask: s.id }, "released");
+  await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
+  s.status = "cancelled";
+  report.closedWithoutObject.push(s.id);
+  if (executor !== null) await host.release(executor);
+}
+
+// Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une
+// sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
+async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport): Promise<void> {
+  const ticket = await tickets.getTicket({ id: ev.ticket });
+  if (ticket.status === "cancelled") return;
+  const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
+  const s = subtasks.find((x) => x.id === ev.subtask);
+  if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
+  const holder = (await host.status()).find((e) => e.name === ev.executor);
+  const holds = holder?.mission?.subtask === s.id;
+  if (s.status === "cancelled" || s.status === "done") {
+    // Rejoué (curseur perdu) : l'exécuteur qui la tient encore est libéré, rien d'autre.
+    if (holds && s.status === "cancelled") await host.release(ev.executor);
+    return;
+  }
+  if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
+    return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
+  }
+  await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null);
+  if (finished(subtasks)) {
+    const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
+    if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
+  }
+}
+
 // Le `done` d'une QA, dans cet ordre, chaque étape sans effet si on la rejoue :
 // le compte rendu libre gardé en commentaire `qa-report` ; `ko` : un correctif
 // par défaut, dans l'ordre du compte rendu, puis le ticket en `dev` ; `ok` : le
@@ -1330,7 +1378,7 @@ async function launch(
 // Une branche qu'un exécuteur tient n'est jamais replacée sous lui.
 // `all` : toute la pile est posée ; `agent` : une branche est renvoyée à un agent ;
 // `held`/`failed` : rien de plus ce tour-ci (un exécuteur la tient ; l'hôte n'a pas répondu).
-type Replaced = "all" | "agent" | "held" | "failed";
+type Replaced = "all" | "agent" | "held" | "failed" | "closed";
 
 async function replaceFrom(
   tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>,
@@ -1348,6 +1396,19 @@ async function replaceFrom(
       if (e instanceof HostTimeout) return "failed";
       await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
       return "agent";
+    }
+    if (out.kind === "no-object") {
+      // Tous ses commits sont déjà dans sa base : close sans objet, sans mission. La pile change :
+      // le tour suivant la relit, et replace ce qui est au-dessus.
+      const s = q.subtasks[i]!;
+      try {
+        await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
+      } catch (e) {
+        if (!local(e)) throw e;
+        say(report, codeOf(e), `${q.ticket.id}: ${s.id} without object: ${message(e)}`);
+        return "failed";
+      }
+      return "closed";
     }
     if (out.kind === "needs-agent") {
       await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.`);
@@ -1501,7 +1562,9 @@ async function launchQa(
     const briefs = briefsOf(store, q.ticket.id);
     // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r));
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs }), files, briefs };
+    // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
+    const noObject = noObjectsOf((await tickets.listComments({ ticket: q.ticket.id })).comments);
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject }), files, briefs };
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
