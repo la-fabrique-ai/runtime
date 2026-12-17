@@ -1403,8 +1403,8 @@ test("a dev done cannot carry pull request texts: only the QA of a ticket deposi
 test("a QA ok without the text of a sub-task of its stack is refused at done, naming it; a complete ok passes", async () => {
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   keys(E1)[QA_SHIPS_KEY] = JSON.stringify(["T-1.1", "T-1.2"]);
-  setup([]);
-  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs });
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs, review: REVIEW });
   refused(await call(E1, { op: "done", qa: ok([PRS[0]]) }), /qa\.prs: the pull request text of T-1\.2 is missing/);
   assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
 });
