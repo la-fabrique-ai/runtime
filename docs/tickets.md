@@ -399,6 +399,26 @@ without an agent follows the same rule: a branch whose commits are all in its
 base is closed as without object, with no mission, unless it has a pull
 request, which then waits for `forge sync` to note the merge.
 
+### A turn ended without handing in
+
+An agent whose turn ended while it still holds a development or rebase mission,
+with no question or hand-in sent, gets one reminder line written by forge (after
+2 minutes). If it ends again 10 minutes after, the mission is released and the
+sub-task given again, once. A second time, the executor is released, the sub-task
+is set aside and the ticket shows the problem `agent-silent` (which executor,
+which mission, since when) in `forge tickets`, `forge team status` and the console,
+until you read its screen and **Retry what is stuck**. Nothing is reminded more than
+once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-problem)).
+
+### Cancel a sub-task
+
+You can cancel a sub-task of a ticket in development, under way or not, with a reason,
+from the ticket's menu in `forge` or from its page in the console, after a yes
+(the sub-tasks stacked on it are named first). The reason is written on the ticket,
+its executor is released, and the ticket goes on. This is not the Pilot's
+`cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
+stopped by a changed brief.
+
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
 a comment whose first line, `[forge report] <sub-task>`, names its sub-task:

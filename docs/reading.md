@@ -362,7 +362,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   `present` is `false` for a file gone from the store; `version` is the number
   the host gave the file's brief when the link took this hash (T-41), absent
   for a link made before versions: a client keeps it absent, never reads it as 0.
-- `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
+- `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled` (a sub-task an agent returned as without object, or forge closed because its commits were already in its base, is `cancelled`, with its reason in a note `[forge no-object] <sub-task>` among the ticket's comments; no field is new); `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
   `title`: one line, written by the Pilot when it split the ticket or created

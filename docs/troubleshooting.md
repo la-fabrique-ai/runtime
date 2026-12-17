@@ -120,6 +120,17 @@ entered, or its touch was missed. forge says so instead of "does not answer".
 Run the command again, enter the PIN if one is asked and touch the key when it
 blinks (`ssh-add -L` shows whether the agent still holds the key).
 
+### An agent ended its turn without handing in
+
+`forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
+session finished while it still held a development or rebase mission, and neither
+`forge-team done`, `ask` nor `no-object` came. forge already reminded it once and
+gave the sub-task again once; this is the second time, so the executor is released
+and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).
+If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
+closes it with your reason; otherwise **Retry what is stuck** gives it out again.
+A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
+
 ### `forge team up` says WAITING
 
 A VM to create, start or enlarge does not fit (only a VM waits; a container
