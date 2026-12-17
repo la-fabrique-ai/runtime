@@ -14,7 +14,7 @@ import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
-import { lastFetched, refreshKeyed } from "./refresh.ts";
+import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
 import { pushedNote } from "../services/project/pushed.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -720,7 +720,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // `contains` (T-28, seulement s'il est demandé) : ceux de ces commits que la branche contient. C'est ce qui
       // prouve une fusion, un squash ou un rebase ; l'instant du fetch n'est plus nécessaire quand ils y sont.
       const held = req.contains === null || !present ? null : await mirrorContains(d.ctx, origin, `refs/heads/${wanted}`, req.contains);
-      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched, ...pushed, ...(held === null ? {} : { contains: held }) }), quiet: true };
+      // `deployKey` et `refreshWithinMs` (T-28.2) : le dépôt a une clé de déploiement (l'hôte le rafraîchit seul) et le
+      // délai au plus d'un rafraîchissement (la période, le fetch, le fetch LFS) ; sans clé, seul un geste de l'humain
+      // le rafraîchit : `refreshWithinMs` est alors null.
+      const keyed = p.repositories[req.repository]!;
+      const within = keyed.deployKey === null ? null : refreshWithinMs(keyed.lfs);
+      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched, ...pushed, deployKey: keyed.deployKey !== null, refreshWithinMs: within, ...(held === null ? {} : { contains: held }) }), quiet: true };
     }
     case "refresh": {
       const r = await refreshKeyed(d.ctx, p, d.now());

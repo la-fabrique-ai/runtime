@@ -58,7 +58,7 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const w = waitsFor(line);
   ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
-  const dep = dependsNote(reply);
+  const dep = dependsNote(reply, true);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
   // Each review deposited: what it waits for, or that it is closed (the ticket is cancelled or done).
   for (const r of reply.pendingFixes ?? []) {

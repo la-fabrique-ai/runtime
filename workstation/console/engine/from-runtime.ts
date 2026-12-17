@@ -30,11 +30,12 @@ const CREATED_AFTER: Record<string, string> = {
 };
 
 /** What waits for the human comes first, in the order of docs/reading.md: held, then a question without an answer. */
-function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "pendingFixes" | "pendingWait">>): string {
+function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "dependsOn" | "pendingFixes" | "pendingWait">>): string {
   if (line.held) return "Retenu : le test a échoué";
   if (line.waiting) return "Attend votre réponse";
   // Ready but held back by the tickets it waits for: not a ticket that waits for an executor.
-  if (line.retained) return "Retenu : attend d’autres tickets";
+  // Everything it waited for is done: only the repository mirror holds it (T-28.2), not another ticket.
+  if (line.retained) return (line.dependsOn ?? []).every((x) => x.satisfied) ? "Retenu : le miroir du dépôt se met à jour" : "Retenu : attend d’autres tickets";
   // Les correctifs d'une revue déposés, pas encore créés (T-26).
   if (line.pendingFixes) return `Correctifs de la revue déposés, créés après ${CREATED_AFTER[line.pendingWait ?? ""] ?? "le premier moment sûr"}`;
   return STATUS[line.status] ?? line.status;

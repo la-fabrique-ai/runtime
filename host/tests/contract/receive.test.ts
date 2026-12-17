@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../../shared/src/system/context.ts";
@@ -108,4 +108,11 @@ test("a push counts when a reference was accepted or the mirror was already up t
   assert.notEqual(hidden.status, 0);
   // Mixed: one accepted is enough.
   assert.equal(pushTraced("HEAD", "refs/heads/traced2").accepted, true);
+});
+
+test("a trace bigger than the bound is not read: the push does not count (fails closed)", () => {
+  const trace = join(root, "trace-huge");
+  writeFileSync(trace, "packet: receive-pack> ok refs/heads/x\n");
+  truncateSync(trace, 65 * 1024 * 1024); // sparse: costs no disk
+  assert.equal(pushWasAccepted(trace), false);
 });

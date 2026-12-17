@@ -23,7 +23,7 @@ import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outc
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
-import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf } from "./waits.ts";
+import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -43,6 +43,8 @@ export type TickReport = {
   assigned: { subtask: string; executor: string }[];
   recovered: string[];
   problems: Problem[];
+  // Les tickets retenus par leur miroir (T-28.2), et pourquoi : une attente que l'état du ticket dit ; elle est aussi un problème quand l'hôte ne la lève pas seul.
+  mirrorWaits: { ticket: string; text: string }[];
   // Les QA de ce tour : lancées (`started`) ou rendues (`ok`, `ko`).
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
   // Les passages fermés ce tour, pour le Studio (agent-runs.ts) ; `lost` : sa session
@@ -457,23 +459,27 @@ async function retainedByWaits(
       continue;
     }
     if (!satisfied.has(ticket.id)) satisfied.set(ticket.id, at);
-    let why: string | null;
+    let why: MirrorWait | null;
     try {
-      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!, await mergeProofOf(d.tickets, ticket));
+      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!, await mergeProofOf(d.tickets, ticket), at);
     } catch (e) {
       if (!(e instanceof HostError)) throw e;
-      why = `host: ${e.message}`;
+      why = { why: `host: ${e.message}`, selfLifting: null };
     }
     if (why !== null) {
       out.add(ticket.id);
-      say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why}`);
+      // Une retenue que l'hôte lève seul, dans le délai qu'il annonce, est une attente (le ticket est retenu,
+      // l'état du ticket le dit) : pas un problème (T-28.2).
+      // Toute retenue par le miroir se lit sur le ticket (retenu, et pourquoi) ; seule celle que l'hôte ne lève pas seul est un problème.
+      report.mirrorWaits.push({ ticket: ticket.id, text: why.why });
+      if (why.selfLifting === null) say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why.why}`);
     }
   }
   return out;
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], replaced: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
+  const report: TickReport = { completed: [], replaced: [], assigned: [], recovered: [], problems: [], mirrorWaits: [], qa: [], closedRuns: [], lost: [] };
   try {
     await run(d, report);
   } catch (e) {

@@ -40,6 +40,9 @@ export type TicketLine = {
   // The tickets it waits for, each with its status and whether it is satisfied (done); `retained`: ready but held back by them,
   // with no executor (T-12). Absent from an older host.
   dependsOn?: WaitLine[]; retained?: boolean;
+  // Why it is held back while everything it waits for is done (T-28.2): its repository mirror lacks the merged work and the host
+  // refreshes it by itself, within the delay it says. Absent from an older host, and when nothing of the kind holds it.
+  mirrorWait?: string | null;
   // The ticket it starts from (T-23): the candidate branch of the one ticket it waits for; the ticket is placed on it when `retained` is false. Absent from an older host.
   startsFrom?: StartsFrom | null;
 };
@@ -72,7 +75,7 @@ export type TicketWhole = {
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
   awaits?: string | null; waitingSince?: string | null;
   // What it waits for, and whether that holds it back (T-12); absent from an older host.
-  dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: StartsFrom | null;
+  dependsOn?: WaitLine[]; retained?: boolean; mirrorWait?: string | null; startsFrom?: StartsFrom | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
@@ -198,7 +201,7 @@ const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p
 const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
 const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
-const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && startsFromOk(t.startsFrom);
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
@@ -296,7 +299,11 @@ export function waitsFor(t: TicketLine): string | null {
 
 // What the ticket waits for (T-12), one clause; null: nothing. A ticket held back says so, which tells it from a
 // `dev` ticket that waits for an executor.
-export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: StartsFrom | null }): string | null {
+// A wait that is satisfied says nothing in a line (T-28.2): it reads as a block. `detail` (one ticket's own page) keeps
+// the trace of what it waited for; a ticket held back only by its mirror says that.
+export function dependsNote(
+  t: { dependsOn?: WaitLine[]; retained?: boolean; mirrorWait?: string | null; startsFrom?: StartsFrom | null }, detail = false,
+): string | null {
   const on = t.dependsOn ?? [];
   if (on.length === 0) return null;
   // It does not wait for the merge: it starts from the other ticket's branch (T-23).
@@ -305,6 +312,10 @@ export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean; sta
   if (gone) return `${p(gone.id)} was cancelled: waits for your answer`;
   if (t.startsFrom && t.retained !== true && on.some((x) => !x.satisfied)) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
+  if (on.every((x) => x.satisfied)) {
+    if (t.retained === true) return `held back, not launched: ${t.mirrorWait ? p(t.mirrorWait) : "its repository mirror is not up to date yet"}`;
+    return detail ? `waited for ${list}` : null;
+  }
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
 }
 
