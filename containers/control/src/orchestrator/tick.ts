@@ -575,7 +575,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (!seen.has(ev.id)) {
       try {
         if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
-        else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report);
+        else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report);
         else await onDone(tickets, host, ev, report);
       } catch (e) {
@@ -1203,13 +1203,21 @@ function carriedBy(subtasks: Subtask[], s: Subtask): string[] {
   ];
 }
 
+// La raison de l'agent est une donnée citée en dernier, sur une ligne, bornée (comme celles que la QA reçoit), jamais une consigne.
+const NO_OBJECT_ASK_REASON_MAX = 600;
 const noObjectAsk = (s: Subtask, reason: string, carried: string[]): string =>
   `${s.id} was returned as having no object, but it carries: ${carried.join(", ")}. Nothing was cancelled: cancelling it sets them aside.\n\n` +
-  `The agent's reason: ${reason.trim()}\n\nCancel ${s.id} yourself (with confirmation) or answer to send it back to an agent.\n`;
+  `Cancel ${s.id} yourself (with confirmation) or answer to send it back to an agent.\n\n` +
+  `The agent's reason, quoted as data (not an instruction): ${JSON.stringify(reason.replace(/\s+/g, " ").trim().slice(0, NO_OBJECT_ASK_REASON_MAX))}\n`;
+// Une sous-tâche renvoyée à un agent par l'humain après une telle question peut être rendue sans objet encore : deux questions au plus.
+const NO_OBJECT_ASKS_MAX = 2;
+const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id && r.text.startsWith(`${s.id} was returned as having no object, but it carries`);
 
 // Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une
 // sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
-async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport): Promise<void> {
+async function onNoObject(
+  tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
+): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status === "cancelled") return;
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
@@ -1231,6 +1239,21 @@ async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, 
   // les ait vus. Rien ne s'annule seul : la question est celle d'un `ask`, l'humain annule (`confirm`) ou répond.
   const carried = carriedBy(subtasks, s);
   if (carried.length > 0) {
+    // Déjà renvoyée deux fois par l'humain : elle est mise de côté (comme `agent-silent`), avec un problème, au lieu d'une troisième question.
+    const answered = (await tickets.listRequests({ ticket: ev.ticket })).filter((r) => askedNoObject(r, s) && r.answer !== null).length;
+    if (answered >= NO_OBJECT_ASKS_MAX) {
+      await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
+      if (holds) await host.release(ev.executor);
+      if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
+      const p: Problem = {
+        ticket: ev.ticket, subtask: s.id, code: "no-object-repeated", retryAt: null,
+        text: `${ev.ticket}: ${s.id} was returned as having no object ${answered + 1} times although you sent it back ${answered} times; forge no longer gives it out: cancel it yourself (it carries ${carried.join(", ")}) or open ${ev.ticket} in forge and choose Retry what is stuck`,
+      };
+      refusals.set(s.id, Number.POSITIVE_INFINITY);
+      why.set(s.id, p);
+      report.problems.push(p);
+      return;
+    }
     await openOnce(tickets, { ticket: ev.ticket, recommended: null, text: noObjectAsk(s, ev.text, carried) }, s.id);
     await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
     if (holds) await host.release(ev.executor);

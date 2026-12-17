@@ -190,8 +190,14 @@ export function assembleReview(a: {
   const none = noObjectsOf(a.comments);
   const line = (n: { subtask: string; reason: string }, what: string) =>
     `- ${n.subtask}: ${what} was returned as without object, nothing was changed for it. Its reason: ${indent(n.reason)}`;
+  // Une sous-tâche que l'humain a annulée emporte ses correctifs (`live`) : ils sont nommés, avec elle.
+  const goneWith = a.subtasks.filter((x) => x.status === "cancelled" && cancelledReasonOf(a.comments, x.id) !== null).flatMap((x) => {
+    const fixes = a.subtasks.filter((f) => f.kind === "fix" && f.fixes === x.id);
+    return fixes.length === 0 ? [] : [`- ${x.id}: you cancelled this sub-task; ${fixes.map((f) => `${f.id} (${f.status})`).join(", ")}, ${fixes.length === 1 ? "its fix" : "its fixes"}, went with it.`];
+  });
   const attention: string[] = [
     ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
+    ...goneWith,
     ...a.notes.map((n) => `- ${indent(n)}`),
     ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
   ];
