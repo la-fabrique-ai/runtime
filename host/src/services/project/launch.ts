@@ -32,7 +32,9 @@ function readLists(p: ProjectConfig, path: string): Lists {
   try { v = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new ForgeError(`${path}: invalid JSON: ${(e as Error).message}`); }
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new ForgeError(`${path}: not an object`);
   const record = v as Record<string, unknown>;
-  if (Object.hasOwn(record, "setup") || Object.hasOwn(record, "services")) {
+  // Une liste de dépôt est un objet : `setup` et `services` en tableaux à la racine ne peuvent être que le fichier d'avant
+  // (un dépôt nommé setup ou services garde son objet).
+  if (Array.isArray(record.setup) || Array.isArray(record.services)) {
     const parsed = parseLaunch(record);
     if ("error" in parsed) throw new ForgeError(`${path}: ${parsed.error}`);
     const first = Object.keys(p.repositories)[0];
