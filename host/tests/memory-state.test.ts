@@ -165,3 +165,12 @@ test("a mission VM the human stopped by hand is never restarted by the host, and
   assert.equal(problems.length, 1);
   assert.ok(problems[0].includes("agent-executor-1"), problems[0]);
 });
+
+// T-37.4 (revue de sécurité) : une marque restée sur une VM stoppée dont la mission est libérée est retirée, la VM n'est pas démarrée.
+test("the memory-stopped mark of a released stopped VM is cleared without starting it", async () => {
+  const fake = host({ "agent-executor-1": { status: "Stopped", marked: true } });
+  const ctx = fakeContext({ incus: fake });
+  await startMissionVms({ ctx, cfg, hostMemory: 64 * GIB, vmStartMs: 1 });
+  assert.deepEqual(started(ctx), []);
+  assert.equal(cfgOf(fake, "agent-executor-1")["user.forge.memory-stopped"], undefined);
+});

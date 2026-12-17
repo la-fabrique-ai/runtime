@@ -143,7 +143,9 @@ export async function startMissionVms(d: RetryDeps): Promise<void> {
         }
         // Seule une VM que la règle de la mémoire a laissée arrêtée est réessayée : une VM arrêtée à la main reste arrêtée.
         if (t.config[MEMORY_STOPPED_KEY] === undefined) return;
-        if ((t.config[MISSION_KEY] ?? "").trim() === "" || pauseMarked(t.config)) return;
+        // Une mission libérée entre-temps : la marque n'a plus d'objet, elle est retirée (le prochain démarrage la retirerait aussi).
+        if ((t.config[MISSION_KEY] ?? "").trim() === "") { await configUnset(ctx, m.name, MEMORY_STOPPED_KEY, { timeoutMs: INCUS_MS }); return; }
+        if (pauseMarked(t.config)) return;
         if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.inPlace, d.hostMemory)).fits) return;
         // Le verrou reste tenu jusqu'à l'agent (comme `assign`) : une pause ou une mission ne s'écrit pas à mi-démarrage.
         await ensureRunning(ctx, m.name, { timeoutMs: INCUS_MS });
