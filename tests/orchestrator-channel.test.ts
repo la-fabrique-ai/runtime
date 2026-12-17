@@ -1159,7 +1159,7 @@ test("cancel-subtask: a sub-task under way is closed with its reason, its execut
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
   // Replayed: nothing more is written, the executor is released again only if it still holds it.
   const again = await human(d, { ...req, confirm: true });
-  assert.equal((again as { already: boolean }).already, true);
+  assert.equal((again as unknown as { already: boolean }).already, true);
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled]")).length, 1);
 });
 

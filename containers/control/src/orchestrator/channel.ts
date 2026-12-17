@@ -1156,7 +1156,8 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   }
   // Il ne reste rien à faire : le ticket va en QA, comme quand la dernière sous-tâche finit.
   if (finished(subtasks)) {
-    const waits = (await tickets.listRequests({ ticket: id, open: true })).some(fromDeveloper);
+    const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
+    const waits = (await tickets.listRequests({ ticket: id, open: true })).some((r) => fromDeveloper(r) && !cancelled.has(r.subtask ?? ""));
     if (!waits) await tickets.setTicketStatus({ id, status: "qa" });
   }
   d.log(`cancel-subtask ${id}: ${s.id}${already ? " (already)" : ""}`);
