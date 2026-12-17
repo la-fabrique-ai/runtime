@@ -1,6 +1,6 @@
-// forge-host team preview run (spec 2026-12-14-host-preview-design.md, §6, §7.3) : le commit d'un ticket
-// (le haut de sa pile, dans le miroir d'équipe) ou de la base du projet (--main, dans le miroir d'origine),
-// lancé dans le container d'aperçu par la liste de lancement de l'hôte. Les étapes une à une, puis les
+// forge-host team preview run (spec 2026-12-14-host-preview-design.md, §6, §7.3 ; T-46) : le commit d'un ticket
+// (le haut de sa pile, dans le miroir d'équipe), lancé dans le container d'aperçu par la liste de lancement de
+// son dépôt, chez l'hôte : un dépôt sans liste ne se prévisualise pas. Plus d'aperçu de la base du projet. Les étapes une à une, puis les
 // services ensemble ; leur sortie arrive au terminal, préfixée de leur nom et rendue imprimable. La fin du
 // terminal (SIGHUP, SIGINT, SIGTERM), à toute étape, la fin de tous les services, ou 30 minutes sans connexion
 // relayée arrêtent le container : ce qu'il a lancé s'arrête avec lui. Un seul run à la fois (un verrou). Jamais
@@ -16,7 +16,6 @@ import type { ProjectConfig } from "../../../../shared/src/config/project-config
 import type { ForgeConfig } from "../config/config.ts";
 import { execAsAgentArgv, incus, listInstancesOrFail, type Instance } from "../incus/incus.ts";
 import { mirrorTip } from "../../container-api/missions.ts";
-import { knownBase } from "../git/repo-base.ts";
 import { TICKET_MS } from "../../workstation-api/control.ts";
 import { ticketStacks, type ReplyTicket } from "./ticket-stacks.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
@@ -27,8 +26,8 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
 import { humanPause, humanResume } from "../../container-api/pause.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
-import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
-import { clonePreview, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
+import { CONTROL, projectMembers, repoTeamMirror } from "./project.ts";
+import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, previewActivity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
 
@@ -43,7 +42,7 @@ const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 
 /** What the preview runs: the commit, the repository and the mirror it is read from. */
 export type PreviewTarget = {
-  label: string; repository: string; mirror: "origin" | "team"; sha: string; unfinished: string[];
+  ticket: string; repository: string; mirror: "team"; sha: string; unfinished: string[];
   // Ce commit est déjà le dernier noté sur le ticket : pas une note de plus.
   noted: boolean;
 };
@@ -80,18 +79,9 @@ async function readTicket(ctx: Context, id: string): Promise<ReplyTicket> {
   }
 }
 
-/** The commit to preview: the top of a ticket's stack in the team mirror, or the base of the first repository. */
+/** The commit to preview: the top of a ticket's stack in the team mirror, in the repository the stack is in. */
 export async function previewTarget(ctx: Context, p: ProjectConfig, what: string): Promise<PreviewTarget> {
-  if (what === "--main") {
-    const repository = Object.keys(p.repositories)[0];
-    if (repository === undefined) throw new ForgeError("the project has no repository");
-    const base = await knownBase(ctx, p, repository, repoOriginMirror(repository));
-    if (base === null) throw new ForgeError(`${repository} has no base branch on this host yet: run forge team sync ${repository}`);
-    const sha = await mirrorTip(ctx, repoOriginMirror(repository), `refs/heads/${base}`);
-    if (sha === null) throw new ForgeError(`${repository}'s mirror has no ${base}: run forge team sync ${repository}`);
-    return { label: `${repository} ${base}`, repository, mirror: "origin", sha, unfinished: [], noted: false };
-  }
-  if (!isTicketId(what)) throw new ForgeError("forge team preview run takes a ticket (T-24) or --main");
+  if (!isTicketId(what)) throw new ForgeError("forge team preview run takes a ticket (T-24)");
   const reply = await readTicket(ctx, what);
   // Le contrôle répond ce que sa base dit, que le Pilote peut écrire : un dépôt est un dépôt déclaré du projet
   // (son nom devient un chemin de l'hôte), une sous-tâche un id de sous-tâche (il devient une réf) ; rien
@@ -107,7 +97,7 @@ export async function previewTarget(ctx: Context, p: ProjectConfig, what: string
   if (sha === null) throw new ForgeError(`agent/${top.id} is not in the team mirror yet: nothing to show`);
   const unfinished = reply.subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id).filter(isSubtaskId);
   const noted = Array.isArray(reply.comments) && lastPreviewed(reply.comments, what, stack.repository) === sha;
-  return { label: what, repository: stack.repository, mirror: "team", sha, unfinished, noted };
+  return { ticket: what, repository: stack.repository, mirror: "team", sha, unfinished, noted };
 }
 
 /** An executor that runs: whether it holds a mission (its sub-task), and when its last session started. */
@@ -271,13 +261,12 @@ const processSignals = (stop: () => void): (() => void) => {
   return () => { for (const s of sigs) process.off(s, stop); process.stdout.off("error", stop); };
 };
 
-/** `forge-host team preview run <ticket|--main> [--ports c=m,…]`: the run, attached; its exit code. */
+/** `forge-host team preview run <ticket> [--ports c=m,…]`: the run, attached; its exit code. */
 export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, rawPorts: string | undefined, deps: RunDeps = {}): Promise<number> {
   const p = requireProject(cfg);
-  const read = readLaunch();
-  if (read === null) throw new ForgeError("the project has no launch list: write it with forge call launch.write");
-  const launch: Launch = read;
-  const ports = parsePorts(rawPorts, launch);
+  // La liste du dépôt du ticket, lue avec lui, avant tout ce qui coûte : posée sous le verrou, au premier usage.
+  let launch!: Launch;
+  let ports = new Map<number, number>();
   // Un seul run à la fois : un second ne touche ni au container ni à l'état du premier.
   takePreviewLock();
   const stream = deps.stream ?? spawnStreamed;
@@ -296,14 +285,21 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
   let started = false;
   try {
     const target = await previewTarget(ctx, p, what);
-    ctx.out(`${target.label} at ${target.sha.slice(0, 12)}, in the preview container (${target.repository})`);
-    if (target.unfinished.length > 0) ctx.err(`${target.label} is still moving: ${target.unfinished.join(", ")} not done`);
+    const list = readLaunch(p, target.repository);
+    if (list === null) {
+      throw new ForgeError(`${printableText(target.repository)} has no launch list: ${what} cannot be previewed (write one with forge call launch.write, or in the console's Prévisualisation settings)`);
+    }
+    launch = list;
+    ports = parsePorts(rawPorts, launch);
+    ctx.out(`${printableText(target.repository)}: ${target.ticket} at ${target.sha.slice(0, 12)}, in the preview container`);
+    if (target.unfinished.length > 0) ctx.err(`${target.ticket} is still moving: ${target.unfinished.join(", ")} not done`);
     // Un container resté allumé sans run (le verrou est à nous) : arrêté, sa mémoire revient avant le calcul.
     if (await stopPreview(ctx)) ctx.err("A preview container left running is stopped.");
     if (stopped || !(await makeRoom(ctx, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
     started = true;
     await preparePreview(ctx, cfg);
     if (stopped) return 130;
+    executorsEnvNotice(ctx, p);
     return await runPrepared(target);
   } finally {
     detach();

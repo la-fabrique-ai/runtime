@@ -124,10 +124,12 @@ export const VERBS = {
   "agents.read": read(30_000, z.strictObject({ models: z.boolean().optional() }), r.agentsResult, [...CONTROL, "agent-settings"]),
   "agents.write": write(30_000, z.strictObject({ target: z.string().min(1).max(40), profile: agentProfile.nullable() }), r.agentsResult,
     [...BASE, "agent-settings"]),
-  // Ce qui lance le projet dans le container d'aperçu de l'hôte (forge-host team preview run) ;
-  // null l'efface. Une liste illisible sur l'hôte est internal.
-  "launch.read": read(30_000, z.strictObject({}), r.launchResult, BASE),
-  "launch.write": write(30_000, z.strictObject({ launch: launchSchema.nullable() }), r.launchResult, BASE),
+  // Ce qui lance un dépôt du projet dans le container d'aperçu de l'hôte (forge-host team preview run) : une liste par
+  // dépôt déclaré (T-46) ; null l'efface. Une liste illisible sur l'hôte est internal, un dépôt que le projet ne déclare
+  // pas not-found. Sans `repository`, un hôte neuf refuse (usage) : une console d'avant n'écrit jamais la liste d'un autre.
+  "launch.read": read(30_000, z.strictObject({ repository: repositoryName }), r.launchResult, [...BASE, "not-found"]),
+  "launch.write": write(30_000, z.strictObject({ repository: repositoryName, launch: launchSchema.nullable() }), r.launchResult,
+    [...BASE, "not-found"]),
   // Les variables d'environnement de la prévisualisation d'un dépôt déclaré du projet (T-46) : des valeurs de test,
   // gardées sur l'hôte, jamais lues par un container ; null les efface. `not-found` : un dépôt que le projet ne déclare pas.
   "preview-env.read": read(30_000, z.strictObject({ repository: repositoryName }), r.previewEnvResult, [...BASE, "not-found"]),

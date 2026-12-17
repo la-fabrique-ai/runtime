@@ -68,8 +68,6 @@ type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   // forge init.
   agent?: string;
-  // forge preview.
-  main?: boolean;
   // forge call.
   by?: string; paramsFile?: string;
 };
@@ -120,7 +118,7 @@ async function dispatch(
       if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
       if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
       return cmdReview(ctx, a, { host: laptop.host });
-    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes, main: laptop.main });
+    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
@@ -214,7 +212,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
-      agent: { type: "string" }, main: { type: "boolean" },
+      agent: { type: "string" },
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
@@ -274,7 +272,6 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
-  if (values.main && cmd !== "preview") throw new ForgeError("--main only goes with preview: forge preview --main");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -289,7 +286,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
-    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
     by: values.by, paramsFile: values["params-file"],
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,

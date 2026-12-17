@@ -2,7 +2,7 @@
 // container d'aperçu, par la liste de lancement de l'hôte ; la sortie des services jusqu'au terminal ; la fin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
@@ -14,6 +14,10 @@ import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/s
 import { readPreviewState, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
+import { hasLaunch, migrateLaunch, readLaunch } from "../src/services/project/launch.ts";
+import { loadConfig } from "../src/services/config/config.ts";
+import { configPath } from "../src/services/config/paths.ts";
+import { previewRepository } from "../../shared/src/ticket/previewed.ts";
 import { parseLaunch } from "../../shared/src/workstation-api/launch.ts";
 
 useHome();
@@ -27,12 +31,13 @@ const LAUNCH = {
   ],
 };
 
-function previewProject(launch: unknown = LAUNCH) {
+// `launch`: a bare list is the file of before (one for the project); a record is the lists by repository.
+function previewProject(launch: unknown = LAUNCH, repositories: string[] = ["web"]) {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
-    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
+    project: { repositories: Object.fromEntries(repositories.map((r) => [r, { repo: `o/${r}` }])), executors: { count: 1 } },
   }));
   writeFileSync(join(home, "agent-forge", "launch.json"), JSON.stringify(launch));
-  for (const dir of [repoOriginMirror("web"), repoTeamMirror("web")]) mkdirSync(dir, { recursive: true });
+  for (const r of repositories) for (const dir of [repoOriginMirror(r), repoTeamMirror(r)]) mkdirSync(dir, { recursive: true });
 }
 
 const TICKET = JSON.stringify({
@@ -244,19 +249,76 @@ test("--ports refuses a port the launch list does not forward", async () => {
   assert.equal(preview(fake), undefined);
 });
 
-// Raison 5 : --main, la base du premier dépôt, lue et clonée depuis le miroir d'origine.
-test("--main runs the base of the first repository from the origin mirror", async () => {
-  previewProject();
+// Raison 3 : le ticket d'un dépôt lance la liste de ce dépôt, pas celle du premier du projet ; le terminal dit le
+// dépôt, le ticket et le commit.
+test("a ticket runs the launch list of its own repository, and the terminal says repository, ticket and commit", async () => {
+  previewProject({ api: { setup: [], services: [{ name: "Api", run: "pnpm api", url: "http://localhost:4000" }] }, web: LAUNCH }, ["api", "web"]);
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
   const s = streamer({});
-  const noted: string[] = [];
-  const record = async (_: unknown, ticket: string) => { noted.push(ticket); return 0; };
-  assert.equal(await cmdTeam(ctx, ["preview", "run"], { main: true, run: { stream: s.stream, onSignal: noSignal, record } }), 0);
-  assert.deepEqual(noted, []);
-  const calls = flat(ctx);
-  assert.ok(calls.some((c) => c.includes("git clone") && c.includes("/forge/origins/web.git")), calls.join("\n"));
-  assert.ok(calls.some((c) => c.includes(`checkout --detach ${BASE}`)));
+  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
+  assert.deepEqual(s.calls.map((a) => a.at(-1)), ["pnpm install", "pnpm dev", "mailpit"]);
+  assert.ok(ctx.out_lines.some((l) => l.includes("web") && l.includes("T-24") && l.includes(TOP.slice(0, 12))), ctx.out_lines.join("\n"));
+});
+
+// Raison 3 : un dépôt sans liste ne se prévisualise pas : refusé avant le container, le terminal le dit.
+test("a ticket whose repository has no launch list is refused before the preview container", async () => {
+  previewProject({ api: LAUNCH }, ["api", "web"]);
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({});
+  await assert.rejects(cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal } }), /web has no launch list/);
+  assert.equal(preview(fake), undefined);
+  assert.deepEqual(s.calls, []);
+});
+
+// Raison 2 : la liste d'un projet d'avant (une pour tout le projet) devient celle de son premier dépôt, sans geste ; le
+// fichier est réécrit, et la liste d'un autre dépôt n'existe pas pour autant.
+test("the launch list of a project from before becomes its first repository's", () => {
+  previewProject(LAUNCH, ["api", "web"]);
+  const p = loadConfig(configPath()).project!;
+  assert.equal(hasLaunch(p, "web"), false);
+  assert.deepEqual(readLaunch(p, "api"), LAUNCH);
+  assert.equal(readLaunch(p, "web"), null);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(home, "agent-forge", "launch.json"), "utf8"))), ["api"]);
+  assert.equal(migrateLaunch(p), null);
+});
+
+// Raison 2 : un projet dont project.executors.env servait l'aperçu est prévenu à chaque lancement, avec quoi recopier
+// où ; la valeur n'est ni lue ni dite.
+test("a project with executors.env is told the preview no longer reads it, and where to copy the variables", async () => {
+  previewProject();
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.executors.env = join(home, "missing.env");
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({});
+  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
+  const said = ctx.err_lines.filter((l) => l.includes("project.executors.env"));
+  assert.equal(said.length, 1);
+  assert.ok(said[0]!.includes("preview-env.write"), said[0]);
+});
+
+// Raison 3 : il n'y a plus d'aperçu de la base du projet : sans ticket, ou avec --main, rien ne se lance.
+test("a preview without a ticket is refused: the base branch has none", async () => {
+  previewProject();
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  await assert.rejects(cmdTeam(ctx, ["preview", "run"], { run: { onSignal: noSignal } }), /takes a ticket/);
+  await assert.rejects(cmdTeam(ctx, ["preview", "run", "--main"], { run: { onSignal: noSignal } }), /takes a ticket/);
+  assert.equal(preview(fake), undefined);
+});
+
+// Raison 3 : le Mac et l'hôte s'accordent sur le dépôt qu'un ticket lance : le premier, dans l'ordre du ticket, qui a une
+// sous-tâche d'implémentation non annulée.
+test("the repository a ticket previews is the first with a live implementation sub-task", () => {
+  const sub = (repository: string, status = "done", kind = "implementation") => ({ kind, repository, status });
+  const repos = [{ name: "api" }, { name: "web" }];
+  assert.equal(previewRepository(repos, [sub("web"), sub("api", "cancelled")]), "web");
+  assert.equal(previewRepository(repos, [sub("api", "done", "fix"), sub("web")]), "web");
+  assert.equal(previewRepository(repos, [sub("api"), sub("web")]), "api");
+  assert.equal(previewRepository(repos, []), null);
 });
 
 // Raison 2 : la liste de lancement, que la console écrit et que l'hôte lit : chaque port relayé est déclaré,

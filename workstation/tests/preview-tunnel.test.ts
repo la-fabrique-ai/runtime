@@ -10,7 +10,7 @@ import { cmdPreview } from "../src/commands/git/preview.ts";
 import { openTunnel, type Pipe, type PipeSpawner } from "../src/services/preview/tunnel.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { rpcAnswers } from "../../tests/lib/fake-rpc.ts";
+import { requests, rpcAnswers } from "../../tests/lib/fake-rpc.ts";
 
 let tmp: string;
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR"];
@@ -106,6 +106,13 @@ test("at the cap a connection waits for a pipe to close, and past its wait it is
   } finally { tunnel.close(); }
 });
 
+const TICKET = {
+  ticket: { id: "T-24", title: "x", status: "validation", repositories: [{ name: "api", base: "main" }, { name: "web", base: "main" }] },
+  subtasks: [{ id: "T-24.1", repository: "web", position: 1, status: "done", kind: "implementation" }],
+  requests: [], comments: [], actions: [],
+};
+// What the host says: the ticket (its repository is web, the second of the project), then web's list.
+const hostSays = (launch: unknown) => [rpcAnswers("ticket.read", TICKET), rpcAnswers("launch.read", { repository: "web", launch })];
 const LAUNCH = { setup: [], services: [
   { name: "Portail", run: "pnpm dev", url: "http://localhost:3000/app" },
   { name: "Mailpit", run: "mailpit", ports: [8025] },
@@ -114,7 +121,7 @@ const LAUNCH = { setup: [], services: [
 // Raison 5 : la liste de l'hôte, ses ports donnés à l'hôte, le run par la connexion de l'aperçu sans l'agent ; la
 // première page s'ouvre quand elle répond par le relais ; à la fin, les écouteurs se ferment.
 test("forge preview runs the host's launch list with the Mac's ports, and opens the first page once it answers", async () => {
-  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  const ctx = fakeContext({ rules: hostSays(LAUNCH) });
   const runs: string[][] = [];
   let finish!: (code: number) => void;
   const browsed: string[] = [];
@@ -131,6 +138,8 @@ test("forge preview runs the host's launch list with the Mac's ports, and opens 
   assert.ok(line.startsWith("ssh -a -o ForwardAgent=no -o ClearAllForwardings=yes"), line);
   const m = /'forge-host' 'team' 'preview' 'run' 'T-24' '--ports' '3000=(\d+),8025=(\d+)'/.exec(line);
   assert.ok(m, line);
+  // The list asked for is the ticket's repository's: web, though api comes first in the project.
+  assert.deepEqual(requests(ctx).filter((r) => r.verb === "launch.read").map((r) => r.params), [{ repository: "web" }]);
   assert.equal(browsed[0], `http://127.0.0.1:${m![1]}/app`);
   finish(0);
   assert.equal(await done, 0);
@@ -143,16 +152,18 @@ test("forge preview runs the host's launch list with the Mac's ports, and opens 
 test("forge preview refuses a host without a launch list, and a no runs nothing", async () => {
   const runs: string[][] = [];
   const deps = { run: (argv: string[]) => { runs.push(argv); return { done: Promise.resolve(0), kill: () => {} }; } };
-  const none = fakeContext({ rules: [rpcAnswers("launch.read", { launch: null })] });
+  const none = fakeContext({ rules: hostSays(null) });
   await assert.rejects(cmdPreview(none, "T-24", { host: "forge-local", yes: true, deps }), /no launch list/);
-  const no = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })], answers: [2] });
-  assert.equal(await cmdPreview(no, undefined, { host: "forge-local", main: true, deps }), 1);
+  const no = fakeContext({ rules: hostSays(LAUNCH), answers: [2] });
+  assert.equal(await cmdPreview(no, "T-24", { host: "forge-local", deps }), 1);
+  // La base du projet n'a plus d'aperçu : sans ticket, rien.
+  await assert.rejects(cmdPreview(no, undefined, { host: "forge-local", yes: true, deps }), /usage: forge preview <ticket>/);
   assert.deepEqual(runs, []);
 });
 
 // Raison 1 : la fenêtre de Voir fermée (un signal) arrête le run, puis ferme le navigateur et son profil.
 test("a signal stops the run, then closes the preview's browser", async () => {
-  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  const ctx = fakeContext({ rules: hostSays(LAUNCH) });
   let finish!: (code: number) => void;
   let stop!: () => void;
   let closed = 0, opened = 0;
@@ -175,7 +186,7 @@ test("a signal stops the run, then closes the preview's browser", async () => {
 test("a second forge preview of the same host is refused while one lives, and a gone one's lock is taken over", async () => {
   const { previewLockFile } = await import("../src/services/preview/tunnel.ts");
   const { selectHost } = await import("../src/services/host/state.ts");
-  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  const ctx = fakeContext({ rules: hostSays(LAUNCH) });
   const host = await selectHost(ctx, "forge-local");
   mkdirSync(dirname(previewLockFile(host)), { recursive: true });
   writeFileSync(previewLockFile(host), `${process.ppid}\n`);
@@ -185,14 +196,14 @@ test("a second forge preview of the same host is refused while one lives, and a 
   await assert.rejects(cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps }), /already runs from this Mac/);
   assert.deepEqual(runs, []);
   writeFileSync(previewLockFile(host), "999999999\n");
-  assert.equal(await cmdPreview(fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] }), "T-24", { host: "forge-local", yes: true, deps }), 0);
+  assert.equal(await cmdPreview(fakeContext({ rules: hostSays(LAUNCH) }), "T-24", { host: "forge-local", yes: true, deps }), 0);
   assert.equal(runs.length, 1);
   assert.equal(existsSync(previewLockFile(host)), false);
 });
 
 // Raison 1 : aucun essai de page avant que la connexion du run soit authentifiée (chaque essai, sinon, demande la clé).
 test("no page is tried before the run's connection is up", async () => {
-  const ctx = fakeContext({ rules: [rpcAnswers("launch.read", { launch: LAUNCH })] });
+  const ctx = fakeContext({ rules: hostSays(LAUNCH) });
   let up = false, probed = 0, checks = 0;
   let finish!: (code: number) => void;
   const done = cmdPreview(ctx, "T-24", { host: "forge-local", yes: true, deps: {

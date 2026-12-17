@@ -930,22 +930,27 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
 }
 
 // Avant chaque aperçu : le container construit, remis à son état propre, démarré
-// (avec la vérification du mode de sortie de tout démarrage), puis le fichier
-// d'environnement des exécuteurs (project.executors.env, des valeurs de test) à
-// la place où l'exécuteur le reçoit.
+// (avec la vérification du mode de sortie de tout démarrage). L'aperçu ne lit plus
+// project.executors.env (T-46) : ses variables sont celles du dépôt, chez l'hôte (preview-env).
 export async function preparePreview(ctx: Context, cfg: ForgeConfig): Promise<void> {
   const p = requireProject(cfg);
-  // Lu avant de rien arrêter : un fichier refusé ne coûte pas l'aperçu en cours.
-  const env = p.executors.env === null ? null : readEnvFile(hostPath(p.executors.env));
   await ensurePreview(ctx, cfg);
   const found = await previewInstance(ctx);
   if (found?.status === "Running") await stopPreviewInstance(ctx);
   await mustSucceed(`restore ${PREVIEW}`, ctx.exec(incus("snapshot", "restore", PREVIEW, PREVIEW_SNAPSHOT)));
   await ensureRunning(ctx, PREVIEW);
   await waitReady(ctx, PREVIEW);
-  if (env !== null) {
-    await mustSucceed("push the .env", pushText(ctx, PREVIEW, CONTAINER_ENV_PATH, env, { uid: 1001, gid: 1001, mode: "600" }));
-  }
+}
+
+/**
+ * Un projet dont `project.executors.env` servait l'aperçu : l'aperçu ne le lit plus, la ligne dit quoi recopier où.
+ * Aucune valeur n'est lue ni dite ; rien si le projet n'en a pas.
+ */
+export function executorsEnvNotice(ctx: Context, p: ProjectConfig): void {
+  if (p.executors.env === null) return;
+  ctx.err("NOTE: the preview no longer reads project.executors.env. Copy the variables it needs into the repository's preview " +
+    "settings (the Prévisualisation tab of the console's Settings, or forge call preview-env.write): " +
+    "each file with its place in the repository, the variables without a file for every step and service. The executors keep reading that file.");
 }
 
 // Le commit de l'aperçu, cloné en aiuser depuis le miroir monté (celui d'équipe pour un ticket, celui

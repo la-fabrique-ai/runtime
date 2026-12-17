@@ -403,9 +403,17 @@ export async function setAgents(forge: Forge, target: string, profile: AgentProf
   }
 }
 
-/** Whether the host has a launch list: Voir is offered only then (the preview runs it on the host). */
-export async function hasLaunchList(forge: Forge): Promise<boolean> {
-  return (await call(forge.host, "launch.read", {})).data.launch !== null;
+/** Whether the ticket's repository has a launch list on the host: Voir is offered only then (the preview runs it there). */
+export async function hasLaunchList(forge: Forge, repository: string): Promise<boolean> {
+  return (await call(forge.host, "launch.read", { repository })).data.launch !== null;
+}
+
+/** The repository a launch list is read or written for: the one asked, else the project's first (the screen of before). */
+export async function launchRepository(forge: Forge, asked: unknown): Promise<string> {
+  if (typeof asked === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(asked)) return asked;
+  const first = (await readSize(forge)).repositories[0]?.name;
+  if (first === undefined) throw new CommandError("Le projet n’a aucun dépôt.");
+  return first;
 }
 
 // The launch list's own words, for the screen: an unreadable file on the host names itself, a refused list its fault.
@@ -416,10 +424,10 @@ const launchError = (error: unknown): unknown => {
   return error;
 };
 
-/** The project's launch list, as the host keeps it; null when it has none. Another shape is an older forge. */
-export async function readLaunchList(forge: Forge): Promise<LaunchList | null> {
+/** A repository's launch list, as the host keeps it; null when it has none. Another shape is an older forge. */
+export async function readLaunchList(forge: Forge, repository: string): Promise<LaunchList | null> {
   let data: { launch?: unknown };
-  try { data = (await call(forge.host, "launch.read", {})).data; } catch (error) { throw launchError(error); }
+  try { data = (await call(forge.host, "launch.read", { repository })).data; } catch (error) { throw launchError(error); }
   if (data.launch === null) return null;
   const parsed = parseLaunch(data.launch);
   if ("error" in parsed) throw outdated();
@@ -430,7 +438,7 @@ export async function readLaunchList(forge: Forge): Promise<LaunchList | null> {
  * Write the launch list (null removes it). Checked here by the host's own schema first: a list it would refuse never
  * leaves this machine, and the screen says the first fault with where it is.
  */
-export async function writeLaunchList(forge: Forge, launch: LaunchList | null): Promise<LaunchList | null> {
+export async function writeLaunchList(forge: Forge, repository: string, launch: LaunchList | null): Promise<LaunchList | null> {
   let checked = null;
   if (launch !== null) {
     const parsed = parseLaunch(launch);
@@ -438,7 +446,7 @@ export async function writeLaunchList(forge: Forge, launch: LaunchList | null): 
     checked = parsed.launch;
   }
   try {
-    const { launch: written } = (await call(forge.host, "launch.write", { launch: checked })).data;
+    const { launch: written } = (await call(forge.host, "launch.write", { repository, launch: checked })).data;
     return written;
   } catch (error) { throw launchError(error); }
 }

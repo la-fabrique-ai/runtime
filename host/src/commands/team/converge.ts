@@ -15,7 +15,8 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { markPilotInstructionsStale, restartPilotForUpdate } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
+import { migrateLaunch } from "../../services/project/launch.ts";
+import { executorsEnvNotice, convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
@@ -34,6 +35,10 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   }
   // Un .env illisible, ouvert aux autres ou mal formé arrête tout, avant le premier container.
   if (p.executors.env !== null) readEnvFile(p.executors.env);
+  // La liste de lancement d'avant (une par projet) devient celle du premier dépôt ; l'aperçu ne lit plus ce .env (T-46).
+  const unreadable = migrateLaunch(p);
+  if (unreadable !== null) ctx.err(`WARNING: the launch list is left as it is: ${printableText(unreadable)}`);
+  executorsEnvNotice(ctx, p);
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
   // Une clé de déploiement absente ou ouverte arrête tout, avant le premier miroir.
   for (const r of Object.values(p.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));

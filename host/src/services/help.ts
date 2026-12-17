@@ -53,7 +53,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
   team preview start|stop           The project's preview container: built if needed, reset to its clean state
                                     and started; or stopped
-  team preview run <ticket>|--main  The launch list run in it on the commit, streamed until Ctrl-C
+  team preview run <ticket>         The launch list of the ticket's repository run in it on the commit, until Ctrl-C
   team preview pipe <port>          One connection to a port the running preview forwards, on stdin/stdout
   team apply install|restart | project-read | project-write | project-waits | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin

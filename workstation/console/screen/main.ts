@@ -152,7 +152,7 @@ export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error
 }
 
 /** A project's launch list on the Paramètres page, and the list being edited. */
-interface LaunchState { list: LaunchList | null; previewMain?: string[]; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface LaunchState { list: LaunchList | null; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
 interface LaunchEdit {
   host: string;
   setup: Record<"name" | "dir" | "run", InputState>[];
@@ -780,16 +780,6 @@ export function browserStart(bin: string, cwd: string, page?: string): string[] 
  * finished), or not listed (a terminal just started, or an inventory that came late: never taken for an end at once).
  */
 export type BrowserState = "none" | "live" | "ended" | "unlisted";
-/**
- * The base branch's preview terminal of each host (Prévisualiser), kept in the shared store: a reload of the screens
- * (launch.sh reinstalls them) keeps it, so a click finds the preview still running instead of starting a second one,
- * which forge refuses.
- */
-export function mainPreviewTerminals(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).filter(([, address]) => typeof address === "string" && address !== "")) as Record<string, string>;
-}
-
 export function browserState(list: readonly Record<string, unknown>[], kept: unknown): BrowserState {
   if (typeof kept !== "string" || kept === "") return "none";
   const one = list.find((terminal) => terminal.address === kept);
@@ -3699,7 +3689,6 @@ export default class Console extends View {
   refresh(cx: Spawner) {
     if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
     if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
-    if (this.page === "issues") this.readLaunch(this.hostOnScreen(), cx); // Prévisualiser is offered once the project has a launch list
     if (this.page === "briefs") for (const host of this.hosts()) this.readBriefs(host, cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) this.readMirrors(host, cx);
@@ -3797,8 +3786,8 @@ export default class Console extends View {
       // and none is kept once the last server left.
       this.project = this.serverNow() ?? undefined;
       this.leavePilot();
-      // The page on screen reads the launch list it needs once its host is known (Prévisualiser, Paramètres).
-      const launchOf = this.page === "issues" ? this.hostOnScreen() : this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
+      // The page on screen reads the launch list it needs once its host is known (Paramètres).
+      const launchOf = this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
       if (launchOf && !this.launchBy.get(launchOf)?.read) this.readLaunch(launchOf, cx);
       if (this.page === "settings" && this.settingsTab === "models" && this.settingsOn() && !this.agentsBy.get(this.settingsOn()!)?.view) this.readAgents(this.settingsOn(), cx);
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
@@ -6857,7 +6846,7 @@ export default class Console extends View {
         .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
           : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
     return [
-      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), this.previewMainButton(),
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), undefined,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
       v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
@@ -7011,71 +7000,6 @@ export default class Console extends View {
       .child(panel)
       .child(team ? h_flex().w_full().gap(10).items_stretch().children(columns)
         : this.note(lists?.teamError ? `Équipe illisible : ${lists.teamError}` : "Chargement…", lists?.teamError ? "#F1C25B" : "#9AA2AD"));
-  }
-
-  // ---- the base branch's preview, without a ticket (forge preview --main) ----
-  /** Per host: while its base branch's preview starts, and why one did not; the terminal itself is in the shared store. */
-  mainPreviews = new Map<string, { starting: boolean; error?: string }>();
-
-  /**
-   * Prévisualiser, on the Issues page: the project's base branch run in the host's preview container, in a terminal
-   * over the console, as Voir does for a ticket. Without a launch list, it opens the Prévisualisation settings.
-   */
-  previewMainButton(): NativeElement | undefined {
-    const host = this.hostOnScreen();
-    if (!host) return undefined;
-    const state = this.launchBy.get(host);
-    const run = this.mainPreviews.get(host);
-    const button = h_flex().id("preview-main").flex_none().h(36).px(16).gap(8).items_center().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E")
-      .text_size(14).font_semibold().text_color("#F4F6F8").child("▶").child(run?.starting ? "Prévisualisation…" : "Prévisualiser");
-    const unread = !state?.read;
-    const act = unread || run?.starting ? undefined
-      : state!.previewMain ? (cx: Context) => this.previewMain(host, cx)
-      : (cx: Context) => { this.settingsTab = "preview"; this.navigate({ kind: "show", page: "settings" }, cx); };
-    const tip = state?.previewMain ? "Lance la branche de base dans le container d’aperçu de l’hôte, sans ticket"
-      : unread ? "Lecture de la liste de lancement…" : "Aucune liste de lancement : l’écrire dans Paramètres › Prévisualisation";
-    return v_flex().flex_none().items_end().gap(4)
-      .child(act ? button.tooltip(tip).cursor_pointer().hover((style) => style.bg("#33357A")).on_click((_event, cx) => act(cx)) : button.tooltip(tip).opacity(0.5))
-      .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
-  }
-
-  /**
-   * Starts the base branch's preview, in place of the last one: its terminal (kept across a reload of the screens) is
-   * ended first, with what runs in it, so a second preview is never refused. A terminal stays live on a shell once
-   * forge has exited: being live says nothing of a preview still running, and is never a reason to show it again.
-   */
-  previewMain(host: string, cx: Context) {
-    const argv = this.launchBy.get(host)?.previewMain;
-    let run = this.mainPreviews.get(host);
-    if (!run) this.mainPreviews.set(host, (run = { starting: false }));
-    if (!argv || run.starting) return;
-    const title = `Prévisualisation · ${this.projectName(host) || host}`;
-    const known = mainPreviewTerminals(shared("console.mainPreviews"))[host];
-    run.starting = true;
-    run.error = undefined;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const failed = "Le terminal de la prévisualisation n’a pas démarré.";
-      try {
-        // The last preview's terminal ends first (its preview with it): forge allows one preview per host from this Mac.
-        // A terminal the core no longer lists is gone already.
-        const gone = known === undefined || browserState(terminals(), known) === "unlisted" || await this.endTerminal(known);
-        if (!gone) run.error = "La prévisualisation précédente ne s’arrête pas : fermez sa fenêtre, puis recliquez.";
-        else {
-          const started = await hc(deliveryStart(argv, home()));
-          const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
-          if (typeof address === "string") {
-            setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
-            // Shown over the project's page only: never over Pilot, a browser or another page chosen meanwhile.
-            if (this.page === "issues" && this.hostOnScreen() === host && (!this.part || tabOf(shared("console.tab")) === "console")) this.showTerminal(address, title);
-          } else run.error = failed;
-        }
-      } catch {
-        run.error = failed;
-      }
-      run.starting = false;
-      cx.notify();
-    });
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------
@@ -7668,7 +7592,7 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("launch.read", { host });
       state.loading = false;
-      if ("data" in reply) { state.list = reply.data.launch; state.previewMain = reply.data.previewMain; state.read = true; state.error = ""; }
+      if ("data" in reply) { state.list = reply.data.launch; state.read = true; state.error = ""; }
       else if (!state.read) state.error = reply.error.message;
       cx.notify();
     });
@@ -7711,8 +7635,6 @@ export default class Console extends View {
         state.list = reply.data.launch;
         state.read = true;
         if (this.launchEdit?.host === host) this.launchEdit = null;
-        // The base branch's preview follows the list: none without one, its command read back with a new one.
-        state.previewMain = undefined;
         if (reply.data.launch !== null) this.readLaunch(host, cx);
         state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
       } else if (gestureOutcome(reply) === "unknown") {

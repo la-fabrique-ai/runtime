@@ -6,7 +6,8 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
+import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -27,14 +28,16 @@ const NEWER = "Une version plus récente existe : rien n’est envoyé. Relisez-
 // Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
 const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
 
-// Voir : l'hôte a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une fois par
-// minute et par hôte ; une erreur de lecture vaut non.
+// Voir : le dépôt du ticket a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une
+// fois par minute, par hôte et par dépôt ; une erreur de lecture (un hôte d'avant, sans liste par dépôt) vaut non.
 const launchSeen = new Map<string, { at: number; has: boolean }>();
-async function launchListed(forge: Forge): Promise<boolean> {
-  const seen = launchSeen.get(forge.host);
+async function launchListed(forge: Forge, repository: string | null): Promise<boolean> {
+  if (repository === null) return false;
+  const key = `${forge.host} ${repository}`;
+  const seen = launchSeen.get(key);
   if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.has;
-  const has = await hasLaunchList(forge).catch(() => false);
-  launchSeen.set(forge.host, { at: Date.now(), has });
+  const has = await hasLaunchList(forge, repository).catch(() => false);
+  launchSeen.set(key, { at: Date.now(), has });
   return has;
 }
 
@@ -132,7 +135,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
-          ...(await launchListed(forge) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
+          ...(await launchListed(forge, previewRepository(Array.isArray((read.ticket as { repositories?: unknown }).repositories) ? (read.ticket as { repositories: { name: string }[] }).repositories : [], read.subtasks as { kind: string; repository: string; status: string }[])) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };
       }
       return mission;
@@ -235,15 +238,16 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { working, warnings } = await restartPilot(forge, cut === true);
         return { data: { working }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
-      "launch.read": async () => {
-        const launch = await readLaunchList(forge);
-        return { data: { launch, ...(launch !== null ? { previewMain: [bin, "preview", "--main", "--yes", "--host", host] } : {}) } };
+      // A repository's launch list (the one asked; else the project's first, until the screen asks for one).
+      "launch.read": async ({ repository }) => {
+        const name = await launchRepository(forge, repository);
+        return { data: { repository: name, launch: await readLaunchList(forge, name) } };
       },
-      "launch.write": async ({ launch }) => {
+      "launch.write": async ({ repository, launch }) => {
         // Only an explicit null removes the list: a payload without one never does.
         if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");
-        return { data: { launch: await writeLaunchList(forge, launch) } };
+        const name = await launchRepository(forge, repository);
+        return { data: { repository: name, launch: await writeLaunchList(forge, name, launch) } };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
       "sync.run": async () => ({ data: await syncNow(forge) }),

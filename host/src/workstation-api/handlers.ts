@@ -64,9 +64,9 @@ export const HANDLERS: Handlers = {
   // Les réglages des agents.
   "agents.read": async (ctx, _p, params) => (await agents()).readAgents(ctx, params),
   "agents.write": async (ctx, _p, params) => (await agents()).writeAgents(ctx, params),
-  // La liste de lancement du projet.
-  "launch.read": async () => (await launch()).readLaunch(),
-  "launch.write": async (_ctx, _p, params) => (await launch()).writeLaunch(params),
+  // La liste de lancement d'un dépôt du projet.
+  "launch.read": async (_ctx, p, params) => (await launch()).readLaunch(p, params),
+  "launch.write": async (_ctx, p, params) => (await launch()).writeLaunch(p, params),
   // Les variables d'environnement de la prévisualisation d'un dépôt (des valeurs de test, chez l'hôte).
   "preview-env.read": async (_ctx, p, params) => (await previewEnv()).readPreviewEnvVerb(p, params),
   "preview-env.write": async (_ctx, p, params) => (await previewEnv()).writePreviewEnvVerb(p, params),

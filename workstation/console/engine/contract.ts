@@ -423,10 +423,10 @@ export interface Payloads {
   /** Start the Pilot's session anew (a "clear"): it takes its setting and its current instructions, its conversation
    * starts over. When it works the host cuts nothing and answers `working: true`; `cut: true` is the operator's yes. */
   "agents.restartPilot": OnHost & { cut?: boolean };
-  /** The project's launch list (launch.read): null when it has none, and Voir is then greyed. */
-  "launch.read": OnHost;
-  /** Write the launch list (launch.write), checked by the host's schema first; null removes it. */
-  "launch.write": OnHost & { launch: LaunchList | null };
+  /** A repository's launch list (launch.read; the project's first without `repository`): null when it has none, and Voir is then greyed. */
+  "launch.read": OnHost & { repository?: string };
+  /** Write a repository's launch list (launch.write), checked by the host's schema first; null removes it. */
+  "launch.write": OnHost & { repository?: string; launch: LaunchList | null };
   /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
@@ -507,10 +507,9 @@ export interface Results {
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": { working: boolean };
-  /** The list as the host keeps it after the read or the write. `previewMain`: the command that previews the
-   * project's base branch (forge preview --main), with its forge and host; only when the project has a list. */
-  "launch.read": { launch: LaunchList | null; previewMain?: string[] };
-  "launch.write": { launch: LaunchList | null };
+  /** The list of a repository as the host keeps it after the read or the write (`repository`: whose it is). */
+  "launch.read": { repository: string; launch: LaunchList | null };
+  "launch.write": { repository: string; launch: LaunchList | null };
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
