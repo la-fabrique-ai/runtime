@@ -8,14 +8,39 @@ import type { Comment } from "./model.ts";
 
 export const REVIEW_AUTHOR = "orchestrator";
 export type DepositedFix = { fixes: string | null; title: string; text: string };
-export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null };
+// `refused` : la raison du refus d'une revue relue hors bornes (une note `[forge fixes] refused`) ;
+// une revue refusée n'est plus en attente et ne crée rien.
+export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null; refused?: string | null };
 
 const RECEIVED = "[forge fixes] received";
+const REFUSED = /^\[forge fixes\] refused ([^\s:]{1,64}): (.{1,500})$/;
 const CREATED = /^\[forge fixes\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
 
-// La taille du commentaire qui porte la revue, en octets : au-delà, le dépôt est refusé
-// (un gestionnaire de tickets borne souvent un commentaire ; docs/connector.md le dit).
+// Les bornes d'une revue, une seule fois pour le canal (qui les applique au dépôt) et pour
+// `applyReview` (qui les réapplique à la revue relue dans la base). REVIEW_COMMENT_MAX : la
+// taille du commentaire qui porte la revue, en octets ; au-delà, le dépôt est refusé (un
+// gestionnaire de tickets borne souvent un commentaire ; docs/connector.md le dit).
 export const REVIEW_COMMENT_MAX = 262_144;
+export const FIXES_MAX = 20;
+export const FIX_TITLE_MAX = 200;
+export const FIX_TEXT_MAX = 65_536;
+const LINE_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+const bytes = (t: string): number => Buffer.byteLength(t, "utf8");
+
+// Ce qui, dans une revue, dépasse les bornes du dépôt (longueur de la liste, titre d'une ligne,
+// taille du texte, taille du commentaire), ou null : une revue relue de la base n'est créée
+// qu'après ce contrôle, jamais sur sa seule forme.
+export function reviewBoundsError(fixes: DepositedFix[]): string | null {
+  if (fixes.length < 1 || fixes.length > FIXES_MAX) return `the list has ${fixes.length} fixes, at most ${FIXES_MAX}`;
+  for (const [i, f] of fixes.entries()) {
+    if (f.title.trim() === "" || LINE_CONTROL.test(f.title) || bytes(f.title) > FIX_TITLE_MAX) return `the title of fix ${i + 1} is not one line of 1 to ${FIX_TITLE_MAX} bytes`;
+    if (f.text.trim() === "" || bytes(f.text) > FIX_TEXT_MAX) return `the text of fix ${i + 1} is empty or longer than ${FIX_TEXT_MAX} bytes`;
+  }
+  if (bytes(receivedText(fixes)) > REVIEW_COMMENT_MAX) return `the review is longer than ${REVIEW_COMMENT_MAX} bytes`;
+  return null;
+}
+
+export const refusedText = (review: string, reason: string): string => `[forge fixes] refused ${review}: ${reason.replace(/\s+/g, " ").slice(0, 500)}\n`;
 
 export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
 export const createdText = (review: string, ids: string[]): string => `[forge fixes] created ${review}: ${ids.join(" ")}\n`;
@@ -54,19 +79,22 @@ export function reviewsOf(comments: Comment[]): Review[] {
     if (first === RECEIVED) {
       try {
         const list: unknown = JSON.parse(rest);
-        if (Array.isArray(list) && list.length > 0 && list.every(isFix)) out.push({ id: c.id, fixes: list, created: null });
+        if (Array.isArray(list) && list.length > 0 && list.every(isFix)) out.push({ id: c.id, fixes: list, created: null, refused: null });
       } catch {}
       continue;
     }
     const m = CREATED.exec(first);
     const r = m && out.find((x) => x.id === m[1]);
     if (m && r) r.created = m[2]!.split(" ");
+    const x = REFUSED.exec(first);
+    const q = x && out.find((y) => y.id === x[1]);
+    if (x && q) q.refused = x[2]!;
   }
   return out;
 }
 
 // Les revues déposées dont les correctifs ne sont pas encore créés.
-export const pendingReviews = (comments: Comment[]): Review[] => reviewsOf(comments).filter((r) => r.created === null);
+export const pendingReviews = (comments: Comment[]): Review[] => reviewsOf(comments).filter((r) => r.created === null && !r.refused);
 
 // Ce que attend une revue déposée (T-26) : la fin d'un replacement (une sous-tâche
 // `rebase` pas finie), la fin du développement en cours, le délai de la QA, la

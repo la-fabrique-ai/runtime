@@ -2687,8 +2687,11 @@ test("a review deposited during a replacement is created when the replacement en
 test("a review of more than 50 fixes wakes the Pilot in batches of at most 50, none lost", async () => {
   const { tickets, host, cursor } = await finished("qa");
   await tickets.setTicketStatus({ id: "T-2", status: "dev" });
-  const fixes = Array.from({ length: 120 }, (_, i) => ({ fixes: "T-2.1", title: `T fix ${i}`, text: `fix ${i}` }));
-  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  // Une revue ne dépasse pas FIXES_MAX (20) : 120 correctifs, six revues créées dans le même tour.
+  for (let r = 0; r < 6; r++) {
+    const fixes = Array.from({ length: 20 }, (_, i) => ({ fixes: "T-2.1", title: `T fix ${r}.${i}`, text: `fix ${r}.${i}` }));
+    await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  }
   await turn({ tickets, host, cursor });
   assert.equal((await fixesOf(tickets)).length, 120);
   assert.deepEqual(host.notices.map((n) => n.subtasks.length), [50, 50, 20]);

@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, refusedText, FIXES_MAX, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -175,8 +175,6 @@ const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
-const FIXES_MAX = 20;
-const REVIEW_MAX = 262_144;
 const TITLE_MAX = 200;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
@@ -1442,9 +1440,9 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
   // Le commentaire de la revue porte tous les textes : un plafond pour l'ensemble, pas seulement pour chacun.
-  if (Buffer.byteLength(body, "utf8") > REVIEW_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_MAX} bytes`);
+  if (Buffer.byteLength(body, "utf8") > REVIEW_COMMENT_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_COMMENT_MAX} bytes`);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
-  let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
+  let review = known.find((r) => r.created === null && !r.refused && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
     const written = receivedText(items);
     const size = Buffer.byteLength(written, "utf8");
@@ -1456,6 +1454,8 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
     // au lieu de répondre `pending` (docs/connector.md).
     const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
+      // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas.
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };

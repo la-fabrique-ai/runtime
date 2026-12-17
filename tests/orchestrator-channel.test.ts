@@ -331,6 +331,8 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   };
   refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+  // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas.
+  assert.deepEqual((await import("../shared/src/ticket/deposit.ts")).pendingReviews((await tickets.listComments({ ticket: "T-1" })).comments), []);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /together are longer than 262144/);
   // Le corps tient sous le plafond, mais le commentaire écrit (son en-tête en plus) le dépasse.

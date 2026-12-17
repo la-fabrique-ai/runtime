@@ -5,7 +5,7 @@ import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
 import { noObjectsOf } from "../../../../shared/src/ticket/review.ts";
-import { createdText, itemsOf, itemText, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
+import { createdText, itemsOf, itemText, refusedText, reviewBoundsError, reviewsOf, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`
 // lui-même, ou celle qu'il corrige quand `id` est un correctif (un correctif
@@ -66,11 +66,36 @@ export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
 // crée que ce qui manque. Un élément dont la sous-tâche visée a été annulée
 // depuis le dépôt devient une sous-tâche d'implémentation (décision 46) : le
 // ticket le dit. Renvoie les sous-tâches.
-export async function applyReview(
-  tickets: Connector, ticket: Ticket, review: Review, closed?: { subtask: string; names: string; noObject: boolean }[],
-): Promise<string[]> {
+//
+// Un seul chemin (T-45) : le canal (`create-fixes` sur un ticket en revue) et le tour de
+// l'orchestrateur voient la même revue en attente ; ils passent tous deux ici, et un verrou par
+// ticket les met en file. Sous le verrou, la revue est relue dans la base : déjà créée, elle est
+// rendue sans rien créer ; refusée, elle l'est de nouveau ; sinon ses bornes (longueur de la liste,
+// titre d'une ligne, taille du texte et du commentaire) sont revérifiées : une revue altérée dans
+// la base est marquée refusée (`[forge fixes] refused`), jamais créée, et la raison est dite.
+type Closed = { subtask: string; names: string; noObject: boolean };
+const locks = new Map<string, Promise<unknown>>();
+
+export function applyReview(tickets: Connector, ticket: Ticket, review: Review, closed?: Closed[]): Promise<string[]> {
+  const run = (locks.get(ticket.id) ?? Promise.resolve()).then(() => applyLocked(tickets, ticket, review, closed));
+  const tail = run.catch(() => {});
+  locks.set(ticket.id, tail);
+  void tail.then(() => { if (locks.get(ticket.id) === tail) locks.delete(ticket.id); });
+  return run;
+}
+
+async function applyLocked(tickets: Connector, ticket: Ticket, original: Review, closed?: Closed[]): Promise<string[]> {
   const ids: string[] = [];
   const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+  const fresh = reviewsOf(comments).find((r) => r.id === original.id);
+  if (fresh?.created) return fresh.created;
+  if (fresh?.refused) throw new RuleError(`review ${original.id} of ${ticket.id} was refused: ${fresh.refused}`);
+  const review = fresh ?? original;
+  const bad = reviewBoundsError(review.fixes);
+  if (bad !== null) {
+    await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(review.id, bad) });
+    throw new RuleError(`review ${review.id} of ${ticket.id} is refused, nothing was created: ${bad}`);
+  }
   const made = itemsOf(comments, review.id);
   for (const [i, item] of review.fixes.entries()) {
     const n = i + 1;
