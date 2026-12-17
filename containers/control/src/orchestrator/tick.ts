@@ -12,7 +12,7 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, MissionSpec, PrText, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -20,7 +20,7 @@ import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidate
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
-import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
+import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite, reviewOf, REPORT_AUTHOR, toShip } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
@@ -1121,13 +1121,13 @@ async function watchUnreturned(
   }
 }
 
-// Les propositions de pull request d'un compte rendu (spec T-24), gardées en
-// notes `[forge pr] <sous-tâche>` de l'orchestrateur : l'auteur est le sien,
-// jamais celui d'un exécuteur, pour qu'un texte d'agent ne se fasse pas passer
-// pour une proposition. Une proposition déjà la dernière de sa PR n'est pas réécrite.
-async function writeProposals(tickets: Connector, ticket: string, subtasks: Subtask[], report: string, own: string | null): Promise<void> {
-  const { comments } = await tickets.listComments({ ticket });
-  for (const w of proposalsToWrite(subtasks, comments, report, own)) {
+// Les textes de pull request que dépose une QA réussie (T-49), gardés en notes
+// `[forge pr] <sous-tâche>` de l'orchestrateur : l'auteur est le sien, jamais
+// celui d'un exécuteur, pour qu'un texte d'agent ne se fasse pas passer pour une
+// proposition. La QA du ticket est la seule source : le compte rendu d'un
+// développeur n'en écrit plus. Un texte déjà le dernier de sa PR n'est pas réécrit.
+async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], texts: PrText[], comments: Comment[]): Promise<void> {
+  for (const w of qaTextsToWrite(pile, comments, texts)) {
     await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
   }
 }
@@ -1155,8 +1155,6 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   // sous-tâche en première ligne (#240, lot 2).
   if (ev.report !== null) {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
-    // Un rebase ne change pas ce que fait la PR : sa proposition reste.
-    if (s.reason !== "rebase") await writeProposals(tickets, ev.ticket, subtasks, ev.report, s.id);
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
@@ -1234,6 +1232,22 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   if (ticket.status !== "qa" || ev.qa === null) return;
   const qa = ev.qa;
   const text = ev.report ?? `QA verdict: ${qa.verdict} (no report).`;
+  // Une QA réussie sans texte pour une sous-tâche à livrer est refusée (T-49) : l'hôte a
+  // vérifié leur forme, lui seul ne connaît pas la pile. Aucun verdict ne compte, le ticket
+  // reste en `qa` et la QA repasse ; la note dit ce qui manque.
+  const pile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
+  const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
+  if (missing.length > 0) {
+    const note = `[forge qa] refused event ${ev.id}: the QA said ok without the pull request text of ${missing.join(", ")}`;
+    if (!(await tickets.listComments({ ticket: ev.ticket })).comments.some((c) => c.text === note)) {
+      await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
+    }
+    say(report, "notice", `${ev.ticket}: event ${ev.id}: ${note.slice("[forge qa] ".length)}: the QA runs again`);
+    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+    const holder = (await host.status()).find((e) => e.name === ev.executor);
+    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+    return;
+  }
   // Rejouée, l'étape ne regarde que le dernier compte rendu : c'est le sien.
   const { comments } = await tickets.listComments({ ticket: ev.ticket });
   const last = comments.filter((c) => c.kind === "qa-report").at(-1);
@@ -1265,10 +1279,10 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
-  // La QA corrige une proposition qu'elle a trouvée fausse ; puis, à l'entrée en
-  // human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
+  // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
+  // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
-  await writeProposals(tickets, ev.ticket, subs, text, null);
+  if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   let entered = false;
   if (outcome === "fixes") {
     await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });

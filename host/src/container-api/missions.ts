@@ -31,7 +31,7 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
@@ -482,7 +482,7 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs"]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -521,7 +521,42 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
-  return { verdict: v.verdict, defects, ran };
+  return { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+}
+
+// Les textes de pull request d'une QA réussie (T-49) : un titre d'une ligne et
+// une description par sous-tâche de ce ticket, une fois chacune, dans les bornes
+// de `forge ship` ; l'hôte ne juge ni la langue ni le contenu. Un ko n'en porte
+// aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, l'hôte
+// ne le sait pas : l'orchestrateur, qui tient la pile, le vérifie à la réception.
+const PR_TITLE_MAX = 200;
+const PR_BODY_MAX = 20_000;
+const PR_TEXTS_MAX = 50;
+function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[]): PrText[] {
+  if (verdict === "ko") {
+    if (v !== undefined && !(Array.isArray(v) && v.length === 0)) throw new ForgeError("done: qa.prs: a ko report writes no pull request text");
+    return [];
+  }
+  const fix = "give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>";
+  if (!Array.isArray(v) || v.length === 0) throw new ForgeError(`done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; ${fix}`);
+  if (v.length > PR_TEXTS_MAX) throw new ForgeError(`done: qa.prs holds at most ${PR_TEXTS_MAX} texts`);
+  const seen = new Set<string>();
+  return (v as unknown[]).map((t, i) => {
+    const where = `qa.prs[${i}]`;
+    if (!isObj(t)) throw new ForgeError(`done: ${where} must be an object`);
+    unknownFields(`done: ${where}`, t, ["subtask", "title", "body"]);
+    const { subtask, title, body } = t;
+    if (!isSubtaskId(subtask) || subtask.slice(0, subtask.indexOf(".")) !== ticket) throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
+    if (seen.has(subtask)) throw new ForgeError(`done: ${where}: ${subtask} has two texts: the QA of the ticket gives one`);
+    seen.add(subtask);
+    if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
+    checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
+    if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    if ([...body].length > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
+    checkText(body, PR_BODY_MAX * 4, `${where}.body`, secrets);
+    return { subtask, title, body };
+  });
 }
 
 // ---------------------------------------------------------------- l'état tenu

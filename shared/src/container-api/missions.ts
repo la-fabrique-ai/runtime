@@ -38,7 +38,11 @@ export type ExecutorStatus = { name: string; mission: HeldMission | null; sessio
 export type QaDefect = { subtask: string | null; text: string };
 // `ran` : ce que la QA a lancé et exercé, une ligne chacun (décision du
 // mainteneur après la recette des briefs : pas d'ok sans).
-export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[] };
+//
+// `prs` (T-49) : le titre (une ligne) et la description de la pull request de chaque
+// sous-tâche à livrer, que seule une QA réussie dépose ; vide pour un ko.
+export type PrText = { subtask: string; title: string; body: string };
+export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[] };
 
 // `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre
 // de la mission rendue ; `qa` : null sauf pour une mission `qa`.
