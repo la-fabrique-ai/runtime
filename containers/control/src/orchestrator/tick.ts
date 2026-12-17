@@ -860,8 +860,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && isChecksRequest(r))) continue;
       const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
       if (last?.verdict !== "ok" || last.outcome !== "to human review" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
-      if ((await missingOf(tickets, ticket.id)).length > 0) continue;
       const { comments } = await tickets.listComments({ ticket: ticket.id });
+      // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est
+      // clos, la dispense ne se recompte pas.
+      const since = closedAt(comments);
+      const closed = !Number.isNaN(since) && (await tickets.listRequests({ ticket: ticket.id })).every((r) => !isChecksRequest(r) || Date.parse(r.at) <= since);
+      if (!closed && (await missingOf(tickets, ticket.id)).length > 0) continue;
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
       await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, []);
       ticket.status = "human-review";
@@ -1305,13 +1309,6 @@ async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCh
 async function enterHumanReview(
   tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
 ): Promise<void> {
-  // Le cycle des vérifications exigées finit ici : une dispense ne passe pas au suivant.
-  {
-    const { comments } = await tickets.listComments({ ticket });
-    const since = closedAt(comments);
-    const asked = (await tickets.listRequests({ ticket })).some((r) => isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.at) > since));
-    if (asked) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: `${CLOSED_LINE}\n` });
-  }
   const spec = (await tickets.readMission({ ticket })).spec;
   const note = proofsNote(spec);
   if (note !== null) {
@@ -1327,6 +1324,15 @@ async function enterHumanReview(
   const { comments } = await tickets.listComments({ ticket });
   const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes, proofs: humanProofs(spec) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+  // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
+  // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
+  // compter que les demandes d'après). Une dispense ne passe pas au cycle suivant.
+  {
+    const { comments } = await tickets.listComments({ ticket });
+    const since = closedAt(comments);
+    const asked = (await tickets.listRequests({ ticket })).some((r) => isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.at) > since));
+    if (asked) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: `${CLOSED_LINE}\n` });
+  }
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }
 

@@ -3042,3 +3042,28 @@ test("une dispense partielle n'est pas perdue quand une autre réponse relance l
   assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
   assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
 });
+
+// Une écriture de l'entrée en human-review échoue au milieu, le tour est rejoué : la dispense tient,
+// aucune QA de plus, aucune seconde demande (règle 3 et 6 : le bug arrivé, la note de clôture écrite trop tôt).
+for (const failing of ["review", "status"] as const) {
+  test(`la dispense de l'humain tient quand l'entrée en human-review échoue (${failing}) et que le tour est rejoué`, async () => {
+    const c = await inQaWithSpec(SPEC);
+    c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+    await turn(c);
+    const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+    await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+    const { addComment, setTicketStatus } = c.tickets;
+    let broken = true;
+    if (failing === "review") c.tickets.addComment = async (a) => { if (broken && a.text.startsWith("[forge review]")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return addComment.call(c.tickets, a); };
+    else c.tickets.setTicketStatus = async (a) => { if (broken && a.status === "human-review") throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return setTicketStatus.call(c.tickets, a); };
+    try { await turn(c); } catch { /* l'écriture échoue : le tour s'arrête ou signale un problème */ }
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+    broken = false;
+    const r = await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+    assert.deepEqual(c.host.assigned.filter((a) => a.mission.kind === "qa"), []);
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  });
+}
