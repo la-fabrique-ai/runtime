@@ -362,7 +362,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   `present` is `false` for a file gone from the store; `version` is the number
   the host gave the file's brief when the link took this hash (T-41), absent
   for a link made before versions: a client keeps it absent, never reads it as 0.
-- `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled` (a sub-task an agent returned as without object, or forge closed because its commits were already in its base, is `cancelled`, with its reason in a note `[forge no-object] <sub-task>` among the ticket's comments; no field is new); `kind` is
+- `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
   `title`: one line, written by the Pilot when it split the ticket or created
@@ -379,6 +379,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   replaced and the ticket is still in `dev` or `qa`, the QA checks the stack again;
   a `ready` sub-task with no reason and no run was never started. The ticket's own
   line says which branch is replaced, which is next, and that it waits for an executor.
+- A sub-task returned as without object (by its agent, or by forge because its commits were already in its base) is `cancelled`, its reason in a note `[forge no-object] <sub-task>` among the ticket's comments; one you cancelled has its reason in a note `[forge cancelled] <sub-task>`. No field is new.
 - A sub-task's `runs`, oldest first: each mission an executor held on it,
   from the orchestrator's records. `kind` is `dev`, `rebase` or `qa` (a QA
   run is on the sub-task at the top of the stack it tested); `startedAt` when

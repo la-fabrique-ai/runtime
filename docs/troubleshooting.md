@@ -128,7 +128,7 @@ session finished while it still held a development or rebase mission, and neithe
 gave the sub-task again once; this is the second time, so the executor is released
 and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).
 If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
-closes it with your reason; otherwise **Retry what is stuck** gives it out again.
+closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
 A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
 
 ### `forge team up` says WAITING

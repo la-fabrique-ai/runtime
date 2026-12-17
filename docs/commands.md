@@ -226,7 +226,7 @@ sets it aside and gives it out no more until this gesture
 (`ticket.cancel-subtask`): choose a sub-task that is not done, give a reason,
 say yes. The reason is written on the ticket, the executor holding the sub-task
 is released and the ticket goes on. The sub-tasks stacked on it are named
-before the yes and go on without it. Only you can do this: the Pilot, asked to
+before the yes and go on without it; the last live sub-task is refused (cancel the ticket). Only you can do this: the Pilot, asked to
 cancel a sub-task under way, tells you this gesture and applies nothing.
 
 ### Your review command

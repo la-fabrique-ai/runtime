@@ -415,7 +415,7 @@ once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-pr
 You can cancel a sub-task of a ticket in development, under way or not, with a reason,
 from the ticket's menu in `forge` or from its page in the console, after a yes
 (the sub-tasks stacked on it are named first). The reason is written on the ticket,
-its executor is released, and the ticket goes on. This is not the Pilot's
+its executor is released, and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
 `cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
 stopped by a changed brief.
 
