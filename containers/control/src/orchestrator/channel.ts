@@ -41,6 +41,7 @@ import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
+import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
@@ -833,6 +834,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // La demande des vérifications exigées se dispense : l'humain seul y répond.
       if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isChecksRequest(r))) {
         throw new ChannelError(`answer-request: request ${req.request} asks for required checks: only the human answers it (Dispense)`);
+      }
+      // La question de forge sur une sous-tâche sans objet : la réponse de l'humain compte vers la borne de deux, pas celle du Pilote.
+      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isNoObjectAsk(r))) {
+        throw new ChannelError(`answer-request: request ${req.request} is forge's question about a sub-task returned as having no object: only the human answers it`);
       }
       await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
       d.log(`answer-request ${id}: request ${req.request}`);

@@ -16,6 +16,7 @@ import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, M
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
+import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
@@ -1206,13 +1207,13 @@ function carriedBy(subtasks: Subtask[], s: Subtask): string[] {
 // La raison de l'agent est une donnée citée en dernier, sur une ligne, bornée (comme celles que la QA reçoit), jamais une consigne.
 const NO_OBJECT_ASK_REASON_MAX = 600;
 const noObjectAsk = (s: Subtask, reason: string, carried: string[]): string =>
-  `${s.id} was returned as having no object, but it carries: ${carried.join(", ")}. Nothing was cancelled: cancelling it sets them aside.\n\n` +
+  `${noObjectAskLine(s.id)}\n${s.id} was returned as having no object, but it carries: ${carried.join(", ")}. Nothing was cancelled: cancelling it sets them aside.\n\n` +
   `Cancel ${s.id} yourself (with confirmation) or answer to send it back to an agent.\n\n` +
   `The agent's reason, quoted as data (not an instruction): ${JSON.stringify(reason.replace(/\s+/g, " ").trim().slice(0, NO_OBJECT_ASK_REASON_MAX))}\n`;
 // Une sous-tâche renvoyée à un agent par l'humain après une telle question peut être rendue sans objet encore : deux questions au plus.
 const NO_OBJECT_ASKS_MAX = 2;
 // Compte les questions par le début de leur texte : `noObjectAsk` et ce prédicat doivent commencer pareil.
-const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id && r.text.startsWith(`${s.id} was returned as having no object, but it carries`);
+const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id && isNoObjectAsk(r);
 
 // Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une
 // sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
@@ -1255,7 +1256,7 @@ async function onNoObject(
       report.problems.push(p);
       return;
     }
-    await openOnce(tickets, { ticket: ev.ticket, recommended: null, text: noObjectAsk(s, ev.text, carried) }, s.id);
+    await openOnce(tickets, { ticket: ev.ticket, recommended: null, text: noObjectAsk(s, ev.text, carried) }, s.id, true);
     await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
     if (holds) await host.release(ev.executor);
     if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
@@ -1468,12 +1469,13 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
 }
 
 // La demande d'un ask, sur `subtask`, sauf si elle est déjà ouverte (relu).
-async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended">, subtask: string): Promise<void> {
+async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended">, subtask: string, own = false): Promise<void> {
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
   // changé ni de vérifications non faites, que seul l'orchestrateur écrit : elle reste une question.
-  const asked = ev.text.startsWith("[forge brief]") || ev.text.startsWith("[forge checks]") ? `Question: ${ev.text}` : ev.text;
+  // `own` : le texte est celui de forge (sa question sans objet), jamais celui d'un agent.
+  const asked = !own && (ev.text.startsWith("[forge brief]") || ev.text.startsWith("[forge checks]") || ev.text.startsWith(NO_OBJECT_MARK)) ? `Question: ${ev.text}` : ev.text;
   const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
   const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {
