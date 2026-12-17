@@ -24,7 +24,7 @@ import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, 
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { CHECKS_CONTEXT, CLOSED_LINE, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsNote, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -859,13 +859,15 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // Seul un ticket que cette règle a retenu : une demande `[forge checks]` répondue.
       if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && isChecksRequest(r))) continue;
       const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
-      if (last?.verdict !== "ok" || last.outcome !== "to human review" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
+      // Un verdict `ko` retenu pour l'humain (sans correctif) y va aussi : la dispense le fait avancer.
+      if (last === undefined || last.outcome === "fixes" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
       const { comments } = await tickets.listComments({ ticket: ticket.id });
       // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est
       // clos, la dispense ne se recompte pas.
-      if (!closedSinceVerdict(comments) && (await missingOf(tickets, ticket.id)).length > 0) continue;
+      // Une pile replacée depuis le verdict repasse par la QA, dispense ou non.
+      if (!closedSinceVerdict(comments) && (replacedSinceVerdict(comments) || (await missingOf(tickets, ticket.id)).length > 0)) continue;
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
-      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, []);
+      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
       ticket.status = "human-review";
     } catch (e) {
       if (!local(e)) throw e;
@@ -1266,13 +1268,11 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
     const missing = closedSinceVerdict((await tickets.listComments({ ticket: ev.ticket })).comments) ? [] : await missingOf(tickets, ev.ticket);
     if (missing.length > 0) {
-      const request = checksRequestText(missing);
+      const request = checksRequestText(missing, await backOf(tickets, ev.ticket));
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
       if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
-      const notes = outcome === "held for the human"
-        ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
-        : [];
+      const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
       await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
       entered = true;
     }
@@ -1304,6 +1304,21 @@ function closedSinceVerdict(comments: Comment[]): boolean {
   return closed === comments.length - 1 && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
 }
 
+// Une note de replacement (programme ou agent) après le dernier verdict : la pile a bougé depuis.
+function replacedSinceVerdict(comments: Comment[]): boolean {
+  const first = (c: Comment) => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] ?? "" : "");
+  const verdict = comments.reduce((n, c, i) => (VERDICT_LINE.test(first(c)) ? i : n), -1);
+  return comments.some((c, i) => i > verdict && (first(c).startsWith("[forge replay]") || first(c).startsWith("[forge rebase]")));
+}
+
+const heldNote = (verdict: string): string => `The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
+
+// Ce qui revient parce que le code a changé depuis une dispense ou une preuve (à dire dans la demande).
+async function backOf(tickets: Connector, ticket: string): Promise<{ ids: string[]; why: string } | null> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  return checksBack(spec, (await tickets.listComments({ ticket })).comments, await tickets.listRequests({ ticket }), await tickets.listRuns({ ticket }));
+}
+
 // Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;
 // vide quand la spec n'en liste pas (un ticket d'avant).
 async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCheck[]> {
@@ -1321,25 +1336,24 @@ async function enterHumanReview(
   tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
 ): Promise<void> {
   const spec = (await tickets.readMission({ ticket })).spec;
-  const note = proofsNote(spec);
-  if (note !== null) {
-    const { comments } = await tickets.listComments({ ticket });
-    const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
-    const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
-    const verdict = last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
-    if (last((c) => orchestrator(c) && c.text.startsWith("[forge proofs]")) < verdict) {
-      await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
-    }
-  }
+  // Les preuves de l'humain : une note, qui ne rouvre pas ce que l'humain a noté fait
+  // tant que le code n'a pas changé ; changé, elles reviennent et la note dit pourquoi.
+  const plan = proofsPlan(spec, (await tickets.listComments({ ticket })).comments, await tickets.listRuns({ ticket }));
+  if (plan.note !== null) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: plan.note });
   const subs = await tickets.listSubtasks({ ticket });
   const { comments } = await tickets.listComments({ ticket });
   // Les retraits et affaiblissements écrits par la spec, d'abord dans l'attention.
   const changed = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith(SPEC_CHANGED_LINE)).map((c) => c.text.trim());
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes], proofs: humanProofs(spec) });
+  const leftIds = new Set(proofsLeft(comments).map((l) => l.split(":", 1)[0]));
+  const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
+  // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
+  const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
-  // compter que les demandes d'après). Une dispense ne passe pas au cycle suivant.
+  // compter que les demandes d'après). La dispense vaut au-delà tant que le code n'a
+  // pas changé (`codeChange`) ; changé, elle revient avec sa raison.
   {
     const { comments } = await tickets.listComments({ ticket });
     const since = closedAt(comments);

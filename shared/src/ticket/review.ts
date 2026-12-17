@@ -232,6 +232,18 @@ export function assembleReview(a: {
   ].join("\n");
 }
 
+// Le compte rendu déjà rangé avec une note de plus en tête de « Needs your attention » :
+// un affaiblissement de la spec écrit après l'entrée en revue. Le même texte si la note y est déjà.
+export function withAttention(review: string, note: string): string {
+  const item = `- ${indent(note.trim())}`;
+  const head = "## Needs your attention\n\n";
+  const at = review.indexOf(head);
+  if (at < 0 || review.includes(`${head}${item}\n`) || review.includes(`\n${item}\n`)) return review;
+  const rest = review.slice(at + head.length);
+  const empty = "Nothing was reported.";
+  return `${review.slice(0, at + head.length)}${item}${rest.startsWith(empty) ? rest.slice(empty.length) : `\n${rest}`}`;
+}
+
 // Le dernier compte rendu de relecture du ticket, ou null.
 export type StoredReview = { id: string; at: string; text: string };
 export function reviewOf(comments: Comment[]): StoredReview | null {

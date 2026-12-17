@@ -34,6 +34,7 @@ import {
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
+import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
@@ -1739,10 +1740,19 @@ function refuseUnreadChecks(spec: string, verb: string): void {
 
 // Une spec qui retire ou affaiblit une vérification exigée n'est pas refusée : la
 // note au ticket nomme les lignes, avant l'écriture (un tour rejoué la reprend, il
-// ne la perd pas), et le compte rendu de relecture la met en tête.
+// ne la perd pas), et le compte rendu de relecture la met en tête. Écrite en
+// `human-review` ou en `pr-review`, le compte rendu est déjà rangé : il est réécrit
+// avec la note en tête de l'attention (un tour rejoué ne l'ajoute pas deux fois).
 async function traceWeakened(tickets: Connector, id: string, next: string): Promise<void> {
   const lines = weakenedChecks((await tickets.readMission({ ticket: id })).spec, next);
-  if (lines.length > 0) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: specChangedNote(lines) });
+  if (lines.length === 0) return;
+  const note = specChangedNote(lines);
+  await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: note });
+  if (!["human-review", "pr-review"].includes((await tickets.getTicket({ id })).status)) return;
+  const review = reviewOf((await tickets.listComments({ ticket: id })).comments);
+  if (review === null) return;
+  const text = withAttention(review.text, note);
+  if (text !== review.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text });
 }
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });

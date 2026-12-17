@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
 const c = (author: string, kind: Comment["kind"], text: string): Comment => ({ id: "000001", ticket: "T-1", author, kind, subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 
 // « b » est l'exécuteur d'une mission dev du ticket, « a » celui de sa QA.
-const run = (executor: string, kind: Run["kind"]): Run => ({ id: executor, ticket: "T-1", subtask: "T-1.1", executor, kind, startedAt: "2026-01-01T00:00:00Z", endedAt: null, outcome: null });
-const RUNS = [run("b", "dev"), run("a", "qa")];
+const run = (executor: string, kind: Run["kind"], startedAt = "2026-01-01T00:00:00Z"): Run => ({ id: executor, ticket: "T-1", subtask: "T-1.1", executor, kind, startedAt, endedAt: null, outcome: null });
+// Le développement précède la QA : ses comptes rendus et sa dispense viennent après le dernier changement de code.
+const RUNS = [run("b", "dev", "2025-12-31T00:00:00Z"), run("a", "qa")];
 
 test("la section se lit, et rien hors d'elle", () => {
   assert.deepEqual(requiredChecks(SPEC).map((x) => [x.id, x.who]), [["V1", "équipe"], ["V2", "QA"], ["V3", "humain"], ["V4", "humain"]]);
@@ -20,11 +21,12 @@ test("« faite » demande la commande, le résultat et le commit", () => {
   assert.deepEqual([...doneIn("- V1: faite | pnpm test | ok | abc1234\n- V2: faite | | ok | abc1234\n- V3: faite | x | y | nope\n- V4: non faite | x")], ["V1"]);
 });
 
-test("ce qui manque : la QA ne compte que son dernier compte rendu ; la dispense retire", () => {
+test("ce qui manque : la preuve de la QA vaut tant que le code ne change pas ; la dispense retire", () => {
   const dev = c("b", "note", "- V1: faite | t | r | abc1234");
   const old = c("a", "qa-report", "- V2: faite | t | r | abc1234");
   const now = c("a", "qa-report", "nothing");
-  assert.deepEqual(missingChecks(SPEC, [dev, old, now], [], RUNS).map((x) => x.id), ["V2"]);
+  assert.deepEqual(missingChecks(SPEC, [dev, old, now], [], RUNS).map((x) => x.id), []);
+  assert.deepEqual(missingChecks(SPEC, [dev, old, now], [], [...RUNS, run("b", "dev", "2026-01-02T00:00:00Z")]).map((x) => x.id), ["V2"]);
   assert.deepEqual(missingChecks(SPEC, [dev, old], [], RUNS).map((x) => x.id), []);
   const waived = asked("Dispense: V2");
   assert.deepEqual(missingChecks(SPEC, [dev, now], [waived], RUNS).map((x) => x.id), []);
@@ -61,15 +63,39 @@ test("une dispense ne vient que de la réponse à la demande des vérifications"
   assert.deepEqual([...dispensedBy([asked("Dispense: V1, V2")]).ids], ["V1", "V2"]);
 });
 
-test("la dispense vaut pour son cycle : elle survit aux QA relancées, pas à l'entrée en human-review", () => {
-  const at = (t: string, x: Comment): Comment => ({ ...x, at: t });
-  const verdict = (t: string) => at(t, c("orchestrator", "note", "[forge qa] ok event 1: to human review\nSub-tasks done when decided: 1.\n"));
-  const closed = at("2026-01-03T00:00:00Z", c("orchestrator", "note", `${CLOSED_LINE}\n`));
+test("la dispense et la preuve de la QA valent tant que le code n'a pas changé ; changé, elles reviennent avec leur raison", () => {
   const waived = asked("Dispense: V1");
-  // Une dispense partielle reste quand un verdict plus récent relance le contrôle.
-  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), verdict("2026-01-04T00:00:00Z")], [waived], RUNS).map((x) => x.id), ["V2"]);
-  // Le cycle fermé : la demande d'avant ne compte plus.
-  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), closed, verdict("2026-01-04T00:00:00Z")], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);
+  const qa = c("a", "qa-report", "- V2: faite | t | r | abc1234");
+  // Sans changement de code : acquises, d'un retour en QA à l'autre.
+  assert.deepEqual(missingChecks(SPEC, [qa, c("orchestrator", "note", `${CLOSED_LINE}\n`)], [waived], RUNS).map((x) => x.id), []);
+  // Un correctif (run dev) démarré après : la dispense et la preuve ne couvrent plus ce code.
+  const fixed = [...RUNS, run("b", "dev", "2026-01-05T00:00:00Z")];
+  assert.deepEqual(missingChecks(SPEC, [qa], [waived], fixed).map((x) => x.id), ["V1", "V2"]);
+  const back = checksBack(SPEC, [qa], [waived], fixed)!;
+  assert.deepEqual(back.ids, ["V1", "V2"]);
+  assert.match(back.why, /dev run of T-1\.1/);
+  // Une pile rejouée par le programme est un changement de code.
+  const replay = { ...c("orchestrator", "note", "[forge replay] agent/T-1.1 replayed by the program on origin/main (1 commit), then QA again.\n"), at: "2026-01-06T00:00:00Z" };
+  assert.deepEqual(missingChecks(SPEC, [qa, replay], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);
+  // Un simple « déjà posée » ne change rien.
+  const current = { ...replay, text: "[forge replay] agent/T-1.1 already stands on origin/main (abc): nothing to replay.\n" };
+  assert.deepEqual(missingChecks(SPEC, [qa, current], [waived], RUNS).map((x) => x.id), []);
+  assert.equal(checksBack(SPEC, [qa, current], [waived], RUNS), null);
+});
+
+test("les preuves de l'humain notées faites restent faites sans changement de code, reviennent avec leur raison sinon", () => {
+  const at = (t: string, x: Comment): Comment => ({ ...x, at: t });
+  const first = at("2026-01-02T00:00:00Z", c("orchestrator", "note", proofsNote(SPEC)!));
+  const done = at("2026-01-03T00:00:00Z", c("pilot", "note", "[forge proofs] done V3"));
+  // Rejoué sans changement : la liste est déjà juste, rien à écrire.
+  assert.equal(proofsPlan(SPEC, [first, done], RUNS).note, null);
+  // Un verdict de plus, même code : si la liste diffère (V3 faite), la note ne liste que V4.
+  assert.equal(proofsPlan(SPEC, [first, done], RUNS).why, null);
+  assert.equal(proofsLeft([first, done]).length, 1);
+  // Code changé depuis la note : tout revient, et la note dit pourquoi.
+  const plan = proofsPlan(SPEC, [first, done], [...RUNS, run("b", "dev", "2026-01-04T00:00:00Z")]);
+  assert.match(plan.note!, /^\[forge proofs\] 2 left for the human\n- V3:[^\n]*\n- V4:[^\n]*\nBack: V3 was noted done/);
+  assert.equal(proofsLeft([first, done, at("2026-01-05T00:00:00Z", c("orchestrator", "note", plan.note!))]).length, 2);
 });
 
 // Règle 3 : une transition. Après un correctif, la vérification « faite » du cycle d'avant redevient manquante.

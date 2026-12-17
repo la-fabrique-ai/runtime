@@ -3058,6 +3058,64 @@ test("une dispense partielle n'est pas perdue quand une autre réponse relance l
   assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
 });
 
+// Revue du 2026-12-17 (seconde), points 5 et 6 : une machine à états (règle 3).
+test("la dispense d'un verdict retenu pour l'humain (ko sans défaut) fait avancer : ni QA de plus, ni correctif", async () => {
+  const c = await inQaWithSpec(SPEC);
+  c.host.qaDone("a", { verdict: "ko", defects: [] }, "nothing");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: all" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+  assert.deepEqual(c.host.assigned.filter((a) => a.mission.kind === "qa"), []);
+  assert.equal((await c.tickets.listSubtasks({ ticket: "T-2" })).filter((s) => s.kind === "fix").length, 0);
+  const review = (await c.tickets.listComments({ ticket: "T-2" })).comments.find((x) => x.text.startsWith("[forge review]"))!;
+  assert.match(review.text, /no fix was created, the human decides/);
+});
+
+const pause = () => new Promise((r) => setTimeout(r, 5));
+async function dispensed(replay: string | null) {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // Le Pilote note V3 faite ; puis la pile revient en QA.
+  await pause();
+  await c.tickets.addComment({ ticket: "T-2", author: "pilot", kind: "note", text: "[forge proofs] done V3" });
+  await pause();
+  if (replay !== null) await c.tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: replay });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1, "la pile replacée repasse par la QA");
+  await pause();
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  c.cursor.value = 0;
+  await turn(c);
+  return c;
+}
+
+test("retour en QA sans code changé : la dispense et la preuve notée faite restent acquises", async () => {
+  const c = await dispensed("[forge replay] agent/T-2.1 already stands on origin/main (abc): nothing to replay, its record is updated, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  const left = (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge proofs] ") && x.author === "orchestrator");
+  assert.deepEqual(left.map((x) => x.text.split("\n", 1)[0]), ["[forge proofs] 1 left for the human"]);
+  const review = (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge review]")).at(-1)!;
+  assert.ok(!review.text.includes("- V3:"), review.text);
+});
+
+test("retour en QA après un code changé : la dispense revient, la demande dit pourquoi", async () => {
+  const c = await dispensed("[forge replay] agent/T-2.1 replayed by the program on origin/main (1 commit, abc to def), without an agent, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  assert.match(req!.text, /^\[forge checks\][^\n]*\n- V1[^\n]*\n- V2[^\n]*\n\nBack: V1, V2 was dispensed or proved before the code changed \(the stack was replayed/);
+});
+
 // Une écriture de l'entrée en human-review échoue au milieu, le tour est rejoué : la dispense tient,
 // aucune QA de plus, aucune seconde demande (règle 3 et 6 : le bug arrivé, la note de clôture écrite trop tôt).
 for (const failing of ["review", "status"] as const) {

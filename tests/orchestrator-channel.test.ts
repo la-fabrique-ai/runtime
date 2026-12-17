@@ -160,6 +160,22 @@ test("write-mission accepts a spec that weakens a required check, and writes the
   assert.match(n!.text, /V1 weakened[^\n]*\n- V2 removed/);
 });
 
+test("a weakening written in human-review enters the review report already filed (once, even replayed)", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  const w = (text: string) => ask(d, { op: "write-mission", id, file: "spec", text });
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n");
+  await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text: "[forge review] " + id + "\n\n## Needs your attention\n\nNothing was reported.\n\n## What was done\n\nx\n" });
+  await tickets.setTicketStatus({ id, status: "human-review" });
+  await w("## Vérifications exigées\n- V1 [équipe] a\n");
+  await w("## Vérifications exigées\n- V1 [équipe] a\n");
+  const reviews = (await tickets.listComments({ ticket: id })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  const last = reviews.at(-1)!.text;
+  assert.match(last, /## Needs your attention\n\n- \[forge checks\] spec changed:\n  - V2 removed/);
+  assert.ok(last.includes("## What was done\n\nx"));
+});
+
 const STACK = [{ repository: "web", title: "T one", text: "one" }, { repository: "api", title: "T two", text: "two" }, { repository: "web", title: "T three", text: "three" }];
 
 test("create-stack: ranks 1, 2, 3, positions 1, 1, 2, all ready, ticket dev", async () => {

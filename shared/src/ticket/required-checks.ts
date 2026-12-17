@@ -137,14 +137,34 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
   return { all, ids };
 }
 
+// Le dernier moment où le code que les preuves couvrent a changé : une mission de
+// développement ou de rebase démarrée (un correctif compris), ou une pile rejouée
+// par le programme ou renvoyée à un agent (`[forge replay] … replayed by the program`,
+// `[forge rebase] …`). Tant qu'il n'y en a pas eu, une dispense donnée et une
+// vérification prouvée par la QA restent acquises, d'un retour en QA à l'autre.
+export type CodeChange = { at: number; why: string };
+export function codeChange(comments: Comment[], runs: Run[]): CodeChange | null {
+  let out: CodeChange | null = null;
+  const take = (at: number, why: string) => { if (!Number.isNaN(at) && (out === null || at >= out.at)) out = { at, why }; };
+  for (const r of runs) if (r.kind === "dev" || r.kind === "rebase") take(Date.parse(r.startedAt), `a ${r.kind} run of ${r.subtask} started`);
+  for (const c of comments) {
+    if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
+    const line = c.text.split("\n", 1)[0] ?? "";
+    if ((line.startsWith("[forge replay]") && line.includes("replayed by the program")) || line.startsWith("[forge rebase]")) take(Date.parse(c.at), `the stack was replayed: ${line.slice(0, 120)}`);
+  }
+  return out;
+}
+const after = (at: string, from: number): boolean => Number.isNaN(from) || Date.parse(at) >= from;
+
 // Les vérifications de l'équipe ou de la QA que rien ne dit faites ni dispensées.
 // Celles de l'équipe : une ligne « faite » d'un compte rendu de développeur (une
-// note d'un exécuteur) ou de la QA ; celles de la QA : son dernier compte rendu
-// seul (un compte rendu d'avant les correctifs ne prouve plus rien).
+// note d'un exécuteur) ou de la QA, depuis le dernier cycle de correctifs ; celles
+// de la QA : ses comptes rendus écrits depuis que le code a changé (`codeChange`).
 //
-// La dispense vaut « pour cette fois » : un cycle finit à l'entrée en human-review
-// (la note CLOSED_LINE), et seules comptent les demandes ouvertes depuis. Une
-// dispense partielle survit donc à la QA que relance une autre réponse.
+// La dispense vaut tant que le code qu'elle couvre n'a pas changé : un retour en QA
+// sans changement de code (une demande répondue d'une autre façon, un passage en
+// revue) ne repose pas la question ; un code changé la rend, et la demande dit pourquoi
+// (`checksBack`). Une dispense partielle survit donc à la QA que relance une autre réponse.
 //
 // Qui prouve : une liste d'auteurs acceptés, tirée des runs du ticket. Pour l'équipe,
 // l'exécuteur d'un run `dev` ou `rebase` ; pour la QA, celui d'un run `qa`. Ni
@@ -157,7 +177,7 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   if (required.length === 0) return [];
   const team = new Set<string>();
   // Un cycle de correctifs rouvre les vérifications de l'équipe : seules comptent
-  // les lignes « faite » écrites après le dernier verdict `fixes`, comme pour la QA.
+  // les lignes « faite » écrites après le dernier verdict `fixes`.
   const fixed = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && /: fixes$/.test(c.text.split("\n", 1)[0] ?? "") && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
   for (const [i, c] of comments.entries()) {
     if (i < fixed) continue;
@@ -165,11 +185,25 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
     // en est une : son compte rendu prouve aussi les lignes de l'équipe qu'elle refait).
     if ((c.kind === "note" && devs.has(c.author)) || (c.kind === "qa-report" && (devs.has(c.author) || qas.has(c.author)))) for (const id of doneIn(c.text)) team.add(id);
   }
-  const qa = comments.filter((c) => c.kind === "qa-report" && qas.has(c.author)).at(-1);
-  const qaDone = qa === undefined ? new Set<string>() : doneIn(qa.text);
-  const since = closedAt(comments);
-  const waived = dispensedBy(Number.isNaN(since) ? requests : requests.filter((r) => Date.parse(r.at) > since));
+  const from = codeChange(comments, runs)?.at ?? NaN;
+  const qaDone = new Set<string>();
+  for (const c of comments) if (c.kind === "qa-report" && qas.has(c.author) && after(c.at, from)) for (const id of doneIn(c.text)) qaDone.add(id);
+  const waived = dispensedBy(requests.filter((r) => after(r.at, from)));
   return required.filter((c) => !(c.who === "QA" ? qaDone : team).has(c.id) && !waived.all && !waived.ids.has(c.id));
+}
+
+// Ce qui revient à la QA parce que le code a changé depuis que la vérification était
+// dispensée ou prouvée par la QA : `null` sans changement, ou quand rien de ce qui manque
+// n'avait été acquis. La demande des vérifications le dit (« sinon dire pourquoi »).
+export function checksBack(spec: string | null, comments: Comment[], requests: Request[], runs: Run[]): { ids: string[]; why: string } | null {
+  const change = codeChange(comments, runs);
+  if (change === null) return null;
+  const qas = new Set(runs.filter((r) => r.kind === "qa").map((r) => r.executor));
+  const earlier = new Set<string>();
+  for (const c of comments) if (c.kind === "qa-report" && qas.has(c.author) && !after(c.at, change.at)) for (const id of doneIn(c.text)) earlier.add(id);
+  const waived = dispensedBy(requests.filter((r) => !after(r.at, change.at)));
+  const ids = missingChecks(spec, comments, requests, runs).filter((c) => earlier.has(c.id) || waived.all || waived.ids.has(c.id)).map((c) => c.id);
+  return ids.length === 0 ? null : { ids, why: change.why };
 }
 
 // La note de l'orchestrateur qui ferme le cycle des vérifications, à l'entrée en human-review.
@@ -186,9 +220,11 @@ export function dispensedChecks(spec: string | null, requests: Request[]): strin
   return requiredChecks(spec).filter((c) => c.who !== "humain" && (waived.all || waived.ids.has(c.id))).map((c) => `${c.id} [${c.who}] ${c.text}`);
 }
 
-// La demande que l'orchestrateur ouvre : première ligne fixe, puis une ligne par manque.
-export function checksRequestText(missing: RequiredCheck[]): string {
+// La demande que l'orchestrateur ouvre : première ligne fixe, puis une ligne par manque,
+// et, quand le code a changé depuis une dispense ou une preuve, pourquoi elles reviennent.
+export function checksRequestText(missing: RequiredCheck[], back: { ids: string[]; why: string } | null = null): string {
   return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}`).join("\n")}\n\n` +
+    (back === null ? "" : `Back: ${back.ids.join(", ")} was dispensed or proved before the code changed (${back.why}), so it is asked again.\n\n`) +
     "Answer `Dispense: V1` (the ids, or `Dispense: all`) to go on without them, this once; any other answer runs the QA again with it.";
 }
 
@@ -198,10 +234,34 @@ const PROOFS_LINE = /^\[forge proofs\] (?:[1-9][0-9]* left for the human)$/;
 export function humanProofs(spec: string | null): string[] {
   return requiredChecks(spec).filter((c) => c.who === "humain").map((c) => `${c.id}: ${c.text}`);
 }
-export function proofsNote(spec: string | null): string | null {
-  const mine = requiredChecks(spec).filter((c) => c.who === "humain");
+export function proofsNote(spec: string | null, skip: ReadonlySet<string> = new Set(), why: string | null = null): string | null {
+  const mine = requiredChecks(spec).filter((c) => c.who === "humain" && !skip.has(c.id));
   if (mine.length === 0) return null;
-  return `[forge proofs] ${mine.length} left for the human\n${mine.map((c) => `- ${c.id}: ${c.text}`).join("\n")}\n`;
+  return `[forge proofs] ${mine.length} left for the human\n${mine.map((c) => `- ${c.id}: ${c.text}`).join("\n")}\n${why === null ? "" : `Back: ${why}\n`}`;
+}
+
+// Ce que l'entrée en human-review écrit des preuves de l'humain. Une preuve que le Pilote
+// a notée faite reste faite tant que le code n'a pas changé depuis la dernière note : la
+// note nouvelle ne liste que ce qui reste, sans rouvrir ce que l'humain a fait. Un code
+// changé les rouvre toutes, et la note dit pourquoi. `note` null : rien à écrire (rejoué,
+// ou rien ne change).
+export function proofsPlan(spec: string | null, comments: Comment[], runs: Run[]): { note: string | null; why: string | null } {
+  const idOf = (l: string) => l.split(":", 1)[0]!;
+  let n = -1;
+  comments.forEach((c, i) => { if (c.author === VERDICT_AUTHOR && c.kind === "note" && PROOFS_LINE.test(c.text.split("\n", 1)[0] ?? "")) n = i; });
+  if (n < 0) return { note: proofsNote(spec), why: null };
+  const last = comments[n]!;
+  const before = last.text.split("\n").slice(1).filter((l) => l.startsWith("- ")).map((l) => idOf(l.slice(2)));
+  const left = new Set(proofsLeft(comments).map(idOf));
+  const resolved = before.filter((id) => !left.has(id));
+  const change = codeChange(comments, runs);
+  if (change !== null && change.at > Date.parse(last.at)) {
+    const why = resolved.length === 0 ? null : `${resolved.join(", ")} was noted done before the code changed (${change.why}): it comes back`;
+    return { note: proofsNote(spec, new Set(), why), why };
+  }
+  const expected = requiredChecks(spec).filter((c) => c.who === "humain" && !resolved.includes(c.id)).map((c) => c.id);
+  const same = expected.length === left.size && expected.every((id) => left.has(id));
+  return { note: same ? null : proofsNote(spec, new Set(resolved)), why: null };
 }
 
 // La trace d'une spec écrite qui retire une vérification exigée ou l'affaiblit

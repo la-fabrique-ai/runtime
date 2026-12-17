@@ -479,18 +479,29 @@ nothing. The connector does not change: the spec and the reports are text the
 base already keeps.
 
 The orchestrator holds this, not a model's judgement. It checks the form of a "faite" line and who wrote it, not that the command ran or that the commit is on the branch: the proof is the executor's own word, and you read the commands and results it lists. When a QA says ok but a
-`équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's last report for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
+`équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's reports written since the code last changed for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
 and a request opens for you, `[forge checks] Required checks not done:` with the
 missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
 them, this once: the answer is written in the ticket, and the ticket goes to
-`human-review` without another QA. Any other answer runs the QA again with it,
+`human-review` without another QA. This holds for a verdict kept for you too (a
+`ko` with no defect named, or a second `ko` in a row): the dispense lets it in,
+no QA runs again and no fix is created. Any other answer runs the QA again with it,
 and a partial `Dispense:` stays for that run. Only your answer to this request
 counts, given on your own channel: the Pilot's `answer-request` refuses it, and
-an answer to another request never waives anything. A dispense ends when the
-ticket enters `human-review`.
+an answer to another request never waives anything. A dispense, and a check the
+QA proved, stay acquired from one return to QA to the next as long as the code
+they cover has not changed. The code has changed when a development or rebase
+run started, or the stack was replayed by the program or sent back to an agent
+(`[forge replay] … replayed by the program`, `[forge rebase] …`); a stack found
+already in place changes nothing. The ticket still goes back through the QA when
+its stack is replaced, but the QA is not asked again for what was acquired; when
+the code changed, the dispense and the proof come back and the new request says
+why (`Back: V1, V2 was dispensed or proved before the code changed (…)`).
 A `humain` line never blocks the move: when the ticket enters `human-review`
 the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
-per proof with what to try, and `forge ticket` prints them at the head, under
+per proof with what to try (a proof you had the Pilot note done stays done at the next
+entry while the code has not changed; when it changed, the proofs come back, the note
+has a `Back:` line saying why, and the report names it in its attention), and `forge ticket` prints them at the head, under
 `Proofs left for you`, counting only what is still left. `forge tickets` says `waits for your review, 2 proofs
 left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
 `[forge proofs] done V3` or `[forge proofs] abandoned all`).
@@ -499,6 +510,8 @@ The Pilot may rewrite the spec after its approval, and forge refuses nothing
 there. When a written spec removes a required check or weakens it (`équipe` or
 `QA` to `humain`), the orchestrator writes a note `[forge checks] spec changed:`
 naming each line, and the review report puts it first under `Needs your attention`.
+Written while the ticket is already in `human-review` or `pr-review`, the note also
+rewrites the filed report with the line added there, so the report you read is never older than the spec.
 Adding a check or tightening one is not reported.
 
 ## Your review
