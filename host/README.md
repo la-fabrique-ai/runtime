@@ -16,6 +16,7 @@
   - `src/services/project/agent-files.ts` — what forge puts into a container.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes.
+  - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
   - `src/services/briefs/receive.ts` — receiving an archive from outside, entry by entry.
   - `src/services/sessions/hc-session.ts` — driving a session through `incus exec`: an argv, never
     a shell.
