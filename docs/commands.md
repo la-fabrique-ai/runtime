@@ -118,7 +118,9 @@ forge team resume agent-executor-2
   then stays marked and gets no mission), the resume, and who did it (the human,
   or the preview by its pid). A pause that fails halfway is undone: the executor
   runs again and the error says so; when it cannot be undone (the instance is
-  stopped and marked), the error gives the command, `forge team resume`.
+  stopped and marked), the error gives the command, `forge team resume`. A VM that was stopped for the pause is started again by that undo only when the
+  memory rule of the host lets it, the same check as `resume`; otherwise it stays
+  stopped and marked. A journal that cannot be written never fails or interrupts a gesture.
 - `resume` is atomic. The marks go before the agent starts, so an executor
   never runs with a pause mark: either it runs unmarked, or it is stopped and
   marked. If a mark cannot be cleared, the executor is stopped again and

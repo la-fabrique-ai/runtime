@@ -381,7 +381,7 @@ test("a second pause looking at an executor already paused rewrites nothing: the
   keys(E1)[DRAIN_KEY] = "2026-12-14T09:59:00.000Z";
   const first = JSON.stringify({ at: "2026-12-14T09:00:00.000Z", session: null, by: "human" });
   keys(E1)[PAUSED_KEY] = first;
-  const again = await lookAndPause(ctx, E1, { by: "preview", pid: 4242 });
+  const again = await lookAndPause(ctx, E1, { by: "preview", pid: 4242 }, {});
   assert.equal(again.paused, true);
   assert.equal(keys(E1)[PAUSED_KEY], first);
 });
@@ -557,4 +557,47 @@ test("a pause mark that waits for long is a problem, with its age; a recent one 
   const [line] = pauseProblems([row("pausing")], new Date("2026-12-14T13:00:00Z"));
   assert.match(line!, /3 h.*T-1\.1/);
   assert.deepEqual(pauseProblems([row("paused")], new Date("2026-12-14T13:00:00Z")), []);
+});
+
+// T-30.7 : la revue de T-30.2.
+test("a VM whose pause cannot be recorded is not started again when its place was taken: stopped and marked", async () => {
+  pausedVm();
+  delete keys(E1)[PAUSED_KEY];
+  instance(E1).status = "Running";
+  sessions[E1] = "idle";
+  failing(["config", "set", E1, PAUSED_KEY]);
+  await assert.rejects(
+    humanPause(ctx, vmCfg.project!, journal, E1, { cfg: vmCfg, hostMemory: 17 * GIB, sleep: async () => undefined }),
+    /could not be recorded.*stopped and marked/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+  assert.notEqual(keys(E1)[DRAIN_KEY], undefined);
+});
+
+test("a VM whose pause cannot be recorded is started again when its place is there", async () => {
+  pausedVm();
+  delete keys(E1)[PAUSED_KEY];
+  instance(E1).status = "Running";
+  sessions[E1] = "idle";
+  failing(["config", "set", E1, PAUSED_KEY]);
+  await assert.rejects(
+    humanPause(ctx, vmCfg.project!, journal, E1, { cfg: vmCfg, hostMemory: 64 * GIB, sleep: async () => undefined }),
+    /could not be recorded.*started again/);
+  assert.equal(instance(E1).status, "Running");
+});
+
+test("a journal that cannot be written does not fail a resume done by the host", async () => {
+  busy();
+  sessions[E1] = "idle";
+  await humanPause(ctx, p, journal, E1, { by: PREVIEW, sleep: async () => undefined });
+  const broken = { append: () => { throw new Error("disk full"); } } as unknown as Journal;
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, broken, { previewAlive: GONE }), [E1]);
+  assert.equal(instance(E1).status, "Running");
+});
+
+test("a VM converge never starts a paused VM: the pause is read under the lock, before the start", async () => {
+  pausedVm();
+  await convergeExecutor(ctx, vmCfg, projectMembers(vmCfg.project!).find((m) => m.name === E1)!);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
 });

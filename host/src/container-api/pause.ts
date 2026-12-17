@@ -44,6 +44,8 @@ export const RESUME_NOTICE =
 // `by` : qui pose la pause (l'humain par défaut ; le preview qui l'a lancée, par son pid et son identité de démarrage) ; `previewAlive` : si ce preview existe encore.
 export type PauseOptions = {
   pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number;
+  // La config : le contrôle de mémoire d'une VM que la pause doit relancer (sans elle, une VM ne se relance pas).
+  cfg?: ForgeConfig;
   by?: PauseOwner; previewAlive?: (owner: { pid: number; identity?: string }) => boolean;
   lockHolder?: () => { pid: number; identity: string | undefined } | null; // le verrou du preview qui tourne ; les tests le fixent
   // La fin du terminal pendant l'attente de la pause ; les tests la déclenchent.
@@ -130,7 +132,7 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
     if (said !== "") trace(journal, "pause", to, owner, "ok", "pause taken over from a preview");
     said = "";
     for (;;) {
-      const look = await withMissionLock(() => lookAndPause(ctx, to, owner), { target: to });
+      const look = await withMissionLock(() => lookAndPause(ctx, to, owner, opts), { target: to });
       if (look.paused) {
         trace(journal, "pause", to, owner, "ok", look.session === null ? "paused: container stopped" : "paused: container stopped, conversation kept");
         ctx.out(look.session === null
@@ -185,7 +187,7 @@ async function undoMark(ctx: Context, to: string): Promise<string> {
 const DEAD_SESSION: ReadonlySet<string> = new Set(["exited", "lost", "none"]);
 
 // Un regard, sous le verrou : au repos, l'arrêt et la marque de pause ; sinon, ce qu'on attend.
-export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner): Promise<Look> {
+export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner, opts: PauseOptions): Promise<Look> {
   const inst = await instanceOf(ctx, to);
   // Déjà en pause (une autre attente l'a posée entre-temps) : on ne réécrit rien, ni la marque, ni sa date, ni sa conversation.
   const already = readPaused(inst.config[PAUSED_KEY]);
@@ -220,11 +222,22 @@ export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner):
     // Arrêté sans marque de pause : jamais laissé ainsi. Il redémarre (la place qu'il vient de rendre est la sienne) ; sinon
     // il reste marqué à l'attente, et `forge team resume` le relance.
     const why = e instanceof ForgeError ? e.message : "internal error";
-    const back = await ensureRunning(ctx, to, { timeoutMs: INCUS_MS }).then(() => true, () => false);
+    // Une VM arrêtée a rendu sa place : elle ne repart que si la règle de la mémoire la lui garde (sans la config, jamais).
+    const back = await restartAfterFailure(ctx, to, inst.type, opts).then(() => true, () => false);
     throw new ForgeError(`the pause of ${to} could not be recorded (${why}); ` +
       (back ? `${to} was started again` : `${to} is stopped and marked: forge team resume ${to} starts it again`));
   }
   return { paused: true, session: conversation };
+}
+
+// Le redémarrage d'une pause annulée : le même contrôle de mémoire que la reprise (T-18) pour une VM.
+async function restartAfterFailure(ctx: Context, to: string, type: string | undefined, opts: PauseOptions): Promise<void> {
+  if (type === "virtual-machine") {
+    if (opts.cfg === undefined) throw new ForgeError(`${to} cannot be started without the memory check`);
+    const fit = await vmFit(ctx, opts.cfg, await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS }), to, (e) => e.inPlace, opts.hostMemory);
+    if (!fit.fits) throw new ForgeError(`${to} does not fit in memory`);
+  }
+  await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
 }
 
 // Un arrêt propre, borné, puis forcé ; le container reste, avec son disque.
@@ -340,7 +353,10 @@ export async function resumeOrphanedPauses(ctx: Context, cfg: ForgeConfig, journ
         const mark = readPaused(inst.config?.[PAUSED_KEY]) ?? readDrain(inst.config?.[DRAIN_KEY]);
         if (mark === null || mark.by !== "preview" || previewExists(mark, opts)) return null;
         const line = await resume(ctx, cfg, m.name, opts);
-        journal.append({ caller: "host", op: "resume", to: m.name, task: null, summary: null, text: `its preview (pid ${mark.pid}) is gone`, outcome: "ok", error: null }, new Date(), 0);
+        // Une trace : un journal qui ne s'écrit pas ne défait pas une reprise faite.
+        try {
+          journal.append({ caller: "host", op: "resume", to: m.name, task: null, summary: null, text: `its preview (pid ${mark.pid}) is gone`, outcome: "ok", error: null }, new Date(), 0);
+        } catch { /* le journal est sur le disque de l'hôte : la reprise a eu lieu */ }
         return line;
       }, { target: m.name });
       if (said !== null) {
