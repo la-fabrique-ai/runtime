@@ -88,8 +88,11 @@ export function pushWasAccepted(tracePath: string): boolean {
   try { text = readFileSync(tracePath, "utf8"); } catch { return false; }
   const lines = text.split("\n");
   // Les demandes du client : `receive-pack< <ancien> <nouveau> <réf>` ; le rapport du serveur : `receive-pack> ok|ng <réf>`.
-  const asked = lines.some((l) => /packet:\s+receive-pack< [0-9a-f]{40,64} [0-9a-f]{40,64} /.test(l));
-  if (lines.some((l) => /packet:\s+receive-pack> ok /.test(l))) return true;
+  // Les motifs sont ancrés au début de la ligne : seul le préfixe que git écrit lui-même (heure, source) peut précéder
+  // `packet:`. Un texte qui contient le motif plus loin (un message de référence, une erreur) n'est pas un paquet.
+  const packet = (rest: string) => new RegExp(`^(?:\\S+ +\\S+:\\d+ +)?packet: +receive-pack${rest}`);
+  const asked = lines.some((l) => packet("< [0-9a-f]{40,64} [0-9a-f]{40,64} ").test(l));
+  if (lines.some((l) => packet("> ok ").test(l))) return true;
   // Sans demande, le client n'avait rien à envoyer, mais il faut avoir vu l'annonce des références (la trace a servi).
-  return !asked && lines.some((l) => /packet:\s+receive-pack> /.test(l));
+  return !asked && lines.some((l) => packet("> ").test(l));
 }

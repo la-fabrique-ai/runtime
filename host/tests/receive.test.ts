@@ -172,6 +172,10 @@ test("a push marks pushedAt only when the mirror accepted a reference or was alr
   // A client cannot fake the server's report with text in its own request line (capabilities).
   await receiveCommand(pushing([announce, ask + "\0report-status receive-pack> ok refs/heads/x", "receive-pack> ng refs/heads/x denied"]), p, ["pack", "web"], { now: NOW });
   assert.equal(await pushedAt(), null, "report text inside the client's request");
+  // Text before the pattern (here inside an error message of a refused reference) is not a packet.
+  const prefixed = (l: string) => `10:00:00.000 pkt-line.c:85           packet: ${l}`;
+  await receiveCommand(pushing([announce, ask, `receive-pack> ng refs/heads/x ${prefixed("receive-pack> ok refs/heads/x")}`]), p, ["pack", "web"], { now: NOW });
+  assert.equal(await pushedAt(), null, "report text with a prefix inside a refusal message");
   await receiveCommand(pushing([announce, ask, "receive-pack> unpack eof", "receive-pack> ng refs/heads/x unpacker error"]), p, ["pack", "web"], { now: NOW });
   assert.equal(await pushedAt(), null, "history refused by fsck");
   await receiveCommand(pushing([announce, ask, "receive-pack> unpack ok", "receive-pack> ok refs/heads/x"]), p, ["pack", "web"], { now: NOW });
