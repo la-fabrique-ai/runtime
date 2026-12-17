@@ -317,6 +317,16 @@ test("studio-write keeps the token's organisation when forge connect studio send
   assert.equal(lastJson(r.ctx).studio.organisation, "acme");
 });
 
+test("studio-write refuses an organisation that is not a Studio slug, and writes nothing", async () => {
+  const old = JSON.stringify(WITH_PROJECT);
+  for (const organisation of [7, "Acme Corp", "../x"]) {
+    writeFileSync(cfgFile, old);
+    const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, organisation }));
+    await assert.rejects(cmdTeam(ctx, ["studio-write"], opts));
+    assert.equal(readFileSync(cfgFile, "utf8"), old);
+  }
+});
+
 test("studio-write refuses a field it does not know with the line forge connect studio recognises", async () => {
   // Contract: connect-studio.ts falls back on an older host by this fragment of the refusal.
   writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
