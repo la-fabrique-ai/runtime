@@ -132,3 +132,19 @@ test("une spec qui retire ou affaiblit une vérification se signale, un ajout ou
   assert.equal(weakenedChecks(before, "# Spec\n").length, 3);
   assert.deepEqual(weakenedChecks(null, before), []);
 });
+
+test("une section qui ne se lit comme aucune vérification, ou une ligne V<n> hors puce, est un problème", () => {
+  assert.match(requiredChecksIssues("## Vérifications exigées\n`pnpm test` à la racine.\n")[0]!, /reads no check/);
+  assert.match(requiredChecksIssues("## Vérifications exigées\nV1 [QA] a\n").join("\n"), /not a bullet/);
+  assert.match(requiredChecksIssues("## Vérifications exigées\n| V1 | QA | a |\n").join("\n"), /not a bullet/);
+  assert.match(requiredChecksIssues("## Vérifications exigées\nV1 est faite par la QA.\n").join("\n"), /not a bullet/);
+  // Une ligne lue ne lève rien ; une section lue plus une ligne hors puce lève seulement la ligne.
+  assert.deepEqual(requiredChecksIssues("## Vérifications exigées\n- V1 [QA] a\n"), []);
+  assert.equal(requiredChecksIssues("## Vérifications exigées\n- V1 [QA] a\nV2 [équipe] b\n").length, 1);
+});
+
+test("le format se lit aussi en anglais : team, human, done", () => {
+  assert.deepEqual(ids("## Required checks\n- V1 [team] a\n- V2 [QA] b\n- V3 [Human] c"), ["V1:équipe", "V2:QA", "V3:humain"]);
+  assert.deepEqual([...doneIn("- V1: done | pnpm test | 12 pass | abc1234\n- V2: faite | x | y | abc1234\n- V3: done | | y | abc1234")].sort(), ["V1", "V2"]);
+  assert.deepEqual(requiredChecksIssues("## Required checks\n- V1 [team] a"), []);
+});

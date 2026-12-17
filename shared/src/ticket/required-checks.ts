@@ -30,8 +30,11 @@ const NEIGHBOUR_MAX_WORDS = 6;
 const looksLikeTitle = (title: string): boolean => title.split(/\s+/).length <= NEIGHBOUR_MAX_WORDS && LOOKS_LIKE_TITLE.test(title);
 const BULLET = /^(?:[-*+]|[0-9]+[.)])\s+/;
 const SPEC_LINE = /^(V[1-9][0-9]{0,3})\s*[.:)]?\s*[\[(]\s*([^\])\s]+)\s*[\])]\s*(.*)$/i;
-const WHO: Record<string, Who> = { equipe: "équipe", qa: "QA", humain: "humain" };
-const DONE_LINE = /^[-*]\s+(V[1-9][0-9]{0,3}):\s*faite\s*\|([^|\n]+)\|([^|\n]+)\|\s*([0-9a-f]{7,40})\s*$/;
+// Le format s'écrit aussi en anglais (équipe/team, humain/human, faite/done) : la langue des dépôts n'est pas fixée.
+const WHO: Record<string, Who> = { equipe: "équipe", team: "équipe", qa: "QA", humain: "humain", human: "humain" };
+// Une ligne `V<n>` hors puce (sans tiret, cellule de tableau, prose) : un rôle qui ne se lit pas.
+const LOOSE_V = /^\|?\s*V[1-9][0-9]{0,3}\b/i;
+const DONE_LINE = /^[-*]\s+(V[1-9][0-9]{0,3}):\s*(?:faite|done)\s*\|([^|\n]+)\|([^|\n]+)\|\s*([0-9a-f]{7,40})\s*$/;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
@@ -73,6 +76,7 @@ export function requiredChecksIssues(spec: string | null): string[] {
   const stray: string[] = [];
   const seen = new Set<string>();
   let level = 0;
+  let read = 0;
   for (const [i, line] of spec.split(/\r?\n/).entries()) {
     const title = titleOf(line.trim());
     if (title !== null) {
@@ -86,10 +90,12 @@ export function requiredChecksIssues(spec: string | null): string[] {
     if (inside) {
       const c = specLine(line);
       if (c !== null && seen.has(c.id)) out.push(`line ${i + 1}: ${c.id} is listed twice: only the first is read`);
-      if (c !== null) seen.add(c.id);
+      if (c !== null) { seen.add(c.id); read++; }
+      else if (!/^\s/.test(line) && !BULLET.test(t) && LOOSE_V.test(t)) out.push(`line ${i + 1}: "${line.trim()}" starts like a check but is not a bullet: write "- V<n> [équipe|QA|humain] <check>" (no table, no prose)`);
       if (!/^\s/.test(line) && BULLET.test(t) && c === null) out.push(`line ${i + 1}: "${line.trim()}" is in the required checks section but is not a check: write "- V<n> [équipe|QA|humain] <check>"`);
     } else if (specLine(line) !== null) stray.push(`line ${i + 1}`);
   }
+  if (sections > 0 && read === 0) out.push('the required checks section reads no check: write one line "- V<n> [équipe|QA|humain] <check>" each, or remove the section');
   if (sections === 0 && stray.length > 0) out.push(`${stray.join(", ")}: check lines (V<n> [qui]) outside a "## Vérifications exigées" section: nothing is required until the section exists`);
   return out;
 }
