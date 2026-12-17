@@ -7,6 +7,7 @@ import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/wo
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
+import { sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
 import { repoRoot } from "../install/paths.ts";
 
@@ -26,7 +27,8 @@ export async function callHost<V extends VerbName>(
   ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string } = {},
 ): Promise<Called<V>> {
   const spec = VERBS[verb];
-  const input = JSON.stringify({ v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) });
+  const request = { v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) };
+  const input = JSON.stringify(request);
   const timeoutMs = spec.budgetMs + SSH_MARGIN_MS;
   let r;
   // The late repositories this machine could not push, said in the answer's warnings.
@@ -46,7 +48,8 @@ export async function callHost<V extends VerbName>(
       ? await remoteExecForwarding(ctx, host, RPC, input, timeoutMs)
       : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {
-    r = await remoteExec(ctx, host, RPC, input, timeoutMs);
+    // A read goes over the host's session when there is one (rpc-session.ts), else as a request of its own.
+    r = (spec.kind === "read" ? await sessionExec(ctx, host, request, timeoutMs) : null) ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
   }
   const line = r.stdout.trimEnd().split("\n").at(-1) ?? "";
   const a = r.timedOut ? null : parseAnswer(line);

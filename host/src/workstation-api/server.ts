@@ -10,6 +10,7 @@ import type { ProjectConfig } from "../../../shared/src/config/project-config.ts
 import { failLine, okLine, PROTOCOL, REQUEST_MAX, requestSchema, RpcError } from "../../../shared/src/workstation-api/envelope.ts";
 import { isVerb, VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { HANDLERS, helloData } from "./handlers.ts";
+import { keepOrchIds } from "./control.ts";
 import { exitWhenWritten } from "../../../shared/src/system/exit.ts";
 
 // `deadline` : l'instant (Date.now()) après lequel le handler ne commence plus rien.
@@ -119,5 +120,122 @@ export async function cmdRpc(ctx: Context, stdin: () => Promise<string> = readRe
   // Un handler en retard peut tenir la boucle d'évènements (un enfant encore
   // lancé) : la réponse écrite, le processus s'arrête.
   if (timedOut) await exitWhenWritten(0);
+  return 0;
+}
+
+// ---------------------------------------------------------------- forge-host rpc --session
+// Une session : le même serveur, plusieurs demandes sur une connexion (docs/reading.md, « A session »).
+// Chaque ligne d'entrée est une demande entière, validée et autorisée seule par `answer`, comme une demande
+// seule ; la session n'ajoute aucun droit : même utilisateur, même programme, aucune élévation, et pas
+// d'agent SSH (le client n'ouvre pas la session avec -A). Elle se ferme seule.
+export type SessionLimits = {
+  idleMs: number;      // sans demande ni réponse attendue
+  totalMs: number;     // durée de la session
+  requests: number;    // demandes servies ; la suivante est refusée et ferme
+  inFlight: number;    // demandes en cours à la fois
+};
+export const SESSION_LIMITS: SessionLimits = { idleMs: 60_000, totalMs: 600_000, requests: 200, inFlight: 16 };
+
+// Un verbe qui veut l'agent SSH de l'humain ne passe jamais par une session : elle n'en a pas.
+const needsAgent = (verb: unknown): boolean =>
+  typeof verb === "string" && isVerb(verb) && "forwardAgent" in VERBS[verb] && VERBS[verb].forwardAgent === true;
+
+// Ce qu'une session refuse avant `answer` : une demande sans id (la réponse ne saurait pas à quelle demande
+// elle répond), un verbe à agent. Le reste est refusé par `answer`, comme pour une demande seule.
+function sessionRefusal(line: string): RpcError | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isObject(raw)) return null;
+  if (typeof raw.id !== "string" || raw.id === "" || raw.id.length > 64) return new RpcError("usage", "a request in a session carries an id of 1 to 64 characters");
+  if (needsAgent(raw.verb)) return new RpcError("refused", `${String(raw.verb)} needs your SSH agent, which a session never has: send it as a request of its own`);
+  return null;
+}
+
+// `input` : l'entrée de la session ; `write` : une ligne de réponse. Rend quand la session est fermée et ses
+// réponses écrites.
+export async function serveSession(
+  ctx: Context, input: AsyncIterable<Buffer | string>, write: (line: string) => void, deps: RpcDeps, limits: SessionLimits = SESSION_LIMITS,
+): Promise<"eof" | "idle" | "duration" | "requests" | "line-too-long"> {
+  let served = 0;
+  let inFlight = 0;
+  let closed: "eof" | "idle" | "duration" | "requests" | "line-too-long" | null = null;
+  const pending = new Set<Promise<void>>();
+  let wake: (() => void) | undefined;
+  const close = (why: NonNullable<typeof closed>) => {
+    if (closed === null) closed = why;
+    wake?.();
+  };
+  let idle: NodeJS.Timeout | undefined;
+  const rearm = () => {
+    clearTimeout(idle);
+    if (inFlight === 0 && closed === null) idle = setTimeout(() => close("idle"), limits.idleMs);
+  };
+  const total = setTimeout(() => close("duration"), limits.totalMs);
+  const respond = (line: string, id?: string) => {
+    write(line.length > 0 ? line : failLine(new RpcError("internal", "no answer"), id));
+  };
+  const handle = (line: string) => {
+    served += 1;
+    if (served > limits.requests) {
+      respond(failLine(new RpcError("refused", `a session serves ${limits.requests} requests: open another`)));
+      return close("requests");
+    }
+    const refusal = sessionRefusal(line);
+    const idOf = (() => { try { const r = JSON.parse(line) as unknown; return isObject(r) && typeof r.id === "string" && r.id.length <= 64 ? r.id : undefined; } catch { return undefined; } })();
+    if (refusal !== null) return respond(failLine(refusal, idOf), idOf);
+    if (inFlight >= limits.inFlight) return respond(failLine(new RpcError("refused", `a session runs ${limits.inFlight} requests at once: wait for an answer`), idOf), idOf);
+    inFlight += 1;
+    rearm();
+    const p = answerLine(ctx, line, deps).then((l) => respond(l, idOf)).finally(() => {
+      inFlight -= 1;
+      pending.delete(p);
+      rearm();
+    });
+    pending.add(p);
+  };
+  rearm();
+  // Un lecteur qui s'arrête dès que la session est close, sans attendre une entrée qui ne vient pas.
+  const reader = (async () => {
+    let buffer = Buffer.alloc(0);
+    for await (const chunk of input) {
+      buffer = Buffer.concat([buffer, typeof chunk === "string" ? Buffer.from(chunk) : chunk]);
+      for (let nl = buffer.indexOf(10); nl !== -1 && closed === null; nl = buffer.indexOf(10)) {
+        const line = buffer.subarray(0, nl).toString("utf8").replace(/\r$/, "");
+        buffer = buffer.subarray(nl + 1);
+        if (line.trim() !== "") handle(line);
+      }
+      if (closed !== null) return;
+      if (buffer.length > REQUEST_MAX) {
+        respond(failLine(new RpcError("usage", `the request is longer than ${REQUEST_MAX} bytes`)));
+        return close("line-too-long");
+      }
+    }
+    close("eof");
+  })();
+  await new Promise<void>((resolve) => {
+    wake = resolve;
+    void reader.then(() => resolve(), () => resolve());
+    if (closed !== null) resolve();
+  });
+  clearTimeout(idle);
+  clearTimeout(total);
+  // Les demandes déjà reçues reçoivent leur réponse (chacune tient son budget).
+  await Promise.all(pending);
+  return closed ?? "eof";
+}
+
+export async function cmdRpcSession(ctx: Context): Promise<number> {
+  keepOrchIds();
+  await serveSession(ctx, process.stdin, (line) => ctx.out(line), {
+    handlers: HANDLERS,
+    project: () => loadConfig(configPath()).project,
+    commit: releaseCommit,
+  });
+  // L'entrée peut tenir la boucle : la session close, le processus s'arrête.
+  await exitWhenWritten(0);
   return 0;
 }

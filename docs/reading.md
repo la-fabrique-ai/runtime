@@ -866,6 +866,50 @@ request: it counts against the human's API quota. Each call opens one command on
 connection, and reads several files of the ticket base: a screen that polls
 should not ask more often than every few seconds.
 
+## Cost of a call, and the session
+
+A call costs the same few steps each time: the SSH channel on the alias's shared connection, the shell of the host,
+the launcher (`shared/launcher.sh`: the Node check, the dependencies check), Node running `forge-host`, loading
+its modules, and, for a verb that asks the orchestrator, `incus exec` into the control container, then the
+reserved channel's client. Two things shorten it on the host, neither visible to a client:
+
+- the launcher keeps Node's compile cache for `forge-host` (`$XDG_CACHE_HOME/agent-forge/node-compile`, or
+  `~/.cache/agent-forge/node-compile`, mode 0700, the user's own; a directory it cannot make costs only the cache),
+  and `forge-host` loads the code of a verb when that verb is asked (a `hello` loads no ticket code);
+- inside a session (below), the ids of `forge-orch` in the control container are read once a minute, not before each
+  request. An isolated request reads them each time, as before.
+
+**A session** (`forge-host rpc --session`, optional: a host without it answers `Unknown option '--session'` and
+exits 1; a client without it never sends it). The console's engine keeps one SSH session per host and sends its
+reads over it, many at once, instead of one SSH channel and one `forge-host` per read; a write is never sent over
+it, and neither is a verb that needs the human's SSH agent (`pilot.open`: it forwards the agent for itself, on a
+connection of its own). One request per line on the input, **with an `id`** of 1 to 64 characters, one answer line
+per request with the same `id`, in the order they finish. What a session never changes:
+
+- each line is a whole request, validated by its verb's schema and authorized by itself, as a request of its own:
+  protocol version, known verb, params, `by`, the project the host has, the verb's budget. Nothing a line says is
+  kept for the next one (`by` included);
+- it runs as the same user and the same program, with no elevation, and no SSH agent (the client opens it with
+  `ForwardAgent no`); a verb that needs the agent is refused in it (`refused`);
+- it closes by itself: no request or answer pending for 60 s, 10 minutes after it opened, after 200 requests (the
+  201st is refused and ends it), a line longer than a request (answered `usage`, then it ends), or the end of its
+  input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first
+  (45 s, 9 minutes, 180 requests) so that it never sends a line the host is closing on;
+- a request without an `id`, or that is not valid JSON, is refused alone: the session goes on.
+
+A client whose session fails (an older host, SSH refused, the session cut with a read pending) sends the read again
+as a request of its own and does not try a session on that host for a minute: it costs nothing but the time. A
+session counts as one channel of the shared connection (`MaxSessions`), where six reads at once counted six.
+
+**To measure it** (what this page's author could not do on a real host): on your machine, with the alias of your
+host, time each step apart. `time ssh <host> true` (the connection already shared: the SSH channel and shell),
+`time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"hello","params":{}}'` (plus the launcher, Node and the
+modules; run it twice to see the compile cache), `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"status","params":{}}'`
+(plus the control container), then the same `hello` as two lines through `forge-host rpc --session` over one
+`ssh`. In the console, open a ticket, Suivi and Briefs and count, on the host, the processes started in a minute at
+rest with `ps -eo lstart,args | grep forge-host` (before: one `forge-host rpc` per read; after: a `forge-host rpc
+--session` per open console), and `ss -tn state established '( sport = :22 )'` for the connections.
+
 ## The only writes
 
 The gestures above (through the orchestrator's reserved channel; `ticket.new`
