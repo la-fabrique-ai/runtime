@@ -687,8 +687,10 @@ function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
 export const qaStoppedNotice = (ticket: string): string =>
   `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
   "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
-export const unreturnedNotice = (ticket: string): string =>
-  `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
+export const unreturnedNotice = (ticket: string, qa = false): string => qa
+  ? `[forge] qa ${ticket}: your turn ended and your QA is not handed in. Call forge-team done --qa-report-file <json> --report-file <report> (your verdict, its defects and what you ran, as the qa skill says), ` +
+    "or forge-team ask if a doubt the spec does not settle blocks you (your clone must be clean). A QA commits nothing and has no no-object. Nothing else ends the mission."
+  : `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
   "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
@@ -767,13 +769,13 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
-          // tient une mission de développement ou de replacement de ce ticket, de ce qu'elle ne l'a pas rendue.
+          // tient une mission de ce ticket (développement, replacement ou QA), de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
           const stop = req.what === "qa-stopped";
-          if (held === "unreadable" || held === null || (held.kind === "qa") !== stop || held.ticket !== req.ticket) {
-            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a development mission"} of ${req.ticket}`);
+          if (held === "unreadable" || held === null || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
+            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a mission"} of ${req.ticket}`);
           }
-          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket));
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
           told = true;
         }
       } catch (e) {

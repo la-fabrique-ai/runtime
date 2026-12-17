@@ -69,7 +69,7 @@ and it takes a trial mission when the delay passes (the delay is the only thing 
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
 session (hand in with `forge-team done`, ask with `forge-team ask`, or return
-the sub-task with `forge-team no-object` and its reason). Ten minutes after,
+the sub-task with `forge-team no-object` and its reason; a QA is told to hand in its verdict with `forge-team done --qa-report-file` or to ask). Ten minutes after,
 with no answer, the mission is released and a note in the ticket says so; the
 commits already made are first copied to the team mirror and the sub-task is
 given again once. If a second mission ends the same way, forge sets the
@@ -136,7 +136,7 @@ blinks (`ssh-add -L` shows whether the agent still holds the key).
 ### An agent ended its turn without handing in
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
-session finished while it still held a development or rebase mission, and neither
+session finished while it still held a development, rebase or QA mission, and neither
 `forge-team done`, `ask` nor `no-object` came. forge already reminded it once and
 gave the sub-task again once; this is the second time, so the executor is released
 and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).

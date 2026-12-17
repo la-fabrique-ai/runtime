@@ -1929,11 +1929,9 @@ test("tell: only the control has it, and only with ids; the executor's session g
 });
 
 // T-48.3 : la relance d'un tour fini sans rendre ne va qu'à l'exécuteur qui tient une mission de
-// développement ou de replacement de ce ticket, jamais à une QA ni à un autre ticket.
-test("tell unreturned: only the session that holds a development mission of that ticket gets the host's line", async () => {
+// mission de ce ticket ; une QA reçoit sa propre ligne (verdict ou question, ni commit ni sans objet).
+test("tell unreturned: only the session that holds a mission of that ticket gets the host's line; a QA gets its own", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
-  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
-  hold(E1, { ...held(), kind: "qa" });
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
   hold(E1, held());
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
@@ -1941,6 +1939,13 @@ test("tell unreturned: only the session that holds a development mission of that
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
   const sent = joined().find((c) => c.includes("send --json"));
   assert.ok(sent !== undefined && sent.includes("forge-team no-object"), String(sent));
+  // Une QA est relancée, sans le conseil que l'hôte lui refuse.
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, { ...held(), kind: "qa" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
+  const qaSent = joined().find((c) => c.includes("send --json"));
+  assert.ok(qaSent !== undefined && qaSent.includes("--qa-report-file") && !qaSent.includes("forge-team no-object"), String(qaSent));
   // Ni le Pilote ni un exécuteur n'ont ce verbe.
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
