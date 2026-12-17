@@ -138,6 +138,7 @@ export async function startMissionVms(d: RetryDeps): Promise<void> {
         if (t === undefined || t.type !== "virtual-machine" || t.status !== "Stopped") return;
         if ((t.config[MISSION_KEY] ?? "").trim() === "" || pauseMarked(t.config)) return;
         if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.inPlace, d.hostMemory)).fits) return;
+        // Le verrou reste tenu jusqu'à l'agent (comme `assign`) : une pause ou une mission ne s'écrit pas à mi-démarrage.
         await ensureRunning(ctx, m.name, { timeoutMs: INCUS_MS });
         const wait = d.vmStartMs ?? VM_START_MS;
         await waitAgent(ctx, m.name, { timeoutMs: wait, delayMs: Math.min(2000, wait / 4) });
