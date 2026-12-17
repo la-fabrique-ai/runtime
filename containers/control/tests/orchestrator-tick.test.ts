@@ -2708,6 +2708,9 @@ const DONE = (id: string) => `- ${id}: faite | pnpm test | 12 passed | abc1234`;
 async function inQaWithSpec(spec: string | null) {
   const c = await inQa();
   if (spec !== null) await c.tickets.writeMission({ ticket: "T-2", file: "spec", text: spec });
+  // Les passages qui ont écrit : « b » a développé, « a » teste (seuls leurs comptes rendus prouvent).
+  await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "b", kind: "dev" });
+  await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.2", executor: "a", kind: "qa" });
   return c;
 }
 

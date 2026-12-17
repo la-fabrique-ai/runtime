@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Comment, Request } from "../src/ticket/model.ts";
+import type { Comment, Request, Run } from "../src/ticket/model.ts";
 import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
 const c = (author: string, kind: Comment["kind"], text: string): Comment => ({ id: "000001", ticket: "T-1", author, kind, subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
+
+// « b » est l'exécuteur d'une mission dev du ticket, « a » celui de sa QA.
+const run = (executor: string, kind: Run["kind"]): Run => ({ id: executor, ticket: "T-1", subtask: "T-1.1", executor, kind, startedAt: "2026-01-01T00:00:00Z", endedAt: null, outcome: null });
+const RUNS = [run("b", "dev"), run("a", "qa")];
 
 test("la section se lit, et rien hors d'elle", () => {
   assert.deepEqual(requiredChecks(SPEC).map((x) => [x.id, x.who]), [["V1", "équipe"], ["V2", "QA"], ["V3", "humain"], ["V4", "humain"]]);
@@ -20,15 +24,15 @@ test("ce qui manque : la QA ne compte que son dernier compte rendu ; la dispense
   const dev = c("b", "note", "- V1: faite | t | r | abc1234");
   const old = c("a", "qa-report", "- V2: faite | t | r | abc1234");
   const now = c("a", "qa-report", "nothing");
-  assert.deepEqual(missingChecks(SPEC, [dev, old, now], []).map((x) => x.id), ["V2"]);
-  assert.deepEqual(missingChecks(SPEC, [dev, old], []).map((x) => x.id), []);
+  assert.deepEqual(missingChecks(SPEC, [dev, old, now], [], RUNS).map((x) => x.id), ["V2"]);
+  assert.deepEqual(missingChecks(SPEC, [dev, old], [], RUNS).map((x) => x.id), []);
   const waived = asked("Dispense: V2");
-  assert.deepEqual(missingChecks(SPEC, [dev, now], [waived]).map((x) => x.id), []);
+  assert.deepEqual(missingChecks(SPEC, [dev, now], [waived], RUNS).map((x) => x.id), []);
   // Un agent ne s'accorde pas la preuve d'un autre : l'orchestrateur et le Pilote ne comptent pas non plus.
-  assert.deepEqual(missingChecks(SPEC, [c("orchestrator", "note", "- V1: faite | t | r | abc1234")], []).map((x) => x.id), ["V1", "V2"]);
+  assert.deepEqual(missingChecks(SPEC, [c("orchestrator", "note", "- V1: faite | t | r | abc1234")], [], RUNS).map((x) => x.id), ["V1", "V2"]);
   // Un commentaire de pair (GitHub), ou de l'humain, ne prouve rien.
   const line = "- V1: faite | t | r | abc1234";
-  assert.deepEqual(missingChecks(SPEC, [c("peer", "note", line), c("human", "note", line), c("pilot", "note", line)], []).map((x) => x.id), ["V1", "V2"]);
+  assert.deepEqual(missingChecks(SPEC, [c("peer", "note", line), c("human", "note", line), c("pilot", "note", line)], [], RUNS).map((x) => x.id), ["V1", "V2"]);
   assert.deepEqual(dispensedBy([asked("Dispense: all")]).all, true);
 });
 
@@ -63,17 +67,17 @@ test("la dispense vaut pour son cycle : elle survit aux QA relancées, pas à l'
   const closed = at("2026-01-03T00:00:00Z", c("orchestrator", "note", `${CLOSED_LINE}\n`));
   const waived = asked("Dispense: V1");
   // Une dispense partielle reste quand un verdict plus récent relance le contrôle.
-  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), verdict("2026-01-04T00:00:00Z")], [waived]).map((x) => x.id), ["V2"]);
+  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), verdict("2026-01-04T00:00:00Z")], [waived], RUNS).map((x) => x.id), ["V2"]);
   // Le cycle fermé : la demande d'avant ne compte plus.
-  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), closed, verdict("2026-01-04T00:00:00Z")], [waived]).map((x) => x.id), ["V1", "V2"]);
+  assert.deepEqual(missingChecks(SPEC, [verdict("2026-01-01T00:00:00Z"), closed, verdict("2026-01-04T00:00:00Z")], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);
 });
 
 // Règle 3 : une transition. Après un correctif, la vérification « faite » du cycle d'avant redevient manquante.
 test("après un verdict fixes, une ligne « faite » d'avant ne compte plus ; celle d'après oui", () => {
   const dev = c("b", "note", "- V1: faite | t | r | abc1234");
   const fixes = c("orchestrator", "note", "[forge qa] ko event 1: fixes\n");
-  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), ["V1"]);
-  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("b", "note", "- V1: faite | t | r | def5678"), c("a", "qa-report", "- V2: faite | t | r | abc1234")], []).map((x) => x.id), []);
+  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("a", "qa-report", "- V2: faite | t | r | abc1234")], [], RUNS).map((x) => x.id), ["V1"]);
+  assert.deepEqual(missingChecks(SPEC, [dev, fixes, c("b", "note", "- V1: faite | t | r | def5678"), c("a", "qa-report", "- V2: faite | t | r | abc1234")], [], RUNS).map((x) => x.id), []);
 });
 
 // Règle 6 : une variante de la liste ne rend jamais une vérification non exigée en silence.
@@ -103,4 +107,17 @@ test("sous-titre dans la section, détail indenté, titre sans rapport, doublon"
   assert.equal(requiredChecksIssues("## Vérifications exigées\n- V1 [équipe] a\n  - détail\n## Plan de vérification manuelle\ntexte").length, 0);
   assert.match(requiredChecksIssues("## Vérifications exigées\n- V1 [équipe] a\n- V1 [QA] b")[0]!, /twice/);
   assert.deepEqual(ids("## Vérifications exigées\n+ V1) [Équipe] a"), ["V1:équipe"]);
+});
+
+test("seul un exécuteur d'une mission du ticket prouve ; la QA seule prouve les siennes", () => {
+  const line = "- V1: faite | t | r | abc1234";
+  // Un auteur inconnu du ticket (aucun run) ne prouve rien, quel que soit son nom.
+  assert.deepEqual(missingChecks(SPEC, [c("stranger", "note", line)], [], RUNS).map((x) => x.id), ["V1", "V2"]);
+  // Le compte rendu d'un exécuteur dev ne prouve pas une vérification de la QA.
+  assert.deepEqual(missingChecks(SPEC, [c("b", "qa-report", "- V2: faite | t | r | abc1234")], [], RUNS).map((x) => x.id), ["V1", "V2"]);
+  assert.deepEqual(missingChecks(SPEC, [c("a", "qa-report", "- V2: faite | t | r | abc1234")], [], RUNS).map((x) => x.id), ["V1"]);
+});
+
+test("une dispense écrite en minuscules se lit", () => {
+  assert.deepEqual([...dispensedBy([asked("dispense: v1, v2")]).ids], ["V1", "V2"]);
 });

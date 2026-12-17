@@ -349,7 +349,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - The proofs that stay for the human (`proofsLeft` in the list) are read from
   `comments`: the orchestrator's note `[forge proofs] <n> left for the human`,
   one `- V<n>: <text>` line each, and the Pilot's later `[forge proofs] done V3`
-  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head.
+  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head, in the review report too (its stored section is replaced by what is left now).
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, wait, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment

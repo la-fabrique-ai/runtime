@@ -294,8 +294,10 @@ export function waitsFor(t: TicketLine): string | null {
   // A value of a newer host: shown as it is, never dropped.
   if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;
   if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
-  if (t.status === "human-review") return typeof t.proofsLeft === "number" && t.proofsLeft > 0 ? `waits for your review, ${t.proofsLeft} ${t.proofsLeft === 1 ? "proof" : "proofs"} left for you` : "waits for your review";
-  if (t.status === "pr-review") return "waits for the merge";
+  // The proofs left for the human are told in review and in PR review alike: they stay until the Pilot notes them.
+  const proofs = typeof t.proofsLeft === "number" && t.proofsLeft > 0 ? `, ${t.proofsLeft} ${t.proofsLeft === 1 ? "proof" : "proofs"} left for you` : "";
+  if (t.status === "human-review") return `waits for your review${proofs}`;
+  if (t.status === "pr-review") return `waits for the merge${proofs}`;
   return null;
 }
 

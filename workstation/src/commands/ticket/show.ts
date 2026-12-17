@@ -72,7 +72,10 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   // The review report first (spec T-24): the proofs only the human can make at its head (#380), then what
   // the human must look at, what was done and verified. Without a report, the proofs alone, one a line.
-  const report = reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review") ? reply.reviewReport.text : null;
+  const stored = reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review") ? reply.reviewReport.text : null;
+  // The report was written once, at entry: its proofs section lists what was left then. What is left now
+  // (the Pilot notes some done) is read from the comments, so the stored section is replaced, or dropped.
+  const report = stored === null ? null : withProofs(stored, proofs);
   if (report !== null) {
     ctx.out("");
     for (const l of p(report).replace(/\n$/, "").split("\n")) ctx.out(l);
@@ -162,4 +165,15 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const files = (["spec", "answers", "split"] as const).filter((k) => reply.mission[k] !== null);
   ctx.out("");
   ctx.out(files.length === 0 ? "mission files: none yet" : `mission files: ${files.map((k) => `${k} (forge ticket ${t.id} --${k})`).join(", ")}`);
+}
+
+// The report with its "## Proofs left for you (n)" section replaced by the proofs left now (none: dropped).
+export function withProofs(report: string, proofs: string[]): string {
+  const lines = report.split("\n");
+  const at = lines.findIndex((l) => /^## Proofs left for you \(/.test(l));
+  if (at < 0) return report;
+  let end = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  if (end < 0) end = lines.length;
+  const fresh = proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""];
+  return [...lines.slice(0, at), ...fresh, ...lines.slice(end)].join("\n");
 }

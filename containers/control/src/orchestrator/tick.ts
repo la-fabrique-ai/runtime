@@ -1306,7 +1306,7 @@ async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCh
   const spec = (await tickets.readMission({ ticket })).spec;
   if (requiredChecks(spec).length === 0) return [];
   const { comments } = await tickets.listComments({ ticket });
-  return missingChecks(spec, comments, await tickets.listRequests({ ticket }));
+  return missingChecks(spec, comments, await tickets.listRequests({ ticket }), await tickets.listRuns({ ticket }));
 }
 
 // L'entrée en `human-review`, par tous les chemins (verdict de la QA, dispense de

@@ -9,8 +9,7 @@
 //   - V<n>: faite | <commande> | <résultat> | <commit>
 // Une ligne sans commande, résultat ou commit ne compte pas. Sans section dans
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
-import type { Comment, Request } from "./model.ts";
-import { HUMAN_AUTHOR } from "./preparation.ts";
+import type { Comment, Request, Run } from "./model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 
 export type Who = "équipe" | "QA" | "humain";
@@ -121,14 +120,12 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
       if (!m) continue;
       for (const w of m[1]!.split(/[\s,]+/)) {
         if (/^all$/i.test(w)) all = true;
-        else if (/^V[1-9][0-9]{0,3}$/.test(w)) ids.add(w);
+        else if (/^V[1-9][0-9]{0,3}$/i.test(w)) ids.add(w.toUpperCase());
       }
     }
   }
   return { all, ids };
 }
-
-const NOT_EXECUTOR = new Set([VERDICT_AUTHOR, "pilot", "peer", HUMAN_AUTHOR]);
 
 // Les vérifications de l'équipe ou de la QA que rien ne dit faites ni dispensées.
 // Celles de l'équipe : une ligne « faite » d'un compte rendu de développeur (une
@@ -138,7 +135,14 @@ const NOT_EXECUTOR = new Set([VERDICT_AUTHOR, "pilot", "peer", HUMAN_AUTHOR]);
 // La dispense vaut « pour cette fois » : un cycle finit à l'entrée en human-review
 // (la note CLOSED_LINE), et seules comptent les demandes ouvertes depuis. Une
 // dispense partielle survit donc à la QA que relance une autre réponse.
-export function missingChecks(spec: string | null, comments: Comment[], requests: Request[]): RequiredCheck[] {
+//
+// Qui prouve : une liste d'auteurs acceptés, tirée des runs du ticket. Pour l'équipe,
+// l'exécuteur d'un run `dev` ou `rebase` ; pour la QA, celui d'un run `qa`. Ni
+// l'orchestrateur, ni le Pilote, ni l'humain, ni un pair n'y figurent, par construction.
+export function missingChecks(spec: string | null, comments: Comment[], requests: Request[], runs: Run[]): RequiredCheck[] {
+  const by = (kinds: Run["kind"][]) => new Set(runs.filter((r) => kinds.includes(r.kind)).map((r) => r.executor));
+  const devs = by(["dev", "rebase"]);
+  const qas = by(["qa"]);
   const required = requiredChecks(spec).filter((c) => c.who !== "humain");
   if (required.length === 0) return [];
   const team = new Set<string>();
@@ -147,11 +151,11 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   const fixed = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && /: fixes$/.test(c.text.split("\n", 1)[0] ?? "") && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
   for (const [i, c] of comments.entries()) {
     if (i < fixed) continue;
-    // Seul le compte rendu d'un exécuteur compte : pas l'orchestrateur, le Pilote,
-    // l'humain, ni les commentaires GitHub des pairs (auteur `peer`, genre note).
-    if ((c.kind === "note" || c.kind === "qa-report") && !NOT_EXECUTOR.has(c.author)) for (const id of doneIn(c.text)) team.add(id);
+    // Seul le compte rendu d'un exécuteur d'une mission du ticket compte (la QA
+    // en est une : son compte rendu prouve aussi les lignes de l'équipe qu'elle refait).
+    if ((c.kind === "note" && devs.has(c.author)) || (c.kind === "qa-report" && (devs.has(c.author) || qas.has(c.author)))) for (const id of doneIn(c.text)) team.add(id);
   }
-  const qa = comments.filter((c) => c.kind === "qa-report").at(-1);
+  const qa = comments.filter((c) => c.kind === "qa-report" && qas.has(c.author)).at(-1);
   const qaDone = qa === undefined ? new Set<string>() : doneIn(qa.text);
   const since = closedAt(comments);
   const waived = dispensedBy(Number.isNaN(since) ? requests : requests.filter((r) => Date.parse(r.at) > since));
