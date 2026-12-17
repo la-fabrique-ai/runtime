@@ -1200,3 +1200,22 @@ test("cancel-subtask: the last live sub-task is not cancelled alone, the ticket 
   refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "refused", /last live sub-task/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
 });
+
+test("cancel-subtask: the last sub-task with a live fix is still the last one: the fix goes with it, the ticket is not left in dev with nothing", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true }), "refused", /last live sub-task/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+});
+
+test("cancel-subtask: the question the cancelled sub-task left open holds nothing: the ticket goes to qa", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "done" });
+  await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "Is this still needed?" });
+  const r = await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Not needed.", confirm: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+  const shown = await ask(d, { op: "ticket", id: "T-1" }) as unknown as { requests: unknown[] };
+  assert.deepEqual(shown.requests, []);
+});

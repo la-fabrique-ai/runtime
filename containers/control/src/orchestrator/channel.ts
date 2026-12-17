@@ -622,8 +622,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les demandes ouvertes elles-mêmes : la plus ancienne dit depuis quand il attend.
       const open = await Promise.all(r.tickets.map(async (t) => {
         try {
-          const asked = (await tickets.listRequests({ ticket: t.id, open: true })).filter(fromDeveloper);
-          return asked.length === 0 ? asked : askedByLive(await tickets.listSubtasks({ ticket: t.id }), asked);
+          return (await tickets.listRequests({ ticket: t.id, open: true })).filter(fromDeveloper);
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
           problems.push(e.message.startsWith(`${t.id}:`) ? e.message : `${t.id}: ${e.message}`);
@@ -662,6 +661,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
+          // Les demandes d'une sous-tâche annulée n'attendent plus l'humain (T-48.12).
+          open[i] = askedByLive(subs, open[i]!);
+          waiting[i] = open[i]!.length;
           runsOf.set(t.id, (await tickets.listRuns({ ticket: t.id })).length);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
@@ -1129,7 +1131,8 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
       "send confirm once you have seen them: they go on without it", "refused");
   }
   // Le dernier travail vivant du ticket : sans lui, rien ne le ferait avancer. Ce geste-là est `ticket.cancel`.
-  if (s.status !== "cancelled" && live(subtasks).every((x) => x.id === s.id)) {
+  // Ses correctifs sortent avec elle (`live`) : on compte ce qui reste une fois elle annulée.
+  if (s.status !== "cancelled" && live(subtasks.map((x) => (x.id === s.id ? { ...x, status: "cancelled" as const } : x))).length === 0) {
     throw new ChannelError(`cancel-subtask: ${s.id} is the last live sub-task of ${id}: cancel the ticket instead`, "refused");
   }
   if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer", "refused");
@@ -1141,12 +1144,13 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`, "refused");
   }
   const already = s.status === "cancelled";
+  const fixesOf = new Set([s.id, ...subtasks.filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
   if (!already) {
     if (cancelledReasonOf(comments, s.id) !== reason) {
       await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: "note", subtask: s.id, text: cancelledText(s.id, reason) });
     }
     try {
-      for (const r of await tickets.listRuns({ ticket: id })) if (r.endedAt === null && r.subtask === s.id) await tickets.closeRun({ ticket: id, id: r.id, outcome: "released" });
+      for (const r of await tickets.listRuns({ ticket: id })) if (r.endedAt === null && fixesOf.has(r.subtask ?? "")) await tickets.closeRun({ ticket: id, id: r.id, outcome: "released" });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
     }
