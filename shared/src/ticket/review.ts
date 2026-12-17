@@ -49,8 +49,8 @@ export function cancelledReasonOf(comments: Comment[], subtask: string): string 
 export function noObjectsOf(comments: Comment[]): { subtask: string; reason: string }[] {
   const by = new Map<string, string>();
   for (const c of comments) {
-    // Ni le Pilote (son `comment` écrit une note libre) ni un pair ne parlent pour un exécuteur.
-    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer") continue;
+    // Ni le Pilote (son `comment` écrit une note libre), ni un pair, ni l'humain (sa raison d'annulation a son marqueur) ne parlent pour un exécuteur.
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
     const lines = c.text.split("\n");
     const m = NO_OBJECT_MARK.exec(lines[0] ?? "");
     if (m && isSubtaskId(m[1])) by.set(m[1], lines.slice(1).join("\n").trim());

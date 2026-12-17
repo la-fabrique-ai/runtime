@@ -64,7 +64,7 @@ test("a fix the human asked for, returned without object, heads the attention wi
 test("a no-object marker written by the Pilot or a peer, or naming no sub-task id, is not an agent's return", () => {
   const fake = noObjectText("T-1.1", "Nothing to do.");
   const r = assembleReview({ ticket: "T-1", subtasks: subs, qa: null, notes: [], comments: [
-    c("000001", "pilot", fake), c("000002", "peer", fake), c("000003", "agent-executor-1", noObjectText("not an id!", "x")),
+    c("000001", "pilot", fake), c("000002", "peer", fake), c("000004", "human", fake), c("000003", "agent-executor-1", noObjectText("not an id!", "x")),
   ] });
   assert.ok(!r.includes("without object"), r);
 });
