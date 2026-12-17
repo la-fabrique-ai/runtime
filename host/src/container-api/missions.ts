@@ -10,6 +10,7 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
+import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { lastFetched, refreshKeyed } from "./refresh.ts";
@@ -88,6 +89,9 @@ export type MissionRequest =
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
   | { op: "stack"; branches: StackBranch[] }
+  // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
+  // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
+  | { op: "replace"; repository: string; branch: string; base: string }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -110,13 +114,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage"],
+  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
-  stack: ["branches"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -363,6 +367,16 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "replace": {
+      const { repository, branch, base } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("replace: repository must be a repository name");
+      if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+        throw new ForgeError("replace: branch must be agent/<sub-task>");
+      }
+      if (typeof base !== "string") throw new ForgeError("replace: base must be a string");
+      checkBase(base, branch.slice("agent/".length), "replace");
+      return { op: "replace", repository, branch, base };
+    }
     case "refresh":
       return { op: "refresh" };
     case "base": {
@@ -544,7 +558,7 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -617,6 +631,13 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stackStates(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "replace": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      // Un à la fois avec `done`, qui copie des branches dans le même miroir ; la
+      // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts).
+      const r = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base));
+      return { reply: () => ({ ok: true, ...r }) };
     }
     case "base": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);

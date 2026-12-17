@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, SessionState, SessionUsage, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -14,6 +14,8 @@ import type {
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…}…]}
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
+//   {"op":"replace","repository":…,"branch":…,"base":…}
+//                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
 //   tout refus                                       -> {"ok":false,"error":"…"}
 //
@@ -49,6 +51,9 @@ export interface HostApi {
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
+  // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
+  replace(branch: StackBranch): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -200,6 +205,18 @@ function parseStack(r: Obj, asked: number): StackState[] {
   });
 }
 
+function parseReplaced(r: Obj): ReplaceOutcome {
+  const { ok: _ok, ...o } = r;
+  if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
+  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits)) {
+    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits };
+  }
+  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"]) && isStr(o.reason) && isStr(o.detail)) {
+    return { kind: "needs-agent", reason: o.reason, detail: o.detail };
+  }
+  throw new Error("réponse replace invalide");
+}
+
 function parseWritten(r: Obj): { tickets: string[] } {
   if (!exact(r, ["ok", "tickets", "bytes"]) || !Array.isArray(r.tickets) || !r.tickets.every(isStr)) throw new Error("réponse brief-write invalide");
   return { tickets: r.tickets as string[] };
@@ -309,6 +326,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: (repository, branch) => run({ op: "base", repository, ...(branch === undefined ? {} : { branch }) }, (r) => {
       if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");

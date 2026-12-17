@@ -8,7 +8,7 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
-import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
@@ -126,6 +126,18 @@ class FakeHost implements HostApi {
   fetchedAt: number | null | undefined = 0;
   async base(): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null }> {
     return { base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }) };
+  }
+  // Ce que rend `replace`, par branche (T-42) ; par défaut un conflit : un agent.
+  // `replacedBranches` : les branches que le programme a replacées.
+  replies = new Map<string, ReplaceOutcome>();
+  failReplace: HostError | null = null;
+  replacedBranches: string[] = [];
+  async replace(b: StackBranch): Promise<ReplaceOutcome> {
+    this.calls.push(`replace ${b.branch}`);
+    if (this.failReplace) throw this.failReplace;
+    const out = this.replies.get(b.branch) ?? { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" };
+    if (out.kind === "replaced") this.replacedBranches.push(b.branch);
+    return out;
   }
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.calls.push(`stack ${branches.map((b) => b.branch).join(" ")}`);
@@ -1312,7 +1324,8 @@ for (const status of ["human-review", "pr-review"] as const) {
     assert.equal(s1.reason, "rebase");
     const notes = await rebaseNotes(tickets);
     assert.equal(notes.length, 1);
-    assert.ok(notes[0]!.text.startsWith("[forge rebase] agent/T-2.1 conflicts with origin/main"), notes[0]!.text);
+    assert.ok(notes[0]!.text.startsWith("[forge rebase] agent/T-2.1 goes to an agent: "), notes[0]!.text);
+    assert.ok(notes[0]!.text.includes("(conflict), on origin/main"), notes[0]!.text);
     assert.deepEqual(notes.map((c) => c.subtask), ["T-2.1"]);
     // The turn replayed adds no second comment.
     await tickets.setTicketStatus({ id: "T-2", status });
@@ -1331,6 +1344,144 @@ test("a ticket in pr-review that is current is left alone; a host error on its s
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
   assert.ok(texts(r).some((p) => p.startsWith("T-2: stack: ")), texts(r).join("\n"));
   assert.equal(host.assigned.length, 0);
+});
+
+// ------------------------------------------------- replacement par le programme (T-42.2)
+
+const replayedOut = (n: number): ReplaceOutcome => ({ kind: "replaced", onto: "a".repeat(40), oldTip: "b".repeat(40), tip: "c".repeat(40), commits: n });
+const replayNotes = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge replay]"));
+const missionKinds = (host: FakeHost) => host.assigned.map((a) => [a.mission.kind, a.mission.subtask]);
+
+test("a stale stack that replays without conflict is replaced by the program: no mission, no rebase reason, the QA starts in the same turn", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", replayedOut(2));
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  assert.deepEqual(r.replaced, ["agent/T-2.1", "agent/T-2.2"]);
+  // The only mission is the QA: no executor went to a replacement.
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+  for (const id of ["T-2.1", "T-2.2"]) assert.deepEqual([(await sub2(tickets, id)).status, (await sub2(tickets, id)).reason], ["done", null]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const notes = await replayNotes(tickets);
+  assert.deepEqual(notes.map((c) => c.subtask), ["T-2.1", "T-2.2"]);
+  assert.ok(notes[0]!.text.startsWith("[forge replay] agent/T-2.1 replayed by the program on origin/main (2 commits"), notes[0]!.text);
+  assert.ok(notes[1]!.text.includes("on agent/T-2.1 (1 commit,"), notes[1]!.text);
+  assert.equal((await rebaseNotes(tickets)).length, 0);
+});
+
+test("a conflict at the bottom sends that branch alone to an agent; the branch above waits, then is replaced by the program", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  // default reply: a conflict.
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.assigned, []);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(missionKinds(host), [["rebase", "T-2.1"]]);
+  // The branch above was not touched: no replay, still done.
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("replace ")), ["replace agent/T-2.1"]);
+  assert.equal((await sub2(tickets, "T-2.2")).status, "done");
+  const notes = await rebaseNotes(tickets);
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0]!.text.includes("agent/T-2.1 goes to an agent: abc123def456 conflicts with 0123456789ab (conflict)"), notes[0]!.text);
+
+  // The agent resolves; the ticket returns to qa; the branch above is now stale on its base, and replays alone.
+  host.stackStates.clear();
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: false });
+  host.replies.set("agent/T-2.2", replayedOut(3));
+  host.finish("a");
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.replaced, ["agent/T-2.2"]);
+  assert.deepEqual(missionKinds(host), [["rebase", "T-2.1"], ["qa", "T-2.2"]]);
+  assert.equal((await sub2(tickets, "T-2.2")).reason, null);
+});
+
+test("a conflict in the middle: the branches below are replaced, only that one goes to an agent", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", replayedOut(1));
+  host.replies.set("agent/T-2.2", { kind: "needs-agent", reason: "empty-commit", detail: "abc123def456 changes nothing on 0123456789ab" });
+  await turn({ tickets, host, cursor });
+  host.stackStates.clear();
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1"]);
+  assert.deepEqual(missionKinds(host), [["rebase", "T-2.2"]]);
+  assert.equal((await sub2(tickets, "T-2.1")).reason, null);
+  const [note] = await rebaseNotes(tickets);
+  assert.ok(note!.text.includes("agent/T-2.2 goes to an agent: abc123def456 changes nothing on 0123456789ab (empty-commit)"), note!.text);
+});
+
+for (const status of ["human-review", "pr-review"] as const) {
+  test(`a ticket in ${status} whose stack the program replaces goes back to qa, not to dev, with no mission`, async () => {
+    const { tickets, host, cursor } = await finished(status);
+    host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+    host.replies.set("agent/T-2.1", replayedOut(1));
+    host.replies.set("agent/T-2.2", replayedOut(1));
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+    assert.deepEqual(host.assigned, []);
+    // The QA runs again on the replaced stack, at the next turn.
+    host.stackStates.clear();
+    await turn({ tickets, host, cursor });
+    assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+  });
+}
+
+test("a branch an executor holds is never replaced under it", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", replayedOut(1));
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  host.executors[0].mission = { kind: "rebase", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+  host.executors[0].session = "working";
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1"]);
+  // Back in qa already: a stop here never leaves a replaced stack in human-review without its QA.
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(host.assigned, []);
+});
+
+test("a ticket in human-review whose replacement is interrupted is already back in qa, and the next turn finishes it", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  host.failReplace = null;
+  host.replies.set("agent/T-2.1", replayedOut(1));
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+});
+
+test("an unanswered replace changes nothing; a refusal of the host sends the branch to an agent, with its reason in the note", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(texts(r).some((p) => p.startsWith("T-2: replace agent/T-2.1: ")), texts(r).join("\n"));
+  assert.deepEqual(host.assigned, []);
+  assert.deepEqual([(await sub2(tickets, "T-2.1")).status, (await tickets.getTicket({ id: "T-2" })).status], ["done", "qa"]);
+
+  host.failReplace = new HostError("hôte, replace : cannot replace agent/T-2.1: rev-parse of the base: gone");
+  await turn({ tickets, host, cursor });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(missionKinds(host), [["rebase", "T-2.1"]]);
+  const [note] = await rebaseNotes(tickets);
+  assert.ok(note!.text.includes("the program could not replace it on origin/main"), note!.text);
+});
+
+test("a branch already on its base is current: no note, no mission, and the QA starts", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", { kind: "current", onto: "a".repeat(40) });
+  host.replies.set("agent/T-2.2", { kind: "current", onto: "a".repeat(40) });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+  assert.equal((await replayNotes(tickets)).length, 0);
 });
 
 // Décision 51 : le tour demande d'abord à l'hôte de rafraîchir ; un échec est
