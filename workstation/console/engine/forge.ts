@@ -7,6 +7,8 @@ import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList } from
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
+import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
@@ -17,7 +19,7 @@ import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
-import { CommandError, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
+import { CommandError, type BriefEntryView, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
@@ -412,4 +414,28 @@ export async function writeLaunchList(forge: Forge, launch: LaunchList | null): 
     const { launch: written } = (await call(forge.host, "launch.write", { launch: checked })).data;
     return written;
   } catch (error) { throw launchError(error); }
+}
+
+/**
+ * A set's entries and where each stands, by the one rule of `shared/src/ticket/brief-entries.ts` (the same as
+ * `forge briefs entries`). `unread > 0` is an older host, whose tickets do not name their briefs: no state is told,
+ * never "no ticket". Host text (a ticket's title) passes the safe text before it is shown.
+ */
+export function entriesOf(set: string, files: { path: string; bytes: number; text: boolean }[], tickets: BriefTicket[], unread: number): { entries: BriefEntryView[]; gone: { key: string; entry: string }[] } {
+  const found = briefEntries(files);
+  const citing = tickets.map((t) => ({ ...t, title: printable(t.title) }));
+  return {
+    entries: found.map((e) => ({
+      name: e.name, kind: e.kind, files: e.files, main: e.main, annexes: e.annexes,
+      state: unread > 0 ? null : entryState(set, e.name, citing),
+      tickets: unread > 0 ? [] : ticketsOfEntry(set, e.name, citing),
+    })),
+    gone: unread > 0 ? [] : orphanTickets(set, found, citing).map((o) => ({ key: o.ticket.key, entry: o.entry })),
+  };
+}
+
+export async function briefEntriesRead(forge: Forge, set: string): Promise<Results["briefs.entries"]> {
+  const listed = await listBriefs(forge, set);
+  const read = await briefTickets(forge);
+  return { host: forge.host, set, ...entriesOf(set, listed.files, read.tickets, read.unread) };
 }

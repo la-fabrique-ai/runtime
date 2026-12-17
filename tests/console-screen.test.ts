@@ -5963,3 +5963,44 @@ test("a reading that fails after a write whose answer is lost is done again, in 
     assert.deepEqual(sent.at(-1).profile, { agent: "codex", model: null, effort: "low" }, place);
   }
 });
+
+test("Briefs: the page lists a set's entries; a flat set, a set with a folder, a host older than the tickets' briefs and a set that did not read each give their rows", async () => {
+  const { briefRows, briefCount, briefFits } = inboxRules;
+  const { entriesOf } = await import("../workstation/console/engine/forge.ts");
+  const set = { set: "docs", files: 4, bytes: 10, modified: "2026-12-01", pilot: 0 };
+  const file = (path: string) => ({ path, bytes: 1, text: true });
+  const t = (key: string, status: string, ...paths: string[]) => ({ key, title: key, status, paths });
+  const files = [file("a.md"), file("b.md"), file("mode/brief.md"), file("mode/design.md")];
+  const tickets = [t("T-1", "done", "docs/a.md"), t("T-2", "dev", "docs/mode/design.md"), t("T-3", "dev", "docs/gone.md")];
+
+  // A set with a folder: one row per entry, the state of each from its tickets (a path in the folder counts for the folder).
+  const read = entriesOf("docs", files, tickets, 0);
+  assert.deepEqual(read.entries.map((e: any) => [e.name, e.state, e.tickets.map((x: any) => x.key)]), [["a.md", "done", ["T-1"]], ["b.md", "none", []], ["mode", "open", ["T-2"]]]);
+  assert.deepEqual(read.gone, [{ key: "T-3", entry: "gone.md" }]); // a ticket whose brief was renamed or removed is said
+  const rows = briefRows(set, { entries: read.entries }, tickets);
+  assert.deepEqual(rows.map((r: any) => [r.entry.name, r.state]), [["a.md", "done"], ["b.md", "none"], ["mode", "open"]]);
+  assert.deepEqual(["all", "none", "open", "done"].map((f) => briefCount(rows, f)), [3, 1, 1, 1]);
+  assert.deepEqual(rows.filter((r: any) => briefFits(r, "open")).map((r: any) => r.entry.name), ["mode"]);
+
+  // A flat set: every file is its own entry.
+  const flat = entriesOf("docs", [file("a.md"), file("b.md")], [], 0).entries;
+  assert.deepEqual(flat.map((e: any) => [e.kind, e.state]), [["file", "none"], ["file", "none"]]);
+
+  // "À rapatrier" is read by set: the set counts once, whatever its entries.
+  assert.equal(briefCount(briefRows({ ...set, pilot: 2 }, { entries: read.entries }, tickets), "pull"), 1);
+
+  // An older host (its tickets do not name their briefs): no state is told, so the set shows whole, as before the entries.
+  const old = entriesOf("docs", files, [], 2);
+  assert.deepEqual(old.entries.map((e: any) => e.state), [null, null, null]);
+  assert.deepEqual(briefRows(set, { entries: old.entries }, tickets).map((r: any) => [r.entry, r.state]), [[null, "open"]]);
+  // A set whose entries did not read, or not yet, or an empty one: the set whole.
+  assert.equal(briefRows(set, { error: "x" }, tickets).length, 1);
+  assert.equal(briefRows(set, undefined, []).length, 1);
+  assert.equal(briefRows(set, { entries: [] }, []).length, 1);
+});
+
+test("Briefs: a ticket's title passes the safe text before the page shows it", async () => {
+  const { entriesOf } = await import("../workstation/console/engine/forge.ts");
+  const read = entriesOf("docs", [{ path: "a.md", bytes: 1, text: true }], [{ key: "T-1", title: "ok\u001b[2Jx", status: "dev", paths: ["docs/a.md"] }], 0);
+  assert.equal(read.entries[0]!.tickets[0]!.title, "ok[2Jx");
+});

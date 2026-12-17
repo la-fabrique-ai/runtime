@@ -6,7 +6,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -203,6 +203,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "briefs.sets": async () => ({ data: await briefSets(forge) }),
       "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
       "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
+      "briefs.entries": async ({ set }) => ({ data: await briefEntriesRead(forge, set) }),
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
