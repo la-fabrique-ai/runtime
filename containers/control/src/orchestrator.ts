@@ -15,7 +15,7 @@ import { execAdapter } from "./tickets/adapter-protocol.ts";
 import { spawnExec } from "./tickets/spawn.ts";
 import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
-import { clearWaits, fileCursor, tick } from "./orchestrator/tick.ts";
+import { clearWaits, fileCursor, tick, type PrepareFault } from "./orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
@@ -149,6 +149,8 @@ async function main(): Promise<number> {
     const refusals = new Map<string, number>();
     const why = new Map<string, Problem>();
     const restarts = new Map<string, number>();
+    const qaStopping = new Map<string, number>();
+    const prep = new Map<string, PrepareFault>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
@@ -180,6 +182,10 @@ async function main(): Promise<number> {
     let previous = new Set<string>();
     // Depuis quand chaque mission tenue n'annonce aucun état de session.
     const silent = new Map<string, number>();
+    // T-12 : quand chaque ticket qui en attend d'autres les a vus tous `done`.
+    const satisfied = new Map<string, number>();
+    // Depuis quand chaque mission tenue a une session `working`.
+    const working = new Map<string, number>();
     // Une tâche du Studio : un ticket importé ou exporté sous la config du pont.
     const studioTicket = (ticket: string): boolean => {
       try {
@@ -193,7 +199,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, restarts, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, qaStopping, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
@@ -202,7 +208,7 @@ async function main(): Promise<number> {
       if (agentRuns && r.closedRuns.length > 0) {
         const closed = r.closedRuns;
         reporting = reporting
-          .then(() => captureAgentRuns(host, agentRuns, closed, studioTicket, (line) => console.log(`[orchestrator] studio agent runs: ${line}`)))
+          .then(() => captureAgentRuns(host, agentRuns, closed, studioTicket, (line) => console.log(`[orchestrator] studio agent runs: ${line}`), journey ?? undefined))
           .catch(() => {});
       }
       const now = new Set(r.problems.map(problemText));

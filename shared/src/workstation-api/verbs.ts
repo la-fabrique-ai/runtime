@@ -5,11 +5,16 @@
 import { z } from "zod";
 import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
+import { launchSchema } from "./launch.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés : ce
 // dossier n'importe que node:* et zod.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
+// Un exécuteur, une branche de sous-tâche et une pointe (le sha d'un objet git) : executor.branch et executor.abandon.
+const executor = z.string().regex(/^agent-executor-[1-9][0-9]*$/, "an executor such as agent-executor-1");
+const subtaskBranch = z.string().regex(/^agent\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, "a branch such as agent/T-1.1").refine((b) => !b.includes("..") && !b.endsWith(".lock") && !b.endsWith("."), "a branch name git accepts");
+const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, "a commit id");
 const seq = z.number().int().min(1).max(999_999_999);
 // CHANNEL_TEXT_MAX (containers/control/src/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
 const text = z.string().min(1).max(65_536);
@@ -62,6 +67,17 @@ export const VERBS = {
   "ticket.revision": read(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.ticketRevisionResult, READ),
   // Un jeu, ou `<jeu>/<chemin>` ; le magasin des briefs est sur l'hôte, pas dans le contrôle.
   "brief.read": read(30_000, z.strictObject({ path: z.string().min(1).max(4096) }), r.briefReadResult, [...BASE, "not-found"]),
+  // Les jeux de briefs de l'hôte, et le projet avec la taille de la forge : deux lectures de ce que l'hôte sait,
+  // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
+  "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
+  "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
+  // La branche du clone d'un exécuteur (ce qu'un refus d'attribution « has commits that … and the reverse » nomme), et
+  // le geste qui l'abandonne : executor.abandon ne fait que ce que `tip` (lu par executor.branch) dit, jamais sur une
+  // branche qui a bougé (`stale`). Irréversible : l'écran demande d'abord.
+  "executor.branch": read(60_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch }),
+    r.executorBranchResult, [...BASE, "not-found", "refused"]),
+  "executor.abandon": write(90_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch, tip: sha }),
+    r.executorAbandonResult, [...BASE, "not-found", "stale", "refused"]),
   "ticket.new": write(30_000, z.strictObject({
     title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),
@@ -73,6 +89,11 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Un ticket attendu de plus ou de moins (T-12), tant que `id` n'est pas lancé.
+  "ticket.depends-add": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
+  "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
+  // La priorité d'un ticket, de 0 (aucune) à 4 (1 la plus urgente) ; refusée si l'adaptateur du gestionnaire ne la change pas.
+  "ticket.priority": write(30_000, z.strictObject({ id: ticketId, priority: z.number().int().min(0).max(4) }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
@@ -92,11 +113,15 @@ export const VERBS = {
       [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
-  // Les réglages des agents (la page Agents de la console) : l'outil, le modèle et l'effort
+  // Les réglages des agents (la page Paramètres et le panneau de Suivi de la console) : l'outil, le modèle et l'effort
   // de chaque rôle et ticket. Un réglage s'applique à la session suivante.
   "agents.read": read(30_000, z.strictObject({ models: z.boolean().optional() }), r.agentsResult, [...CONTROL, "agent-settings"]),
   "agents.write": write(30_000, z.strictObject({ target: z.string().min(1).max(40), profile: agentProfile.nullable() }), r.agentsResult,
     [...BASE, "agent-settings"]),
+  // Ce qui lance le projet dans le container d'aperçu de l'hôte (forge-host team preview run) ;
+  // null l'efface. Une liste illisible sur l'hôte est internal.
+  "launch.read": read(30_000, z.strictObject({}), r.launchResult, BASE),
+  "launch.write": write(30_000, z.strictObject({ launch: launchSchema.nullable() }), r.launchResult, BASE),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;

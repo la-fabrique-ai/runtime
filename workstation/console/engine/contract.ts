@@ -1,5 +1,6 @@
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
+import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { PilotConversation } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 
 export type Stage = "prepare" | "develop" | "test" | "validate";
@@ -40,19 +41,82 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
+  /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
+  priority?: number;
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
+  /** The tickets it waits for, each with its status as the list words it, and whether it is satisfied (`done`, merged). */
+  dependsOn?: { key: string; status: string; satisfied: boolean }[];
+  /** Ready but held back by a ticket it waits for: no executor, and none awaited; forge launches it at the last one. */
+  retained?: boolean;
+  /** The ticket whose branch it starts from (T-23), once that ticket has passed its QA. */
+  startsFrom?: string;
+  /** Who works on it now, as forge says (`working`): executor null when forge does not know which one. */
+  working?: Working[];
+  /** Its sub-tasks, counted by state (`subtasks`). */
+  subtasks?: SubtaskCounts;
+  /** Its preparation on a screen: whether the Pilot works on it or waits, on what, and since when (`pilot`). */
+  pilot?: { state: "working" | "waiting"; on: string | null; since: string };
+  /** Its status as forge says it (`todo`, `spec`, `dev`, `qa`, `human-review`, `pr-review`…). */
+  phase?: string;
+}
+
+export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }
+export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
+
+/** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
+export interface TeamMember {
+  name: string;
+  kind: string;
+  present: boolean;
+  /** forge's session state: none, idle, working, done, blocked, exited, lost, unknown. */
+  session: string;
+  /** An executor's mission: its kind (dev, rebase, qa), its ticket and sub-task. Always null for the control. */
+  mission: { kind: string; ticket: string; subtask: string } | null;
+  /** The control only: the state of forge's orchestrator service (active, failed, inactive, unknown). */
+  orchestrator?: string;
+  /** An executor that is a VM, and what waits for its restart (its memory, a share…) while it holds a mission. */
+  vm?: true;
+  restart?: string;
+}
+
+/**
+ * The size of a forge, as `forge project --json` says it: its executors (how many, the memory, CPUs and disk of each,
+ * container or VM), the control's memory, and the machine under them. null: forge leaves it to its default.
+ */
+export interface HostSize {
+  executors: { count: number | null; memory: string | null; cpu: number | null; kind: string | null; disk: string | null };
+  control: { memory: string | null };
+  /** The machine: its memory, its CPUs, and what forge keeps aside for the system. Absent when forge does not say. */
+  machine?: { memoryBytes: number; cpus: number; reserveBytes?: number };
+  /** Whether forge says the host is a VM. */
+  vm: boolean;
+  /** The project's repositories: its GitHub name, the base its tickets start from, whether the host can read it (null: not said), its deploy key. */
+  repositories: { name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean }[];
+  /** The system packages added to the executors. */
+  packages: string[];
+  /** The Studio the tickets come from, when the project is connected to one. */
+  studio?: { origin: string; backlog: string | null; epic: string | null; organisation?: string };
 }
 
 export interface IssueDetail extends IssueSummary {
   description: string;
   url: string;
+  /** The ticket's mission, built from the same reading when it has one: the screen then asks for no second `missions.show` to open it. */
+  mission?: MissionDetail;
 }
 
 export interface Mission extends OnHost {
   issueKey: string;
   title: string;
   stage: Stage;
+  /** What it waits for from the human and since when, who works on it, its sub-tasks and problems: as its issue says. */
+  waits?: string;
+  waitingSince?: string;
+  working?: Working[];
+  subtasks?: SubtaskCounts;
+  problems?: TicketProblem[];
+  phase?: string;
 }
 
 export interface Question {
@@ -109,6 +173,15 @@ export interface AgentsView {
   models?: Record<Tool, { name: string; efforts: AgentEffort[] }[]>;
 }
 
+/**
+ * The project's launch list (launch.json on the host): what a preview runs in the host's preview container. `setup`:
+ * steps run one after the other; `services`: run together, each with its page (`url`) or other forwarded `ports`.
+ * The host's schema (shared/src/workstation-api/launch.ts) decides what is valid; this is its shape.
+ */
+export interface LaunchStep { name: string; dir?: string; run: string }
+export interface LaunchService extends LaunchStep { url?: string; ports?: number[] }
+export interface LaunchList { setup: LaunchStep[]; services: LaunchService[] }
+
 export interface PlanTicket {
   /** Runtime sub-task ID. */
   id: string;
@@ -129,6 +202,10 @@ export interface PlanTicket {
   parallel: { dev: 1 | 2; step: number };
   /** Same runtime ID as `id`. */
   key?: string;
+  /** The repository the sub-task changes, as forge names it. */
+  repository?: string;
+  /** What it waits for while the ticket is replaced on its base (never started, to replace, replacing...); absent otherwise. */
+  waits?: Waits;
 }
 
 export interface Plan {
@@ -220,9 +297,17 @@ export interface MissionDetail extends Mission {
   plan?: Plan;
   /** Live sub-tasks once work starts or preparation ends. */
   development?: Development;
+  /** Where the ticket's replacement on its base stands; absent when none is under way. */
+  replacement?: StackReplacement;
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
+  /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
+  replacements?: import("../../../shared/src/ticket/replacement.ts").Replacement[];
   delivery?: "human-review" | "held" | "pr-review";
+  /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
+  reviewReport?: string;
+  /** The proposed title of each sub-task's pull request, as the host reads them. */
+  prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
    * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
    * run on this machine) only when the ticket's clone holds a web project. */
@@ -232,6 +317,8 @@ export interface MissionDetail extends Mission {
   pullRequests?: PullRequestState[];
   /** The team status could not be read. Pilot's session and current executors are unknown. */
   team?: "unavailable";
+  /** The team read with the ticket (the same `status`): the page shows it without a second reading. */
+  crew?: TeamMember[];
   /** Find this named terminal on this machine in Herdr's terminals() and show its address. */
   pilotTerminal?: { machine: string; name: "agent" };
   /** The Pilot's questions of a ticket prepared on a screen (`preparation.questions`). */
@@ -270,6 +357,39 @@ export interface BriefSet {
   set: string;
 }
 
+/** A brief folder of a host (`briefs.list`): its size in bytes, and when it last changed (an ISO date). */
+export interface BriefFolder {
+  set: string;
+  files: number;
+  bytes: number;
+  modified: string;
+  /** Files the Pilot wrote there that were not pulled to this machine. */
+  pilot: number;
+}
+
+/** A ticket that comes from brief files (`tickets.list`, its `briefs`): each path is `<set>/<file>`. */
+export interface BriefTicket {
+  key: string;
+  title: string;
+  status: string;
+  paths: string[];
+}
+
+/** One entry of a brief set (T-36): a file of the set's root, or a sub-folder with its main text and annexes. */
+export interface BriefEntryView {
+  name: string;
+  kind: "file" | "folder";
+  files: { path: string; bytes: number; text: boolean }[];
+  /** Its main text (a path in the set); null for a folder where none is recognised. */
+  main: string | null;
+  /** Its other files, to read and never to split into tickets. */
+  annexes: string[];
+  /** Where it stands from its tickets; null when the host cannot say (an older host: its tickets do not name their briefs). */
+  state: "none" | "open" | "done" | null;
+  /** The tickets that cite it (a path in a sub-folder counts for the folder). */
+  tickets: BriefTicket[];
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -280,6 +400,12 @@ export interface Payloads {
   "briefs.push": OnHost & { folder: string; name?: string };
   /** List a named set's files. Omitting set requests the host inventory, currently brief_inventory_unavailable. */
   "briefs.list": OnHost & { set?: string };
+  "briefs.sets": OnHost;
+  "briefs.file": OnHost & { path: string };
+  "briefs.tickets": OnHost;
+  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
+   *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
+  "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
@@ -290,14 +416,32 @@ export interface Payloads {
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
   /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
   "agents.restartPilot": OnHost;
+  /** The project's launch list (launch.read): null when it has none, and Voir is then greyed. */
+  "launch.read": OnHost;
+  /** Write the launch list (launch.write), checked by the host's schema first; null removes it. */
+  "launch.write": OnHost & { launch: LaunchList | null };
+  /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
+  "sync.mirrors": OnHost;
+  /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
+  "sync.run": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
+  /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
+  "tickets.depend": OfMission & { on: string };
+  /** Stop waiting for the ticket `on` (ticket.depends-remove); removing the last wait not satisfied launches the ticket. */
+  "tickets.undepend": OfMission & { on: string };
+  /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
+  "tickets.priority": OfMission & { priority: number };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
   "missions.list": OnHost;
   "missions.show": OfMission;
+  /** The host's team: its control (Pilot) and its executors, each with its session and mission (forge status). */
+  "team.list": OnHost;
+  /** The forge's size: its executors, its control and its machine (forge project --json). Reads only. */
+  "host.size": OnHost;
   /** Validate the current proposal of a question. */
   "questions.validate": OfMission & { questionId: string; revision: number };
   /** Record a free-text answer through request.answer. `revision`: the question's, as the screen showed it. */
@@ -341,19 +485,39 @@ export interface Results {
   "briefs.push": BriefSet & { pilotNotified?: false };
   /** text indicates a text file. Only metadata is returned. */
   "briefs.list": BriefSet & { files: { path: string; bytes: number; text: boolean }[] };
+  "briefs.sets": { host: string; sets: BriefFolder[] };
+  /** `text`: the file's content, or `null` for what forge does not give (an image, a PDF, a file over 1 MiB). */
+  "briefs.file": { host: string; path: string; bytes: number; text: string | null };
+  /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
+  "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
+  /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
+  "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
   "agents.restartPilot": null;
+  /** The list as the host keeps it after the read or the write. `previewMain`: the command that previews the
+   * project's base branch (forge preview --main), with its forge and host; only when the project has a list. */
+  "launch.read": { launch: LaunchList | null; previewMain?: string[] };
+  "launch.write": { launch: LaunchList | null };
+  "sync.mirrors": { manual: string[] };
+  /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
+  "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
+  /** forge changed what the ticket waits for. It is read again. */
+  "tickets.depend": null;
+  "tickets.undepend": null;
+  "tickets.priority": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;
+  "team.list": TeamMember[];
+  "host.size": HostSize;
   "questions.validate": MissionDetail;
   "questions.reply": MissionDetail;
   "spec.write": MissionDetail;
@@ -379,7 +543,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

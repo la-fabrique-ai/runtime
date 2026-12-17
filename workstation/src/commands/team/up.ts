@@ -4,8 +4,11 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { checkLocalHc } from "../../services/herdr/hc.ts";
 import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
-import { answered, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { prepareMirrors, staleMessage } from "../../services/git/mirror-levels.ts";
+import { answered, banHint, HostUnreachable, remoteAttach, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 export const STATUS = ["forge-host", "team", "status", "--json", "--quick"];
 
@@ -33,7 +36,8 @@ export async function teamReady(ctx: Context, host: LaptopHost): Promise<boolean
   }
 }
 
-type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string };
+// `vm` : un exécuteur VM (absent pour un container, et d'un hôte plus ancien).
+type StatusRow = { name: string; present?: boolean; kind?: string; orchestrator?: string; restart?: string; vm?: boolean };
 
 // The host's status is an object with `members`; an older host printed the
 // members as a bare array, which still gives the names (and no `present`).
@@ -50,31 +54,75 @@ function parseMembers(stdout: string): StatusRow[] | null {
 // hc first: a Mac whose hc is not the pinned version converges nothing, so that
 // the host is never changed for machines that cannot be added. forge update
 // runs it too, after deploying forge.
-export async function up(ctx: Context, host: LaptopHost): Promise<number> {
+// `todo`: where what is left to do goes, for the caller's final block (forge
+// update adds its own); without it, up writes its own block.
+export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): Promise<number> {
+  const mine: NextAction[] = [];
   await checkLocalHc(ctx);
   // Which containers exist before the host converges: the ones that appear were
   // created by this `team up`, and their machines (if any) hold an old core.
   const before = await presentContainers(ctx, host);
-  const converged = await remoteAttachForwarding(ctx, host, ["forge-host", "team", "converge"]);
+  // The mirrors this machine pushes (level 2) first, with no agent and no touch; the agent is forwarded only
+  // when a repository has no other way (level 3). A level 2 repository this machine cannot push is said, and
+  // the host converges with the mirror it has.
+  const prepared = await prepareMirrors(ctx, host);
+  for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
+  const converge = ["forge-host", "team", "converge"];
+  const converged = await (prepared.needAgent ? remoteAttachForwarding(ctx, host, converge) : remoteAttach(ctx, host, converge));
   if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);
-  if (status.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  if (status.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)${banHint(host, status.stderr)}`);
   if (status.code !== 0) {
     throw new ForgeError(`forge team status failed on ${host.name}: ${status.stderr.trim() || `exit code ${status.code}`}`);
   }
   const rows = parseMembers(status.stdout);
   if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
+  if (pilotIsStale(status.stdout)) {
+    (todo ?? mine).push({
+      todo: "give the Pilot a new session",
+      command: `forge pilot <ticket> --fresh --host ${host.name}`,
+      why: ["its instructions changed, and its session keeps the old ones"],
+      cost: "ends the Pilot's current conversation",
+      canWait: true,
+    });
+  }
   const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
   const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);
   for (const name of added) ctx.out(`Added Herdr App machine ${name}.`);
-  for (const name of replaced) ctx.out(`Replaced Herdr App machine ${name}: its container was recreated.`);
+  // The word for what a machine is: a VM executor says VM, the others container.
+  const noun = (name: string): string => (rows.find((r) => r.name === name)?.vm === true ? "VM" : "container");
+  for (const name of replaced) ctx.out(`Replaced Herdr App machine ${name}: its ${noun(name)} was recreated.`);
   for (const name of removed) ctx.out(`Removed Herdr App machine ${name}.`);
   for (const name of stale) {
-    ctx.err(`NOTE: Herdr App's machine ${name} still points at the container's previous core: click "Connect" on it in Herdr App.`);
+    ctx.err(`NOTE: Herdr App's machine ${name} still points at the ${noun(name)}'s previous core: click "Connect" on it in Herdr App.`);
   }
   if (added.length + replaced.length + removed.length + stale.length === 0) ctx.out("Herdr App's machines are up to date.");
+  // A VM that holds a mission waits for a restart: the host does it once the mission is released, and
+  // `forge team up` is what restarts it at once if it is free by then.
+  (todo ?? mine).push(...restartActions(host, rows));
+  if (todo === undefined) printNextSteps(ctx, mine);
   return 0;
+}
+
+// One action for every VM the host marked as waiting for a restart (`restart` of its status row).
+export function restartActions(host: LaptopHost, rows: readonly StatusRow[]): NextAction[] {
+  return rows.filter((r) => typeof r.restart === "string").map((r) => ({
+    todo: "restart the VMs that wait for it, once their mission is released",
+    command: `forge team up --host ${host.name}`,
+    why: [`${printableText(r.name)} waits for a restart (${printableText(r.restart!)})`],
+    cost: "restarts the VM, which takes no new mission until then",
+    canWait: true,
+  }));
+}
+
+// The host's status says the Pilot's session runs on old instructions.
+function pilotIsStale(stdout: string): boolean {
+  try {
+    return (JSON.parse(stdout) as { pilotStale?: unknown }).pilotStale === true;
+  } catch {
+    return false;
+  }
 }
 
 // The containers that exist on the host, or null when it cannot say (nothing is

@@ -28,7 +28,9 @@ export type MissionFiles = { spec: string | null; answers: string | null; split:
 export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
-export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown";
+// `paused` : un exécuteur que l'humain a mis en pause (forge team pause), son
+// container arrêté et sa mission gardée ; seul forge team resume le reprend.
+export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown" | "paused";
 
 export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState };
 
@@ -58,12 +60,24 @@ export type HostEvent = DoneEvent | AskEvent;
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
 // jamais enregistré) ; `current` dit si ce commit est encore la pointe de `base`.
 // `top` : pour une branche posée sur `origin/<b>`, la branche du haut de sa
-// pile (la fusion d'essai la prend), null sinon. `behind` : la base a bougé
+// pile (la fusion d'essai la prend ; aussi pour `fromTicket`), null sinon. `behind` : la base a bougé
 // depuis que la branche y est posée ; `current` faux : la branche doit être
 // rebasée (dans la pile, sa branche d'en dessous a changé ; sur l'origine,
 // le haut de la pile entre en conflit avec la base). Décision 48.
-export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
+// `fromTicket` (T-23, optionnel) : la base est le sommet de la pile d'un autre ticket, dont ce ticket part ;
+// `current` y est faux seulement si cette base a été réécrite (le commit sur lequel la branche est posée n'en
+// est plus un ancêtre) ou si la fusion d'essai de la branche avec la base entre en conflit, jamais parce que
+// la base a seulement avancé. Absent : l'égalité de pointe, comme une base de la même pile.
+export type StackBranch = { repository: string; branch: string; base: string; top?: string | null; fromTicket?: boolean };
 export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
+
+// Ce que rend le verbe `replace` (T-42) : la branche déjà posée sur sa base
+// (`current`), rejouée en entier par le programme de l'hôte (`replaced`), ou
+// laissée intacte parce qu'il faut un agent (`needs-agent`, avec la raison).
+export type ReplaceOutcome =
+  | { kind: "current"; onto: string }
+  | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
+  | { kind: "needs-agent"; reason: string; detail: string };
 
 // Ce qu'a consommé une session Claude Code, par modèle, le plus sollicité d'abord (verbe `usage`,
 // lu par l'hôte dans la transcription : host/src/services/sessions/agent-usage.ts, la même forme).

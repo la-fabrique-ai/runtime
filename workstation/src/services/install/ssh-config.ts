@@ -33,6 +33,10 @@ export function sshOption(name: string, v: string): string {
   return `${name}=${value(v)}`;
 }
 
+// Seconds between two probes of a silent connection, and how many go unanswered before ssh drops it.
+export const ALIVE_INTERVAL = 5;
+export const ALIVE_COUNT = 3;
+
 // ControlPersist when a host sets none.
 export const DEFAULT_PERSIST = "8h";
 
@@ -62,13 +66,19 @@ function settings(h: LaptopHost, o: SshPaths): [string, string][] {
   if (h.kind === "lima") s.push(["HostKeyAlias", h.name], ["StrictHostKeyChecking", "accept-new"]);
   s.push(["UserKnownHostsFile", o.knownHosts], ["IdentityFile", o.keyPath(h.name)], ["IdentitiesOnly", "yes"]);
   if (h.identityAgent) s.push(["IdentityAgent", h.identityAgent]);
-  // The dev VM is an agent's machine with full rights: it never receives the
-  // maintainer's SSH agent (spec 5.3).
-  s.push(["ForwardAgent", h.kind === "cloud" ? "no" : "yes"]);
+  // No host receives the SSH agent through the alias: the shared connection is opened
+  // without it (services/host/connection.ts), and a command that wants it asks for it
+  // itself, on a connection of its own (remote.ts, remoteAttachForwarding). The dev VM
+  // is an agent's machine with full rights, and never gets it either (spec 5.3).
+  s.push(["ForwardAgent", "no"]);
   // One connection shared by every forge command and Herdr App machine
   // (DX 5, decision 18): one touch of the hardware key opens a master that
   // the others reuse until ControlPersist ends.
   s.push(["ControlMaster", "auto"], ["ControlPath", join(controlDir(), "%C")], ["ControlPersist", h.sshPersist ?? DEFAULT_PERSIST]);
+  // A shared connection that died (sleep, another network) is seen in ALIVE_INTERVAL x ALIVE_COUNT seconds (15)
+  // instead of waiting for the TCP timeout: every read through the alias fails at once, and the console says so.
+  // Probes travel inside the encrypted session: no new exposure, and no right opened.
+  s.push(["ServerAliveInterval", String(ALIVE_INTERVAL)], ["ServerAliveCountMax", String(ALIVE_COUNT)]);
   return s;
 }
 
@@ -98,6 +108,21 @@ export function writeForgeSshConfig(text: string): void {
 export function rewriteForgeSshConfig(): void {
   const reached = loadHosts().filter((h) => h.done.includes("vm"));
   writeForgeSshConfig(renderForgeSshConfig(reached, { knownHosts: knownHostsPath(), keyPath: forgeKeyPath }));
+}
+
+// The file as the hosts of hosts.json call for it, written only when it differs from what is
+// there: true when it changed. Hosts installed by an earlier forge get a new alias (ForwardAgent no)
+// this way, without a full install; the caller closes the old shared connections, which were opened
+// with the old settings.
+export function refreshForgeSshConfig(): boolean {
+  const reached = loadHosts().filter((h) => h.done.includes("vm"));
+  const text = renderForgeSshConfig(reached, { knownHosts: knownHostsPath(), keyPath: forgeKeyPath });
+  let current: string | null = null;
+  try { current = readFileSync(forgeSshConfigPath(), "utf8"); } catch { /* not written yet */ }
+  if (current === null && reached.length === 0) return false;
+  if (current === text) return false;
+  writeForgeSshConfig(text);
+  return current !== null;
 }
 
 // config.d/agent-forge, the name earlier versions wrote, when forge wrote it

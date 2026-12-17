@@ -52,11 +52,7 @@ export async function readControl(ctx: Context, argv: string[], timeoutMs: numbe
   }
 }
 
-// Le canal réservé, en forge-orch dans le contrôle, par human-client.ts (sa ligne de
-// requête sur stdin, jamais dans un argv). Rend la réponse sans `ok`. Lève
-// control-unreachable (ids illisibles, pas de réponse, sortie 2, une réponse qui n'est
-// pas du JSON), ou le code de la réponse (refused sans code), avec `current` s'il y est.
-export async function humanCall(ctx: Context, req: Record<string, unknown>, timeoutMs: number = CONTROL_MS): Promise<Record<string, unknown>> {
+async function readOrchIds(ctx: Context, timeoutMs: number): Promise<string[]> {
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
     const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
@@ -66,6 +62,15 @@ export async function humanCall(ctx: Context, req: Record<string, unknown>, time
     }
     ids.push(n);
   }
+  return ids;
+}
+
+// Le canal réservé, en forge-orch dans le contrôle, par human-client.ts (sa ligne de
+// requête sur stdin, jamais dans un argv). Rend la réponse sans `ok`. Lève
+// control-unreachable (ids illisibles, pas de réponse, sortie 2, une réponse qui n'est
+// pas du JSON), ou le code de la réponse (refused sans code), avec `current` s'il y est.
+export async function humanCall(ctx: Context, req: Record<string, unknown>, timeoutMs: number = CONTROL_MS): Promise<Record<string, unknown>> {
+  const ids = await readOrchIds(ctx, timeoutMs);
   const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
     "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
   if (r.timedOut) throw new RpcError("control-unreachable", `${CONTROL} did not answer in ${timeoutMs / 1000} s`);

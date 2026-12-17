@@ -29,6 +29,7 @@ test("a minimal project gets its defaults", () => {
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
     control: { memory: null },
+    preview: { memory: null },
     gitIdentity: null,
   });
 });
@@ -62,6 +63,14 @@ test("control.memory: null or a size; anything else is refused", () => {
   rejects(proj({ control: { cpu: 2 } }), /project\.control/);
 });
 
+// Le container d'aperçu (spec 2026-12-14-host-preview-design.md, §4) : sa limite, lue par l'hôte.
+test("preview.memory: null or a size; anything else is refused", () => {
+  assert.equal(parse(proj({ preview: { memory: "3GiB" } })).project!.preview!.memory, "3GiB");
+  assert.equal(parse(proj({})).project!.preview!.memory, null);
+  rejects(proj({ preview: { memory: "lots" } }), /project\.preview\.memory/);
+  rejects(proj({ preview: { cpu: 2 } }), /project\.preview/);
+});
+
 // Un connecteur de tickets hors de ce dépôt (docs/connector.md) : son
 // exécutable sur l'hôte, et le fichier d'identifiants s'il en faut un.
 test("tickets.adapter: an absolute command, an optional credential file; anything else is refused", () => {
@@ -82,6 +91,7 @@ test("a full project round-trips", () => {
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
     control: { memory: "2GiB" },
+    preview: { memory: "3GiB" },
     gitIdentity: { name: "N", email: "n@example.com" },
   };
   assert.deepEqual(parse({ project }).project, project);

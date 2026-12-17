@@ -1,171 +1,171 @@
-// forge preview <ticket> : le bouton Voir de la console. Relit le ticket
-// (forge fetch), pose le haut de sa pile dans un worktree à part du clone
-// (le dossier de travail de l'humain ne bouge pas), puis, après un oui, y
-// installe les dépendances et lance le serveur de dev sur ce Mac ; la première
-// adresse locale qu'il écrit s'ouvre dans le navigateur de la console. Le
-// serveur tourne tant que son terminal est ouvert (Ctrl-C l'arrête). Un seul
-// aperçu à la fois sur la machine : un nouvel aperçu arrête d'abord ceux qui
-// tournent, de ce ticket comme des autres (un projet fixe souvent son port).
+// forge preview <ticket>, forge preview --main : le bouton Voir de la console
+// (spec 2026-12-14-host-preview-design.md). Le code ne tourne jamais sur ce Mac :
+// l'hôte le lance dans le container d'aperçu du projet, par sa liste de
+// lancement (forge-host team preview run). Ce Mac ouvre d'abord, pour chaque
+// port que la liste relaie, un écouteur sur 127.0.0.1 à un port que le système
+// choisit, donne ces ports à l'hôte (FORGE_PREVIEW_URL_<port>), puis relaie
+// chaque connexion du navigateur par ssh (services/preview/tunnel.ts). Quand
+// chaque page répond, la première s'ouvre dans un Chrome au profil jetable
+// (services/preview/browser.ts), jamais dans le navigateur de la console.
+// Ctrl-C, ou la fermeture du terminal, arrête l'aperçu des deux côtés.
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { existsSync } from "node:fs";
+import { request } from "node:http";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
-import { localUrl, packageManager, webRun } from "../../services/git/preview.ts";
-import { laptopDataDir, repoRoot } from "../../services/install/paths.ts";
+import { forwardedPorts, urlPort, type Launch } from "../../../../shared/src/workstation-api/launch.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { cmdFetch } from "./fetch.ts";
+import { callHost } from "../../services/host/rpc-client.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { openIsolated, sweepProfiles } from "../../services/preview/browser.ts";
+import { masterUp, openTunnel, previewControlPath, previewSsh, releaseMacLock, sshPipe, takeMacLock, type PipeSpawner } from "../../services/preview/tunnel.ts";
+import { sshOption } from "../../services/install/ssh-config.ts";
 
-/** Where a ticket's preview worktree lives, beside forge's other data: one per clone and ticket. */
-export function previewDir(clonePath: string, ticket: string): string {
-  return join(laptopDataDir(), "previews", `${basename(clonePath)}-${ticket}`);
-}
+/** What the command runs and watches; the tests replace them. */
+export type PreviewDeps = {
+  run?: (argv: string[]) => { done: Promise<number>; kill(): void };
+  pipe?: PipeSpawner;
+  // Une page répond-elle (n'importe quelle réponse HTTP) ?
+  probe?: (url: string) => Promise<boolean>;
+  // Ouvre la page dans un navigateur isolé ; close() le ferme et efface son profil.
+  open?: (url: string) => { close(): Promise<void> } | null;
+  // Ce qui arrête l'aperçu de l'extérieur (Ctrl-C, la fenêtre de Voir fermée) : appelle `stop`, rend de quoi s'en détacher.
+  onSignal?: (stop: () => void) => () => void;
+  // L'attente entre deux essais d'une page.
+  pollMs?: number;
+  // La connexion de l'aperçu est-elle en place (authentifiée) ? Aucun essai de page avant.
+  connected?: () => Promise<boolean>;
+};
 
-// `yes` : le geste qui a lancé l'aperçu vaut le oui (le bouton Voir de la console) ; sans lui, la question est posée.
-export async function cmdPreview(ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean } = {}): Promise<number> {
-  if (ticket === undefined || !isTicketId(ticket)) throw new UsageError("usage: forge preview <ticket> [--yes] [--host <name>]");
+export async function cmdPreview(
+  ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean; main?: boolean; deps?: PreviewDeps } = {},
+): Promise<number> {
+  const usage = "usage: forge preview <ticket> [--yes] [--host <name>], forge preview --main [--yes] [--host <name>]";
+  if (opts.main === true ? ticket !== undefined : ticket === undefined || !isTicketId(ticket)) throw new UsageError(usage);
+  const target = opts.main === true ? "--main" : ticket!;
+  const label = opts.main === true ? "the project's base branch" : ticket!;
+  const host = await selectHost(ctx, opts.host);
 
-  // Relire d'abord : ce que dit le fetch va sur stderr, sa ligne JSON donne le clone et le haut de la pile.
-  let line = "";
-  const fetched = await cmdFetch({ ...ctx, out: (l) => { line = l; } }, { ticket, host: opts.host, json: true });
-  if (fetched !== 0) return fetched;
-  const read = JSON.parse(line) as { clonePath: string; headSha: string | null; unfinished: string[] };
-  if (read.headSha === null) throw new ForgeError(`${ticket} has no branch in this clone yet: nothing to show`);
-  if (read.unfinished.length > 0) ctx.err(`${ticket} is still moving: ${read.unfinished.join(", ")} not done`);
+  const read = await callHost(ctx, host, "launch.read", {});
+  if (!read.ok) throw new ForgeError(`${host.name}: ${read.error.message}`);
+  const launch = read.data.launch;
+  if (launch === null) throw new ForgeError(`${host.name}'s project has no launch list: nothing says what to run (forge call launch.write)`);
 
-  // Un worktree détaché sur le haut de la pile, réutilisé d'une fois sur l'autre (ses dépendances restent).
-  const dir = previewDir(read.clonePath, ticket);
-  await stopPreviews(ctx);
-  await placeWorktree(ctx, read.clonePath, dir, read.headSha);
-  ctx.err(`${ticket} at ${read.headSha.slice(0, 12)}, in ${dir}`);
-
-  const pkgPath = join(dir, "package.json");
-  const files = readdirSync(dir);
-  const run = webRun(existsSync(pkgPath) ? readFileSync(pkgPath, "utf8") : null, files);
-  if (run === null) throw new ForgeError(`${ticket} is not a web project: no index.html at its root, and no dev or start script of a web framework, nothing to run`);
-  if ("static" in run) {
-    // Une page sans script : un serveur de fichiers sur 127.0.0.1, un port libre ; rien du projet ne s'exécute ici.
-    ctx.err("No dev or start script: serving the folder as static files.");
-    return serve(ctx, dir, ["python3", "-m", "http.server", "0", "--bind", "127.0.0.1"]);
-  }
-  const pm = packageManager(files);
-
-  // Le code vient des agents : il ne tourne sur ce Mac qu'après un oui, la commande sous les yeux.
-  const asked = `This runs the agents' code on this Mac, with your rights: ${pm} install, then ${pm} run ${run.script}. Go on?`;
-  if (opts.yes === true) ctx.err(`Running the agents' code on this Mac: ${pm} install, then ${pm} run ${run.script}.`);
-  else if ((await ctx.prompt.pick(asked, ["yes", "no"])) !== 1) {
+  // Le code tourne sur l'hôte, dans un container : le geste de la console vaut le oui, à la main la question est posée.
+  const asked = `This runs ${label}'s code on ${host.name}, in the project's preview container, by its launch list. Go on?`;
+  if (opts.yes !== true && (await ctx.prompt.pick(asked, ["yes", "no"])) !== 1) {
     ctx.err("Nothing run.");
     return 1;
   }
-  const installed = await ctx.attach([pm, "install"], { cwd: dir });
-  if (installed !== 0) throw new ForgeError(`${pm} install failed (exit code ${installed})`);
-  return serve(ctx, dir, [pm, "run", run.script]);
-}
 
-/**
- * A worktree of `clonePath` at `dir`, detached on `sha`, apart from the human's working folder (which does not move):
- * reused from one time to the next (checked out again, by force), else added. It is put in place without downloading
- * Git LFS files (GIT_LFS_SKIP_SMUDGE=1): an unreachable object failed the whole checkout (#192); lfsPull then brings
- * what it can reach. `forge preview` and `forge review` ({tree}) put theirs this way.
- */
-export async function placeWorktree(ctx: Context, clonePath: string, dir: string, sha: string): Promise<void> {
-  if (existsSync(join(dir, ".git"))) {
-    await mustSucceed("git checkout", ctx.exec(["git", "checkout", "--detach", "--force", sha], { cwd: dir, env: LFS_SKIP }));
-  } else {
-    await ctx.exec(["git", "worktree", "prune"], { cwd: clonePath });
-    await mustSucceed("git worktree add", ctx.exec(["git", "worktree", "add", "--detach", "--force", dir, sha], { cwd: clonePath, env: LFS_SKIP }));
-  }
-  await lfsPull(ctx, dir);
-}
-
-const LFS_SKIP = { GIT_LFS_SKIP_SMUDGE: "1" };
-
-// Un aperçu a besoin du contenu des fichiers Git LFS (une image, une police) : git lfs pull remplace dans le worktree
-// les pointeurs dont il peut télécharger l'objet ; ceux qu'il ne peut pas joindre restent des pointeurs, et l'aperçu
-// continue. Sans git-lfs, ou sans fichier LFS au haut de la pile, rien à faire.
-async function lfsPull(ctx: Context, dir: string): Promise<void> {
-  const listed = await ctx.exec(["git", "lfs", "ls-files", "--name-only"], { cwd: dir });
-  if (listed.code !== 0 || listed.stdout.trim() === "") return;
-  const pulled = await ctx.exec(["git", "lfs", "pull"], { cwd: dir });
-  if (pulled.code !== 0) ctx.err("Some Git LFS files could not be downloaded: they stay pointers in the preview.");
-}
-
-// Le serveur d'un aperçu, gardé à côté de son worktree : son groupe de processus et la commande qui l'a lancé.
-const pidFile = (dir: string) => `${dir}.server.json`;
-type Server = { pid: number; args: string };
-
-// Le serveur que pidFile désigne tourne-t-il encore ? Un pid réutilisé par un autre programme ne compte pas : la
-// commande du processus doit porter les arguments du serveur.
-async function running(ctx: Context, server: Server): Promise<boolean> {
-  const r = await ctx.exec(["ps", "-o", "command=", "-p", String(server.pid)]);
-  return r.code === 0 && r.stdout.includes(server.args);
-}
-
-/** Stops every preview server that still runs, whatever its ticket: each one's whole process group, gently, then for good. */
-export async function stopPreviews(ctx: Context): Promise<void> {
-  const folder = join(laptopDataDir(), "previews");
-  let names: string[];
-  try { names = readdirSync(folder); } catch { return; }
-  for (const name of names.filter((n) => n.endsWith(".server.json"))) {
-    await stopServer(ctx, join(folder, name.slice(0, -".server.json".length)));
-  }
-}
-
-async function stopServer(ctx: Context, dir: string): Promise<void> {
-  let server: Server;
+  // Un seul forge preview de cet hôte à la fois depuis ce Mac : un second refuse avant d'ouvrir quoi que ce soit.
+  takeMacLock(host);
   try {
-    server = JSON.parse(readFileSync(pidFile(dir), "utf8")) as Server;
-    if (!Number.isInteger(server.pid) || server.pid <= 1 || typeof server.args !== "string") throw new Error();
-  } catch {
-    rmSync(pidFile(dir), { force: true });
-    return;
+    return await runPreview(ctx, host, target, launch, opts.deps ?? {});
+  } finally {
+    releaseMacLock(host);
   }
-  if (await running(ctx, server)) {
-    ctx.err(`Stopping the preview server of ${basename(dir)} (process ${server.pid}).`);
-    const signal = (sig: NodeJS.Signals) => { try { process.kill(-server.pid, sig); } catch { /* already gone */ } };
-    signal("SIGTERM");
-    for (let i = 0; i < 25 && (await running(ctx, server)); i++) await new Promise((r) => setTimeout(r, 200));
-    if (await running(ctx, server)) signal("SIGKILL");
-  }
-  rmSync(pidFile(dir), { force: true });
 }
 
-// Le serveur, sa sortie recopiée telle quelle ; sa première adresse locale part au navigateur de la console, une fois.
-// Il a son propre groupe de processus, que l'aperçu suivant peut arrêter entier ; les signaux du terminal (Ctrl-C,
-// sa fermeture) lui sont transmis.
-function serve(ctx: Context, dir: string, argv: string[]): Promise<number> {
-  return new Promise((resolve, reject) => {
-    // BROWSER=none : un serveur qui ouvrirait le navigateur du système (Create React App) ne le fait pas.
-    // PYTHONUNBUFFERED : un serveur Python écrit son adresse tout de suite, même dans un tube.
-    const env = { ...process.env, BROWSER: "none", PYTHONUNBUFFERED: "1" };
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: dir, env, stdio: ["inherit", "pipe", "pipe"], detached: true });
-    const pid = child.pid;
-    if (pid !== undefined) {
-      writeFileSync(pidFile(dir), JSON.stringify({ pid, args: argv.slice(1).join(" ") } satisfies Server) + "\n");
-      for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => { try { process.kill(-pid, sig); } catch { /* gone */ } });
-      process.on("exit", () => { try { process.kill(-pid, "SIGTERM"); } catch { /* gone */ } });
-    }
-    let seen = "";
-    let shown = false;
-    const watch = (chunk: Buffer, to: NodeJS.WriteStream) => {
-      to.write(chunk);
-      if (shown) return;
-      seen = (seen + chunk.toString("utf8")).slice(-4096);
-      const url = localUrl(seen);
-      if (url === null) return;
-      shown = true;
-      ctx.err(`Showing ${url} in the console's browser.`);
-      const browse = spawn(join(repoRoot(), "workstation", "console", "browse.sh"), [url], { stdio: ["ignore", "ignore", "inherit"] });
-      browse.on("error", () => ctx.err(`Could not reach the console's browser: open ${url} yourself.`));
-    };
-    child.stdout.on("data", (c: Buffer) => watch(c, process.stdout));
-    child.stderr.on("data", (c: Buffer) => watch(c, process.stderr));
-    child.on("error", (e) => reject(new ForgeError(`${argv.join(" ")} did not start: ${e.message}`)));
-    child.on("close", (code) => {
-      if (!shown) ctx.err(`The server stopped (exit code ${code ?? "none"}) before giving a local address: nothing shown. Its output is above.`);
-      // Le fichier n'est retiré que s'il désigne encore ce serveur.
-      try { if ((JSON.parse(readFileSync(pidFile(dir), "utf8")) as Server).pid === pid) rmSync(pidFile(dir), { force: true }); } catch { /* none */ }
-      resolve(code ?? 1);
-    });
+async function runPreview(ctx: Context, host: LaptopHost, target: string, launch: Launch, deps: PreviewDeps): Promise<number> {
+  if (deps.open === undefined) sweepProfiles();
+  const forwarded = forwardedPorts(launch);
+  // Tant que la page n'est pas prête, l'attente essaie le relais chaque seconde et ses échecs sont attendus
+  // (le container se construit, le service démarre) : ils ne se disent qu'une fois la page prête.
+  let shown = false;
+  const pipeSay = (line: string) => { if (shown) ctx.err(line); };
+  const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, pipeSay), ctx.err);
+  const ports = [...tunnel.mac].map(([c, m]) => `${c}=${m}`).join(",");
+  const argv = ["forge-host", "team", "preview", "run", target, ...(ports === "" ? [] : ["--ports", ports])];
+  const run = (deps.run ?? attached)(previewSsh(host, argv, { tty: process.stdin.isTTY === true }));
+  let over = false;
+  const finished = run.done.finally(() => { over = true; });
+  let browser: { close(): Promise<void> } | null = null;
+  // Un signal arrête le run ; le finally ferme alors le navigateur, son profil et le relais.
+  const detach = (deps.onSignal ?? processSignals)(() => run.kill());
+  try {
+    const connected = deps.connected ?? (() => masterUp(host));
+    const ready = showWhenReady(ctx, launch, tunnel.mac, deps, () => over, () => { shown = true; }, connected).then((b) => { browser = b; });
+    const code = await finished;
+    await ready;
+    return code;
+  } finally {
+    detach();
+    tunnel.close();
+    closeConnection(host);
+    await (browser as { close(): Promise<void> } | null)?.close();
+  }
+}
+
+// Chaque page attendue par le relais du Mac ; toutes prêtes, la table des ports, puis la première dans le navigateur
+// isolé. Rien si le run finit avant.
+async function showWhenReady(
+  ctx: Context, launch: Launch, mac: Map<number, number>, deps: PreviewDeps, over: () => boolean, onReady: () => void,
+  connected: () => Promise<boolean>,
+): Promise<{ close(): Promise<void> } | null> {
+  const probe = deps.probe ?? httpAnswers;
+  // Aucun essai avant que la connexion du run soit authentifiée : chaque essai passerait sinon par sa propre
+  // authentification (un appui de la clé de plus).
+  while (!(await connected())) {
+    if (over()) return null;
+    await new Promise((r) => setTimeout(r, deps.pollMs ?? 500));
+  }
+  const pages = launch.services.flatMap((s) => {
+    if (s.url === undefined) return [];
+    const u = new URL(s.url);
+    u.hostname = "127.0.0.1";
+    u.port = String(mac.get(urlPort(s.url)!)!);
+    return [{ name: s.name, url: u.toString() }];
   });
+  for (const page of pages) {
+    while (!(await probe(page.url))) {
+      if (over()) return null;
+      await new Promise((r) => setTimeout(r, deps.pollMs ?? 1000));
+    }
+    ctx.err(`[${printable(page.name)}] ready`);
+  }
+  if (over()) return null;
+  onReady();
+  ctx.err("Forwarded (this Mac → the preview):");
+  for (const f of forwardedPorts(launch)) ctx.err(`  ${printable(f.service)}  http://127.0.0.1:${mac.get(f.port)} → :${f.port}`);
+  const first = pages[0];
+  if (first === undefined) return null;
+  ctx.err(`Showing ${printable(first.name)} in a browser of its own, emptied when the preview stops. Ctrl-C stops the preview.`);
+  return (deps.open ?? ((url: string) => openIsolated(url, ctx.err)))(first.url);
+}
+
+// Une réponse HTTP, quelle qu'elle soit, dans les 3 secondes.
+function httpAnswers(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = request(url, { method: "GET", timeout: 3000 }, (res) => { res.resume(); resolve(true); });
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+    req.on("error", () => resolve(false));
+    req.end();
+  });
+}
+
+// Le run, attaché au terminal : sa sortie arrive telle que l'hôte l'a rendue imprimable.
+function attached(argv: string[]): { done: Promise<number>; kill(): void } {
+  const child = spawn(argv[0]!, argv.slice(1), { stdio: "inherit" });
+  const done = new Promise<number>((resolve) => {
+    child.on("error", () => resolve(127));
+    child.on("close", (code, signal) => resolve(code ?? (signal ? 130 : 1)));
+  });
+  return { done, kill: () => { child.kill("SIGTERM"); } };
+}
+
+// La connexion de l'aperçu se ferme avec lui : aucune session ne reste ouverte sur l'hôte.
+function closeConnection(host: LaptopHost): void {
+  if (!existsSync(previewControlPath(host))) return;
+  const child = spawn("ssh", ["-o", sshOption("ControlPath", previewControlPath(host)), "-O", "exit", host.name], { stdio: "ignore" });
+  child.on("error", () => {});
+}
+
+// SIGHUP (la fenêtre de Voir fermée), SIGINT (Ctrl-C sans terminal distant), SIGTERM : sans eux, Node sortirait
+// sans son finally, et le profil du navigateur resterait.
+function processSignals(stop: () => void): () => void {
+  const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+  for (const s of signals) process.on(s, stop);
+  return () => { for (const s of signals) process.off(s, stop); };
 }

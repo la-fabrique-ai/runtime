@@ -1,0 +1,88 @@
+// La revue de l'humain, gardée dans le ticket dès que le Pilote la dépose (T-26) :
+// un commentaire de l'orchestrateur dont la première ligne est
+// `[forge fixes] received` et dont le reste est la liste des correctifs en JSON ;
+// une fois les correctifs créés, un second commentaire `[forge fixes] created
+// <id du dépôt>: <sous-tâches>`. Un dépôt sans commentaire `created` est en
+// attente. Le connecteur ne change pas : ce sont des commentaires.
+import type { Comment } from "./model.ts";
+
+export const REVIEW_AUTHOR = "orchestrator";
+export type DepositedFix = { fixes: string | null; title: string; text: string };
+export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null };
+
+const RECEIVED = "[forge fixes] received";
+const CREATED = /^\[forge fixes\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
+
+// La taille du commentaire qui porte la revue, en octets : au-delà, le dépôt est refusé
+// (un gestionnaire de tickets borne souvent un commentaire ; docs/connector.md le dit).
+export const REVIEW_COMMENT_MAX = 262_144;
+
+export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
+export const createdText = (review: string, ids: string[]): string => `[forge fixes] created ${review}: ${ids.join(" ")}\n`;
+
+const isFix = (x: unknown): x is DepositedFix => {
+  if (typeof x !== "object" || x === null) return false;
+  const f = x as Record<string, unknown>;
+  return (f.fixes === null || typeof f.fixes === "string") && typeof f.title === "string" && typeof f.text === "string";
+};
+
+// Chaque sous-tâche créée pour une revue est liée à elle par un commentaire
+// `[forge fixes] item <id de la revue> <n>: <sous-tâche>` (n : rang de l'élément,
+// depuis 1), écrit tout de suite après sa création : une reprise après un arrêt
+// la retrouve, quel que soit l'état de la sous-tâche (finie comprise).
+export const itemText = (review: string, n: number, subtask: string): string => `[forge fixes] item ${review} ${n}: ${subtask}\n`;
+const ITEM = /^\[forge fixes\] item ([^\s:]{1,64}) (\d{1,3}): ([A-Za-z0-9.-]{1,40})$/;
+
+// Les sous-tâches déjà créées pour une revue : rang de l'élément -> sous-tâche.
+export function itemsOf(comments: Comment[], review: string): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const c of comments) {
+    if (c.author !== REVIEW_AUTHOR || c.kind !== "note") continue;
+    const m = ITEM.exec(c.text.split("\n", 1)[0] ?? "");
+    if (m && m[1] === review) out.set(Number(m[2]), m[3]!);
+  }
+  return out;
+}
+
+// Les revues d'un ticket, de la plus ancienne à la plus récente. Un commentaire
+// illisible est ignoré : il ne retient jamais le ticket.
+export function reviewsOf(comments: Comment[]): Review[] {
+  const out: Review[] = [];
+  for (const c of comments) {
+    if (c.author !== REVIEW_AUTHOR || c.kind !== "note") continue;
+    const [first, rest] = [c.text.split("\n", 1)[0] ?? "", c.text.slice((c.text.indexOf("\n") + 1) || c.text.length)];
+    if (first === RECEIVED) {
+      try {
+        const list: unknown = JSON.parse(rest);
+        if (Array.isArray(list) && list.length > 0 && list.every(isFix)) out.push({ id: c.id, fixes: list, created: null });
+      } catch {}
+      continue;
+    }
+    const m = CREATED.exec(first);
+    const r = m && out.find((x) => x.id === m[1]);
+    if (m && r) r.created = m[2]!.split(" ");
+  }
+  return out;
+}
+
+// Les revues déposées dont les correctifs ne sont pas encore créés.
+export const pendingReviews = (comments: Comment[]): Review[] => reviewsOf(comments).filter((r) => r.created === null);
+
+// Ce que attend une revue déposée (T-26) : la fin d'un replacement (une sous-tâche
+// `rebase` pas finie), la fin du développement en cours, le délai de la QA, la
+// réponse de l'humain à une demande ouverte, ou le prochain tour de l'orchestrateur
+// (le ticket est en revue : il les crée). Sur un ticket annulé ou terminé, elle
+// n'attend plus rien : elle est close (jamais créée, jamais affichée comme déposée).
+export type FixesWait = "replacement" | "development" | "qa" | "answer" | "creation" | "closed";
+
+export function fixesWait(status: string, o: { rebasing: boolean; waiting: number }): FixesWait {
+  if (status === "cancelled" || status === "done") return "closed";
+  if (status === "human-review" || status === "pr-review") return "creation";
+  if (o.waiting > 0) return "answer";
+  if (status === "qa") return "qa";
+  return o.rebasing ? "replacement" : "development";
+}
+
+// Ce que les lectures disent : le nombre de correctifs qui attendent (0 sur un ticket clos).
+export const pendingFixCount = (comments: Comment[], wait: FixesWait = "development"): number =>
+  wait === "closed" ? 0 : pendingReviews(comments).reduce((n, r) => n + r.fixes.length, 0);

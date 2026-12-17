@@ -40,14 +40,14 @@ test("FORGE_INCUS_PROJECT points every call at another project", async () => {
   assert.equal(forgeProject(), "forge-selftest");
   const ctx = fakeContext();
   await configSet(ctx, "c", "k", "v");
-  assert.deepEqual(ctx.calls[0], ["incus", "--project", "forge-selftest", "config", "set", "c", "k", "v"]);
+  assert.deepEqual(ctx.calls[0], ["incus", "--project", "forge-selftest", "config", "set", "c", "k=v"]);
 });
 
 test("listInstances parses incus list -f json without jq", async () => {
   const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: LIST_JSON }] });
   assert.deepEqual(await listInstances(ctx), [
-    { name: "agent-alice-project", status: "Running", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
-    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-alice-project", status: "Running", type: "container", config: {}, expandedConfig: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, expandedConfig: {}, devices: {}, expandedDevices: {}, ipv4: [] },
   ]);
   assert.ok(!ctx.calls.some((c) => c.includes("jq")), "must not shell out to jq");
 });
@@ -81,7 +81,7 @@ test("configGet trims and returns empty for an unset key", async () => {
 test("configSet issues the expected argv", async () => {
   const ctx = fakeContext();
   await configSet(ctx, "agent-x", "user.forge.mode", "supervised");
-  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.mode", "supervised"]);
+  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.mode=supervised"]);
 });
 
 test("imageProperty returns empty when the image is unstamped", async () => {

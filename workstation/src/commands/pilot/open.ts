@@ -1,9 +1,11 @@
 // The human opens a ticket or starts a first meeting (a chat message is pilot/send.ts).
-// Only opening a ticket forwards the SSH agent to refresh the origin mirrors.
+// Opening a ticket first brings the origin mirrors up to date: this machine pushes the ones it can (level 2,
+// no agent), and the SSH agent is forwarded only when a repository has no other way (level 3).
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { remoteAttach, remoteAttachForwarding } from "../../services/host/remote.ts";
+import { prepareMirrors, staleMessage } from "../../services/git/mirror-levels.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { PILOT_RUNNING } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { remotePilotEnv } from "../../services/host/pilot-deadline.ts";
@@ -35,8 +37,9 @@ export async function pilotStartupCommand(ctx: Context, host: LaptopHost, args: 
   return [...env, "forge-host", "pilot", ...args, ...(env.length ? ["--bounded-pilot"] : [])];
 }
 
-// Sur la machine de dev : la même commande sur l'hôte, l'agent SSH transmis
-// (les miroirs se rafraîchissent avec la clé de l'humain).
+// Sur la machine de dev : la même commande sur l'hôte, après avoir poussé ce que cette machine peut pousser
+// (niveau 2). L'agent SSH n'est transmis que s'il reste un dépôt sans autre voie ; un dépôt en retard est un
+// avertissement, jamais un refus.
 // Sans ticket : la session du Pilote démarrée sur aucun, sans l'agent (aucun
 // miroir n'est rafraîchi, aucune connexion vers GitHub) ; une session qui tourne
 // déjà (code 3) fait proposer les tickets, comme avant.
@@ -53,6 +56,15 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
     ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
     : ticketArg(args);
   if (id === null) return 2;
-  return remoteAttachForwarding(ctx, host, await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]));
+  // A cloud host never gets the agent, and the Pilot does not open there (out of the ticket's scope).
+  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so the Pilot does not open on it.`);
+  // The bounded clock probe comes first: an unreachable host exits there, before any other SSH command
+  // (the mirror preparation reads the declared repositories). The deadline is sampled again after the pushes,
+  // which may take a while and must not eat the budget the host sees.
+  await pilotStartupCommand(ctx, host, []);
+  const prepared = await prepareMirrors(ctx, host);
+  for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
+  const argv = await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]);
+  return prepared.needAgent ? remoteAttachForwarding(ctx, host, argv) : remoteAttach(ctx, host, argv);
 }
 

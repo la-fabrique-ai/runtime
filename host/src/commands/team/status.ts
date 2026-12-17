@@ -5,12 +5,16 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
+import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
 import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
+import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
 // aiuser dans le contrôle (`forge-team problems --json`) ; null si le contrôle
 // ou le canal ne répond pas, ce qui n'est pas une erreur.
 const PROBLEMS_MS = 8_000;
+
+const ORCHESTRATOR_UNAVAILABLE = "orchestrator's problems: unavailable";
 
 async function orchestratorProblems(ctx: Context, running: boolean): Promise<string[] | null> {
   if (!running) return null;
@@ -60,12 +64,18 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
 export async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
   const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
+  const pilotStale = pilotInstructionsStale();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
+  // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
+  const memory = quick ? [] : await currentMemoryProblems(ctx);
+  // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
+  const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   if (json) {
-    ctx.out(JSON.stringify({ members, problems, tickets } satisfies ProjectStatus));
+    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}) } satisfies ProjectStatus));
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
+  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot <ticket> --fresh gives it a new one.");
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");
@@ -81,16 +91,19 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     for (const t of tickets) {
       const waits = t.held === true ? "  (waits for you after two failed QAs)"
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
+      const on = t.dependsOn ?? [];
+      const gone = on.find((x) => x.status === "cancelled");
+      const dep = on.length === 0 ? "" : gone ? `  (${gone.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
+      const pend = (t.pendingFixes ?? 0) > 0 ? `  (${t.pendingFixes} review fix${t.pendingFixes === 1 ? "" : "es"} deposited, waits for ${t.pendingWait ?? "the first safe moment"})` : "";
       const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
-      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${b}`));
+      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${b}`));
     }
   }
-  if (problems === null) {
-    ctx.out("orchestrator's problems: unavailable");
-  } else if (problems.length > 0) {
+  if (problems === null && memory.length === 0) ctx.out(ORCHESTRATOR_UNAVAILABLE);
+  if (all !== null && all.length > 0) {
     ctx.out("");
     ctx.out("PROBLEMS");
-    for (const line of problems) ctx.out(printableText(line));
+    for (const line of all) ctx.out(printableText(line));
   }
   return 0;
 }

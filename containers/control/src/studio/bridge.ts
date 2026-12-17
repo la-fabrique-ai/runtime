@@ -1,9 +1,10 @@
 import { createStudioPublish } from "./publish.ts";
-import { exportToStudio } from "./export.ts";
+import { exportToStudio, type ExportBackoff } from "./export.ts";
 import { createBriefSync } from "./briefs.ts";
 import { createAgentRunReport, type AgentRunQueue } from "./agent-runs.ts";
 import { createJourneyReport, type JourneyStore } from "./journey.ts";
 import { createSquadPauseRead, type SquadPause } from "./squad-pause.ts";
+import { organisationGuard } from "./organisation.ts";
 import { briefChanged } from "../orchestrator/channel.ts";
 import { readFileSync } from "node:fs";
 import timers from "node:timers/promises";
@@ -68,6 +69,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
   const { origin, epic, backlog, repository } = settings;
   const itemUrl = (key: string) => new URL("/api/v1/items/" + key, origin);
   let scan: Scan | null = null;
+  const backoff: ExportBackoff = new Map();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let recovery: string[] = [];
     try {
@@ -84,13 +86,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       // Les tickets locaux partent avant chaque lecture de l'epic : un item
       // tout juste créé y est déjà rattaché à son ticket.
       if (fresh) {
-        const exported = await exportToStudio(settings, db, token, send, signal);
+        const exported = await exportToStudio(settings, db, token, send, signal, backoff);
         scan.problems.push(...exported.problems);
-        if (exported.blocked) {
-          const problems = [...recovery, ...scan.problems];
-          scan = null;
-          return { problems, retryAfterMs: POLL_MS };
-        }
       }
       const read = (url: URL) => studioRequest(url, token, send, signal);
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
@@ -160,7 +157,11 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           // Le sprint et le rang suivent la tâche à chaque passe, qu'elle soit
           // ouverte ou finie : seule une tâche déjà importée a un ticket à tenir.
           const known = imports.ticketOf(summary.id);
-          if (known !== undefined) keepPlanning(db, origin, known, summary);
+          if (known !== undefined) {
+            // L'UUID décide : sous une autre clé (backlog renommé), le ticket suit.
+            db.setStudioKey(origin, known, summary.id, key, backlog);
+            keepPlanning(db, origin, known, summary);
+          }
           if (eligible(summary, backlog, state.epics!) && known === undefined && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");
@@ -262,7 +263,7 @@ export class StudioDemand {
 const CONTINUES_MS = 1_000;
 
 export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["base"], signal: AbortSignal,
-  publish: (problems: string[]) => void, send = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand(),
+  publish: (problems: string[]) => void, sendRaw = fetch, briefs?: StudioBriefsDeps, demand = new StudioDemand(),
   agentRuns?: AgentRunQueue, journey?: JourneyStore, pause?: SquadPause): Promise<void> {
   let run: ((signal: AbortSignal, force: boolean) => Promise<ImportResult & { continues: boolean }>) | undefined;
   // Les demandes en cours de service, et si leur première passe est faite.
@@ -272,6 +273,8 @@ export async function pollStudio(file: string, db: MarkdownBase, base: HostApi["
       if (!run) {
         try {
           const settings = parseStudioSettings(JSON.parse(readFileSync(file, "utf8")), "Studio");
+          // Un jeton d'une autre organisation que celle de la config n'envoie rien (organisation.ts).
+          const send = organisationGuard(settings, sendRaw);
           // La pause de la squad d'abord (squad-pause.ts) : l'orchestrateur attend sa lecture.
           const bridges: ((signal?: AbortSignal) => Promise<ImportResult>)[] = [
             ...(pause ? [createSquadPauseRead(settings, pause, send)] : []),

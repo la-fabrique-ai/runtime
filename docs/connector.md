@@ -2,10 +2,18 @@
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
 writes those tickets through a **connector**: one interface, twenty-three
-operations. The connector that ships with forge is a folder of Markdown files
+operations and three optional ones. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
+
+**Reading the changes.** A change to the connector is **optional** or
+**required** for an adapter. An optional one (a new operation, a new field) is
+one your adapter can ignore: it keeps working, and forge behaves as it did
+before; this page says what forge does without it. A required one, or a change
+that breaks an existing adapter, is never made without the maintainer's
+approval. To see what changed, read the `Contracts` lines of the merged pull
+requests of the repository: each says whether the connector changed, and how.
 
 ## Plugging it in
 
@@ -67,7 +75,7 @@ user on the host: converge refuses otherwise, before touching the container.
 {"op": "getTicket", "args": {"id": "T-12"}}
 ```
 
-`op` is one of the twenty-three operations below; `args` is always an object, with
+`op` is one of the operations below; `args` is always an object, with
 the fields of that operation.
 
 ### The two responses
@@ -137,6 +145,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `gesture` | string or `null`: the identifier of the screen's gesture that created it, 1 to 64 characters of `[A-Za-z0-9._-]`; `null` for a ticket not created by a screen. forge finds a ticket by it, to create it once |
 | `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
+| `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
 | `rank` | optional, string or `null`: its rank in your manager's backlog order, 1 to 255 visible ASCII characters, compared byte by byte between the tickets of your manager only. Leave it out when your manager has no such order |
 
 **Sub-task**
@@ -241,7 +250,7 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
-## The twenty-three operations, and one optional
+## The twenty-three operations, and three optional
 
 ### Read
 
@@ -284,6 +293,8 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `op` | `args` | `result` |
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
+| `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
+| `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
 forge calls `briefWritten` when the Pilot writes a brief (a Markdown file of a
 brief set, `path` inside the set `set`), with its whole text. Do what you want
@@ -293,6 +304,50 @@ file. An adapter that does not know the operation answers
 `{"ok": false, "error": "unknown op \"briefWritten\""}`, and forge carries on:
 a brief is never lost because a connector ignores it. Any other failure is
 logged by the orchestrator, and the brief stays in the store.
+
+### What a ticket waits for (optional)
+
+A ticket may wait for other tickets: the list is the ticket's `dependsOn`, and
+`setTicketDependsOn` replaces it as a whole. A ticket waited for is satisfied
+once it is `done`; nothing else is enough.
+
+The data is **optional for an adapter**. An adapter that does not know it
+leaves `dependsOn` out of every Ticket and answers
+`{"ok": false, "error": "unknown op \"setTicketDependsOn\""}` to the write.
+For such an adapter no ticket waits for anything, and forge behaves as it did
+before the data existed. A request to make a ticket wait (the Pilot's, or the
+human's `forge ticket <id> depend <ticket>`) is **refused**, with a message
+that says the ticket base does not keep what a ticket waits for; it is never
+ignored in silence.
+
+Nothing is added to the connector for a ticket that starts from the branch of the
+ticket it waits for ([tickets](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)):
+forge reads `dependsOn`, the status, the sub-tasks and the comments of the ticket it waits
+for, as it does for any ticket. An adapter without `dependsOn` has no ticket that waits, so
+none that starts from another branch.
+
+The refusals of the rule (a ticket that does not exist, a ticket that waits for
+itself, a loop, directly or through several tickets, a cancelled ticket) are
+made by forge before it calls your adapter, so you do not have to repeat them;
+the Markdown base makes them too. A ticket that is launched (`dev` or later)
+does not change what it waits for.
+
+### Changing a ticket's priority (optional)
+
+forge calls `setTicketPriority` when the human or the Pilot changes a ticket's
+priority after its creation (`forge ticket <id> priority`, the console,
+`forge-team priority`), from 0 (none) to 4, 1 being the most urgent. Change the
+priority in your manager, change nothing else, and answer the whole Ticket;
+refuse a priority outside 0 to 4 and an unknown ticket with an error. The
+Markdown base writes it in the ticket's header. An adapter that does not know
+the operation answers `{"ok": false, "error": "unknown op \"setTicketPriority\""}`:
+forge then refuses the gesture, and says that the priority is changed in the
+ticket manager itself. It never makes the operation mandatory: without it, the
+priority stays whatever `createTicket` was given.
+
+### The review report and the pull request text (no operation)
+
+forge keeps the review report and the proposed title and body of each pull request as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>` and `[forge pr] <sub-task>`. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
 
 ## The vocabulary of statuses
 
@@ -326,6 +381,8 @@ The conformance suite checks each of them:
 
 - `listTickets` sorts by priority 1 to 4, then 0, then by the id's number;
   `listSubtasks` by `rank`.
+- `setTicketPriority`, when you have it, changes the priority and nothing else
+  of the ticket, and the next `listTickets` sorts by the new one.
 - **A text is read back to the byte**: a sub-task's text, a comment, a
   request and its answer, a mission file, a description. The final newline is
   kept (and none is added), blank lines and leading spaces too, and a line
@@ -339,10 +396,23 @@ The conformance suite checks each of them:
 - **A comment comes back as forge wrote it**: its `author`, its `kind` and its
   text, verbatim. forge reads its own comments back by these fields: the
   orchestrator's QA verdicts (author `orchestrator`, kind `note`, a first line
-  `[forge qa] …`) bound the QA/fix loop (spec decision 36). A comment written
+  `[forge qa] …`) bound the QA/fix loop (spec decision 36), and its note of
+  the commit the human previewed (same author and kind, `[forge preview] <ticket>
+  at <commit> in <repository>`) is what `forge ship` compares. Nothing new is asked of an
+  adapter: these are comments like the others. A comment written
   by someone in your ticket manager must never come back under an author forge
   writes as (`orchestrator`, `pilot`, `peer`, `human`, an executor's name).
-  A comment's `gesture` and `by` come back as they were given.
+  A comment's `gesture` and `by` come back as they were given. The same goes
+  for the human's review, deposited by the Pilot (T-26): an orchestrator note whose
+  first line is `[forge fixes] received` and whose rest is the JSON list of fixes, then
+  `[forge fixes] created <comment id>: <sub-tasks>` once they are created. This needs no
+  new operation: a connector that keeps comments verbatim keeps the review too.
+  A connector that does not keep a comment as written (it trims, reformats or
+  truncates it) loses the deposit: after writing the review, forge reads it back, and
+  when it does not come back as written it refuses `create-fixes` with that cause
+  and creates nothing, instead of answering `pending`. The comment is bounded to
+  262144 bytes (the JSON list of fixes included); a larger review is refused, with the
+  size, before anything is written.
 - A sub-task's `title`, a comment's `subtask` and a request's `at` come back
   as they were given or set; a ticket's `updatedAt` never goes back after a
   write of the ticket.

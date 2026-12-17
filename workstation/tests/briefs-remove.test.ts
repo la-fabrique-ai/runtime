@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { rpcAnswers } from "../../tests/lib/fake-rpc.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { remove } from "../src/commands/briefs/remove.ts";
 import { recordPath } from "../src/services/briefs/local.ts";
@@ -23,7 +24,7 @@ afterEach(() => {
   delete process.env.FORGE_HOME;
 });
 
-const SETS = { match: "briefs-list", stdout: JSON.stringify([{ set: "notes", files: 2, bytes: 10, modified: "2026-12-01T10:00:00.000Z", pilot: 1 }]) };
+const SETS = rpcAnswers("briefs.list", { sets: [{ set: "notes", files: 2, bytes: 10, modified: "2026-12-01T10:00:00.000Z", pilot: 1 }] });
 
 test("forge briefs remove: a no or no answer sends nothing; a yes removes the set on the host, then the record here", async () => {
   const record = recordPath("forge-local", "notes");
@@ -48,4 +49,29 @@ test("forge briefs remove: a host refusal keeps the record and fails", async () 
   const ctx = fakeContext({ rules: [SETS, { match: "briefs-remove", code: 1, stderr: "Error: tickets under way come from notes: T-3.\n" }], answers: [true] });
   await assert.rejects(remove(ctx, "notes", {}), /T-3/);
   assert.ok(existsSync(record));
+});
+
+// T-41, raison 4 : un brief se retire seul, après un oui qui dit ses tickets ; un non, ou pas de réponse, n'atteint pas l'hôte.
+test("forge briefs remove <set>/<brief>: asked first, with the tickets that come from it; a no reaches nothing, a yes removes that brief and keeps the record", async () => {
+  const record = recordPath("forge-local", "notes");
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(record, "{}");
+  const rules = [
+    { match: "'briefs-versions' 'notes'", stdout: JSON.stringify({ entries: { "a.md": { version: 2, files: { "a.md": "h" } } } }) },
+    rpcAnswers("tickets.list", { tickets: [{ id: "T-4", title: "t", status: "done", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: { ready: 0, inDev: 0, done: 1, cancelled: 0 }, briefs: ["notes/a.md"] }], problems: [] }),
+    { match: "briefs-remove", stdout: '{"set":"notes","brief":"a.md","removed":true,"tickets":["T-4"]}\n' },
+  ];
+  for (const answer of [false, null]) {
+    const ctx = fakeContext({ rules, answers: [answer] });
+    assert.equal(await remove(ctx, "notes/a.md", {}), 1);
+    assert.ok(!ctx.calls.some((c) => c.join(" ").includes("briefs-remove")), "nothing reaches the host");
+  }
+  const ctx = fakeContext({ rules, answers: [true] });
+  assert.equal(await remove(ctx, "notes/a.md", {}), 0);
+  assert.ok(ctx.out_lines.join("\n").includes("T-4 (done)"), ctx.out_lines.join("\n"));
+  assert.ok(ctx.calls.some((c) => c.at(-1) === "'forge-host' 'team' 'briefs-remove' 'notes/a.md'"));
+  assert.ok(existsSync(record), "the record of the set stays: the other briefs are still there");
+  // A brief the host does not hold is said, and nothing is asked.
+  const none = fakeContext({ rules: [{ match: "'briefs-versions' 'notes'", stdout: '{"entries":{}}' }], answers: [true] });
+  await assert.rejects(remove(none, "notes/b.md", {}), /no brief b\.md in notes/);
 });

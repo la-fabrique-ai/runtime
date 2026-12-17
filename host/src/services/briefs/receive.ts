@@ -4,13 +4,14 @@
 // remplace l'ancien par des renames : le jeu est l'ancien ou le nouveau, jamais
 // un mélange, et tout échec retire le dossier de travail.
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { isSetFolder, isSetName, readPilotMarks, readStoreFile, writePilotMarks } from "./store.ts";
-import { listSet, unpackArchive, writeArchive, type SentFile, type SetDiff } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { BRIEF_BOUNDS, listSet, unpackArchive, writeArchive, type SentFile, type SetDiff } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { createHash } from "node:crypto";
 import { recordChange } from "./changes.ts";
+import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 
 // `change` : le changement que le dépôt a enregistré dans les briefs d'un
 // ticket (briefs-changes.ts), null sans.
@@ -44,62 +45,139 @@ function diff(before: { path: string; hash: string }[], after: { path: string; h
   };
 }
 
-// Un échange interrompu entre ses deux renames (un processus tué) laisse le
-// jeu de côté, sans dossier à sa place : il y revient, le plus récent d'abord.
+// Un échange interrompu entre ses deux renames (un processus tué) laisse un brief de côté, sans rien à sa
+// place : il y revient. Sous le verrou, donc aucun dépôt en cours n'a de dossier de côté vivant. Le nom du
+// dossier de côté finit par un point : `.old-a.` n'est pas le préfixe de celui du jeu `a-b`.
 function restoreAside(store: string, set: string): void {
-  if (lstatSync(join(store, set), { throwIfNoEntry: false }) !== undefined) return;
-  const aside = readdirSync(store).filter((n) => n.startsWith(`.old-${set}-`))
-    .map((n) => ({ n, at: lstatSync(join(store, n)).mtimeMs })).sort((a, b) => b.at - a.at);
-  if (aside.length > 0) renameSync(join(store, aside[0]!.n), join(store, set));
+  for (const n of readdirSync(store).filter((x) => x.startsWith(`.old-${set}.`))) {
+    const aside = join(store, n);
+    if (!lstatSync(aside).isDirectory()) continue;
+    for (const entry of readdirSync(aside)) {
+      if (lstatSync(join(store, set, entry), { throwIfNoEntry: false }) === undefined) renameSync(join(aside, entry), join(store, set, entry));
+    }
+  }
 }
 
-// `forge team briefs-receive <set>` : l'archive `archive` remplace le jeu.
-export function receiveSet(store: string, set: string, archive: string): Received {
+// Ce que l'hôte répond à un dépôt : pour chaque brief reçu, son numéro de version d'après le dépôt, et s'il a
+// changé (`pushed`) ou était déjà tel quel (`same`, le numéro ne monte pas).
+export type PushedEntry = { version: number; outcome: "pushed" | "same" };
+export type Pushed = Received & { entries: Record<string, PushedEntry> };
+
+// La version qu'un poste dit avoir vue de chaque brief qu'il pousse : un numéro, ou null (il n'en a jamais vu).
+export type Seen = Record<string, number | null>;
+
+// `forge team briefs-push <set> <seen>` : l'archive `archive` tient des briefs entiers (le fichier seul, ou le
+// sous-dossier avec ses annexes), chacun remplace celui de l'hôte, dans le jeu, et rien d'autre ne bouge : un
+// brief du jeu qui n'est pas dans l'archive reste, jamais retiré par un dépôt. Le refus se décide ici, sous le
+// verrou, d'après `seen` : un brief que l'hôte tient dans une autre version que celle que le poste a vue (et
+// avec un autre contenu) refuse tout le dépôt, rien n'est écrit. Un jeu ou un brief neuf passe.
+//
+// `force` (après un oui de l'humain, qui a lu ce que le Pilote avait écrit) : les fichiers du Pilote jamais
+// rapportés ne refusent plus, et leurs marques sont levées (ce contenu n'est plus à rapporter). Le numéro, lui,
+// refuse toujours : écraser une version, c'est la dire vue (`seen` = le numéro que l'hôte tient), et si l'hôte a
+// changé entre-temps, le dépôt est refusé de nouveau.
+export function pushEntries(store: string, set: string, archive: string, seen: Seen, force = false): Pushed {
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   dropLeftovers(store, archive);
-  restoreAside(store, set);
   const staging = join(store, `.staging-${set}-${randomUUID()}`);
   try {
     unpackArchive(archive, staging);
-    const current = join(store, set);
-    // Un jeu remplacé par un lien n'est ni lu ni remplacé.
-    if (lstatSync(current, { throwIfNoEntry: false }) !== undefined && !isSetFolder(store, set)) {
-      throw new ForgeError(`${set} is not a folder of the brief store: remove it on the host first`);
+    const stagingName = staging.slice(store.length + 1);
+    const after = listSet(store, stagingName);
+    const names = [...new Set(after.map((f) => entryOf(f.path)))].sort();
+    if (names.length === 0) throw refuse("the archive holds no brief");
+    for (const n of names) {
+      if (!Object.hasOwn(seen, n)) throw refuse(`no version seen was given for ${n}: update forge on your machine`);
     }
-    const exists = isSetFolder(store, set);
-    const before = exists ? listSet(store, set) : [];
-    const after = listSet(store, staging.slice(store.length + 1));
-    // Ce que le Pilote a écrit et que personne n'a rapporté ne se perd pas.
-    // Ses marques vivent hors du dossier du jeu : l'échange n'y touche jamais.
-    const now = new Map(after.map((f) => [f.path, f.hash]));
-    for (const [path, hash] of Object.entries(readPilotMarks(store, set))) {
-      if (now.get(path) !== hash) throw refuse(`${path} was written by the Pilot and never pulled: forge briefs pull first`);
-    }
-    // Avant l'échange, le jeu encore là : l'avant de ce qui change dans les briefs d'un ticket.
-    const d = diff(before, after);
-    const record = exists ? recordChange(store, set, current, d, now) : null;
-    if (exists) {
-      // Mis de côté sous un nom qui dit son jeu : un échange interrompu entre
-      // les deux renames est repris par le dépôt suivant (restoreAside).
-      const old = join(store, `.old-${set}-${randomUUID()}`);
-      renameSync(current, old);
-      renameSync(staging, current);
-      rmSync(old, { recursive: true, force: true });
-    } else {
-      renameSync(staging, current);
-    }
-    return { ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) } };
+    for (const n of Object.keys(seen)) if (!names.includes(n)) throw refuse(`a version seen was given for ${n}, which is not in the archive`);
+    return withBriefsLock(store, () => {
+      const current = join(store, set);
+      // Un jeu remplacé par un lien n'est ni lu ni remplacé.
+      if (lstatSync(current, { throwIfNoEntry: false }) !== undefined && !isSetFolder(store, set)) {
+        throw new ForgeError(`${set} is not a folder of the brief store: remove it on the host first`);
+      }
+      const exists = isSetFolder(store, set);
+      if (exists) restoreAside(store, set);
+      const hostFiles = exists ? listSet(store, set) : [];
+      const versions = readVersions(store, set);
+      const inEntries = (f: { path: string }) => names.includes(entryOf(f.path));
+      const d = diff(hostFiles.filter(inEntries), after);
+      const touches = (n: string) => [...d.added, ...d.changed, ...d.removed].some((p) => entryOf(p) === n);
+      const changedNames = names.filter(touches);
+      // Le refus : l'hôte a de ce brief une version que ce poste n'a pas vue, et ce n'est pas le même contenu.
+      const stale = changedNames.filter((n) => hostFiles.some((f) => entryOf(f.path) === n) && (versions[n] ?? 0) !== seen[n]);
+      if (stale.length > 0) {
+        throw refuse(`${stale.map((n) => `${n} is at version ${versions[n] ?? 0} on the host${seen[n] === null ? ", which you have never seen" : `, you last saw ${seen[n]}`}`).join("; ")}: forge briefs pull first, then push again`);
+      }
+      // Ce que le Pilote a écrit dans ces briefs et que personne n'a rapporté ne se perd pas.
+      const now = new Map(after.map((f) => [f.path, f.hash]));
+      const marks = readPilotMarks(store, set);
+      for (const [path, hash] of Object.entries(marks)) {
+        if (!force && names.includes(entryOf(path)) && now.get(path) !== hash) throw refuse(`${path} was written by the Pilot and never pulled: forge briefs pull first`);
+      }
+      // Les bornes du jeu entier : chaque dépôt n'en porte qu'une partie.
+      const keep = hostFiles.filter((f) => !inEntries(f));
+      if (keep.length + after.length > BRIEF_BOUNDS.files || [...keep, ...after].reduce((n, f) => n + f.bytes, 0) > BRIEF_BOUNDS.setBytes) {
+        throw refuse(`the set ${set} would be over its bounds (${BRIEF_BOUNDS.files} files, ${BRIEF_BOUNDS.setBytes / (1024 * 1024)} MiB)`);
+      }
+      // Les numéros d'abord : un échange interrompu monte un numéro sans changer le brief (un refus de trop,
+      // sûr), jamais l'inverse. Les liens des tickets prennent le nouveau numéro avec leur nouveau hash.
+      const bumped = changedNames.length > 0 ? bumpVersions(store, set, changedNames) : {};
+      // Avant l'échange, le jeu encore là : l'avant de ce qui change dans les briefs d'un ticket.
+      const record = exists && changedNames.length > 0 ? recordChange(store, set, current, d, now, bumped) : null;
+      if (changedNames.length > 0) {
+        if (!exists) mkdirSync(current, { mode: 0o755 });
+        // Mis de côté sous un nom qui dit son jeu : un échange interrompu entre les deux renames est repris
+        // par le dépôt suivant (restoreAside).
+        const old = join(store, `.old-${set}.${randomUUID()}`);
+        mkdirSync(old);
+        for (const n of changedNames) {
+          if (lstatSync(join(current, n), { throwIfNoEntry: false }) !== undefined) renameSync(join(current, n), join(old, n));
+          renameSync(join(store, stagingName, n), join(current, n));
+        }
+        rmSync(old, { recursive: true, force: true });
+      }
+      if (force && Object.keys(marks).some((path) => names.includes(entryOf(path)))) {
+        writePilotMarks(store, set, Object.fromEntries(Object.entries(marks).filter(([path]) => !names.includes(entryOf(path)))));
+      }
+      return {
+        ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
+        entries: Object.fromEntries(names.map((n) => [n, changedNames.includes(n)
+          ? { version: bumped[n]!, outcome: "pushed" as const } : { version: versions[n] ?? 0, outcome: "same" as const }])),
+      };
+    });
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
 }
 
-// `forge team briefs-send <set>` : les fichiers que le Pilote a écrits, dans `out`.
-export function sendSet(store: string, set: string, out: string): SentFile[] {
+// `forge team briefs-versions <set>` : pour chaque brief du jeu, son numéro et le hash de ses fichiers, lus
+// ensemble sous le verrou. Un jeu qui n'existe pas n'a aucun brief.
+export function listVersions(store: string, set: string): Record<string, { version: number; files: Record<string, string> }> {
+  if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set)} is not a brief set name`);
+  if (!isSetFolder(store, set)) return {};
+  return withBriefsLock(store, () => {
+    const versions = readVersions(store, set);
+    const out: Record<string, { version: number; files: Record<string, string> }> = Object.create(null);
+    for (const f of listSet(store, set)) {
+      const n = entryOf(f.path);
+      (out[n] ??= { version: versions[n] ?? 0, files: Object.create(null) }).files[f.path] = f.hash;
+    }
+    return out;
+  });
+}
+
+// `forge team briefs-send <set> [<briefs>]` : les fichiers que le Pilote a écrits, et tous ceux des briefs nommés
+// (un tableau JSON de noms de briefs ; `forge briefs pull` y met ceux que l'hôte a changés depuis qu'il les a vus),
+// dans `out`.
+export function sendSet(store: string, set: string, out: string, briefs: readonly string[] = []): SentFile[] {
   if (!isSetName(set) || !isSetFolder(store, set)) throw new ForgeError(`no brief set ${set}`);
   // Lus une fois, sans suivre de lien : ce qui part est ce qui est haché.
   const data = new Map<string, Buffer>();
-  for (const path of Object.keys(readPilotMarks(store, set)).sort()) {
+  const wanted = new Set(briefs);
+  const paths = new Set(Object.keys(readPilotMarks(store, set)));
+  if (wanted.size > 0) for (const f of listSet(store, set)) if (wanted.has(entryOf(f.path))) paths.add(f.path);
+  for (const path of [...paths].sort()) {
     if (lstatSync(join(store, set, path), { throwIfNoEntry: false }) === undefined) continue;
     data.set(path, readStoreFile(store, `${set}/${path}`));
   }

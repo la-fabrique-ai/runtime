@@ -43,7 +43,7 @@ verbs and their parameters are in [Reading from your machine](reading.md)).
 ## See the project, take a hand
 
 ```bash
-forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the tickets (--json for a program)
+forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the tickets (--json for a program; it adds `pilotStale: true` when the Pilot's session runs on old instructions, which `forge update` and `forge team up` then list as an action)
 ```
 
 Under the table, `TICKETS` lists the tickets under way (from `spec` to
@@ -51,7 +51,9 @@ Under the table, `TICKETS` lists the tickets under way (from `spec` to
 (`tickets: unavailable` when the orchestrator does not answer). Then
 `PROBLEMS` lists what the orchestrator could not do at its
 last turn (an assign the host refused, an unreadable ticket, a free executor
-whose state is unknown), read from the orchestrator itself;
+whose state is unknown), read from the orchestrator itself, and the host's own
+`memory:` problem when the running instances' limits pass its RAM
+([troubleshooting](troubleshooting.md));
 `orchestrator's problems: unavailable` when it does not answer.
 
 The orchestrator decides alone. When you need to step in, `forge team assign`
@@ -77,6 +79,49 @@ of the same sub-task resumes them. Your hand gives only a development mission
 of a sub-task, on its own branch `agent/<sub-task>`: not a fix (which works on
 the branch of the sub-task it fixes), a rebase or a QA, which the orchestrator
 hands out.
+
+To give an executor's memory back to the host without losing anything,
+**pause** it:
+
+```bash
+forge team pause agent-executor-2
+forge team resume agent-executor-2
+```
+
+- `pause` waits until the executor rests, and never stops an agent that is
+  working: it is free, or its mission ends, or (Claude Code) its session is
+  `idle`, its turn over. Meanwhile the orchestrator gives it no new mission,
+  and the command says what it waits for. Ctrl-C stops the wait; the
+  executor stays marked, and gets no mission until `resume`.
+- At rest, its container is **stopped, not deleted**: its memory comes back
+  to the host, and its disk keeps the clone with its uncommitted files, the
+  mission, and the agent's conversation. The orchestrator sees it `paused`:
+  not free, not lost, nothing to resume. `forge team converge` leaves it as
+  it is.
+- `resume` starts it again. An agent paused in the middle of its mission
+  goes on in its own conversation (`claude --resume`, the session id the
+  host gave it), with a line saying it was paused. Codex and OpenCode
+  sessions cannot be resumed by forge: their executor pauses only when its
+  mission ends. `resume` on a pause that is still waiting cancels it.
+- Releasing a paused executor (`forge team release`, or the orchestrator
+  for a cancelled ticket) frees its mission; it stays stopped until
+  `resume`.
+
+When an assignment is refused with « has commits that `team/<branch>` does not
+have, and the reverse » (new work of a development or fix mission, never handed
+back), the refusal names the way out, with no SSH into the executor:
+
+```bash
+forge team abandon agent-executor-1 agent/T-1.1 --repository web
+```
+
+It reads what the clone carries, says the branch and how many commits it
+drops, and asks first; a no, or no terminal, does nothing. A yes drops them
+(they are not recoverable) and the next assign starts the branch again from
+the team mirror. It refuses an executor that holds a mission (`release` it
+first: `release` alone never abandons a branch), a clone with uncommitted
+changes, and a branch with nothing to drop. It is the protocol's
+`executor.branch` and `executor.abandon` ([reading](reading.md#forge-team-abandon-executorbranch-executorabandon)).
 
 After the number of executors goes down (`forge project`, « change the
 size »), `forge team up` leaves the executors beyond it as they are, and names
@@ -121,7 +166,7 @@ link):
 | `forge start [--fresh [--bypass-permissions]] [--host <name>]` | Back to your forge after closing everything: start the local VM if it is stopped, run `forge team up` only when the team is not up, sync Le Studio when the project has a bridge (a pass now, its briefs pulled into the host's briefs folder when that folder holds the bridge's set), start the Pilot (`--fresh`: in a new session even if one runs, as `forge pilot --fresh`), then open the console on it (see [Coming back later](install.md#coming-back-later)) |
 | `forge console` | Open the console that `forge init` set up (macOS); without one, it says how to set it up |
 | `forge project [--json] [--host <name>]` | Declare the host's project, or change it: the repositories and their working clones, how each is refreshed, the size, the briefs folder, the Studio connection (see [Set up a project](project.md#set-up-a-project)); `--json` prints the project as the host has it |
-| `forge connect studio [--host <name>]` | Import the tasks of a Studio epic as tickets: give the instance's URL and an API token, then pick the epic (a single backlog or repository is taken without a question); the token goes to a private file on the host, then the team converges. Run again to change the token or the epic, or to disconnect (see [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)) |
+| `forge connect studio [--host <name>]` | Import the tasks of a Studio epic as tickets: give the instance's URL and an API token (it names the token's organisation, when the Studio has organisations), then pick the epic (a single backlog or repository is taken without a question); the token goes to a private file on the host, then the team converges. Run again to change the token (of the same organisation) or the epic, or to disconnect (see [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)) |
 | `forge add codex [--host <name>]` | Copy this machine's Codex login (`~/.codex/auth.json`, from `codex login`) to the host, then converge the team; `forge agents` then says who runs Codex (see [Choose the agent](project.md#choose-the-agent-claude-code-codex-or-opencode)) |
 | `forge add claude [--host <name>]` | Ask for a Claude token (`claude setup-token`, run here, or pasted) and store it on the host in place of the one `forge install` stored, then converge the team, which copies it into each container |
 | `forge add opencode [--host <name>]` | Copy this machine's OpenCode login (`~/.local/share/opencode/auth.json`, from `opencode auth login`) to the host, then converge the team; `forge agents` then says who runs OpenCode |
@@ -130,26 +175,34 @@ link):
 | `forge install [--remote <address>] [--host <name>] [--ask-again]` | Install or update a host, its system included: the local VM by default, a new remote VM with `--remote`, an installed host with `--host`; `--ask-again` asks the questions answered no before |
 | `forge update [--host <name>]` | Deploy this checkout's forge on an installed host, run `forge-host setup`, then what `forge team up` does (see [Updating](updating.md)) |
 | `forge hosts [--json]` | The forge hosts of this computer and their project, read on this machine without connecting (see [Reading from your machine](reading.md#forge-hosts---json)) |
+| `forge connection open\|close [--host <name>]` | The shared SSH connection to the host(s): open it once, without your agent, before anything else (the console's launcher does), or close it; `open` also brings the SSH alias up to date (`ForwardAgent no`) on a host installed by an earlier forge. Commands that reach a host open it first by themselves |
 | `forge remove [--host <name>] [--force]` | Uninstall a machine from this computer, after a question that shows what goes; refused while a ticket holds work not fetched (see [Uninstalling](install.md#uninstalling)) |
 | `forge destroy [--force]` | Uninstall forge from this computer: each machine as `forge remove` does, then what forge put here, after a question; the tools and the checkout stay |
-| `forge team up [--host <name>]` | Converge the project on the host (with your SSH agent forwarded), then add each container as a Herdr App machine |
-| `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
+| `forge team up [--host <name>]` | Converge the project on the host, then add each container as a Herdr App machine. The repositories your machine can push (level 2: `gh` and a known clone) are pushed first, the first copy included, with no agent and no touch; your SSH agent is forwarded only when a repository has no other way (no deploy key, no `gh` login or clone), in a connection of its own |
+| `forge team assign <executor> <sub-task> [--repository <name>] [--base <ref>]`, `release <executor>`, `pause <executor>`, `resume <executor>`, `status [--json]`, `sync <repository>` | The same commands as on the host, over SSH; `assign` reads the instruction on stdin |
+| `forge team abandon <executor> <branch> [--repository <name>]` | Drop a branch of an executor's clone that the team mirror does not have, after a question that says how many commits go (irreversible; a no does nothing); by the protocol, no host command |
 | `forge team summary --json` | Every installed host's executors, one line of JSON (what the Herdr App bar reads) |
 | `forge fetch [<ticket>] [--json] [--host <name>]` | In your clone: fetch the executors' branches from the agents' mirror and list the sub-tasks, or show a ticket's stack (needs no `gh`); with a ticket, `--json` prints one line after a fetch that succeeded: the clone and the two commits of the stack (see [Reading from your machine](reading.md#forge-fetch-ticket---json)) |
-| `forge preview <ticket> [--host <name>]` | Fetch a ticket, put the top of its stack in a worktree apart from your clone, then, after a yes, install and run its web project on this machine and show its local address in the console's browser (the console's **Voir**) |
-| `forge review <ticket> [--host <name>]` | Fetch a ticket's stack (as `forge fetch <ticket>`), then run your own review command in its clone, from the ticket's base to the top of its stack (see [Your review command](#your-review-command)) |
+| `forge preview <ticket>\|--main [--yes] [--host <name>]` | After a yes, run the ticket's stack (or the project's base branch) on the host, in the project's preview container, by its launch list; forward each port the list names to a port of this Mac on `127.0.0.1` and show the first page in a Chrome with a throwaway profile, deleted when it stops (the console's **Voir**). Ctrl-C stops it. A second `forge preview` of the same host from this Mac is refused while the first lives. Nothing of the project runs on this machine |
+| `forge review <ticket> [--host <name>]` | Fetch a ticket's stack (as `forge fetch <ticket>`), then run your own review command in its clone, from the ticket's base (for a ticket that starts from another ticket's branch, the top of that ticket) to the top of its stack (see [Your review command](#your-review-command)) |
 | `forge review setup` | Set your review command: from a model (a tool that takes a range, or one run in the folder of the top of the stack) or your own words; a command already set is replaced only after a yes (see [Your review command](#your-review-command)) |
-| `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; needs `gh auth login` (`gh-stack` optional) |
+| `forge ship <ticket> [--host <name>]` | In your clone: re-sign a ticket's stack, push it, one pull request per sub-task linked as a stack, the ticket in `pr-review`; a ticket that starts from another ticket's branch (T-23) ships after it and signs only its own commits, however the awaited ticket was merged. The ticket stands on the awaited ticket's branch when the common point of that branch and the ticket's bottom branch is not already in the repository's base (a fix added under the awaited ticket, or its merge, squash or rebase, changes nothing); otherwise the base is the limit. `forge fetch` and `forge review` use the same rule. It shows the title and body the team proposed for each pull request and lets you edit them first, asks before publishing them and before replacing the text of an open pull request, and refuses a text with a mention, a reference to another repository, a secret (only the eight forms it recognizes: a GitHub token, an AWS access key, an `sk-` API key, a Slack token, a private key, a JSON web token, a credential in a URL, a `password=`-style assignment; it is not a scan, any other secret passes) or a size out of bounds, and says apart when a text closes an issue (`Fixes #12`) ([tickets](tickets.md#ship)); needs `gh auth login` (`gh-stack` optional). When the top of the stack is not the last commit previewed (`forge preview`), or nothing was previewed while the host has a launch list, it says so and asks first; a no ships nothing |
 | `forge comments <ticket> [--host <name>]` | In your clone: hand the members' new comments on the ticket's pull requests to the Pilot; every pull request merged, the ticket is `done`; needs `gh auth login` |
-| `forge briefs push [<folder>] [--name <set>] [--host <name>]` | Deposit a folder as a brief set (without `.git` nor what `.gitignore` ignores); lists what changed and the tickets a change touched; without a folder, the one `forge project` set |
-| `forge briefs pull [<folder>] [--name <set>] [--host <name>]` | Bring back the briefs the Pilot wrote, never over a file you changed since your last push; without a folder, the one `forge project` set |
-| `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled |
+| `forge briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--host <name>]` | Send the briefs of a folder that changed since your last push or pull (or the one `--brief` names; without `.git` nor what `.gitignore` ignores) to the set, each replacing its own copy on the host; lists what changed and the tickets a change touched. The host refuses a brief it holds in a version you have not seen (`forge briefs pull` first); a push never removes a brief missing from your folder; `--force` replaces what the host holds of such a brief, after a yes that names the briefs and their tickets (a no sends nothing); without a folder, the one `forge project` set (see [Briefs](briefs.md)) |
+| `forge briefs pull [<folder>] [--name <set>] [--host <name>]` | Bring back the briefs the host changed since you saw them (the Pilot's, another machine's), never over a brief changed on both sides: that one is said, left as it is, with how to see the host's version, and the pull exits 1; without a folder, the one `forge project` set |
+| `forge briefs [--host <name>]` | The brief sets on the host: files, size, date, and what the Pilot wrote that you have not pulled; then each brief of the folder `forge project` set, where it stands (up to date, changed here, changed on the host, on both sides, absent here, no longer on the host) and both versions (`version 3 here, 4 on the host`) |
+| `forge briefs remove <set>[/<brief>] [--host <name>]` | Remove a set, or one brief of it, from the host, after a yes that says what goes and the tickets that come from it; a no removes nothing. Refused for the Studio's set and for what a ticket under way comes from (see [Briefs](briefs.md)) |
+| `forge briefs entries <set> [--host <name>]` | The entries of a set, each with where it stands (no ticket, under way, all done) and its tickets: a file at the set's root, or a folder with its main text and annexes (see [Briefs](briefs.md)); read from `brief.read` and `tickets.list`, no verb of its own |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | A set's files with their size, or one text file |
-| `forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]` | Open the ticket with the Pilot. With `--fresh --bypass-permissions`, the new session runs in `bypassPermissions`, like an executor: nothing checks its commands any more, the container stays the boundary. Use it when auto mode's checker gives no verdict; the next restart (`forge pilot --fresh`, `forge team up`) puts it back in `auto`. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255 |
+| `forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]` | Open the ticket with the Pilot. With `--fresh --bypass-permissions`, the new session runs in `bypassPermissions`, like an executor: nothing checks its commands any more, the container stays the boundary. Use it when auto mode's checker gives no verdict; the next restart (`forge pilot --fresh`, `forge team up`) puts it back in `auto`. If a conversation change or conditional send holds the lock, `--fresh` exits 1 with `pilot_busy` before replacing the Pilot. Retry in a moment. After an attempted opening, exit 2 means the session or ticket notice could already have changed. Check the Pilot terminal before retrying, especially with `--fresh`. An SSH disconnect can return 255. Opening a ticket first pushes the mirrors your machine can push (level 2), then opens the Pilot even if a repository is not up to date: a `WARNING` names each such repository with the date of its last refresh. Only a repository with no mirror at all refuses the opening. Your SSH agent is forwarded only when a repository has no other way; the Pilot does not open on a cloud host, which never gets it. The pushes share half of the opening's time budget: a push not done by then leaves its repository late |
 | `forge tickets [<status>…] [--json] [--host <name>]` | The tickets under way and what waits for you |
-| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole, or one of its mission files; `--spec` on a ticket prepared on a screen gives the last version of the spec, saying when it is not approved yet |
+| `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | One ticket whole (in `human-review` or `pr-review`, its review report first, and the proposed title and body of each pull request after the sub-tasks), or one of its mission files; `--spec` on a ticket prepared on a screen gives the last version of the spec, saying when it is not approved yet; while the ticket is replaced on its base, what each sub-task waits for (to be replaced, waiting for an executor, being replaced, to be rechecked by the QA) and where the replacement stands ([reading](reading.md)) |
+| `forge ticket <id> depend <ticket>` / `forge ticket <id> undepend <ticket>` `[--json] [--host <name>]` | Make `<id>` wait for another ticket (it counts as satisfied once that ticket is `done`; a ticket that waits for that one alone, of the same repository, starts from its branch once it has passed its QA), or stop waiting. Only while `<id>` is not launched (a started ticket only while it waits for a cancelled ticket). Refused: an unknown ticket, a ticket of another repository (for a started ticket), the ticket itself, a loop, a cancelled ticket, or a ticket base that does not keep the data ([the connector](connector.md#what-a-ticket-waits-for-optional)) |
+| `forge ticket <id> priority <0-4> [--json] [--host <name>]` | Change a ticket's priority (`ticket.priority`): 1 the most urgent, 4 the least, 0 none. It counts at the next hand-out; a mission under way keeps its executor. Refused, saying where to change it, when the ticket manager's adapter does not take it. `forge tickets` shows it and lists the tickets in the order they will go |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
-| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors (those without a deploy key, through your SSH agent) and tell it which pull requests are merged; `--watch` repeats it every 5 minutes (1 to 60 minutes, or 10s to 3600s; the mirrors at most once a minute, the pull requests at every pass); needs `gh auth login` for the pull requests |
+| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors, by level for each repository: with a deploy key the host refreshes it alone; else, with `gh` logged in and a working clone the project knows, your machine reads GitHub over HTTPS with the `gh` credential (only its `refs/forge/mirror/*` references move in your clone: never your working tree or local branches) and pushes branches, tags, deletions and the default branch to the host's mirror (`forge team receive`), with no touch and no agent; else on demand, through your SSH agent forwarded in a connection of its own (a hardware key asks for a touch). It then tells the host which pull requests are merged; needs `gh auth login` for the pull requests. `--watch` repeats every 5 minutes (1 to 60 minutes, or 10s to 3600s): it refreshes the deploy-key and the pushed-by-your-machine repositories, never forwards your agent, so it leaves the on-demand ones alone, and says which, why, and the remedy (`gh auth login` and a clone, a deploy key, or a `forge sync` by hand). A cloud host and a repository with `lfs` stay at levels 1 and 3 |
+
+A command that leaves something for you to do ends on a separate final block: a blank line, a title, then one action per command (what to do and why, its cost, whether it can wait), the full command alone on its line, the host named. Several reasons for one command are one action; nothing to do, no block. `forge update`, `forge install`, `forge project`, `forge team up` (a VM that waits for a restart because it holds a mission), `forge fetch <ticket>` (how to review the stack), `forge ship` (when the host did not mark the ticket shipped) and `forge sync` (a repository not refreshed, a host to update) write it. It is coloured only on a terminal, never when piped, with `NO_COLOR` or with `--json`; with `--json` it goes to standard error, so what a program reads does not change.
 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
 
@@ -183,8 +236,7 @@ the ticket's base (`refs/remotes/origin/<branch>`) and `{head}` the top of
 its stack (`refs/remotes/<team>/agent/<sub-task>`), both as `forge fetch`
 leaves them in the clone. For a tool that compares a folder with a reference
 rather than taking a range, `{tree}` becomes a folder where the top of the
-stack is checked out, apart from your clone (which does not move) and from a
-preview's: a worktree under forge's data, put back on the top of the stack at
+stack is checked out, apart from your clone (which does not move): a worktree under forge's data, put back on the top of the stack at
 each review, so a change made there does not last. With `{tree}`, the command
 runs in that folder; without it, in your clone. `forge review` fetches the
 base branch by name before running it, so `{base}` is GitHub's latest even in
@@ -250,9 +302,17 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | Command | What it does |
 |---|---|
 | `forge-host team converge` | Create the missing containers of the project, start the stopped ones, bring every container's files and the orchestrator up to date, and list them; a container the configuration no longer declares is reported and left alone |
-| `forge-host team assign`, `release`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
+| `forge-host team preview start\|stop` | The project's preview container, `agent-preview`: `start` builds it if it is missing or its settings changed, puts it back in its clean state (nothing the last preview wrote stays), starts it and gives it the executors' environment file; `stop` stops it. An instance of that name that is not forge's preview container is refused and left alone |
+| `forge-host team preview run <ticket>\|--main [--ports <c>=<m>,…]` | Runs the project's launch list in the preview container, on the top of the ticket's stack (from the agents' mirror) or the first repository's base (`--main`): its steps one after the other, then its services together, each as the agent's user, with each line of their output on your terminal, made printable. When the host has less free memory than `preview.memory`, it proposes to pause the project's executors one by one (free ones first, then the session started last), each after a yes and its rest, and resumes them when the preview stops; a no, or no terminal to ask, refuses before starting anything and names the executor to pause. `--ports` gives the address the Mac shows for a forwarded port (`FORGE_PREVIEW_URL_<c>`), a port the list forwards only. One run at a time on the host: another is refused while it lives. Ctrl-C, or the end of the terminal, at any step, stops the services and the container; so does a step past 30 minutes, or 30 minutes without a browser connection. Once its pages answer, it notes the commit on the ticket with its repository, once per commit |
+| `forge-host team preview pipe <port>` | One connection to a port the running preview forwards, carried by its standard input and output to the service through `forge-pipe` in the preview container. Refused when no preview runs or the port is not one the launch list forwards. `forge preview` runs one per connection of the browser |
+| `forge-host team apply install\|restart…` | Apply now, to the VM executors already there, only what a change of their settings asks (called by `forge project`): `install` the apt packages, `restart` for memory, CPUs or disk. A VM that holds a mission is marked instead and done once it is free; no file, clone or token is touched (`team converge` does that) |
+| `forge-host team assign`, `release`, `pause`, `resume`, `status`, `sync` | Give an executor a sub-task (your hand, without the orchestrator), free it, pause it at rest and resume it, show each container's mission and session and the orchestrator's state, refresh a repository's origin mirror |
+| `forge-host team briefs-push <set> <seen> [force]` | What `forge briefs push` runs on the host: the archive of the briefs sent on stdin, `<seen>` a JSON object of each brief's name and the version this machine saw (a number, or `null`); the host replaces those briefs if their versions match, else refuses and writes nothing. `force` (after a yes) only lifts the refusal of the files the Pilot wrote and nobody pulled; the versions are always checked. `briefs-receive`, its whole-set predecessor, is refused |
+| `forge-host team briefs-send <set> [<briefs>]` | The archive on stdout of the files the Pilot wrote and nobody pulled, and of every file of the briefs named (a JSON array of brief names, which `forge briefs pull` fills with those that changed on the host); an older host ignores the names and sends the Pilot's files only |
+| `forge-host team briefs-remove <set>[/<brief>]` | Remove a set, or one brief of it (its version goes up, its Pilot marks go), under the refusals of `forge briefs remove`; one JSON line |
+| `forge-host team briefs-versions <set>` | The version and file hashes of each brief of a set, as one JSON line (what `forge briefs pull` reads to record the version it saw) |
 | `forge-host team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
-| `forge-host rpc` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine |
+| `forge-host rpc [--session]` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine. With `--session` (optional; the console's engine uses it), one connection serves several reads, one JSON line each with an `id`, and closes by itself ([reading](reading.md), « Cost of a call, and the session ») |
 | `forge-host list` | Every container: repository, mode, egress, state, image build |
 | `forge-host stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
 | `forge-host delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
@@ -267,10 +327,16 @@ A bracketed argument left out is asked for, as a numbered menu.
 ship, machines); `forge-host help`, on the host, the ones a human runs there.
 `forge help host` says where those are (`ssh <host> forge-host help`).
 `forge help internal` and `forge-host help internal` list the commands each
-program calls itself (on your machine `hc-via`, `call`, the screen's gestures;
+program calls itself (on your machine `hc-via`, `call`, `connection`, the screen's gestures;
 on the host `api serve`, `notify`, `upload-pack`, `hc-exec`, the `forge team`
 verbs your machine's commands read). A host command typed on your machine says
 where it runs and what does it for you from here.
+
+`forge team sync <repository>` follows the repository's level: a deploy key, the host reads it (no agent); level 2, your machine pushes it (no agent); otherwise your SSH agent is forwarded, for the gesture you launched. `forge update`, `forge init` and `forge project`'s check of a repository go the same way: `forge update` and `forge init` run `forge team up`, and `forge project` pushes a level 2 repository, its first copy too, before the host checks it, instead of forwarding the agent.
+
+`forge team receive init|pack|default|end <repository>` is on the host too: it is the receiving end of a
+repository whose origin mirror your machine pushes (level 2; the protocol is in
+[the protocol page](reading.md#forge-team-receive-level-2-a-mirror-pushed-by-your-machine)). `forge sync` calls it.
 
 The single-agent `forge start`, `forge attach`, `forge resume` and
 `forge finish`, and the herdr tabs, popups and key bindings that went with

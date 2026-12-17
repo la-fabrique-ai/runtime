@@ -6,9 +6,12 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, AgentEffort, AgentProfile, AgentRole, AgentsView, IssueDetail, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, TicketRun, TicketStep } from "../engine/contract.ts";
+import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development" | "agents";
+type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
+/** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
+type SettingsTab = "preview" | "models";
 type Spawner = Pick<Context, "spawn">;
 type Field = "request" | "answer" | "again" | "reply" | "pilot";
 /** The steps of the preparation and the development, then the Test and Validation pages the header's stages open. */
@@ -94,6 +97,65 @@ export function deliveryStart(argv: readonly string[], cwd: string): string[] {
  */
 export function canShip(detail: Pick<MissionDetail, "delivery" | "deliveryCommands" | "stale">, refreshFailed: boolean, stage: Stage | undefined): boolean {
   return detail.delivery === "human-review" && detail.deliveryCommands !== undefined && !detail.stale && !refreshFailed && stage === "validate";
+}
+
+/** The launch list as the Paramètres page edits it: every field a text, the ports a list such as "4000, 8025". */
+export interface LaunchForm {
+  setup: { name: string; dir: string; run: string }[];
+  services: { name: string; dir: string; run: string; url: string; ports: string }[];
+}
+
+/** Said beside the offer to restart Pilot, in Suivi and in Paramètres, when neither has a later note of its own. */
+const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage.";
+
+/** The fields of a list (a list without one: one service to fill in). */
+export function formOfLaunch(list: LaunchList | null): LaunchForm {
+  if (list === null) return { setup: [], services: [{ name: "", dir: "", run: "", url: "", ports: "" }] };
+  return {
+    setup: list.setup.map((step) => ({ name: step.name, dir: step.dir ?? "", run: step.run })),
+    services: list.services.map((service) => ({ name: service.name, dir: service.dir ?? "", run: service.run, url: service.url ?? "", ports: (service.ports ?? []).join(", ") })),
+  };
+}
+
+/**
+ * The list the fields say, or what is missing, with where. A line left empty is dropped; an empty folder, address or
+ * ports is left out. The host's schema (checked by the engine, then by the host) decides the rest: a folder in the
+ * project, a local address, no port twice, eight at most.
+ */
+export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error: string } {
+  const trimmed = <T extends Record<string, string>>(row: T): T => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.trim()])) as T;
+  const filled = (row: Record<string, string>) => Object.values(row).some((v) => v !== "");
+  const setup: LaunchList["setup"] = [];
+  for (const [index, row] of form.setup.map(trimmed).filter(filled).entries()) {
+    const where = `Étape ${index + 1}`;
+    if (!row.name) return { error: `${where} : il lui faut un nom.` };
+    if (!row.run) return { error: `${where} (${row.name}) : il lui faut une commande.` };
+    setup.push({ name: row.name, ...(row.dir ? { dir: row.dir } : {}), run: row.run });
+  }
+  const services: LaunchList["services"] = [];
+  for (const [index, row] of form.services.map(trimmed).filter(filled).entries()) {
+    const where = row.name ? `Service ${row.name}` : `Service ${index + 1}`;
+    if (!row.name) return { error: `${where} : il lui faut un nom.` };
+    if (!row.run) return { error: `${where} : il lui faut une commande.` };
+    const ports: number[] = [];
+    for (const word of row.ports.split(/[\s,]+/).filter(Boolean)) {
+      const port = /^[0-9]{1,5}$/.test(word) ? Number(word) : NaN;
+      if (!(port >= 1024 && port <= 65535)) return { error: `${where} : « ${word} » n’est pas un port (de 1024 à 65535).` };
+      ports.push(port);
+    }
+    services.push({ name: row.name, ...(row.dir ? { dir: row.dir } : {}), run: row.run, ...(row.url ? { url: row.url } : {}), ...(ports.length ? { ports } : {}) });
+  }
+  if (services.length === 0) return { error: "Il faut au moins un service : ce que l’aperçu montre." };
+  return { launch: { setup, services } };
+}
+
+/** A project's launch list on the Paramètres page, and the list being edited. */
+interface LaunchState { list: LaunchList | null; previewMain?: string[]; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface LaunchEdit {
+  host: string;
+  setup: Record<"name" | "dir" | "run", InputState>[];
+  services: Record<"name" | "dir" | "run" | "url" | "ports", InputState>[];
+  error: string;
 }
 
 /** Relire: for a ticket waiting for review or already delivered, while the freshest stage known is still Valider. */
@@ -246,6 +308,56 @@ export function hostsToRead(projects: readonly Project[] | null, failed: boolean
   return projects.length ? projects.map((project) => project.host) : [undefined];
 }
 
+/** What a sub-task that waits for its replacement on its base says, in the screen's words. */
+export function waitsText(waits: Waits, executor?: string): string {
+  switch (waits) {
+    case "never-started": return "jamais commencée";
+    case "to-replace": return "à replacer : son tour viendra";
+    case "replace-waiting": return "à replacer : attend un exécuteur";
+    case "replacing": return `replacement en cours${executor ? ` · ${executor}` : ""}`;
+    case "recheck": return "replacée : à revérifier par la QA";
+  }
+}
+
+/** The ticket's own line: where its replacement stands, which branch is done and which comes, and whether it waits for an executor. */
+export function replacementText(r: StackReplacement): string {
+  if (r.state === "recheck") return `Replacé sur sa base (${r.done.join(", ")}) : la QA le revérifie`;
+  const parts = [`Replacement de ${r.current}`, r.done.length ? `fait : ${r.done.join(", ")}` : "", r.next.length ? `à venir : ${r.next.join(", ")}` : ""].filter(Boolean);
+  return `${parts.join(" · ")}${r.waitsForExecutor ? " · attend un exécuteur" : ""}`;
+}
+
+/** A list older than this (ms) says so on its lines: the missions are read every 3 s, so a minute is a missed run. */
+export const LIST_OLD_AFTER = 60_000;
+
+/**
+ * Whether the rows of a host's list are to be shown as old, and since when: its last reading failed (the rows are the
+ * last ones read), or it dates from more than `maxAge` ago. Nothing for a list never read (it has no rows to mislabel).
+ */
+export function listAge(lists: Pick<HostLists, "missions" | "missionsError" | "missionsAt"> | undefined, now: number, maxAge = LIST_OLD_AFTER): { since: number; failed: boolean } | null {
+  if (!lists || lists.missions === null || lists.missionsAt === undefined) return null;
+  const failed = lists.missionsError !== "";
+  return failed || now - lists.missionsAt > maxAge ? { since: lists.missionsAt, failed } : null;
+}
+
+/** The line an old list puts on its rows: that it is old (or could not be read again), and since when. */
+export function oldLine(old: { since: number; failed: boolean }, now: number): string {
+  const since = shortSince(new Date(old.since).toISOString(), now);
+  return `${old.failed ? "non relu" : "ancien"} · lu il y a ${since === "à l’instant" ? "moins d’1 min" : since}`;
+}
+
+/**
+ * Which ticks read a host again. A host that answers is read at each tick; one that does not (a dead connection, a
+ * host down) every `RETRY_TICKS`: nothing is relaunched at each turn into the void.
+ */
+export const RETRY_TICKS = 5;
+/** The turns (3 s) between two readings of what the page in front shows, and of the lists, in front or hidden behind Pilot. */
+export const MISSION_TICKS = 2;
+export const LIST_TICKS = 2;
+export const LIST_HIDDEN_TICKS = 5;
+export function readsThisTick(ticks: number, up: boolean | undefined): boolean {
+  return up !== false || ticks % RETRY_TICKS === 0;
+}
+
 /** What the page says when no executor is seen at work: nobody, or that the team could not be read at all. */
 export function nobodyAtWork(team: MissionDetail["team"]): string {
   return team === "unavailable" ? "L’équipe n’a pas pu être lue" : "Aucun exécuteur au travail";
@@ -253,17 +365,198 @@ export function nobodyAtWork(team: MissionDetail["team"]): string {
 
 /** What one host's lists said: its rows, or why they could not be read, and forge's problems with them. */
 export interface HostLists {
+  /** The host's brief folders (`forge briefs`), and the tickets that come from them. */
+  briefSets?: BriefFolder[];
+  briefSetsError?: string;
+  briefTickets?: BriefTicket[];
+  briefTicketsError?: string;
+  /** Tickets that did not read: the list of a brief's tickets may be short. */
+  briefUnread?: number;
   issues: IssueSummary[] | null;
   issuesError: string;
   issuesProblems: string[];
   missions: Mission[] | null;
   missionsError: string;
   missionsProblems: string[];
+  /** When (ms) the missions list was last read, and when it last failed (absent when the last reading answered). */
+  missionsAt?: number;
   /** Its last reading answered; absent before the first one. */
   up?: boolean;
   /** Its last reading said the host runs another forge. */
   outdated?: boolean;
+  /** Its team (forge status): null until read; the reason it could not be read. */
+  team?: TeamMember[] | null;
+  teamError?: string;
+  /** Its size (forge project --json) and its agents' settings (forge agents), for Suivi: absent until read. */
+  size?: HostSize;
+  sizeError?: string;
+  agents?: AgentsView;
+  /** A tool being given to a role from Suivi (the role), and what forge answered to the last one. */
+  assigning?: AgentRole;
+  assignNote?: string;
+  assignFailed?: boolean;
 }
+
+/**
+ * The tools a role can be given, in forge's order: the one it has, those the host can run (it holds their login;
+ * OpenCode runs without one, on its free models), and those it cannot. Changing the tool keeps the effort when the new tool has it and leaves the model to its default.
+ */
+export function toolChoices(view: AgentsView, role: AgentRole): { tool: AgentProfile["agent"]; name: string; on: boolean; held: boolean; next: AgentProfile }[] {
+  const now = view.roles[role];
+  return (Object.keys(TOOL_NAMES) as AgentProfile["agent"][]).map((tool) => ({ tool, name: TOOL_NAMES[tool], on: now.agent === tool, held: tool === "opencode" || view.credentials[tool] === true, next: nextProfile(view, now, { agent: tool }) }));
+}
+
+/** "20GiB" as forge writes a memory or a disk, in the console's words: "20 Go". Another unit is shown as it is. */
+/** A file's size from its bytes: "4,8 Kio", "233 Kio", "1,2 Mio". */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  const kio = bytes / 1024;
+  if (kio < 1024) return `${kio < 10 ? kio.toFixed(1).replace(".", ",") : Math.round(kio)} Kio`;
+  return `${(kio / 1024).toFixed(1).replace(".", ",")} Mio`;
+}
+
+// MONTHS: the short month names, declared further down with the dates.
+
+/** The day of an ISO date, in this computer's time: "14 déc. 2026"; anything else as it came. */
+export function briefDay(day: string): string {
+  const at = new Date(day);
+  return Number.isNaN(at.getTime()) ? day : `${at.getDate()} ${MONTHS[at.getMonth()]} ${at.getFullYear()}`;
+}
+
+export type BriefFile = { path: string; bytes: number; text: boolean };
+
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+
+/** What a brief folder holds, counted from its files: "2 documents · 3 images" (a file that is neither: "autre fichier"). */
+export function briefContents(files: readonly BriefFile[]): string {
+  const images = files.filter((file) => !file.text && IMAGE.test(file.path)).length;
+  const documents = files.filter((file) => file.text).length;
+  const others = files.length - images - documents;
+  const said = (count: number, one: string, many: string) => (count ? [`${count} ${count > 1 ? many : one}`] : []);
+  return [...said(documents, "document", "documents"), ...said(images, "image", "images"), ...said(others, "autre fichier", "autres fichiers")].join(" · ");
+}
+
+/** The document a folder opens on: its first Markdown file, else its first text file (forge names no main document). */
+export function mainDocument(files: readonly BriefFile[]): string | undefined {
+  const texts = files.filter((file) => file.text);
+  return (texts.find((file) => /\.(md|markdown)$/i.test(file.path)) ?? texts[0])?.path;
+}
+
+/** A document's title: its first Markdown heading of level one, if it has one. */
+export function briefTitle(text: string): string | undefined {
+  const found = /^# +(.+?)\s*$/m.exec(text);
+  return found ? found[1] : undefined;
+}
+
+/** The tickets that come from a folder: those naming one of its files. */
+export function ticketsOfBrief(set: string, tickets: readonly BriefTicket[]): BriefTicket[] {
+  return tickets.filter((ticket) => ticket.paths.some((path) => path.startsWith(`${set}/`)));
+}
+
+export type BriefState = "none" | "open" | "done";
+const BRIEF_STATE: Record<BriefState, string> = { none: "Sans ticket", open: "Tickets en cours", done: "Tout est terminé" };
+
+/** Where a folder stands, from its tickets alone: none yet, some under way, or all done (or cancelled). */
+export function briefState(set: string, tickets: readonly BriefTicket[]): BriefState {
+  const mine = ticketsOfBrief(set, tickets);
+  if (!mine.length) return "none";
+  return mine.every((ticket) => ticket.status === "done" || ticket.status === "cancelled") ? "done" : "open";
+}
+
+/** What the engine said of one set's entries (`briefs.entries`), or why it could not. */
+export type EntriesRead = { entries?: BriefEntryView[]; gone?: { key: string; entry: string }[]; error?: string };
+
+/** One line of the list: an entry of a set, or the set as a whole (`entry` null: as before the entries, one card per set). */
+export type BriefRow = { set: BriefFolder; entry: BriefEntryView | null; state: BriefState; alone?: boolean };
+
+/** The name a card falls back on and shows under its title: the set's when it has one entry only (as a set whole), else the entry's. */
+export function briefCardName(row: BriefRow): string {
+  const { set, entry } = row;
+  if (!entry || row.alone) return set.set;
+  return entry.kind === "folder" ? `${entry.name}/` : entry.name;
+}
+
+/**
+ * The rows of one set. Its entries when they were read and the host could say each one's state; otherwise the set whole,
+ * its state from its tickets as before (a host older than the entries, a set whose files did not read, or an empty one).
+ */
+export function briefRows(set: BriefFolder, read: EntriesRead | undefined, tickets: readonly BriefTicket[]): BriefRow[] {
+  const entries = read?.entries;
+  if (entries && entries.length > 0 && entries.every((entry) => entry.state !== null)) return entries.map((entry) => ({ set, entry, state: entry.state!, alone: entries.length === 1 }));
+  return [{ set, entry: null, state: briefState(set.set, tickets) }];
+}
+
+/** The count of a filter over the rows: the entries; "À rapatrier" is read by set (forge counts the Pilot's files per set). */
+export function briefCount(rows: readonly BriefRow[], filter: BriefState | "pull" | "all"): number {
+  if (filter === "all") return rows.length;
+  if (filter === "pull") return new Set(rows.filter((row) => row.set.pilot > 0).map((row) => row.set.set)).size;
+  return rows.filter((row) => row.state === filter).length;
+}
+
+export function briefFits(row: BriefRow, filter: BriefState | "pull" | "all"): boolean {
+  return filter === "all" || (filter === "pull" ? row.set.pilot > 0 : row.state === filter);
+}
+
+export function sizeText(size: string): string {
+  const found = /^(\d+(?:\.\d+)?)\s*(GiB|MiB|G|M)$/.exec(size);
+  return found ? `${found[1]!.replace(".", ",")} ${found[2]!.startsWith("G") ? "Go" : "Mo"}` : size;
+}
+
+/** A count of bytes in Go, one decimal: 25187364864 is "23,5 Go". */
+export function bytesText(bytes: number): string {
+  const go = bytes / 2 ** 30;
+  return go >= 1 ? `${(Math.round(go * 10) / 10).toString().replace(".", ",")} Go` : `${Math.round(bytes / 2 ** 20)} Mo`;
+}
+
+/** What forge says of the machine under a forge, each a figure then its name: its CPUs, its memory, what is kept for the system, its executors, and whether forge says it is a VM. */
+export function machineFacts(size: HostSize): [string, string][] {
+  return [
+    ...(size.machine ? [[String(size.machine.cpus), "CPU"], [bytesText(size.machine.memoryBytes), "de mémoire"]] as [string, string][] : []),
+    ...(size.machine?.reserveBytes ? [[bytesText(size.machine.reserveBytes), "gardés pour le système"] as [string, string]] : []),
+    ...(size.executors.count !== null ? [[String(size.executors.count), `exécuteur${size.executors.count > 1 ? "s" : ""}`] as [string, string]] : []),
+    ...(size.vm ? [["VM", "machine virtuelle"] as [string, string]] : []),
+  ];
+}
+
+/**
+ * What forge says of the project on a forge, label then value: its repositories (GitHub name, base, whether the host
+ * reads it, its deploy key), the logins the host holds, the tickets set apart from their role, the packages added to
+ * the executors and its Studio. Only what was read.
+ */
+export function forgeFacts(size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
+  const own = agents ? Object.entries(agents.tickets).flatMap(([ticket, set]) => [
+    ...(set.dev ? [`${ticket} développement : ${profileLine(set.dev)}`] : []), ...(set.qa ? [`${ticket} QA : ${profileLine(set.qa)}`] : [])]) : [];
+  return [
+    ...(size?.repositories ?? []).map((one) => ["Dépôt", [one.repo, ...(one.base ? [`base ${one.base}`] : []),
+      ...(one.readable === null ? [] : [one.readable ? "lisible par la forge" : "illisible par la forge"]), one.deployKey ? "clé de déploiement" : "sans clé de déploiement"].join(" · ")] as [string, string]),
+    ...(agents ? [["Connexions", (Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).map((tool) => `${TOOL_NAMES[tool]} : ${agents.credentials[tool] ? "oui" : "non"}`).join(" · ")] as [string, string]] : []),
+    ...own.map((line) => ["Réglage d’un ticket", line] as [string, string]),
+    ...(size?.packages.length ? [["Paquets ajoutés", size.packages.join(", ")] as [string, string]] : []),
+    ...(size?.studio ? [["Studio", [size.studio.origin, ...(size.studio.organisation ? [`organisation ${size.studio.organisation}`] : []), ...(size.studio.backlog ? [`backlog ${size.studio.backlog}`] : []), ...(size.studio.epic ? [`epic ${size.studio.epic}`] : [])].join(" · ")] as [string, string]] : []),
+  ];
+}
+
+/**
+ * What forge says of one member of a team, label then value: the tool, model and effort of its role (the Pilot's, or
+ * development and QA for an executor), what its session was started with when it runs, then its memory, CPUs, disk
+ * and kind. A limit forge has none for says so (no CPU limit: every CPU of the machine); nothing is shown that forge did not read.
+ */
+export function memberFacts(member: Pick<TeamMember, "name" | "kind" | "orchestrator" | "vm" | "restart">, size: HostSize | undefined, agents: AgentsView | undefined): [string, string][] {
+  const control = member.kind === "control";
+  const running = agents?.running[member.name];
+  const part = control ? size?.control : size?.executors;
+  return [
+    ...(agents ? (control ? [["Outil", profileLine(agents.roles.pilot)]] : [["Développement", profileLine(agents.roles.dev)], ["QA", profileLine(agents.roles.qa)]]) as [string, string][] : []),
+    ...(running ? [["Session lancée avec", profileLine(running)] as [string, string]] : []),
+    ...(size ? [["Mémoire", part?.memory ? sizeText(part.memory) : "aucune limite réglée"] as [string, string]] : []),
+    ...(size && !control ? [["CPU", size.executors.cpu !== null ? String(size.executors.cpu) : size.machine ? `sans limite : les ${size.machine.cpus} CPU de la machine` : "sans limite"],
+      ["Disque", size.executors.disk ? sizeText(size.executors.disk) : "aucune limite réglée"],
+      ["Type", member.vm ? "VM" : size.executors.kind === "container" ? "conteneur" : size.executors.kind ?? "non précisé"]] as [string, string][] : []),
+    ...(control && member.orchestrator ? [["Orchestrateur", ORCHESTRATOR[member.orchestrator] ?? member.orchestrator] as [string, string]] : []),
+    ...(member.restart ? [["Attend son redémarrage", member.restart] as [string, string]] : []),
+  ];
+}
+const ORCHESTRATOR: Record<string, string> = { active: "actif", failed: "en échec", inactive: "arrêté", unknown: "inconnu" };
 
 /**
  * The request on screen, on every page: the one the operator chose, while it is open or was chosen on purpose
@@ -431,7 +724,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "agents" ? "MODÈLES" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "settings" ? "PARAMÈTRES" : page === "briefs" ? "BRIEFS" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -483,6 +776,16 @@ export function browserStart(bin: string, cwd: string, page?: string): string[] 
  * finished), or not listed (a terminal just started, or an inventory that came late: never taken for an end at once).
  */
 export type BrowserState = "none" | "live" | "ended" | "unlisted";
+/**
+ * The base branch's preview terminal of each host (Prévisualiser), kept in the shared store: a reload of the screens
+ * (launch.sh reinstalls them) keeps it, so a click finds the preview still running instead of starting a second one,
+ * which forge refuses.
+ */
+export function mainPreviewTerminals(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, address]) => typeof address === "string" && address !== "")) as Record<string, string>;
+}
+
 export function browserState(list: readonly Record<string, unknown>[], kept: unknown): BrowserState {
   if (typeof kept !== "string" || kept === "") return "none";
   const one = list.find((terminal) => terminal.address === kept);
@@ -555,6 +858,18 @@ export interface InboxItem {
   waits?: string;
   since?: string;
   problems: string[];
+  /** Its status as forge says it, its sub-tasks counted, who works on it, and its sprint: each only when forge gives it. */
+  phase?: string;
+  subtasks?: SubtaskCounts;
+  working?: Working[];
+  sprint?: string;
+}
+
+/** "1/3 sous-tâches faites": the sub-tasks done over those not cancelled; nothing while forge counts none. */
+export function subtasksDone(counts: SubtaskCounts | undefined): string {
+  const total = counts ? counts.ready + counts.inDev + counts.done : 0;
+  const done = counts ? counts.done : 0;
+  return total > 0 ? `${done}/${total} sous-tâche${total > 1 ? "s" : ""} faite${done > 1 ? "s" : ""}` : "";
 }
 
 /** The order of the Inbox: what stops a ticket first, then what stops an agent, then what closes a ticket. */
@@ -569,7 +884,9 @@ export function inboxItems(issues: readonly IssueSummary[]): InboxItem[] {
   const rank = (item: InboxItem) => item.problems.length ? 0 : 1 + (WAITS_ORDER.includes(item.waits ?? "") ? WAITS_ORDER.indexOf(item.waits!) : WAITS_ORDER.length);
   return issues.filter((issue) => issue.waits || issue.problems?.length)
     .map((issue, index) => ({ index, item: { id: ticketId(issue.host, issue.key), host: issue.host, issueKey: issue.key, title: issue.title,
-      ...(issue.waits ? { waits: issue.waits } : {}), ...(issue.waitingSince ? { since: issue.waitingSince } : {}), problems: (issue.problems ?? []).map((problem) => problem.text) } as InboxItem }))
+      ...(issue.waits ? { waits: issue.waits } : {}), ...(issue.waitingSince ? { since: issue.waitingSince } : {}), problems: (issue.problems ?? []).map((problem) => problem.text),
+      ...(issue.phase ? { phase: issue.phase } : {}), ...(issue.subtasks ? { subtasks: issue.subtasks } : {}), ...(issue.working?.length ? { working: issue.working } : {}),
+      ...(issue.sprint ? { sprint: issue.sprint.name } : {}) } as InboxItem }))
     .sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(({ item }) => item);
 }
 
@@ -593,9 +910,163 @@ export function sinceLine(at: string, now: number): string {
   return minutes < 24 * 60 ? `il y a ${Math.floor(minutes / 60)} h` : `il y a ${Math.floor(minutes / (24 * 60))} j`;
 }
 
+/** Since when, short, as a line of the side menu says it: minutes, hours, then days. */
+/** How long ago a reading was made, in words ("12 s", "3 min"). */
+export function ageText(at: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  return seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`;
+}
+
+export function shortSince(at: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(at)) / 60_000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "à l’instant";
+  if (minutes < 60) return `${minutes} min`;
+  return minutes < 24 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / (24 * 60))} j`;
+}
+
+/**
+ * Who has a ticket in hand, said first on its line: the human (red), an agent at work (yellow), a problem forge reports
+ * while the work goes on (orange), or nobody yet (grey). Always words with the colour; read from what forge says
+ * (awaits, problems, working, the Pilot's preparation, the status), never guessed.
+ */
+export type Situation = { tone: "human" | "working" | "problem" | "queued"; text: string; since?: string };
+
+const ASKED: Record<string, string> = {
+  held: "test retenu", answer: "répondre", question: "questions du Pilote", "spec-request": "demander la spec",
+  "spec-approval": "valider la spec", "split-approval": "valider le découpage", review: "relire", merge: "fusionner la PR",
+};
+const PHASE: Record<string, string> = {
+  todo: "À préparer", spec: "En préparation", dev: "Développement en file", qa: "Test en file",
+  "human-review": "À relire", "pr-review": "PR à fusionner", done: "Terminé", cancelled: "Annulé",
+};
+
+/** An executor in the Plan's header (V4's `.dchip`): its badge, its name, what it holds and the colour of its dot. */
+export interface PlanExecutor { badge: string; name: string; doing: string; tone: "working" | "human" | "problem" | "free" | "elsewhere" }
+
+/**
+ * The executors of the ticket's forge, each with what it holds now: a sub-task of this ticket, another ticket, or
+ * nothing. From forge's team (its missions), never guessed: empty while the team is not read.
+ */
+export function planExecutors(team: readonly TeamMember[] | null | undefined, ticket: string): PlanExecutor[] {
+  return (team ?? []).filter((member) => member.kind !== "control").map((member) => {
+    const number = /^agent-executor-(\d+)$/.exec(member.name)?.[1];
+    const mission = member.mission;
+    const here = mission?.ticket === ticket;
+    return { badge: number ? `E${number}` : "E", name: agentName(member.name),
+      doing: !member.present ? "absent" : !mission ? "libre" : here ? mission.subtask || mission.kind : mission.ticket,
+      tone: !member.present || (mission && (member.session === "lost" || member.session === "exited")) ? "problem" : !mission ? "free" : !here ? "elsewhere" : member.session === "blocked" ? "human" : "working" };
+  });
+}
+
+/** A card of the Plan's line: the same small rectangle for a sub-task and for a step of "Valider" (V4's `.cd`). */
+export const CARD_W = 241;
+export const CARD_H = 290;
+/** The width of a line's label, at the left of its cards (V4's `.lab`). */
+export const LANE_W = 150;
+
+/**
+ * The line each sub-task is drawn on (V4's lanes): the one of the executor holding it now, in the order the executors
+ * are met; forge names no executor for a sub-task not started or finished, which stays on the first line.
+ */
+export function laneOf(ticket: string, atWork: readonly { executor: string; ticketId: string }[]): number {
+  const index = atWork.findIndex((one) => one.ticketId === ticket);
+  return index < 0 ? 0 : index;
+}
+
+/** A group of the Plan's macro line (V4's `.mac`): the sub-tasks of one repository, in the plan's order. */
+export interface MacroGroup { key: string; name: string; ids: string[] }
+
+/**
+ * The macro line's groups: one per repository, in the order they first appear. Forge names no phase; the repository is
+ * what it gives to group sub-tasks, and those of one repository follow each other. Without any repository, one group.
+ */
+export function macroGroups(tickets: readonly PlanTicket[]): MacroGroup[] {
+  const groups: MacroGroup[] = [];
+  for (const ticket of tickets) {
+    const key = ticket.repository ?? "";
+    let group = groups.find((one) => one.key === key);
+    if (!group) groups.push((group = { key, name: key.split("/").at(-1) || "Sous-tâches", ids: [] }));
+    group.ids.push(ticket.id);
+  }
+  return groups;
+}
+
+/** The cards of the "Valider" column. Picked, one is kept in the page's `ticket` as `@rebase`, `@qa` or `@review`. */
+export type ValidateCard = "rebase" | "qa" | "review";
+
+/** The executor rebasing this ticket now, by its short name: forge's team says it, and nothing else about a rebase. */
+export function rebaseHolder(team: readonly TeamMember[] | null | undefined, ticket: string): string | undefined {
+  const member = (team ?? []).find((one) => one.kind !== "control" && one.present && one.mission?.kind === "rebase" && one.mission.ticket === ticket);
+  return member ? agentName(member.name) : undefined;
+}
+
+/** The badge of an executor from its name, short or whole: E1 for exec-1 or agent-executor-1, E when it has no number. */
+export function executorBadge(name: string | undefined): string {
+  const number = /(\d+)$/.exec(name ?? "")?.[1];
+  return number ? `E${number}` : "E";
+}
+
+/** An agent's short name: Pilote, exec-1… */
+export function agentName(container: string): string {
+  if (container === "agent-control") return "Pilote";
+  const executor = /^agent-executor-(\d+)$/.exec(container);
+  return executor ? `exec-${executor[1]}` : container;
+}
+
+export function situationOf(t: { waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string } }): Situation {
+  if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
+  if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
+  const work = t.working?.[0];
+  if (work) {
+    const verb = work.kind === "qa" ? "teste" : work.kind === "rebase" ? "rebase" : "développe";
+    const more = (t.working?.length ?? 0) > 1 ? ` +${t.working!.length - 1}` : "";
+    return { tone: "working", text: `${work.executor ? agentName(work.executor) : "Un exécuteur"} ${verb} ${work.subtask}${more}` };
+  }
+  if (t.pilot) return { tone: "working", text: t.pilot.state === "working" ? "Le Pilote prépare" : "Le Pilote attend", since: t.pilot.since };
+  return { tone: "queued", text: (t.phase && PHASE[t.phase]) || "En attente" };
+}
+
+/** A ticket already started: in development, in test, or waiting for its review or its merge. */
+export function started(t: { phase?: string; missionStage?: Stage; stage?: Stage }): boolean {
+  const stage = t.missionStage ?? t.stage;
+  return t.phase ? ["dev", "qa", "human-review", "pr-review"].includes(t.phase) : stage !== undefined && stage !== "prepare";
+}
+
 /** The line under the Inbox's name. */
 export function inboxLine(count: number): string {
   return count === 0 ? "Rien à traiter" : count === 1 ? "1 élément à traiter" : `${count} éléments à traiter`;
+}
+
+/** The day a notification arrived, as the Inbox groups them: today, yesterday, the last seven days, then older; none when forge gave no time. */
+export function dayGroup(at: string | undefined, now: number): string {
+  const then = at ? new Date(at) : null;
+  if (!then || !Number.isFinite(then.getTime())) return "Sans date";
+  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((midnight(new Date(now)) - midnight(then)) / 86_400_000);
+  return days <= 0 ? "Aujourd’hui" : days === 1 ? "Hier" : days < 7 ? "Cette semaine" : "Plus ancien";
+}
+
+/** When a notification arrived, in this computer's time: "14:32" today, else "mer. 9 déc. · 09:41" (the year when it is another one). */
+export function receivedText(at: string, now: number): string {
+  const then = new Date(at), today = new Date(now);
+  if (!Number.isFinite(then.getTime())) return "";
+  const hour = `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
+  if (then.toDateString() === today.toDateString()) return hour;
+  const DAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."], MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+  return `${DAYS[then.getDay()]} ${then.getDate()} ${MONTHS[then.getMonth()]}${then.getFullYear() === today.getFullYear() ? "" : ` ${then.getFullYear()}`} · ${hour}`;
+}
+
+/** A wait is long from three days on: its time is then said in red. */
+export function waitsLong(at: string, now: number): boolean {
+  return now - Date.parse(at) >= 3 * 86_400_000;
+}
+
+/** The Inbox's notifications by the day they arrived, in the Inbox's own order inside each day; those without a time first. */
+export function inboxDays<T extends { since?: string }>(items: readonly T[], now: number): { day: string; items: T[] }[] {
+  const ORDER = ["Sans date", "Aujourd’hui", "Hier", "Cette semaine", "Plus ancien"];
+  return ORDER.map((day) => ({ day, items: items.filter((item) => dayGroup(item.since, now) === day) })).filter((group) => group.items.length > 0);
 }
 
 /** Whether a server chosen on the rail (null: all of them) shows what belongs to this host. */
@@ -608,18 +1079,19 @@ export function serverName(host: string): string {
   return host.replace(/^forge-(?=.)/, "");
 }
 
-/** A circle of the rail: every server first, then each one. */
-export interface RailEntry { key: string | null; label: string; glyph: string; on: boolean; state?: "ok" | "off"; badge: number }
+/** A circle of the rail: one per server. */
+export interface RailEntry { key: string; label: string; glyph: string; on: boolean; state?: "ok" | "off"; badge: number }
 
 /**
- * The servers, as V4's rail shows its machines: all of them, then one per forge host, each with its state (it answered
- * its last reading or not) and how many tickets wait for the operator there.
+ * The servers, as V4's rail shows its machines: one per forge host, each with its state (it answered its last reading
+ * or not) and how many tickets wait for the operator there. No entry for all of them: one server is always the one
+ * shown, the first when none was chosen or when the one chosen is no longer offered.
  */
 export function railModel(projects: readonly Pick<Project, "host">[] | null, chosen: string | null | undefined, up: (host: string) => boolean, waiting: readonly Pick<InboxItem, "host">[]): RailEntry[] {
   const hosts = [...new Set((projects ?? []).map((project) => project.host).filter(Boolean))];
-  return [{ key: null, label: "Tous", glyph: "⌂", on: chosen === null || chosen === undefined || !hosts.includes(chosen), badge: 0 },
-    ...hosts.map((host) => ({ key: host, label: serverName(host), glyph: serverName(host).slice(0, 2).toLowerCase(), on: chosen === host, state: up(host) ? "ok" as const : "off" as const,
-      badge: waiting.filter((item) => (item.host ?? "") === host).length }))];
+  const shown = chosen !== null && chosen !== undefined && hosts.includes(chosen) ? chosen : hosts[0];
+  return hosts.map((host) => ({ key: host, label: serverName(host), glyph: serverName(host).slice(0, 2).toLowerCase(), on: shown === host, state: up(host) ? "ok" as const : "off" as const,
+    badge: waiting.filter((item) => (item.host ?? "") === host).length }));
 }
 
 /** The colours of the projects, as V4's: neon, to be told apart at a glance; one per project, in the order of the list. */
@@ -636,7 +1108,8 @@ export function tintOf(color: string): `#${string}` {
 }
 
 /** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
-function icon(name: "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings" | "models", color: `#${string}`, size = 17): NativeElement {
+type Picto = "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings" | "models" | "follow" | "brief" | "pin";
+function icon(name: Picto, color: `#${string}`, size = 17): NativeElement {
   return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
 }
 
@@ -2191,7 +2664,7 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean }][];
+  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean; old?: { since: number; failed: boolean } }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
@@ -2209,8 +2682,43 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string | null } | { kind: "show"; page: "inbox" | "issues" | "development" | "agents" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string } | { kind: "show"; page: "inbox" | "issues" | "development" | "settings" | "briefs" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
+
+/** The copy that draws the console's page, and so holds the Plan's scroll: the whole view, or the layout's "page" block. */
+export function drawsPage(part: string | undefined): boolean {
+  return part === undefined || part === "page";
+}
+
+/** The Plan's scroll position, for the copy that draws the page (null elsewhere, and where Herdr has no such handle). */
+export function planScrollFor(part: string | undefined): ScrollHandle | null {
+  return drawsPage(part) && typeof ScrollHandle.new === "function" ? ScrollHandle.new() : null;
+}
+
+/** A page pinned as a tab of the strip: its label there, and the menu's gesture that shows it. */
+export type Pin = { label: string; go: NavGesture };
+
+const samePin = (a: Pin, b: Pin) => JSON.stringify(a.go) === JSON.stringify(b.go);
+
+/** The pins with one more, or without it when it was there: a second click on a title's pin takes its tab away. */
+export function togglePin(pins: readonly Pin[], pin: Pin): Pin[] {
+  return pins.some((one) => samePin(one, pin)) ? pins.filter((one) => !samePin(one, pin)) : [...pins, pin];
+}
+
+/** The pins kept in the console's shared state; anything of another shape is left out. */
+export function pinsOf(kept: unknown): Pin[] {
+  if (!Array.isArray(kept)) return [];
+  return kept.filter((one): one is Pin => !!one && typeof one === "object" && typeof (one as Pin).label === "string"
+    && !!(one as Pin).go && typeof (one as Pin).go === "object" && ["show", "project", "open"].includes((one as Pin).go.kind));
+}
+
+/** Whether a pin's page is the one the console shows, from what the page copy publishes. */
+export function pinShown(pin: Pin, state: Pick<ConsoleState, "page" | "requested" | "requestedHost" | "project"> | undefined): boolean {
+  if (!state) return false;
+  if (pin.go.kind === "open") return state.page === "request" && state.requested === pin.go.key && (state.requestedHost ?? "") === (pin.go.host ?? "");
+  if (pin.go.kind === "project") return state.page === "issues" && state.project === pin.go.host;
+  return pin.go.kind === "show" && state.page === pin.go.page && (pin.go.page !== "issues" || state.project === undefined);
+}
 
 /** The small line under a page's name: the project first (even when it is the only one), then what the page counts. */
 export function pageLine(project: string, counts: readonly string[]): string {
@@ -2413,14 +2921,15 @@ export function engineTimeout(action: Action, withAlias = true): number {
   const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
   if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
   if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
+  if (action === "sync.run") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
   // A gesture on the preparation may start a stopped Pilot, as an answer does, then reads the ticket back.
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
-  if (action === "missions.show" || action === "develop.start") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2438,6 +2947,14 @@ export function closedStatus(status: string): boolean {
   return status === "Terminé" || status === "Annulé";
 }
 
+/**
+ * A ticket done or cancelled, from forge's own status (`phase`) when the engine gives it: a cancelled ticket that keeps
+ * an open request reads « Attend votre réponse », and is closed all the same. Without it, from the label.
+ */
+export function closedIssue(issue: Pick<IssueSummary, "status" | "phase">): boolean {
+  return issue.phase ? issue.phase === "done" || issue.phase === "cancelled" : closedStatus(issue.status);
+}
+
 /** The discreet line under the projects when `projects.list` served the last aliases it saved. */
 export function projectsNote(stale: boolean): string {
   return stale ? "liste des projets : la dernière connue" : "";
@@ -2452,7 +2969,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2473,7 +2990,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -2608,6 +3125,8 @@ async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<
 
 export default class Console extends View {
   page: Page = "issues";
+  /** Where the operator was on each server, to come back to it from the rail: the page, and the ticket when it was one. */
+  left = new Map<string, { page: Page; ticket?: string; scope: Console["scope"] }>();
   issues: IssueSummary[] | null = null;
   issuesError = "";
   missions: Mission[] | null = null;
@@ -2653,6 +3172,12 @@ export default class Console extends View {
   closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
+  /** What a ticket waits for (T-12): the ticket whose list of tickets to wait for is open, and why the last change failed. */
+  waitsMenu: { key: string; host: string | undefined } | null = null;
+  waitsError = "";
+  /** The priority being sent for a ticket (the buttons wait meanwhile), and why the last change failed. */
+  prioritizing: { key: string; host: string | undefined } | null = null;
+  priorityError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -2669,7 +3194,6 @@ export default class Console extends View {
    * (its stack state and mark file) and the stack state whose reading ended well. Nothing of it leaks to another ticket.
    */
   /** The window of the last Voir, open until the server's page reaches the browser. */
-  previewWindow: string | undefined;
   deliveries = new Map<string, { starting?: Gesture; error?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
@@ -2737,6 +3261,10 @@ export default class Console extends View {
   chatActions = new Map<string, PilotAction[]>();
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
+  /** The Plan's columns (its steps, then Valider's three): the column the arrows last showed, and the ticket and step the page last brought into view by itself. */
+  planScroll: ScrollHandle | null = null;
+  planAt = 0;
+  planShown = "";
   /** How far up from the chat's end the operator is, in px (`scrolledAway`); 0: the chat follows its end. */
   chatAway = 0;
   /** The return whose line the chat shows (`Back`), until the next return or another conversation. */
@@ -2813,9 +3341,13 @@ export default class Console extends View {
   /** The fields whose text this copy took back from the store and the operator has not touched since. */
   untouched: Partial<Record<Field, true>> = {};
 
+  /** Whether the console page was in front at the last turn: coming back to it reads what it shows at once. */
+  wasFront = true;
+
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
+    this.planScroll = planScrollFor(this.part);
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
       // Several lines: Enter sends, Shift+Enter goes to the next line; the field grows up to eight of them.
@@ -2887,14 +3419,32 @@ export default class Console extends View {
       this.openPilotAtStart(cx);
       this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden (Pilot's page is set right there too)
       if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
-      this.follow(cx);
-      this.ticks++;
-      // The missions at each tick; the issues and the projects less often, a host that failed at each tick.
-      if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
-      this.relist(cx);
-      for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+      this.readTurn(cx);
     });
     this.refresh(cx);
+  }
+
+  /** The readings of one turn (3 s): only what is due, and only for the page in front (docs/console.md, « Ce que la console relit »). */
+  readTurn(cx: Spawner) {
+    this.ticks++;
+    // What is on screen is read, and what is not is not: a ticket behind Pilot's page, Suivi once left, read nothing.
+    // The side menu alone keeps reading the lists, more slowly. A page back in front is read at once.
+    const front = tabOf(shared("console.tab")) === "console";
+    const back = front && !this.wasFront;
+    this.wasFront = front;
+    const due = (every: number) => this.ticks % every === 0;
+    if (front && (back || due(MISSION_TICKS))) this.follow(cx);
+    // A host or an inventory that fails is tried again every RETRY_TICKS, not at each turn.
+    if (due(10) || (this.projectsError && due(RETRY_TICKS))) this.loadProjects(cx);
+    // One list per host answers the menu, the counters and the missions: one `tickets.list` on the host.
+    if (back || due(front ? LIST_TICKS : LIST_HIDDEN_TICKS)) this.relist(cx, this.ticks);
+    this.tellNow(); // a list that grew old since the last reading is told as such, though no page was drawn
+    // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
+    if (front && (back || due(MISSION_TICKS))) {
+      if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); }
+      // A ticket's page takes the team from its own reading (`crew`): one `status` per turn.
+    }
+    if (front && due(10)) for (const host of this.hosts()) this.readMirrors(host, cx);
   }
 
   /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
@@ -3136,10 +3686,68 @@ export default class Console extends View {
   }
 
   refresh(cx: Spawner) {
-    if (this.page === "agents") this.readAgents(this.agentsOn(), cx);
+    if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
+    if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
+    if (this.page === "issues") this.readLaunch(this.hostOnScreen(), cx); // Prévisualiser is offered once the project has a launch list
+    if (this.page === "briefs") for (const host of this.hosts()) this.readBriefs(host, cx);
     this.loadProjects(cx);
-    for (const host of this.hosts()) this.readIssues(host, cx);
+    for (const host of this.hosts()) this.readMirrors(host, cx);
     this.relist(cx);
+  }
+
+  // ---- the repositories no watch refreshes (forge sync) ---------------------
+  /** Per host: the repositories without a deploy key, `busy` while the human's own sync runs, `note` what it said. */
+  mirrorsBy = new Map<string, { manual: string[]; busy: boolean; note: string; warn: boolean }>();
+
+  mirrorsState(host: string) {
+    let state = this.mirrorsBy.get(host);
+    if (!state) { state = { manual: [], busy: false, note: "", warn: false }; this.mirrorsBy.set(host, state); }
+    return state;
+  }
+
+  readMirrors(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.mirrors", { host });
+      if ("data" in reply && Array.isArray(reply.data.manual)) {
+        const state = this.mirrorsState(host);
+        state.manual = reply.data.manual.filter((n) => typeof n === "string");
+        if (state.manual.length === 0 && !state.busy) state.note = ""; // nothing left to refresh by hand: the last sync's note goes
+        cx.notify();
+      }
+    });
+  }
+
+  /** The button: a `forge sync` of the human's, the agent forwarded in a connection of its own (a hardware key asks for a touch). */
+  syncNow(host: string, cx: Context) {
+    const state = this.mirrorsState(host);
+    if (state.busy) return;
+    state.busy = true; state.warn = false; state.note = "Synchronisation en cours : une carte peut demander un appui…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("sync.run", { host });
+      state.busy = false;
+      if ("data" in reply) {
+        const { manual, refreshed, failed } = reply.data;
+        state.manual = manual;
+        state.warn = failed.length > 0;
+        state.note = failed.length > 0 ? `Non rafraîchis : ${failed.map((f) => `${f.name} (${f.error})`).join(", ")}.` : `Rafraîchis : ${refreshed.join(", ") || "aucun dépôt à rafraîchir"}.`;
+      } else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  /** What the Issues page says of the repositories a watch leaves: which, why, the remedy, and the button. */
+  mirrorsNotice(host: string | undefined): NativeElement[] {
+    const state = host ? this.mirrorsBy.get(host) : undefined;
+    if (!host || !state || (state.manual.length === 0 && !state.note)) return [];
+    const row = h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A");
+    const text = state.note || `${state.manual.join(", ")} : pas de clé de déploiement, donc rien ne les rafraîchit en arrière-plan (cela demanderait votre agent SSH). Donnez-leur une clé de déploiement (forge project), ou rafraîchissez-les ici.`;
+    const act = state.busy ? undefined : (cx: Context) => this.syncNow(host, cx);
+    const el = h_flex().id("sync-now").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+      .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child("Rafraîchir maintenant");
+    return [row.id("sync-notice").child(div().flex_1().min_w_0().text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(text))
+      .child(act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6))];
   }
 
   hosts(): (string | undefined)[] {
@@ -3173,17 +3781,21 @@ export default class Console extends View {
       // saved): it could be another project's ticket of the same key, and what is written from its page would go
       // there. The page leaves it.
       if (this.page === "request" && this.requestedHost === undefined && !this.within(undefined)) this.page = "issues";
-      // The project on screen is one the window still offers, whatever this inventory said or failed to say: an alias
-      // only remembered is never taken back, and none is kept once the last server left.
-      const offered = this.servers();
-      if (!offered.some((project) => project.host === this.project)) this.project = offered.find((project) => project.reachable)?.host ?? offered[0]?.host;
+      // The project on screen is the server shown (the one chosen on the rail while the window still offers it, else the
+      // first offered), whatever this inventory said or failed to say: an alias only remembered is never taken back,
+      // and none is kept once the last server left.
+      this.project = this.serverNow() ?? undefined;
       this.leavePilot();
+      // The page on screen reads the launch list it needs once its host is known (Prévisualiser, Paramètres).
+      const launchOf = this.page === "issues" ? this.hostOnScreen() : this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
+      if (launchOf && !this.launchBy.get(launchOf)?.read) this.readLaunch(launchOf, cx);
+      if (this.page === "settings" && this.settingsTab === "models" && this.settingsOn() && !this.agentsBy.get(this.settingsOn()!)?.view) this.readAgents(this.settingsOn(), cx);
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
-        for (const host of this.hosts()) this.readIssues(host, cx);
         this.relist(cx);
       }
+      this.tellNow();
       cx.notify();
     });
   }
@@ -3203,58 +3815,147 @@ export default class Console extends View {
     this.missionsError = all.length && all.every((lists) => lists.missionsError) ? all.map((lists) => lists.missionsError).join(" · ") : "";
     this.issuesProblems = all.flatMap((lists) => lists.issuesProblems);
     this.missionsProblems = all.flatMap((lists) => lists.missionsProblems);
+    this.tellNow();
   }
 
+  /**
+   * One reading of a host's list (`issues.list`: one `tickets.list` on the host) gives the issues and, from them, the
+   * missions, the menu and the counters: the same list is never read twice for two uses.
+   */
   readIssues(host: string | undefined, cx: Spawner) {
     const name = `issues:${host ?? ""}`;
     if (this.inflight.has(name)) return;
     this.inflight.add(name);
+    const asked = ++this.clock;
     cx.spawn(async (cx) => {
       const reply = await call("issues.list", host ? { host } : {});
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
-      lists.issuesError = "error" in reply ? reply.error.message : "";
+      const error = "error" in reply ? reply.error.message : "";
+      lists.issuesError = error;
+      lists.missionsError = error;
       if ("data" in reply) {
         lists.issues = reply.data.map((issue) => ({ ...issue, host: issue.host ?? host }));
         lists.issuesProblems = reply.problems ?? [];
+        lists.missionsAt = Date.now();
+        lists.missionsProblems = reply.problems ?? [];
+        // A mission whose stage was given by a later answer keeps it: this list was read before.
+        lists.missions = lists.issues.flatMap((issue) => {
+          if (!issue.missionStage) return [];
+          const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issue;
+          const mission: Mission = { issueKey: key, title, stage: missionStage, host: issue.host, phase,
+            ...(waits ? { waits } : {}), ...(waitingSince ? { waitingSince } : {}), ...(working ? { working } : {}), ...(subtasks ? { subtasks } : {}), ...(problems?.length ? { problems } : {}) };
+          const id = ticketId(mission.host, mission.issueKey);
+          const known = this.mission(mission.issueKey, mission.host);
+          if (known && asked < (this.stamps.get(id) ?? 0)) return [{ ...mission, stage: known.stage }];
+          this.stamps.set(id, asked);
+          return [mission];
+        });
       }
       this.rebuild();
       cx.notify();
     });
   }
 
-  /** Reads the missions of every host again, each on its own. */
-  relist(cx: Spawner) {
-    for (const host of this.hosts()) this.readMissions(host, cx);
+  /** Reads every host's list again, each on its own (a host that failed is tried again every RETRY_TICKS). */
+  relist(cx: Spawner, ticks?: number) {
+    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) this.readIssues(host, cx);
   }
 
-  readMissions(host: string | undefined, cx: Spawner) {
-    const name = `missions:${host ?? ""}`;
+  /** Reads a host's team (its Pilot and its executors) for the Suivi page. */
+  readTeam(host: string | undefined, cx: Spawner) {
+    const name = `team:${host ?? ""}`;
     if (this.inflight.has(name)) return;
     this.inflight.add(name);
-    const asked = ++this.clock;
     cx.spawn(async (cx) => {
-      const reply = await call("missions.list", host ? { host } : {});
+      const reply = await call("team.list", host ? { host } : {});
       this.inflight.delete(name);
-      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
       const lists = this.listsOf(host);
-      ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
-      lists.missionsError = "error" in reply ? reply.error.message : "";
-      // A mission whose stage was given by a later answer keeps it: this list was read before.
-      if ("data" in reply) {
-        lists.missionsProblems = reply.problems ?? [];
-        lists.missions = reply.data.map((one) => {
-          const mission = { ...one, host: one.host ?? host };
-          const id = ticketId(mission.host, mission.issueKey);
-          const known = this.mission(mission.issueKey, mission.host);
-          if (known && asked < (this.stamps.get(id) ?? 0)) return { ...mission, stage: known.stage };
-          this.stamps.set(id, asked);
-          return mission;
-        });
+      lists.teamError = "error" in reply ? reply.error.message : "";
+      if ("data" in reply) lists.team = reply.data;
+      cx.notify();
+    });
+  }
+
+  /** A forge's size and its agents' settings, for Suivi: read once shown, again at each visit; a failure is said, not retried at every tick. */
+  readFacts(host: string | undefined, cx: Spawner, again = false) {
+    const name = `facts:${host ?? ""}`;
+    const had = this.hostLists.get(host ?? "");
+    if (this.inflight.has(name) || (!again && (had?.size || had?.sizeError))) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const asked = this.agentsWritten.get(host ?? "") ?? 0;
+      const [size, agents] = await Promise.all([call("host.size", host ? { host } : {}), call("agents.read", { ...(host ? { host } : {}), models: false })]);
+      this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
+      const lists = this.listsOf(host);
+      lists.sizeError = "error" in size ? size.error.message : "";
+      if ("data" in size) lists.size = size.data;
+      // A setting written while this was read is newer than it: the reading then brings nothing, and is done again
+      // after the write, whether it answered or failed (the one way an answer lost is ever read back).
+      const fresh = asked === (this.agentsWritten.get(host ?? "") ?? 0);
+      if ("data" in agents) {
+        // Nothing shown yet: this reading when it is current, else what the Paramètres page holds, confirmed since.
+        if (!lists.agents) lists.agents = fresh ? { ...agents.data } : this.agentsBy.get(host ?? "")?.view ?? undefined;
+        this.agentsConfirmed(host ?? "", agents.data, asked);
       }
-      this.rebuild();
+      if (!fresh) this.readFacts(host, cx, true);
+      cx.notify();
+      // The models on offer come after (Codex's and OpenCode's lists take up to 20 s): the page does not wait for them.
+      if ("data" in agents && !lists.agents?.models) {
+        const offered = await call("agents.read", { ...(host ? { host } : {}), models: true });
+        if ("data" in offered && lists.agents && offered.data.models) { lists.agents = { ...lists.agents, models: offered.data.models }; cx.notify(); }
+      }
+    });
+  }
+
+  /** Gives a role its tool from Suivi (forge agents set): the answer is the settings as forge now holds them; an unknown outcome reads them again. */
+  assign(host: string, role: AgentRole, profile: AgentProfile, cx: Context) {
+    const lists = this.listsOf(host);
+    if (this.agentsWriting(host)) return; // one write at a time on a host, from either place
+    lists.assigning = role;
+    lists.assignNote = "";
+    lists.assignFailed = false;
+    this.agentsTouched(host);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.set", { host, target: role, profile });
+      lists.assigning = undefined;
+      if ("data" in reply) {
+        lists.agents = { ...reply.data, models: lists.agents?.models };
+        this.agentsConfirmed(host, reply.data);
+        if (role === "pilot") { this.pilotToRestart.add(host); this.pilotRestartSaid.delete(host); }
+        // Pilot's own note follows the restart it is owed (pilotToRestart), in both places: nothing is kept here for it.
+        lists.assignNote = role === "pilot" ? "" : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
+      } else {
+        this.agentsTouched(host); // whatever was read meanwhile is older than what this write may have done
+        lists.assignFailed = true;
+        lists.assignNote = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
+        this.readFacts(host, cx, true);
+      }
+      cx.notify();
+    });
+  }
+
+  /** Suivi's "Relancer le Pilote maintenant", offered once Pilot's setting changed: its session starts again with it. */
+  restartFromSuivi(host: string, cx: Context) {
+    const lists = this.listsOf(host);
+    if (this.agentsWriting(host)) return;
+    lists.assigning = "pilot";
+    lists.assignFailed = false;
+    lists.assignNote = "Le Pilote redémarre…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("agents.restartPilot", { host });
+      lists.assigning = undefined;
+      // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
+      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
+      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
+      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+      this.readFacts(host, cx, true);
       cx.notify();
     });
   }
@@ -3305,9 +4006,10 @@ export default class Console extends View {
     return (this.projects ?? []).filter((project) => this.offered(project.host));
   }
 
-  /** The server chosen on the rail while it is still offered; else all of them. */
+  /** The server chosen on the rail while it is still offered; else the first one offered (null: no server at all). */
   serverNow(): string | null {
-    return this.server !== null && this.servers().some((project) => project.host === this.server) ? this.server : null;
+    const servers = this.servers();
+    return this.server !== null && servers.some((project) => project.host === this.server) ? this.server : servers[0]?.host ?? null;
   }
 
   /** The tickets that wait for the operator on every server offered, from the lists already read. */
@@ -3321,10 +4023,13 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development" | "agents", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "settings" | "briefs", cx: Context) {
     this.page = page;
+    // The menu's entry: the list of every project's briefs, read again.
+    if (page === "briefs") { this.briefOpen = null; for (const host of this.hosts()) this.readBriefs(host, cx, true); }
     // The menu's entry: the project on screen, no ticket in focus.
-    if (page === "agents") { this.agentsHost = undefined; this.agentsOpen = null; }
+    if (page === "settings") { this.settingsHost = undefined; this.agentsOpen = null; }
+    if (page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx, true); }
     this.refresh(cx);
     cx.notify();
   }
@@ -3372,6 +4077,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.prioritizing = null;
+    this.priorityError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -3392,9 +4099,26 @@ export default class Console extends View {
     this.requestFor = undefined;
     this.fieldFrom = {};
     this.adopted.clear();
+    // The page shows what is known at once, marked as such, and is read once: the last reading of this ticket, if any.
+    const known = this.lastRead.get(ticketId(host, key));
+    // As old as the oldest of what is shown.
+    this.provisionalAt = known ? Math.min(...[known.issueAt, known.detailAt].filter((at): at is number => at !== undefined)) : null;
+    if (known) { this.issue = known.issue ?? null; this.detail = known.detail ?? null; }
     cx.notify();
-    this.follow(cx);
     this.readIssue(turn, key, host, cx);
+  }
+
+  /** The last reading of each ticket opened (its issue, its mission and when), shown at once on the next opening: never without saying so (`provisionalAt`). */
+  lastRead = new Map<string, { issue?: IssueDetail; detail?: MissionDetail; issueAt?: number; detailAt?: number }>();
+  /** When the reading the page on screen shows was made, while the page waits for a new one; null once it is current. */
+  provisionalAt: number | null = null;
+
+  remember(host: string | undefined, key: string, part: { issue?: IssueDetail; detail?: MissionDetail }) {
+    const id = ticketId(host, key);
+    const before = this.lastRead.get(id);
+    this.lastRead.delete(id);
+    this.lastRead.set(id, { ...before, ...part, ...(part.issue ? { issueAt: Date.now() } : {}), ...(part.detail ? { detailAt: Date.now() } : {}) });
+    if (this.lastRead.size > 20) this.lastRead.delete(this.lastRead.keys().next().value!);
   }
 
   /**
@@ -3405,6 +4129,7 @@ export default class Console extends View {
   readIssue(turn: number, key: string, host: string | undefined, cx: Spawner) {
     const channel = issueChannel(host, key);
     const seq = readTicket(channel);
+    const sends = this.sends;
     cx.spawn(async (cx) => {
       const reply = await call("issues.show", { key, ...(host ? { host } : {}) });
       if (turn !== this.opens) return; // the operator opened a page again meanwhile
@@ -3412,9 +4137,27 @@ export default class Console extends View {
         if (!this.issue && !this.issueError) this.readIssue(turn, key, host, cx);
         return void cx.notify();
       }
-      if ("data" in reply) { this.issue = reply.data; this.ticketProject(); }
-      else this.issueError = reply.error.message;
-      this.follow(cx); // a mission that already left the list is known from its issue's stage
+      let applied = false;
+      if ("data" in reply) {
+        const { mission, ...issue } = reply.data;
+        this.issue = issue;
+        this.issueError = "";
+        this.remember(host, key, { issue });
+        this.ticketProject();
+        // The same reading carries the mission: one `ticket.read` opens the page. A gesture on its way, or an engine
+        // that gave none, leaves it to the reading of the mission (`follow`).
+        if (mission && sends === this.sends && !this.busy()) {
+          this.staged(mission, ++this.clock);
+          this.detailError = "";
+          this.read(mission);
+          this.remember(host, key, { detail: mission });
+          applied = true;
+        }
+      } else this.issueError = reply.error.message;
+      // The mark goes once what is shown is read: the mission came with the issue, or there is none to show; else the
+      // reading of the mission (`follow`) lifts it, and a failure of that one keeps it.
+      if ("data" in reply && (applied || !this.detail)) this.provisionalAt = null;
+      if (!applied) this.follow(cx); // a mission that already left the list is known from its issue's stage
       cx.notify();
     });
   }
@@ -3448,9 +4191,10 @@ export default class Console extends View {
       if (turn !== this.opens || sends !== this.sends) return;
       const error = "error" in reply ? reply.error.message : "";
       const moved = "data" in reply && this.staged(reply.data, asked);
+      if ("data" in reply && this.provisionalAt !== null) { this.provisionalAt = null; cx.notify(); } // read: the mark goes, whether or not it changed
       if (!moved && error === this.detailError && ("error" in reply || JSON.stringify(reply.data) === JSON.stringify(this.detail))) return;
       this.detailError = error;
-      if ("data" in reply) this.read(reply.data);
+      if ("data" in reply) { this.read(reply.data); this.provisionalAt = null; this.remember(host, key, { detail: reply.data }); }
       cx.notify();
     });
   }
@@ -3523,6 +4267,7 @@ export default class Console extends View {
       }
     }
     this.detail = detail;
+    if (detail.crew) this.listsOf(detail.host).team = detail.crew; // the team came with the ticket: no second `status`
     this.ticketProject(); // the first project named is kept as soon as a reading is accepted, whatever tab draws next
   }
 
@@ -3934,7 +4679,8 @@ export default class Console extends View {
 
   validate(cx: Context) {
     const issue = this.issue;
-    if (!issue) return;
+    // A ticket done or cancelled is read, never handed to Pilot again.
+    if (!issue || closedIssue(issue)) return;
     const host = issue.host ?? this.requestedHost ?? "";
     const target = { host, kind: "opening" as const, object: issue.key };
     const key = writeKey(target);
@@ -3999,7 +4745,7 @@ export default class Console extends View {
   }
 
   /**
-   * The servers' rail, as V4's rail of machines: every server, then each forge host with its state and how many
+   * The servers' rail, as V4's rail of machines: each forge host with its state and how many
    * tickets wait there. The one chosen narrows the Inbox and the projects of the side menu, and becomes the project on screen.
    */
   rail(): NativeElement {
@@ -4012,32 +4758,29 @@ export default class Console extends View {
       return v_flex().flex_none().w_full().items_center().gap(3)
         .child(h_flex().relative().flex_none().w_full().h(42).items_center().justify_center()
           .when(entry.on, (el) => el.child(div().absolute().left(0).top(9).w(3).h(24).rounded(2).bg("#6B6CF5")))
-          .child(div().id(`server-${entry.key ?? "all"}`).tooltip(entry.key ?? "Tous les serveurs").relative().flex_none().w(44).h(42).flex().items_center().justify_center().cursor_pointer()
+          .child(div().id(`server-${entry.key}`).tooltip(entry.key).relative().flex_none().w(44).h(42).flex().items_center().justify_center().cursor_pointer()
             .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
             .on_click((_event, cx) => this.navigate({ kind: "server", host: entry.key }, cx))
             .child(h_flex().flex_none().w(38).h(38).rounded(19).border_1().border_color(entry.on ? "#6B6CF5" : "#262A33").bg(entry.on ? "#2A2B5E" : "#1C2029")
               .when(!entry.on, (el) => el.hover((style) => style.bg("#262A33").border_color("#3A4049")))
-              .text_color(entry.on ? "#ffffff" : down ? "#6F7883" : "#C0C6CF").font_semibold().text_size(entry.key === null ? 16 : 13).items_center().justify_center().child(entry.glyph))
+              .text_color(entry.on ? "#ffffff" : down ? "#6F7883" : "#C0C6CF").font_semibold().text_size(13).items_center().justify_center().child(entry.glyph))
             .when(entry.state !== undefined, (el) => el.child(div().absolute().right(1).bottom(0).w(12).h(12).rounded(6).border_2().border_color("#0A0C10").bg(down ? "#F1C25B" : "#4DD4AE")))
             .when(entry.badge > 0, (el) => el.child(h_flex().absolute().top(0).right(0).min_w(17).h(17).rounded(9).border_2().border_color("#0A0C10").bg("#FF5F57").text_color("#ffffff").text_size(10).font_bold().items_center().justify_center().px(3).child(String(entry.badge))))))
         .child(div().flex_none().w_full().px(3).text_center().truncate().text_size(10).text_color(entry.on ? "#EAEDF1" : down ? "#6F7883" : "#9AA2AD").when(entry.on, (el) => el.font_medium()).child(entry.label));
     };
-    const [all, ...others] = entries;
     return v_flex().id("console-rail").w(RAIL_WIDTH).flex_none().h_full().bg("#0A0C10").border_r_1().border_color("#262A33").text_size(13.5)
       .child(h_flex().flex_none().w_full().h(44).items_center().justify_center().border_b_1().border_color("#262A33")
         .child(h_flex().flex_none().w(28).h(28).rounded(8).bg("#6869E7").text_color("#ffffff").font_bold().text_size(11.5).items_center().justify_center().child("LC")))
       .child(v_flex().id("servers").flex_1().min_h_0().w_full().gap(12).py(12).overflow_y_scrollbar()
-        .child(server(all!))
-        .when(others.length > 0, (el) => el.child(h_flex().flex_none().w_full().justify_center().child(div().flex_none().w(28).h(1).bg("#262A33"))))
-        .children(others.map(server)));
+        .children(entries.map(server)));
   }
 
   // ---- frame: servers' rail, left menu, pinned PILOT tab, page header -------
   /**
-   * A general entry of the side menu, as a picto: the four share one line. Its name is said on hover; outlined and filled
+   * A general entry of the side menu, as a picto: they share one line. Its name is said on hover; outlined and filled
    * when it is the page on screen.
    */
-  tool(id: string, on: boolean, picto: "pilot" | "inbox" | "issues" | "devs" | "settings" | "models", label: string): NativeElement {
+  tool(id: string, on: boolean, picto: Picto, label: string): NativeElement {
     return h_flex().id(id).tooltip(label).relative().flex_1().min_w_0().h(40).items_center().justify_center().rounded(10).border_1()
       .border_color(on ? "#6B6CF5" : CLEAR).when(on, (el) => el.bg("#2A2B5E")).when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
       .child(icon(picto, on ? "#F4F6F8" : "#C0C6CF", 19));
@@ -4047,7 +4790,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development" | "agents", picto: "inbox" | "issues" | "devs" | "models", label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "settings" | "briefs", picto: Picto, label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -4059,9 +4802,9 @@ export default class Console extends View {
     // The rail's server narrows the projects; each keeps its place in the whole list (its colour, its id).
     const projects = all.map((project, index) => ({ project, index })).filter(({ project }) => onServer(server, project.host));
     const state = projectsState(this.projects, this.projectsError);
-    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, fold: true }, cx);
-    const opened = this.openedNow();
-    const own = () => this.scope === "project" && all.length > 1;
+    // A project's line shows its own page: what is under way, then what is to do.
+    const choose = (host: string, cx: Context) => this.navigate({ kind: "project", host, page: "issues" }, cx);
+    const own = () => this.scope === "project";
     const shown = this.hostOnScreen() ?? "";
     const waiting = this.waitingItems();
     return v_flex().w(248).flex_none().h_full().bg("#161920").border_r_1().border_color("#262A33").text_size(14).text_color("#EAEDF1")
@@ -4070,11 +4813,14 @@ export default class Console extends View {
         .child(div().flex_none().text_color("#F4F6F8").child("La")).child(div().flex_none().text_color("#8E8FF9").child("Console")))
       .child(v_flex().flex_1().min_h_0().w_full().pt(12).pb(12).px(10).gap(4)
       .child(h_flex().id("tools").flex_none().w_full().gap(4).mb(10).pb(10).border_b_1().border_color("#262A33")
+        // Briefs first: every development starts from one, before Pilot makes its tickets.
+        .child(item("briefs", "brief", "Briefs : le point de départ de chaque développement"))
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
-        .child(item("issues", "issues", "Issues"))
-        .child(item("development", "devs", "Development"))
-        .child(item("agents", "models", "Modèles : l’outil, le modèle et l’effort de chaque rôle")))
+        // Suivi: the work under way on every forge, team by team (it takes the place of Issues and Development).
+        .child(item("development", "follow", "Suivi : le travail en cours, par forge"))
+        // The project's settings, the preview's launch list and the agents' models: the menu has no line of a project's own for them.
+        .child(item("settings", "settings", "Paramètres : la prévisualisation et les modèles du projet")))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -4082,18 +4828,16 @@ export default class Console extends View {
       .when(state === "loading", (el) => el.child(div().mx(10).mb(6).text_size(12).text_color("#9AA2AD").child("Chargement…")))
       .child(v_flex().id("projects").flex_1().min_h_0().w_full().gap(4).overflow_y_scrollbar().children((state === "list" || state === "single" ? projects : []).flatMap(({ project, index }) => {
         const mine = (this.missions ?? []).filter((mission) => (mission.host ?? "") === project.host || (!this.projects?.length));
-        // The project whose own page (or a ticket opened from it) is shown; never lit with a general entry.
-        const on = shown === project.host && all.length > 1 && own() && this.page !== "inbox";
+        // The project whose own page is shown; a ticket open under it is selected itself, and the project is not.
+        const on = shown === project.host && own() && this.page === "issues" && !pilotShown && !browserShown;
         const up = this.hostUp(project);
         const hot = waiting.filter((one) => (one.host ?? "") === project.host || !this.projects?.length).length;
         const issues = this.issueCount(project.host);
-        const missionsError = Boolean(this.hostLists.get(project.host)?.missionsError);
-        const unfolded = all.length === 1 || opened.includes(project.host);
         return [
           h_flex().id(`project-${index}`).flex_none().w_full().items_center().gap(10).px(10).py(8).rounded(10).border_1().border_color(on ? "#6B6CF5" : CLEAR)
             .when(on, (el) => el.bg("#2A2B5E"))
-            .when(all.length > 1, (el) => el.cursor_pointer().on_click((_event, cx) => choose(project.host, cx)))
-            .when(all.length > 1 && !on, (el) => el.hover((style) => style.bg("#1C2029")))
+            .cursor_pointer().on_click((_event, cx) => choose(project.host, cx))
+            .when(!on, (el) => el.hover((style) => style.bg("#1C2029")))
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
@@ -4101,32 +4845,30 @@ export default class Console extends View {
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
-          // An unfolded project's own menu, as V4's: its issues and its developments, each with its count; the
-          // developments in progress follow, under it. Folded, a project shows its line only.
-          ...(unfolded && all.length > 1 ? [v_flex().id(`sub-${index}`).flex_none().w_full().gap(1).pt(2).pl(22).children(([["issues", "issues", "Issues", issues], ["development", "devs", "Development", missionsError || !this.hostLists.get(project.host)?.missions ? undefined : mine.length]] as const)
-            .map(([page, picto, label, count]) => {
-              const lit = on && own() && !pilotShown && !browserShown && this.page === page;
-              return h_flex().id(`sub-${index}-${page}`).flex_none().items_center().gap(8).py(5).px(10).rounded(8).text_size(13).text_color(lit ? "#F4F6F8" : "#C0C6CF")
-                .when(lit, (el) => el.font_semibold().bg("#20242D")).when(!lit, (el) => el.hover((style) => style.bg("#20242D")))
-                .cursor_pointer().on_click((_event, cx) => this.navigate({ kind: "project", host: project.host, page }, cx))
-                .child(icon(picto, lit ? "#F4F6F8" : "#9AA2AD", 14)).child(div().flex_1().min_w_0().whitespace_nowrap().child(label))
-                .when(count !== undefined, (el) => el.child(div().flex_none().text_size(12).text_color("#9AA2AD").child(String(count))));
-            }))] : []),
-          // Each mission opens its page, as from the Development list (its host and key, the page of its stage);
-          // the open one is white and bold (`.cur`), the others muted (`.cur.mu`).
-          ...(unfolded ? mine : []).map((mission) => {
+          // Its tickets under way (handed to the Pilot or launched), two lines each: its key and title, then who has it in
+          // hand and since when (the human's first). The one open is selected, its project is not; a click opens its page.
+          ...[...mine].sort((a, b) => Number(situationOf(b).tone === "human") - Number(situationOf(a).tone === "human")).map((mission) => {
             const open = this.page === "request" && ticketId(mission.host, mission.issueKey) === this.here();
-            // Selected (as Development or Pilote are) while its page is the one shown; only bold under Pilot or a browser.
+            // Selected while its page is the one shown; only bold under Pilot or a browser.
             const current = open && !pilotShown && !browserShown;
-            return h_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().justify_between().items_center().gap(6).pl(48).pr(10).py(4).rounded(8).text_size(12.5).border_1()
+            const situation = situationOf(mission);
+            const since = situation.since ? shortSince(situation.since, Date.now()) : "";
+            const old = this.part === "nav" || this.part === "rail" ? this.oldBy.get(mission.host ?? "") : (() => { const age = listAge(this.hostLists.get(mission.host ?? ""), Date.now()); return age ?? undefined; })();
+            return v_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().ml(12).px(10).py(7).gap(4).rounded(8).border_1()
               .border_color(current ? "#6B6CF5" : CLEAR).bg(current ? "#2A2B5E" : CLEAR)
-              .text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold())
-              .cursor_pointer().hover((style) => style.bg("#20242D").text_color("#ffffff"))
+              .cursor_pointer().hover((style) => style.bg(current ? "#2A2B5E" : "#20242D"))
               .on_click((_event, cx) => {
                 if (!open) this.navigate({ kind: "open", key: mission.issueKey, host: mission.host }, cx);
                 else if (!current) this.showConsoleTab(); // its page is under Pilot or a browser: back to it, drafts kept
               })
-              .child(mission.issueKey).child(div().flex_none().text_size(11.5).text_color(open ? "#C0C6CF" : "#9AA2AD").child(stageName(mission.stage)));
+              .child(h_flex().min_w_0().gap(8).items_center()
+                .child(div().flex_none().font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#F4F6F8").child(mission.issueKey))
+                .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold()).child(mission.title)))
+              .child(h_flex().min_w_0().gap(6).items_center()
+                .child(this.situationPill(situation))
+                .when(since !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#9AA2AD").child(since))))
+              // A list not read again, or too old: its rows say so, and since when, never a state shown as current.
+              .when(old !== undefined, (el) => el.child(div().id(`menu-old-${mission.host ?? ""}-${mission.issueKey}`).truncate().text_size(11).text_color("#F1C25B").child(oldLine(old!, Date.now()))));
           }),
         ];
       }))));
@@ -4187,13 +4929,33 @@ export default class Console extends View {
       this.show(command.page, cx);
     }
     else if (command.kind === "server") {
-      // A server chosen is also the project on screen; a ticket of another server leaves the page.
-      this.server = command.host !== null && this.servers().some((project) => project.host === command.host) ? command.host : null;
-      if (this.server !== null) {
-        this.project = this.server;
-        if (this.page === "request" && (this.requestedHost ?? "") !== this.server) this.page = "issues";
-        this.refresh(cx);
+      // Sent by a rail drawn before the server left: nothing, the server shown stays.
+      if (!this.servers().some((project) => project.host === command.host)) return void (this.refused = true);
+      // The page left on the server shown is kept, to be found again when the operator comes back to it.
+      const from = this.serverNow();
+      if (from !== null && from !== command.host) {
+        this.left.set(from, this.page === "request" && (this.requestedHost ?? "") === from ? { page: "request", ticket: this.requested, scope: this.scope } : { page: this.page === "request" ? "issues" : this.page, scope: this.scope });
       }
+      // A brief folder open belongs to the server left: the list of the one chosen.
+      if (this.briefOpen && this.briefOpen.host !== command.host) this.briefOpen = null;
+      // A server chosen is also the project on screen.
+      this.server = command.host;
+      this.project = this.server;
+      // The settings' own choice of a project gives way to the rail's: the page never writes to the server left.
+      // A list being edited goes with it only when it is another server's.
+      if (from !== command.host) {
+        this.settingsHost = undefined;
+        this.agentsOpen = null;
+        if (this.launchEdit && this.launchEdit.host !== command.host) this.launchEdit = null;
+      }
+      // Back on a server: its page as it was left, the ticket included. A first visit keeps the page shown, except a
+      // ticket, which belongs to the server left: its project's page.
+      const back = from !== command.host ? this.left.get(command.host) : undefined;
+      if (back?.page === "request" && back.ticket) return void this.open(back.ticket, cx, command.host);
+      // The page comes back as it was left: a general entry lit in the menu, or the project's own page.
+      if (back) { this.page = back.page; this.scope = back.scope; }
+      else if (this.page === "request" && (this.requestedHost ?? "") !== this.server) this.page = "issues";
+      this.refresh(cx);
       cx.notify();
     } else if (command.kind === "project") {
       // Sent by a menu drawn before the server left, or before another was chosen on the rail: nothing.
@@ -4208,7 +4970,7 @@ export default class Console extends View {
       } else if (!this.openedNow().includes(command.host)) this.opened = [...this.openedNow(), command.host];
       this.project = command.host || undefined;
       this.scope = "project";
-      if (command.page) this.page = command.page; // a line of the project's own menu: its page, of that project
+      if (command.page) { this.page = command.page; this.settingsHost = undefined; } // a line of the project's own menu: its page, of that project
       // The project is what the page shows; unfolded to find the line of its ticket on screen, that ticket stays.
       else if (this.page === "inbox" || (this.page === "request" && (this.requestedHost ?? "") !== command.host)) this.page = "issues";
       this.refresh(cx);
@@ -4217,12 +4979,20 @@ export default class Console extends View {
     else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
+  /** The side menu's copy: which hosts' lists the page copy told as old. */
+  oldBy = new Map<string, { since: number; failed: boolean }>();
+
+  /** The page copy's lists, told to the side menu now, whichever page is in front (a hidden page draws nothing). */
+  tellNow() {
+    if (this.part === "page") this.tell();
+  }
+
   /** What the side menu and the tab strip draw from, told once each time it changes. */
   tell() {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => { const old = listAge(lists, Date.now()); return [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null, ...(old ? { old } : {}) }]; }),
       server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
@@ -4252,6 +5022,7 @@ export default class Console extends View {
     this.scope = state.scope ?? "all";
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
+    this.oldBy = new Map(state.hosts.flatMap(([host, one]) => one.old ? [[host, one.old] as const] : []));
     this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up, outdated: one.outdated }]));
   }
 
@@ -4430,7 +5201,7 @@ export default class Console extends View {
       }
       show(target);
       const outcome = await this.sendPages(target, rest);
-      if (outcome === "sent") return void this.closePreviewWindow();
+      if (outcome === "sent") return;
       if (outcome === "failed") return void (this.browserError = "Impossible d’ouvrir la page");
       this.dropBrowser(target);
     }
@@ -4554,7 +5325,6 @@ export default class Console extends View {
     const host = this.part ? state?.pilotHost : this.hostOnScreen();
     const name = this.part ? state?.pilotName ?? "" : this.projectName(host);
     const address = pilotAddress(terminals(), pilotOfHost(host));
-    const several = ((this.part ? state?.projects : this.projects)?.length ?? 0) > 1;
     const on = tab === "pilot";
     const live = address !== undefined || on;
     // A real tab: the whole rectangle (the strip's full height, padding included) takes the click, with the pointer,
@@ -4564,7 +5334,7 @@ export default class Console extends View {
       .text_size(12.5).text_color(on ? "#ffffff" : "#C0C6CF")
       .child(h_flex().flex_1().items_center().gap(8).px(18)
         .child(div().w(7).h(7).rounded_full().bg(address ? "#4DD4AE" : "#4A515B"))
-        .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child(several && name ? `PILOT · ${name}` : "PILOT"))
+        .child(div().font_family("JetBrains Mono").when(on, (el) => el.font_semibold()).child("PILOT"))
         .when(!address, (el) => el.child(div().text_size(11.5).text_color("#9AA2AD").child("terminal de Pilot non connecté"))))
       // The selected tab's accent line, at the bottom.
       .child(div().flex_none().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR));
@@ -4602,32 +5372,33 @@ export default class Console extends View {
     [...starting, ...this.browserJobs.filter((job) => job.kind === "new")].forEach((queued, index) => {
       browserTabs.push(browserTab(`starting-${index}`, "NAVIGATEUR", false, false, "ouverture…", (cx) => this.cancelBrowserStart(cx, queued), () => {}));
     });
+    // The pages pinned from their title: a tab each, between PILOT and the browsers. A click shows the page (the side
+    // menu's own gesture); the cross takes the tab away, never the page.
+    const published = shared("console.state") as ConsoleState | undefined;
+    const pinTabs = pinsOf(shared("console.pins")).map((pin, index) => {
+      const lit = shownTab === "console" && pinShown(pin, published);
+      return v_flex().id(`pin-tab-${index}`).h_full().min_w(56).border_r_1().border_color("#262A33").bg(lit ? "#0F1115" : CLEAR)
+        .text_size(12.5).text_color(lit ? "#ffffff" : "#C0C6CF")
+        .child(h_flex().flex_1().min_w_0().items_center().gap(8).pl(16).pr(10)
+          .child(icon("pin", lit ? "#8E8FF9" : "#6F7883", 12))
+          .child(div().min_w_0().truncate().font_family("JetBrains Mono").when(lit, (el) => el.font_semibold()).child(pin.label))
+          .child(h_flex().id(`pin-close-${index}`).w(20).h(20).flex_none().items_center().justify_center().rounded(5).text_size(13).text_color("#9AA2AD")
+            .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click((_event, cx) => { cx.stop_propagation(); setShared("console.pins", togglePin(pinsOf(shared("console.pins")), pin)); run("console.sync"); cx.notify(); }).child("×")))
+        .child(div().flex_none().h(2).w_full().bg(lit ? "#6B6CF5" : CLEAR))
+        .cursor_pointer().hover((style) => style.bg(lit ? "#0F1115" : "#20242D").text_color("#ffffff"))
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click((_event, cx) => this.navigate(pin.go, cx));
+    });
     const plus = h_flex().h_full().flex_none().items_center().gap(10).px(10)
       .child(h_flex().id("browser-open").w(26).h(26).flex_none().items_center().justify_center().rounded(6).text_size(15).text_color("#9AA2AD")
         .cursor_pointer().hover((style) => style.bg("#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click((_event, cx) => { const mark = this.navMark(); cx.spawn(async (cx) => this.browserRun(cx, { kind: "new", mark })); }).child("+"))
       .when(this.browserError !== "", (el) => el.child(div().text_size(11.5).text_color("#F1C25B").truncate().child(this.browserError)));
-    // No "+": it had no function, and a dead control is left out.
-    // The console's own page, as a tab after PILOT (always first): the ticket open (or the list shown), selected while the page area
-    // shows it; clicked, it brings the page back from Pilot or a browser.
-    const page = this.part ? state?.page ?? "issues" : this.page;
-    const requested = this.part ? state?.requested ?? "" : this.requested;
-    const consoleOn = shownTab === "console";
-    const consoleTab = v_flex().id("console-tab").h_full().flex_none().border_r_1().border_color("#262A33").bg(consoleOn ? "#0F1115" : CLEAR)
-      .text_size(12.5).text_color(consoleOn ? "#ffffff" : "#C0C6CF")
-      .child(h_flex().flex_1().items_center().gap(8).pl(18).pr(page === "agents" ? 10 : 18)
-        .child(div().font_family("JetBrains Mono").when(consoleOn, (el) => el.font_semibold()).child(consoleTabLabel(page, requested)))
-        // The settings close back to the tickets, as a browser's tab closes.
-        .when(page === "agents", (el) => el.child(h_flex().id("console-tab-close").w(20).h(20).flex_none().items_center().justify_center().rounded(5)
-          .text_size(13).text_color("#9AA2AD").cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff"))
-          .tooltip("Fermer les paramètres")
-          .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-          .on_click((_event, cx) => this.navigate({ kind: "show", page: "issues" }, cx)).child("×"))))
-      .child(div().flex_none().h(2).w_full().bg(consoleOn ? "#6B6CF5" : CLEAR))
-      .cursor_pointer().hover((style) => style.bg(consoleOn ? "#0F1115" : "#20242D").text_color("#ffffff"))
-      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-      .on_click(() => { if (!consoleOn) this.showConsoleTab(); });
+    // No tab for the console's own page: the side menu chooses it (a project, a ticket, Inbox, Suivi) and brings it back
+    // from Pilot or a browser.
     return h_flex().h(44).flex_none().w_full().items_stretch().bg("#0C0E12").border_b_1().border_color("#262A33")
       .child(live ? pilot.cursor_pointer().hover((style) => style.bg(on ? "#0F1115" : "#20242D").text_color("#ffffff"))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
@@ -4640,8 +5411,7 @@ export default class Console extends View {
           this.openPilot(address!, `Pilot · ${name || host || ""}`);
         })
         : pilot.opacity(0.55))
-      .child(consoleTab)
-      .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(browserTabs)).child(plus));
+      .when(this.part === "tabs", (el) => el.child(h_flex().h_full().min_w_0().items_stretch().children(pinTabs).children(browserTabs)).child(plus));
   }
 
   /** Pilot's terminal for a mission: the one the engine names, else the one of its host. */
@@ -4660,12 +5430,25 @@ export default class Console extends View {
     return (this.page === "request" ? this.requestedHost : undefined) ?? this.project ?? this.servers()[0]?.host;
   }
 
-  header(title: string, sub: NativeElement, right?: NativeElement): NativeElement {
+  /** A title's pin: small and grey before the title, in the accent colour once its page is a tab of the strip. */
+  pinMark(pin: Pin): NativeElement {
+    const on = pinsOf(shared("console.pins")).some((one) => samePin(one, pin));
+    return h_flex().id(`pin-${pin.label}`).flex_none().w(20).h(20).items_center().justify_center().rounded(5)
+      .tooltip(on ? "Retirer l’onglet" : "Épingler en onglet").cursor_pointer().hover((style) => style.bg("#20242D"))
+      .on_click((_event, cx) => { setShared("console.pins", togglePin(pinsOf(shared("console.pins")), pin)); run("console.sync"); cx.notify(); })
+      .child(icon("pin", on ? "#8E8FF9" : "#5B6370", 13));
+  }
+
+  header(picto: Picto, title: string, sub: NativeElement, right?: NativeElement, pin?: Pin): NativeElement {
+    // The title and the line under it hold in the pictogram's height (44), on every page. No line height set here:
+    // a bare number is read as a multiple of the text size, and the text leaves the row.
     return h_flex().h(52).flex_none().items_center().gap(14)
-      .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center().text_color("#B7B8FF").child("⚑"))
-      .child(v_flex().flex_1().min_w_0()
-        .child(div().text_size(22).font_semibold().truncate().child(title))
-        .child(sub.mt(3).text_size(13).text_color("#9AA2AD")))
+      .child(h_flex().w(44).h(44).flex_none().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E").items_center().justify_center().child(icon(picto, "#B7B8FF", 20)))
+      .child(v_flex().flex_1().min_w_0().h(44).justify_center().gap(1)
+        .child(h_flex().flex_none().min_w_0().items_center().gap(6)
+          .child(div().min_w_0().text_size(19).font_semibold().truncate().child(title))
+          .when(pin !== undefined, (el) => el.child(this.pinMark(pin!))))
+        .child(sub.flex_none().text_size(13).text_color("#9AA2AD")))
       .when(right !== undefined, (el) => el.child(right!));
   }
 
@@ -5940,39 +6723,47 @@ export default class Console extends View {
     return this.scope === "all" && this.servers().length > 1 ? pageLine(this.projectName(host), [state]) : state;
   }
 
-  /** A small label of the Inbox, as V4's pills: red for what blocks, amber for what is asked, green for what closes. */
-  pill(tone: "inc" | "dec" | "ok", label: string): NativeElement {
-    const [ink, edge, back] = tone === "inc" ? ["#FF8A7E", "#6E3129", "#2B1715"] as const : tone === "ok" ? ["#4DD4AE", "#1F5C49", "#10271F"] as const : ["#F1C25B", "#6B5218", "#2A2112"] as const;
-    return h_flex().flex_none().items_center().h(20).px(7).rounded(5).border_1().border_color(edge).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(label);
+  /** Who has a ticket in hand, as a small label: red the human, yellow an agent at work, orange a problem, grey nobody yet. */
+  situationPill(situation: Situation): NativeElement {
+    const [ink, back] = situation.tone === "human" ? ["#FF9B94", "#3A1B1D"] as const : situation.tone === "working" ? ["#F2D06B", "#3A321A"] as const
+      : situation.tone === "problem" ? ["#FFB27A", "#3D2717"] as const : ["#AEB5BF", "#22262D"] as const;
+    return div().flex_none().h(20).px(7).rounded(10).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(situation.text);
   }
 
-  /** One ticket of the Inbox (V4's row): its project and key, what it waits for and since when, then the ways to it. Nothing is answered here. */
-  inboxRow(item: InboxItem, first: boolean, open: ReturnType<typeof terminals>): NativeElement {
-    const index = Math.max(0, this.servers().findIndex((project) => project.host === (item.host ?? "")));
+  /**
+   * One notification of the Inbox: a sign in the colour of what it is (red: it waits for the human, orange: a problem),
+   * the ticket, what forge says of it (status, sub-tasks, who works, sprint, forge), and on the right when it arrived
+   * and since when it waits. The whole line opens the ticket. Nothing is answered here.
+   */
+  inboxRow(item: InboxItem, first: boolean): NativeElement {
+    const now = Date.now();
     const name = this.projectName(item.host);
-    const address = pilotAddress(open, pilotOfHost(item.host));
-    const since = item.since ? sinceLine(item.since, Date.now()) : "";
-    const button = (id: string, label: string, accent: boolean, act: (cx: Context) => void) => h_flex().id(id).flex_none().items_center().h(30).px(12).rounded(8).border_1()
-      .border_color(accent ? "#6B6CF5" : "#3A4049").bg(accent ? "#2A2B5E" : "#23272D").text_size(13).text_color(accent ? "#ffffff" : "#EAEDF1").when(accent, (el) => el.font_semibold())
-      .whitespace_nowrap().cursor_pointer().on_click((_event, cx) => act(cx)).child(label);
-    return v_flex().id(`inbox-${item.id}`).flex_none().w_full().px(16).py(12).when(!first, (el) => el.border_t_1().border_color("#22262C"))
-      .child(h_flex().items_start().gap(14)
-        .child(this.projectTile(name, index, 30))
-        .child(v_flex().flex_1().min_w_0()
-          .child(h_flex().flex_wrap().items_center().gap(8).font_semibold().text_color("#F4F6F8")
-            .child(div().font_medium().text_color("#9AA2AD").child([name, item.issueKey].filter(Boolean).join(" · ")))
-            .child(item.title)
-            .when(item.problems.length > 0, (el) => el.child(this.pill("inc", "Ticket bloqué")))
-            .when(item.waits !== undefined, (el) => el.child(this.pill(waitLabel(item.waits!).tone, waitLabel(item.waits!).text)))
-            .when(since !== "", (el) => el.child(div().flex_none().font_normal().text_size(12.5).text_color("#9AA2AD").child(`◷ ${since}`))))
-          .children(item.problems.map((problem) => div().mt(6).text_size(13.5).text_color("#F4F6F8").child(problem))))
-        .child(h_flex().flex_none().gap(6)
-          .child(button(`inbox-open-${item.id}`, item.issueKey, false, (cx) => this.open(item.issueKey, cx, item.host)))
-          .when(address !== undefined, (el) => el.child(button(`inbox-pilot-${item.id}`, "Voir Pilot", true, (cx) => {
-            if (!this.within(item.host)) return void cx.notify();
-            if (item.host) this.project = item.host; // Pilot's page is the one of the project on screen
-            this.carryOut({ kind: "pilot" }, cx);
-          })))));
+    const blocked = item.waits === undefined;
+    const [ink, edge, back] = blocked ? ["#FFB27A", "#6B4A22", "#3D2717"] as const : ["#FF9B94", "#6B2B2E", "#3A1B1D"] as const;
+    const sign = blocked ? "!" : item.waits === "review" || item.waits === "merge" ? "✓" : "?";
+    const meta = [
+      name,
+      ...(item.host && item.host !== name ? [item.host] : []),
+      ...(item.phase ? [PHASE[item.phase] ?? item.phase] : []),
+      ...(subtasksDone(item.subtasks) ? [subtasksDone(item.subtasks)] : []),
+      ...(item.working?.length ? [situationOf({ working: item.working }).text] : []),
+      ...(item.sprint ? [item.sprint] : []),
+    ].filter(Boolean);
+    return h_flex().id(`inbox-${item.id}`).flex_none().w_full().items_start().gap(14).px(18).py(14).when(!first, (el) => el.border_t_1().border_color("#22262C"))
+      .cursor_pointer().hover((style) => style.bg("#20242D")).on_click((_event, cx) => this.open(item.issueKey, cx, item.host))
+      .child(h_flex().flex_none().w(34).h(34).rounded(9).border_1().border_color(edge).bg(back).items_center().justify_center().text_size(15).font_semibold().text_color(ink).child(sign))
+      .child(v_flex().flex_1().min_w_0().gap(4)
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#C0C6CF").child(item.issueKey))
+          .child(div().flex_1().min_w_0().truncate().text_size(14.5).font_semibold().text_color("#F4F6F8").child(item.title)))
+        .children(item.problems.map((problem) => div().text_size(13.5).text_color("#EAEDF1").child(problem)))
+        .child(h_flex().flex_wrap().items_center().gap(8)
+          .when(item.problems.length > 0, (el) => el.child(this.situationPill({ tone: "problem", text: "Ticket bloqué" })))
+          .when(!blocked, (el) => el.child(this.situationPill({ tone: "human", text: waitLabel(item.waits!).text })))
+          .child(div().id(`inbox-meta-${item.id}`).text_size(12.5).text_color("#9AA2AD").child(meta.join(" · ")))))
+      .when(item.since !== undefined, (el) => el.child(v_flex().flex_none().items_end().gap(3)
+        .child(div().text_size(13).font_semibold().text_color("#EAEDF1").whitespace_nowrap().child(receivedText(item.since!, now)))
+        .child(div().text_size(12.5).whitespace_nowrap().text_color(waitsLong(item.since!, now) ? "#FF9B94" : "#9AA2AD").child(`attend depuis ${shortSince(item.since!, now)}`))));
   }
 
   /**
@@ -5982,7 +6773,6 @@ export default class Console extends View {
   inboxPage(): NativeElement[] {
     const server = this.serverNow();
     const items = this.inbox().filter((item) => onServer(server, item.host));
-    const open = terminals(); // read once for every row
     const lists = this.hosts().filter((host) => onServer(server, host) && this.offered(host)).map((host) => [host ?? "", this.hostLists.get(host ?? "")] as const);
     const said = [
       ...(this.projects === null && this.projectsError && !withoutInventory(this.projectsError) ? [`Projets illisibles : ${this.projectsError}`] : []),
@@ -5991,50 +6781,634 @@ export default class Console extends View {
     ];
     const loading = (this.projects === null && !this.projectsError) || lists.some(([, one]) => !one || (one.issues === null && !one.issuesError));
     const notes = said.map((text, index) => div().id(`inbox-note-${index}`).flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112").text_size(13.5).text_color("#F1C25B").child(text));
-    const head = this.header("Inbox", h_flex().child(pageLine(server === null ? "" : this.projectName(server), [items.length ? inboxLine(items.length) : loading ? "Chargement…" : said.length ? "Lecture incomplète" : inboxLine(0)])));
+    const oldest = items.flatMap((item) => item.since ? [item.since] : []).sort()[0];
+    const head = this.header("inbox", "Inbox", h_flex().child(pageLine(server === null ? "" : this.projectName(server), [items.length ? [inboxLine(items.length), ...(oldest ? [`le plus ancien attend depuis ${shortSince(oldest, Date.now())}`] : [])].join(" · ") : loading ? "Chargement…" : said.length ? "Lecture incomplète" : inboxLine(0)])), undefined, { label: "INBOX", go: { kind: "show", page: "inbox" } });
     if (!items.length) {
       return [head, ...notes, ...(loading || !notes.length ? [h_flex().flex_none().w_full().justify_center().p(40).rounded(12).border_1().border_dashed().border_color("#262A33").text_color("#6F7883")
         .child(loading ? "Chargement…" : "Aucun ticket ne demande votre attention.")] : [])];
     }
     return [head, ...notes, v_flex().id("inbox").flex_1().min_h_0().overflow_y_scrollbar()
-      .child(v_flex().flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029").children(items.map((item, index) => this.inboxRow(item, index === 0, open))))
+      .child(v_flex().flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029").children(inboxDays(items, Date.now()).flatMap((group, at) => [
+        div().id(`inbox-day-${at}`).flex_none().px(18).pt(14).pb(8).when(at > 0, (el) => el.border_t_1().border_color("#22262C")).text_size(11).font_semibold().text_color("#8C93A6").child(group.day.toUpperCase()),
+        ...group.items.map((item) => this.inboxRow(item, false))])))
       .when(loading, (el) => el.child(div().flex_none().px(16).py(10).text_size(12.5).text_color("#9AA2AD").child("Chargement…")))];
   }
 
+  /**
+   * A project's page (it takes the place of Issues and Development): what is under way, then what is to do (the
+   * preparations and the backlog, in its tracker's order), one under the other. What is asked of the human comes first
+   * in each, and stands out.
+   */
   issuesPage(): NativeElement[] {
     const { lists, up, pending } = this.chosenLists();
     const list = projectList(lists, "issues", up);
     const issues = list.rows;
-    const missions = lists?.missions;
-    // Drawn and inert: a new main ticket is a write to the tracker that decision 0005 does not allow yet.
-    const newTicket = h_flex().h(40).px(20).items_center().rounded(10).bg("#6B6CF5").text_size(14.5).font_semibold().text_color("#ffffff").opacity(0.4).child("Nouveau ticket");
+    const asked = (issue: IssueSummary) => situationOf(issue).tone === "human";
+    const first = (rows: IssueSummary[]) => [...rows.filter(asked), ...rows.filter((issue) => !asked(issue))];
+    const going = issues ? first(issues.filter((issue) => started(issue))) : undefined;
+    const todo = issues ? first(issueSections(issues.filter((issue) => !started(issue))).flatMap((section) => section.issues)) : undefined;
+    const counts = issues ? [`${going!.length} en cours`, `${todo!.length} à faire`, ...(issues.some(asked) ? [`${issues.filter(asked).length} pour toi`] : [])]
+      : [countLine(pending?.issues ? null : issues, list.error, "ticket", "tickets")];
+    const block = (id: string, title: string, rows: IssueSummary[] | undefined, empty: string) => v_flex().flex_none().w_full().gap(8)
+      .child(div().text_size(12).font_semibold().text_color("#9AA2AD").child(rows ? `${title} · ${rows.length}` : title))
+      .child(v_flex().id(id).flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029")
+        .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
+          : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
     return [
-      this.header("Issues", h_flex().child(pageLine(this.listName(), [countLine(pending?.issues ? null : issues, list.error, "issue", "issues"), countLine(pending?.missions ? null : missions, lists?.missionsError ?? "", "mission en cours", "missions en cours")]))),
-      this.list("issues", "", issues ? issueSections(issues).flatMap((section, index) => [
-        ...(section.title === null ? [] : [this.sectionTitle(`issues-section-${index}`, section.title, section.issues.length, index === 0)]),
-        ...section.issues.map((issue) => this.row(`issue-${issue.host ?? ""}-${issue.key}`, issue.key, issue.title, this.rowSide(issue.host, issue.status), issue.host)),
-      ]) : undefined,
-        list.error, "Aucune issue ouverte", newTicket, list.problems, pending?.issues),
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), this.previewMainButton(),
+        this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
+      ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
+      v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
+        .children(listProblems(list.problems).map((problem) => this.note(problem, "#F1C25B")))
+        .child(block("project-going", "EN COURS", going, "Aucun ticket en cours"))
+        .child(block("project-todo", "À FAIRE", todo, "Rien à faire")),
     ];
+  }
+
+  /** A ticket's line on its project's page: key, title, who has it in hand; under them, since when and its sub-tasks. */
+  ticketRow(issue: IssueSummary, first: boolean): NativeElement {
+    const situation = situationOf(issue);
+    const human = situation.tone === "human";
+    const meta = [
+      ...(this.everyProject() ? [this.projectName(issue.host)] : []),
+      ...(situation.since ? [shortSince(situation.since, Date.now())] : []),
+      ...(subtasksDone(issue.subtasks) ? [subtasksDone(issue.subtasks)] : []),
+      ...(issue.problems ?? []).map((problem) => problem.text),
+    ];
+    return h_flex().id(`issue-${issue.host ?? ""}-${issue.key}`).w_full().items_start().gap(12).px(14).py(11).when(!first, (el) => el.border_t_1().border_color("#22262C"))
+      .when(human, (el) => el.bg("#231416").border_l_2().border_color("#FF6B62"))
+      .cursor_pointer().hover((style) => style.bg(human ? "#2A1719" : "#20242D"))
+      .on_click((_event, cx) => this.open(issue.key, cx, issue.host))
+      .child(div().flex_none().w(56).pt(1).font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#F4F6F8").child(issue.key))
+      .child(v_flex().flex_1().min_w_0().gap(3)
+        .child(div().truncate().text_size(14).text_color("#EAEDF1").child(issue.title))
+        .when(meta.length > 0, (el) => el.child(div().truncate().text_size(12).text_color("#9AA2AD").child(meta.join(" · ")))))
+      .child(this.situationPill(situation));
+  }
+
+  /**
+   * Suivi: the work under way, forge by forge. Each forge's team (its Pilot, then its executors, as forge status lists
+   * them): what each does and on which ticket; one free says so. A click on a ticket opens it.
+   */
+  suiviPage(): NativeElement[] {
+    const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const busy = forges.flatMap((project) => this.hostLists.get(project.host)?.team ?? []).filter((member) => member.kind !== "control" && member.mission).length;
+    const free = forges.flatMap((project) => this.hostLists.get(project.host)?.team ?? []).filter((member) => member.kind !== "control" && !member.mission).length;
+    return [
+      this.header("follow", "Suivi", h_flex().child(pageLine("", [`${busy} au travail`, `${free} libre${free > 1 ? "s" : ""}`])), undefined, { label: "SUIVI", go: { kind: "show", page: "development" } }),
+      v_flex().id("suivi").flex_1().min_h_0().gap(20).overflow_y_scrollbar().children(forges.map((project) => this.forgeTeam(project))),
+    ];
+  }
+
+  /** One forge's team, as a row of columns: its Pilot first, then each executor. */
+  forgeTeam(project: Project): NativeElement {
+    const lists = this.hostLists.get(project.host);
+    const team = lists?.team;
+    const issues = lists?.issues ?? [];
+    const issue = (key: string) => issues.find((one) => one.key === key);
+    const small = (text: string) => div().text_size(10.5).font_semibold().text_color("#7F8798").child(text.toUpperCase());
+    // What forge says of a member: its agents as lines, its limits as small tiles.
+    const LIMITS = ["Mémoire", "CPU", "Disque", "Type"];
+    const facts = (id: string, member: TeamMember) => {
+      const rows = memberFacts(member, lists?.size, lists?.agents);
+      const lines = rows.filter(([label]) => !LIMITS.includes(label)), tiles = rows.filter(([label]) => LIMITS.includes(label));
+      return !rows.length ? [] : [v_flex().id(`${id}-facts`).gap(8).mt(4).pt(10).border_t_1().border_color("#262A33")
+        .children(lines.map(([label, value]) => v_flex().gap(2).child(small(label)).child(div().text_size(12.5).text_color("#E6E9F0").child(value))))
+        .when(tiles.length > 0, (el) => el.child(h_flex().flex_wrap().items_stretch().gap(6).mt(2).children(tiles.map(([label, value]) =>
+          v_flex().flex_1().min_w(110).gap(3).px(9).py(7).rounded(8).bg("#1C2029").border_1().border_color("#262A33")
+            .child(small(label)).child(div().text_size(12.5).font_semibold().text_color("#F4F6F8").child(value))))))];
+    };
+    const column = (id: string, name: string, state: { text: string; tone: Situation["tone"] }, body: NativeElement[], member?: TeamMember) =>
+      v_flex().id(id).flex_1().min_w(240).gap(8).p(14).rounded(12).border_1().border_color(name === "Pilote" ? "#34386A" : "#262A33").bg("#161920")
+        .child(h_flex().items_center().gap(8).child(div().flex_1().text_size(15).font_semibold().text_color("#F4F6F8").child(name)).child(this.situationPill(state)))
+        .children(body)
+        .children(member ? facts(id, member) : []);
+    const work = (key: string, line: string, human: boolean) => {
+      const found = issue(key);
+      return v_flex().id(`suivi-work-${project.host}-${key}`).gap(3).px(10).py(8).rounded(9).border_1().border_color(human ? "#6B2B2E" : "#2A2F37").bg(human ? "#231416" : "#1C2029")
+        .cursor_pointer().hover((style) => style.border_color("#4A4F66"))
+        .on_click((_event, cx) => this.open(key, cx, project.host))
+        .child(div().font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#F4F6F8").child(key))
+        .when(found !== undefined, (el) => el.child(div().text_size(13).text_color("#EAEDF1").child(found!.title)))
+        .child(div().text_size(12).text_color("#9AA2AD").child(line));
+    };
+    const idle = (text: string) => div().px(2).py(4).text_size(12.5).text_color("#6F7883").child(text);
+    const columns: NativeElement[] = [];
+    if (team) {
+      // The Pilot: the preparations it works on or waits on, as the tickets say (its session holds no mission).
+      const preparing = issues.filter((one) => one.pilot);
+      const asked = preparing.filter((one) => situationOf(one).tone === "human");
+      columns.push(column(`suivi-pilot-${project.host}`, "Pilote",
+        asked.length ? { text: "Attend ta réponse", tone: "human" } : preparing.some((one) => one.pilot!.state === "working") ? { text: "Au travail", tone: "working" } : { text: "Libre", tone: "queued" },
+        preparing.length ? preparing.map((one) => work(one.key, `${situationOf(one).text}${one.pilot ? ` · ${shortSince(one.pilot.since, Date.now())}` : ""}`, situationOf(one).tone === "human")) : [idle("Aucune préparation")], team.find((one) => one.kind === "control")));
+      for (const member of team.filter((one) => one.kind !== "control")) {
+        const mission = member.mission;
+        const blocked = member.session === "blocked";
+        const state = !member.present ? { text: "Absent", tone: "problem" as const } : !mission ? { text: "Libre", tone: "queued" as const }
+          : blocked ? { text: "Attend une réponse", tone: "human" as const } : member.session === "working" ? { text: "Au travail", tone: "working" as const }
+          : member.session === "lost" || member.session === "exited" ? { text: "Session arrêtée", tone: "problem" as const } : { text: "En attente", tone: "queued" as const };
+        const verb = mission?.kind === "qa" ? "test" : mission?.kind === "rebase" ? "rebase" : "dev";
+        columns.push(column(`suivi-${project.host}-${member.name}`, agentName(member.name), state,
+          mission ? [work(mission.ticket, `${mission.subtask} · ${verb}`, blocked)] : [idle("Sans mission")], member));
+      }
+    }
+    const size = lists?.size, agents = lists?.agents;
+    const about = forgeFacts(size, agents).filter(([label]) => label !== "Connexions");
+    const tools = agents ? (Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).map((tool) => [TOOL_NAMES[tool], agents.credentials[tool] === true] as const) : [];
+    // The forge: its name, then the machine's figures, then what forge says of the project, in one panel.
+    const writing = this.agentsWriting(project.host);
+    const said = this.agentsNote(project.host, lists?.assignNote, !!lists?.assignFailed);
+    const give = (role: AgentRole, next: AgentProfile) => writing ? undefined : (cx: Context) => this.assign(project.host, role, next, cx);
+    const panel = v_flex().id(`suivi-facts-${project.host}`).w_full().gap(14).p(16).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(h_flex().items_center().gap(10)
+        .child(div().font_family("JetBrains Mono").text_size(15).font_semibold().text_color("#F4F6F8").child(project.host))
+        .child(div().text_size(13).text_color("#9AA2AD").child(project.name && project.name !== project.host ? project.name : "")))
+      .when(size !== undefined, (el) => el.child(h_flex().id(`suivi-machine-${project.host}`).flex_wrap().gap(8).children(machineFacts(size!).map(([figure, name]) =>
+        v_flex().flex_1().min_w(130).gap(2).px(12).py(10).rounded(10).bg("#1C2029").border_1().border_color("#262A33")
+          .child(div().text_size(20).font_semibold().text_color("#F4F6F8").child(figure))
+          .child(div().text_size(12).text_color("#9AA2AD").child(name))))))
+      .when(about.length > 0 || tools.length > 0, (el) => el.child(h_flex().flex_wrap().items_start().gap(20)
+        .children(about.map(([label, value]) => v_flex().flex_1().min_w(260).gap(3).child(small(label)).child(div().text_size(12.5).text_color("#E6E9F0").child(value))))
+        .when(tools.length > 0, (el) => el.child(v_flex().flex_1().min_w(260).gap(5).child(small("Connexions"))
+          .child(h_flex().flex_wrap().gap(6).children(tools.map(([name, held]) => h_flex().flex_none().items_center().gap(6).h(22).px(8).rounded(11).border_1()
+            .border_color(held ? "#1F5C49" : "#2A2F37").bg(held ? "#10271F" : "#1C2029").text_size(12).text_color(held ? "#4DD4AE" : "#7F8798")
+            .child(div().flex_none().w(6).h(6).rounded(3).bg(held ? "#4DD4AE" : "#4A5066")).child(held ? name : `${name} : non`))))))))
+      // The agents: each role's tool, model and effort, chosen here (forge agents set); a tool the host cannot run cannot be chosen.
+      .when(agents !== undefined, (el) => el.child(v_flex().id(`suivi-agents-${project.host}`).gap(10).pt(14).border_t_1().border_color("#262A33")
+        .child(h_flex().flex_wrap().items_start().gap(20).children((["pilot", "dev", "qa"] as AgentRole[]).map((role) => {
+          const now = agents!.roles[role];
+          return v_flex().flex_1().min_w(300).gap(6)
+            .child(small(ROLE_NAMES[role]))
+            .child(h_flex().flex_wrap().gap(6).children(toolChoices(agents!, role).map((choice) => {
+              const can = choice.held && !choice.on && !writing;
+              return h_flex().id(`suivi-tool-${project.host}-${role}-${choice.tool}`).flex_none().items_center().gap(6).h(30).px(11).rounded(8).border_1()
+                .border_color(choice.on ? "#6B6CF5" : choice.held && !writing ? "#3A4049" : "#262A33").bg(choice.on ? "#2A2B5E" : choice.held && !writing ? "#23272D" : "#181B21")
+                .text_size(13).text_color(choice.on ? "#ffffff" : choice.held && !writing ? "#EAEDF1" : "#5F6675").when(choice.on, (chip) => chip.font_semibold())
+                .when(can, (chip) => chip.cursor_pointer().hover((style) => style.border_color("#6B6CF5")).on_click((_event, cx) => this.assign(project.host, role, choice.next, cx)))
+                .child(lists?.assigning === role && !choice.on ? choice.name : choice.on ? `● ${choice.name}` : choice.name);
+            })))
+            .child(h_flex().flex_wrap().items_center().gap(6)
+              .child(this.agentSelect(`suivi-model-${project.host}-${role}`, lists?.assigning === role ? "Réglage en cours…" : now.model ?? "Modèle par défaut", [
+                { key: "", label: "Par défaut", on: now.model === null, act: give(role, nextProfile(agents!, now, { model: null })) },
+                ...modelChoices(agents!, now).map((m) => ({ key: m, label: m, on: now.model === m, act: give(role, nextProfile(agents!, now, { model: m })) })),
+                ...(agents!.models ? [] : [{ key: "loading", label: "Chargement des modèles…", on: false }]),
+              ], 210))
+              .child(this.agentSelect(`suivi-effort-${project.host}-${role}`, now.effort ? `Effort ${EFFORT_NAMES[now.effort]}` : "Effort par défaut", [
+                { key: "", label: "Par défaut", on: now.effort === null, act: give(role, nextProfile(agents!, now, { effort: null })) },
+                ...effortChoices(agents!, now).map((e) => ({ key: e, label: EFFORT_NAMES[e], on: now.effort === e, act: give(role, nextProfile(agents!, now, { effort: e })) })),
+              ], 170)));
+        })))
+        .children(toolChoices(agents!, "dev").filter((choice) => !choice.held).map((choice) => div().text_size(12).text_color("#7F8798").child(NO_LOGIN[choice.tool])))
+        .when((["pilot", "dev", "qa"] as AgentRole[]).some((role) => agents!.roles[role].agent === "opencode") && !agents!.credentials.opencode, (el) => el.child(div().text_size(12).text_color("#7F8798")
+          .child("Sans connexion, OpenCode n’a que ses modèles gratuits (opencode/…) : forge add opencode depuis votre poste pour vos fournisseurs.")))
+        .when(said !== null, (el) => el.child(h_flex().items_center().gap(12)
+          .child(div().min_w_0().text_size(12.5).text_color(said!.warn ? "#F1C25B" : "#9AA2AD").child(said!.text))
+          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.child(h_flex().id(`suivi-restart-pilot-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+            .text_size(12.5).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((style) => style.text_color("#ffffff"))
+            .child("Relancer le Pilote maintenant").on_click((_event, cx) => this.restartFromSuivi(project.host, cx))))))))
+      .when(!!lists?.sizeError, (el) => el.child(this.note(`Taille de la forge illisible : ${lists!.sizeError}`, "#F1C25B")));
+    return v_flex().id(`suivi-forge-${project.host}`).flex_none().w_full().gap(10)
+      .child(panel)
+      .child(team ? h_flex().w_full().gap(10).items_stretch().children(columns)
+        : this.note(lists?.teamError ? `Équipe illisible : ${lists.teamError}` : "Chargement…", lists?.teamError ? "#F1C25B" : "#9AA2AD"));
+  }
+
+  // ---- the base branch's preview, without a ticket (forge preview --main) ----
+  /** Per host: while its base branch's preview starts, and why one did not; the terminal itself is in the shared store. */
+  mainPreviews = new Map<string, { starting: boolean; error?: string }>();
+
+  /**
+   * Prévisualiser, on the Issues page: the project's base branch run in the host's preview container, in a terminal
+   * over the console, as Voir does for a ticket. Without a launch list, it opens the Prévisualisation settings.
+   */
+  previewMainButton(): NativeElement | undefined {
+    const host = this.hostOnScreen();
+    if (!host) return undefined;
+    const state = this.launchBy.get(host);
+    const run = this.mainPreviews.get(host);
+    const button = h_flex().id("preview-main").flex_none().h(36).px(16).gap(8).items_center().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E")
+      .text_size(14).font_semibold().text_color("#F4F6F8").child("▶").child(run?.starting ? "Prévisualisation…" : "Prévisualiser");
+    const unread = !state?.read;
+    const act = unread || run?.starting ? undefined
+      : state!.previewMain ? (cx: Context) => this.previewMain(host, cx)
+      : (cx: Context) => { this.settingsTab = "preview"; this.navigate({ kind: "show", page: "settings" }, cx); };
+    const tip = state?.previewMain ? "Lance la branche de base dans le container d’aperçu de l’hôte, sans ticket"
+      : unread ? "Lecture de la liste de lancement…" : "Aucune liste de lancement : l’écrire dans Paramètres › Prévisualisation";
+    return v_flex().flex_none().items_end().gap(4)
+      .child(act ? button.tooltip(tip).cursor_pointer().hover((style) => style.bg("#33357A")).on_click((_event, cx) => act(cx)) : button.tooltip(tip).opacity(0.5))
+      .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
+  }
+
+  /**
+   * Starts the base branch's preview, in place of the last one: its terminal (kept across a reload of the screens) is
+   * ended first, with what runs in it, so a second preview is never refused. A terminal stays live on a shell once
+   * forge has exited: being live says nothing of a preview still running, and is never a reason to show it again.
+   */
+  previewMain(host: string, cx: Context) {
+    const argv = this.launchBy.get(host)?.previewMain;
+    let run = this.mainPreviews.get(host);
+    if (!run) this.mainPreviews.set(host, (run = { starting: false }));
+    if (!argv || run.starting) return;
+    const title = `Prévisualisation · ${this.projectName(host) || host}`;
+    const known = mainPreviewTerminals(shared("console.mainPreviews"))[host];
+    run.starting = true;
+    run.error = undefined;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const failed = "Le terminal de la prévisualisation n’a pas démarré.";
+      try {
+        // The last preview's terminal ends first (its preview with it): forge allows one preview per host from this Mac.
+        // A terminal the core no longer lists is gone already.
+        const gone = known === undefined || browserState(terminals(), known) === "unlisted" || await this.endTerminal(known);
+        if (!gone) run.error = "La prévisualisation précédente ne s’arrête pas : fermez sa fenêtre, puis recliquez.";
+        else {
+          const started = await hc(deliveryStart(argv, home()));
+          const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+          if (typeof address === "string") {
+            setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
+            // Shown over the project's page only: never over Pilot, a browser or another page chosen meanwhile.
+            if (this.page === "issues" && this.hostOnScreen() === host && (!this.part || tabOf(shared("console.tab")) === "console")) this.showTerminal(address, title);
+          } else run.error = failed;
+        }
+      } catch {
+        run.error = failed;
+      }
+      run.starting = false;
+      cx.notify();
+    });
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------
   /** Each host's settings as last read; `busy`: the target being written; `note`: what the last write said. */
-  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean; restart: boolean }>();
-  /** The project the page shows when chosen there or from a ticket; else the project on screen. */
-  agentsHost: string | undefined = undefined;
+  agentsBy = new Map<string, { view: AgentsView | null; error: string; loading: boolean; busy: string | null; note: string; warn: boolean }>();
+
+  // ---- Briefs: the documents every development starts from, by project ------------------------------------------
+  /** The folder open on the Briefs page, and the file read there (its main document until another is chosen). */
+  briefOpen: { host: string; set: string; entry?: string; path?: string } | null = null;
+  briefFiles = new Map<string, { files?: BriefFile[]; error?: string }>();
+  /** Each set's entries (`briefs.entries`): absent while unread; an error leaves the set shown whole. */
+  briefEntriesBy = new Map<string, EntriesRead>();
+  briefTexts = new Map<string, { text?: string | null; bytes?: number; error?: string }>();
+  briefFilter: "all" | BriefState | "pull" = "all";
+  briefProject: string | null = null;
+  briefFilesShown = false;
+
+  /** A host's brief folders and the tickets that come from them; then each folder's files and its main document. */
+  readBriefs(host: string | undefined, cx: Spawner, again = false) {
+    const name = `briefs:${host ?? ""}`;
+    const had = this.hostLists.get(host ?? "");
+    if (this.inflight.has(name) || (!again && (had?.briefSets || had?.briefSetsError))) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const of = host ? { host } : {};
+      const sets = await call("briefs.sets", of);
+      const still = () => this.hosts().some((one) => (one ?? "") === (host ?? ""));
+      if (!still()) return void this.inflight.delete(name);
+      const lists = this.listsOf(host);
+      lists.briefSetsError = "error" in sets ? sets.error.message : "";
+      if ("data" in sets) {
+        lists.briefSets = sets.data.sets;
+        // A visit reads the list of folders and their tickets again; the files and texts already read are not (a folder
+        // deposited from here reads its own files), only those of a folder not seen yet.
+        for (const one of sets.data.sets) this.readBriefFiles(host ?? "", one.set, cx);
+      }
+      cx.notify();
+      const tickets = await call("briefs.tickets", of);
+      this.inflight.delete(name);
+      if (!still()) return;
+      lists.briefTicketsError = "error" in tickets ? tickets.error.message : "";
+      if ("data" in tickets) { lists.briefTickets = tickets.data.tickets; lists.briefUnread = tickets.data.unread; }
+      else lists.briefTickets = undefined; // a failed reading leaves no older list to build the entries on
+      cx.notify();
+      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx, again);
+    });
+  }
+
+  /** A folder's files, then the text of the document it opens on (its title is the folder's on the list). */
+  readBriefFiles(host: string, set: string, cx: Spawner, again = false) {
+    const key = `${host}\n${set}`, name = `brief-files:${key}`;
+    if (this.inflight.has(name) || (!again && this.briefFiles.has(key))) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      try {
+        const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
+        this.briefFiles.set(key, "data" in reply ? { files: reply.data.files } : { error: reply.error.message });
+        if (!("data" in reply)) this.briefEntriesBy.delete(key);
+        cx.notify();
+      } finally { this.inflight.delete(name); }
+      await this.readBriefEntries(host, set, cx, again);
+    });
+  }
+
+  /**
+   * A set's entries, by forge's one rule, from the files and the tickets the screen already holds: the engine reads nothing
+   * more on the host. It waits for both (the tickets' reading calls it again when it ends); a set of a single entry is
+   * titled by its text as before, a longer one by its names. The mark stays until the call has answered, so two readings
+   * of the same set never cross.
+   */
+  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">, again = false) {
+    const key = `${host}\n${set}`, name = `brief-entries:${key}`;
+    const lists = this.hostLists.get(host);
+    const read = this.briefFiles.get(key);
+    if (!read) return;
+    if (!lists?.briefTickets && !lists?.briefTicketsError) return; // the tickets are still being read
+    if (this.inflight.has(name)) return void this.entriesAgain.add(name); // what it reads may be older than what came since: once more after
+    this.inflight.add(name);
+    try {
+      let main: string | null | undefined;
+      if (read.files && lists?.briefTickets) {
+        const entries = await call("briefs.entries", { ...(host ? { host } : {}), set, files: read.files, tickets: lists.briefTickets, unread: lists.briefUnread ?? 0 });
+        this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
+        main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : mainDocument(read.files) ?? null;
+      } else main = read.files ? mainDocument(read.files) ?? null : null; // the tickets did not read: the set whole
+      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
+      cx.notify();
+    } finally { this.inflight.delete(name); }
+    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx, again);
+  }
+
+  /** The entries' readings asked for again while one was under way. */
+  entriesAgain = new Set<string>();
+
+  /** One brief file's text (`null` when forge does not give it: an image, a PDF, a large file). */
+  readBriefText(host: string, path: string, cx: Spawner, again = false) {
+    const key = `${host}\n${path}`, name = `brief-text:${key}`;
+    if (this.inflight.has(name) || (!again && this.briefTexts.has(key))) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const reply = await call("briefs.file", { ...(host ? { host } : {}), path });
+      this.inflight.delete(name);
+      this.briefTexts.set(key, "data" in reply ? { text: reply.data.text, bytes: reply.data.bytes } : { error: reply.error.message });
+      cx.notify();
+    });
+  }
+
+  /** A folder's title on the list and at the top of its page: its main document's first heading, else its name. */
+  briefHeading(host: string, set: string, entry?: BriefEntryView | null, alone = false): string {
+    const main = entry ? entry.main ?? undefined : mainDocument(this.briefFiles.get(`${host}\n${set}`)?.files ?? []);
+    const text = main === undefined ? undefined : this.briefTexts.get(`${host}\n${set}/${main}`)?.text;
+    return (text ? briefTitle(text) : undefined) ?? (entry && !alone ? entry.name : set);
+  }
+
+  /** A ticket's line under a brief: its key, its title and where it stands; a click opens its page. */
+  briefTicket(id: string, host: string, ticket: BriefTicket): NativeElement {
+    const done = ticket.status === "done", off = ticket.status === "cancelled" || ticket.status === "todo";
+    const [ink, back] = done ? ["#6FD39A", "#16291F"] as const : off ? ["#AEB5BF", "#22262D"] as const : ["#B7B8FF", "#2A2B5E"] as const;
+    return h_flex().id(id).flex_none().w_full().items_center().gap(8).py(4).cursor_pointer().hover((style) => style.text_color("#ffffff"))
+      .on_click((_event, cx) => this.open(ticket.key, cx, host || undefined))
+      .child(div().flex_none().font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#F4F6F8").child(ticket.key))
+      .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color("#C0C6CF").child(ticket.title))
+      .child(div().flex_none().h(20).px(8).rounded(10).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(PHASE[ticket.status] ?? ticket.status));
+  }
+
+  /** A choice of the list's filters: lit when it is the one applied. */
+  briefChip(id: string, label: string, on: boolean, act: () => void): NativeElement {
+    return h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(15).border_1().border_color(on ? "#3A4052" : "#262A33").bg(on ? "#262B3A" : CLEAR)
+      .text_size(12.5).text_color(on ? "#ffffff" : "#9AA2AD").cursor_pointer().hover((style) => style.text_color("#ffffff")).child(label)
+      .on_click((_event, cx) => { act(); cx.notify(); });
+  }
+
+  /** A small label over a value, as on a brief's card. */
+  briefFact(label: string, value: string, color: `#${string}` = "#EAEDF1"): NativeElement {
+    return v_flex().flex_none().gap(3)
+      .child(div().text_size(11).font_semibold().text_color("#7F8798").child(label.toUpperCase()))
+      .child(div().text_size(13.5).font_semibold().text_color(color).child(value));
+  }
+
+  /** The Briefs page: every project's brief folders, or the one open, read large. The page never scrolls: its blocks do. */
+  briefsPage(): NativeElement[] {
+    // A folder open is drawn for the server chosen only: never one of a server left, or gone from the inventory.
+    if (this.briefOpen && this.serverNow() !== null && this.serverNow() === this.briefOpen.host) return this.briefPage(this.briefOpen);
+    const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const shown = forges.filter((project) => this.briefProject === null || this.briefProject === project.host);
+    // The rows of a project: the entries of each of its sets (the set whole where its entries are not known).
+    const rowsOf = (project: Project) => {
+      const lists = this.hostLists.get(project.host);
+      return (lists?.briefSets ?? []).map((set) => ({ set, rows: briefRows(set, this.briefEntriesBy.get(`${project.host}\n${set.set}`), lists?.briefTickets ?? []) }));
+    };
+    const all = forges.flatMap((project) => rowsOf(project).flatMap((one) => one.rows));
+    const count = (filter: BriefState | "pull") => briefCount(all, filter);
+    const entriesText = (n: number) => `${n} brief${n > 1 ? "s" : ""}`;
+    const head = this.header("brief", "Briefs", h_flex().child(pageLine("", [`${forges.length} projet${forges.length > 1 ? "s" : ""}`, all.length ? entriesText(all.length) : "aucun brief"])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
+    const filters = h_flex().id("briefs-filters").flex_none().w_full().flex_wrap().items_center().gap(8)
+      .when(forges.length > 1, (el) => el
+        .child(this.briefChip("briefs-project-all", "Tous les projets", this.briefProject === null, () => { this.briefProject = null; }))
+        .children(forges.map((project, index) => this.briefChip(`briefs-project-${index}`, `${project.name || project.host} · ${rowsOf(project).reduce((n, one) => n + one.rows.length, 0)}`, this.briefProject === project.host, () => { this.briefProject = project.host; })))
+        .child(div().flex_none().w(1).h(22).mx(4).bg("#262A33")))
+      .child(this.briefChip("briefs-all", `Tous · ${all.length}`, this.briefFilter === "all", () => { this.briefFilter = "all"; }))
+      .child(this.briefChip("briefs-none", `Sans ticket · ${count("none")}`, this.briefFilter === "none", () => { this.briefFilter = "none"; }))
+      .child(this.briefChip("briefs-open", `Tickets en cours · ${count("open")}`, this.briefFilter === "open", () => { this.briefFilter = "open"; }))
+      .child(this.briefChip("briefs-done", `Tout est terminé · ${count("done")}`, this.briefFilter === "done", () => { this.briefFilter = "done"; }))
+      .child(this.briefChip("briefs-pull", `À rapatrier · ${count("pull")}`, this.briefFilter === "pull", () => { this.briefFilter = "pull"; }));
+    const groups = shown.map((project) => {
+      const lists = this.hostLists.get(project.host);
+      const index = this.servers().findIndex((one) => one.host === project.host);
+      const own = rowsOf(project);
+      const total = own.reduce((n, one) => n + one.rows.length, 0);
+      const said = lists?.briefSetsError ? `Briefs illisibles : ${lists.briefSetsError}` : !lists?.briefSets ? "Chargement…"
+        : total === 0 ? "aucun brief" : entriesText(total);
+      // A set of several entries is a heading over them; a set of one is its card alone, as before.
+      const sets = own.map((one, setAt) => {
+        const rows = one.rows.filter((row) => briefFits(row, this.briefFilter));
+        const gone = this.briefEntriesBy.get(`${project.host}\n${one.set.set}`)?.gone ?? [];
+        const several = one.rows.length > 1;
+        if (rows.length === 0) return null;
+        return v_flex().id(`briefs-set-${index}-${setAt}`).flex_none().w_full().gap(10)
+          .when(several, (el) => el.child(h_flex().flex_none().items_center().gap(8)
+            .child(div().flex_none().font_family("JetBrains Mono").text_size(13).font_semibold().text_color("#F4F6F8").child(one.set.set))
+            .child(div().min_w_0().truncate().text_size(12.5).text_color("#9AA2AD").child(pageLine("", [entriesText(one.rows.length), `modifié le ${briefDay(one.set.modified)}`])))
+            .when(one.set.pilot > 0, (row) => row.child(div().flex_none().text_size(12.5).text_color("#F1C25B").child(`${one.set.pilot} fichier${one.set.pilot > 1 ? "s" : ""} écrit${one.set.pilot > 1 ? "s" : ""} par le Pilote, à rapatrier`)))))
+          .children(gone.map((g, at) => div().id(`briefs-gone-${index}-${setAt}-${at}`).text_size(12.5).text_color("#F1C25B").child(`${g.key} cite « ${g.entry} », qui n’est plus dans ${one.set.set} (renommé ou retiré).`)))
+          .children(rows.map((row, at) => this.briefCard(`briefs-card-${index}-${setAt}-${at}`, project.host, row)));
+      });
+      return v_flex().id(`briefs-group-${index}`).flex_none().w_full().gap(10)
+        .child(h_flex().flex_none().items_center().gap(8)
+          .child(this.projectTile(project.name, index, 22, this.hostUp(project)))
+          .child(div().flex_none().text_size(14).font_semibold().text_color("#F4F6F8").child(project.name || project.host || "Projet"))
+          .child(div().min_w_0().truncate().text_size(13).text_color(lists?.briefSetsError ? "#F1C25B" : "#9AA2AD").child(pageLine(project.host, [said]))))
+        .when(!!lists?.briefTicketsError, (el) => el.child(div().text_size(12.5).text_color("#F1C25B").child(`Tickets des briefs illisibles : ${lists!.briefTicketsError}`)))
+        .when(!!lists?.briefUnread, (el) => el.child(div().text_size(12.5).text_color("#F1C25B").child(`${lists!.briefUnread} ticket${lists!.briefUnread! > 1 ? "s" : ""} illisible${lists!.briefUnread! > 1 ? "s" : ""} : la liste des tickets créés peut être incomplète.`)))
+        .children(sets.filter((one): one is NonNullable<typeof one> => one !== null));
+    });
+    return [head, filters, v_flex().id("briefs-list").flex_1().min_h_0().gap(18).overflow_y_scrollbar().children(groups)];
+  }
+
+  /** One brief on the list: an entry of a set (or the set whole), what it holds, and the tickets made from it. Its left part opens it. */
+  briefCard(id: string, host: string, row: BriefRow): NativeElement {
+    const { set, entry } = row;
+    const lists = this.hostLists.get(host);
+    const files = this.briefFiles.get(`${host}\n${set.set}`);
+    const tickets = entry ? entry.tickets : lists?.briefTickets ? ticketsOfBrief(set.set, lists.briefTickets) : undefined;
+    const title = this.briefHeading(host, set.set, entry, row.alone);
+    const name = briefCardName(row);
+    const contents = entry ? briefContents(entry.files) : files?.files ? briefContents(files.files) || "vide" : files?.error ? "illisible" : `${set.files} fichier${set.files > 1 ? "s" : ""}`;
+    const bytes = entry ? entry.files.reduce((n, f) => n + f.bytes, 0) : set.bytes;
+    return h_flex().id(id).flex_none().w_full().gap(18).px(20).py(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .hover((style) => style.border_color("#3A4052"))
+      // The tickets at the right open their own page: the brief opens from its left part only.
+      .child(h_flex().id(`${id}-open`).flex_1().min_w_0().gap(18).cursor_pointer()
+        .on_click((_event, cx) => { this.briefOpen = { host, set: set.set, ...(entry ? { entry: entry.name } : {}) }; this.briefFilesShown = !!entry && entry.main === null; this.readBriefFiles(host, set.set, cx); if (entry?.main) this.readBriefText(host, `${set.set}/${entry.main}`, cx); cx.notify(); })
+        .child(h_flex().flex_none().w(40).h(40).rounded(10).bg("#20242D").items_center().justify_center().child(icon("brief", "#B7B8FF", 18)))
+        .child(v_flex().flex_1().min_w_0().gap(4)
+          .child(div().truncate().text_size(16).font_semibold().text_color("#ffffff").child(title))
+          .child(h_flex().min_w_0().gap(6).text_size(12.5).text_color("#9AA2AD")
+            .when(title !== name, (el) => el.child(div().flex_none().font_family("JetBrains Mono").child(name)).child(div().flex_none().child("·")))
+            .child(div().min_w_0().truncate().child(`modifié le ${briefDay(set.modified)}`)))
+          .child(h_flex().flex_wrap().gap(28).mt(10)
+            .child(this.briefFact("État", BRIEF_STATE[row.state], row.state === "open" ? "#B7B8FF" : row.state === "done" ? "#6FD39A" : "#EAEDF1"))
+            .child(this.briefFact("Contenu", contents))
+            .child(this.briefFact("Taille", fileSize(bytes)))
+            .when(entry?.kind === "folder" && entry.main === null, (el) => el.child(this.briefFact("Texte principal", "non reconnu", "#F1C25B")))
+            .child(this.briefFact(entry ? "À rapatrier (le jeu)" : "Écrit par le Pilote, à rapatrier", set.pilot ? `${set.pilot} fichier${set.pilot > 1 ? "s" : ""}` : "rien", set.pilot ? "#F1C25B" : "#EAEDF1")))))
+      .child(v_flex().flex_none().w(300).pl(18).gap(4).border_l_1().border_color("#262A33")
+        .child(div().mb(4).text_size(11).font_semibold().text_color("#7F8798").child(`TICKETS CRÉÉS${tickets?.length ? ` · ${tickets.length}` : ""}`))
+        .when(tickets === undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(lists?.briefTicketsError ? "illisibles" : "Chargement…")))
+        .when(tickets?.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child("Aucun pour l’instant.")))
+        .children((tickets ?? []).map((ticket, at) => this.briefTicket(`${id}-ticket-${at}`, host, ticket))));
+  }
+
+  /** A brief folder open: its document read large in a block that scrolls, and beside it the way from brief to tickets. */
+  briefPage(open: { host: string; set: string; entry?: string; path?: string }): NativeElement[] {
+    const lists = this.hostLists.get(open.host);
+    const set = lists?.briefSets?.find((one) => one.set === open.set);
+    const all = this.briefFiles.get(`${open.host}\n${open.set}`);
+    const entry = open.entry === undefined ? undefined : this.briefEntriesBy.get(`${open.host}\n${open.set}`)?.entries?.find((one) => one.name === open.entry);
+    // An entry shows its own files, its main text first; the set whole shows all of them, as before.
+    const ordered = entry ? [...entry.files].sort((a, b) => Number(b.path === entry.main) - Number(a.path === entry.main)) : all?.files;
+    const files = all && ordered ? { ...all, files: ordered } : all;
+    const unrecognised = entry !== undefined && entry.kind === "folder" && entry.main === null;
+    const path = open.path ?? (entry ? entry.main ?? undefined : mainDocument(files?.files ?? []) ?? files?.files?.[0]?.path);
+    const file = files?.files?.find((one) => one.path === path);
+    const read = path === undefined ? undefined : file && !file.text ? { text: null } : this.briefTexts.get(`${open.host}\n${open.set}/${path}`);
+    const tickets = entry ? entry.tickets : lists?.briefTickets ? ticketsOfBrief(open.set, lists.briefTickets) : undefined;
+    const head = this.header("brief", "Briefs", h_flex().child(pageLine(this.projectName(open.host), [open.entry ? `${open.set}/${open.entry}` : open.set])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
+    const crumb = h_flex().id("brief-crumb").flex_none().w_full().min_w_0().items_center().gap(10).text_size(13)
+      .child(div().id("brief-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child("‹ Tous les briefs")
+        .on_click((_event, cx) => { this.briefOpen = null; cx.notify(); }))
+      .child(div().flex_none().text_color("#6F7883").child("·"))
+      .child(div().flex_none().font_family("JetBrains Mono").font_semibold().text_color("#F4F6F8").child(open.entry ? `${open.set}/${open.entry}` : open.set))
+      .when(set !== undefined && entry === undefined, (el) => el.child(div().min_w_0().truncate().text_color("#9AA2AD").child(pageLine("", [`${set!.files} fichier${set!.files > 1 ? "s" : ""}`, fileSize(set!.bytes), `modifié le ${briefDay(set!.modified)}`]))));
+    const body = !files ? this.note("Chargement…") : files.error ? this.note(`Fichiers illisibles : ${files.error}`, "#F1C25B")
+      : path === undefined ? this.note(unrecognised ? "Aucun texte principal n’est reconnu dans ce dossier (brief.md, README.md, ou son seul fichier Markdown) : ouvrez un de ses fichiers." : "Ce dossier est vide.")
+      : !read ? this.note("Chargement…") : "error" in read && read.error ? this.note(`Fichier illisible : ${read.error}`, "#F1C25B")
+      : read.text === null || read.text === undefined ? this.note("Forge ne donne pas le contenu de ce fichier (une image, un PDF ou un fichier trop gros) : il ne s’affiche pas ici.")
+      : div().w_full().text_size(16).text_color("#D9DDE6").child(TextView.markdown(`brief-text-${open.set}-${path}`, /\.(md|markdown)$/i.test(path) ? read.text : fenced(read.text)).selectable(true));
+    const doc = v_flex().id("brief-doc").flex_1().min_w_0().min_h_0().rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(h_flex().flex_none().w_full().items_center().gap(10).px(22).py(12).border_b_1().border_color("#262A33").text_size(13)
+        .child(div().min_w_0().truncate().font_semibold().text_color("#F4F6F8").child(path ?? "—"))
+        .when(file !== undefined, (el) => el.child(div().flex_none().text_color("#9AA2AD").child(fileSize(file!.bytes))))
+        .child(div().flex_1())
+        .when(!!files?.files?.length, (el) => el.child(div().id("brief-files-toggle").flex_none().font_semibold().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff"))
+          .child(`Fichiers (${files!.files!.length}) ${this.briefFilesShown ? "▴" : "▾"}`).on_click((_event, cx) => { this.briefFilesShown = !this.briefFilesShown; cx.notify(); }))))
+      .when(this.briefFilesShown && !!files?.files, (el) => el.child(v_flex().id("brief-files").flex_none().w_full().max_h(220).overflow_y_scrollbar().border_b_1().border_color("#262A33")
+        .children((files!.files ?? []).map((one, at) => h_flex().id(`brief-file-${at}`).flex_none().w_full().items_center().gap(10).px(22).py(9).text_size(13)
+          .bg(one.path === path ? "#1F2233" : CLEAR).text_color(one.path === path ? "#ffffff" : "#C0C6CF").cursor_pointer().hover((style) => style.bg("#1C2029"))
+          .on_click((_event, cx) => { this.briefOpen = { ...open, path: one.path }; this.briefFilesShown = false; if (one.text) this.readBriefText(open.host, `${open.set}/${one.path}`, cx); cx.notify(); })
+          .child(div().flex_1().min_w_0().truncate().child(one.path))
+          .when(entry !== undefined && entry.kind === "folder" && one.path === entry.main, (row) => row.child(div().flex_none().text_size(11.5).text_color("#6FD39A").child("texte principal")))
+          .when(entry !== undefined && entry.kind === "folder" && one.path !== entry.main, (row) => row.child(div().flex_none().text_size(11.5).text_color("#7F8798").child("annexe")))
+          .when(!one.text, (row) => row.child(div().flex_none().h(20).px(8).rounded(10).bg("#22262D").text_color("#AEB5BF").text_size(11.5).child(IMAGE.test(one.path) ? "image" : "non lisible ici")))
+          .child(div().flex_none().text_size(12).text_color("#7F8798").child(fileSize(one.bytes)))))))
+      .child(v_flex().id("brief-read").flex_1().min_h_0().w_full().overflow_y_scrollbar()
+        .child(h_flex().flex_none().w_full().justify_center().px(40).py(30).child(v_flex().w_full().max_w(780).child(body))));
+    const now = tickets?.length ? 3 : 2;
+    const step = (index: number, title: string, text: string) => {
+      const done = index < now, on = index === now;
+      return h_flex().flex_none().w_full().items_start().gap(12)
+        .child(h_flex().flex_none().w(24).h(24).rounded(12).items_center().justify_center().text_size(12).font_bold()
+          .bg(done ? "#16291F" : on ? "#6B6CF5" : "#20242D").text_color(done ? "#6FD39A" : on ? "#ffffff" : "#9AA2AD").child(done ? "✓" : String(index)))
+        .child(v_flex().flex_1().min_w_0().gap(2)
+          .child(div().text_size(13.5).font_semibold().text_color(done || on ? "#F4F6F8" : "#9AA2AD").child(title))
+          .child(div().text_size(12.5).text_color("#9AA2AD").child(text)));
+    };
+    const side = v_flex().id("brief-side").flex_none().w(320).min_h_0().gap(14).overflow_y_scrollbar()
+      .child(v_flex().flex_none().w_full().gap(14).px(18).py(16).rounded(12).border_1().border_color("#262A33").bg("#161920")
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Du brief aux tickets"))
+        .child(step(1, "Lire le brief", "Le document de départ du projet."))
+        .child(step(2, "Décider avec le Pilote", "Il propose les tickets. Vous choisissez ceux qu’il crée."))
+        .child(step(3, "Suivre le développement", "Chaque ticket garde ses fichiers de brief.")))
+      .child(v_flex().flex_none().w_full().gap(6).px(18).py(16).rounded(12).border_1().border_color("#262A33").bg("#161920")
+        .child(div().mb(4).text_size(11).font_semibold().text_color("#7F8798").child(`TICKETS CRÉÉS${tickets ? ` · ${tickets.length}` : ""}`))
+        .when(tickets === undefined, (el) => el.child(div().text_size(13).text_color(lists?.briefTicketsError ? "#F1C25B" : "#9AA2AD").child(lists?.briefTicketsError ? `Illisibles : ${lists.briefTicketsError}` : "Chargement…")))
+        .when(tickets?.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child("Aucun ticket lié à ce dossier.")))
+        .children((tickets ?? []).map((ticket, at) => this.briefTicket(`brief-ticket-${at}`, open.host, ticket)))
+        .when(!!lists?.briefUnread, (el) => el.child(div().mt(6).text_size(12).text_color("#F1C25B").child(`${lists!.briefUnread} ticket${lists!.briefUnread! > 1 ? "s" : ""} illisible${lists!.briefUnread! > 1 ? "s" : ""} : cette liste peut être incomplète.`))))
+      .when(set !== undefined && set!.pilot > 0, (el) => el.child(div().flex_none().w_full().px(18).py(14).rounded(12).border_1().border_color("#6B5218").bg("#2A2112").text_size(13).text_color("#F1C25B")
+        .child(`${set!.pilot} fichier${set!.pilot > 1 ? "s" : ""} écrit${set!.pilot > 1 ? "s" : ""} par le Pilote, pas encore rapatrié${set!.pilot > 1 ? "s" : ""} sur cette machine.`)));
+    return [head, crumb, h_flex().id("brief-cols").flex_1().min_h_0().w_full().gap(16).items_stretch().child(doc).child(side)];
+  }
+
+  /** The project the Paramètres page shows when chosen there; else the project on screen. Both tabs show it. */
+  settingsHost: string | undefined = undefined;
+  settingsTab: SettingsTab = "preview";
   /** The role the page edits, and the list open on it (tool, model or effort). */
   agentsRole: AgentRole = "pilot";
   agentsOpen: string | null = null;
 
-  agentsOn(): string | undefined {
-    return this.agentsHost ?? this.hostOnScreen();
+  /** The project chosen on the page while the window still offers it; else the project on screen. */
+  settingsOn(): string | undefined {
+    const chosen = this.settingsHost;
+    return chosen !== undefined && this.servers().some((project) => project.host === chosen) ? chosen : this.hostOnScreen();
+  }
+
+  /**
+   * Per host, a count that moves when a write of the agents' settings is sent and again when it is answered, whatever
+   * the answer (an unknown outcome may have been applied): a reading sent before either is older than the write.
+   */
+  agentsWritten = new Map<string, number>();
+  agentsTouched(host: string) {
+    this.agentsWritten.set(host, (this.agentsWritten.get(host) ?? 0) + 1);
+  }
+  /** The hosts whose Pilot has a new setting and was not restarted since: both places offer its restart, whatever they last said. */
+  pilotToRestart = new Set<string>();
+
+  /**
+   * The agents' settings forge holds for a host, given to both places that edit them (Suivi's panel and the
+   * Paramètres page): neither sends a profile built on what the other has since changed. `asked` is the count of
+   * writes when a reading was sent: a reading older than a write brings the models on offer, never its profiles.
+   */
+  agentsConfirmed(host: string, view: AgentsView, asked?: number) {
+    const stale = asked !== undefined && asked !== (this.agentsWritten.get(host) ?? 0);
+    if (asked === undefined) this.agentsTouched(host);
+    const lists = this.hostLists.get(host);
+    if (lists?.agents) lists.agents = stale ? { ...lists.agents, models: view.models ?? lists.agents.models } : { ...view, models: view.models ?? lists.agents.models };
+    const state = this.agentsBy.get(host);
+    if (state?.view) state.view = stale ? { ...state.view, models: view.models ?? state.view.models } : { ...view, models: view.models ?? state.view.models };
+    return !stale;
+  }
+
+  /** What the last try to restart Pilot gave on a host, said in both places until Pilot's setting changes again. */
+  pilotRestartSaid = new Map<string, { text: string; warn: boolean }>();
+
+  /** The result of a restart, kept for the host: what either place said of an earlier operation gives way to it. */
+  sayPilotRestart(host: string, text: string, warn: boolean) {
+    this.pilotRestartSaid.set(host, { text, warn });
+    const lists = this.hostLists.get(host);
+    if (lists) { lists.assignNote = ""; lists.assignFailed = false; }
+    const state = this.agentsBy.get(host);
+    if (state) { state.note = ""; state.warn = false; }
+  }
+
+  /**
+   * The line about the agents' settings, the same rule in Suivi and in Paramètres: what this place last said, else
+   * the last restart's result, else the restart Pilot is owed.
+   */
+  agentsNote(host: string, own: string | undefined, ownWarn: boolean): { text: string; warn: boolean } | null {
+    if (own) return { text: own, warn: ownWarn };
+    const said = this.pilotRestartSaid.get(host);
+    if (said) return said;
+    return this.pilotToRestart.has(host) ? { text: PILOT_RESTART_NOTE, warn: false } : null;
+  }
+
+  /** Whether a write of the agents' settings is under way on a host, from either place: both grey their controls. */
+  agentsWriting(host: string): boolean {
+    return !!this.hostLists.get(host)?.assigning || !!this.agentsBy.get(host)?.busy;
   }
 
   agentsState(host: string) {
     let state = this.agentsBy.get(host);
     if (!state) {
-      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false, restart: false };
+      state = { view: null, error: "", loading: false, busy: null, note: "", warn: false };
       this.agentsBy.set(host, state);
     }
     return state;
@@ -6046,14 +7420,27 @@ export default class Console extends View {
     if (state.loading) return;
     state.loading = true;
     cx.spawn(async (cx) => {
+      // A setting written while one of these is read is newer than it: the reading then brings the models on offer only.
+      const take = (view: AgentsView, asked: number) => {
+        // Nothing shown yet: this reading when it is current, else what Suivi holds, confirmed since.
+        if (!state.view) state.view = asked === (this.agentsWritten.get(host) ?? 0) ? { ...view } : this.hostLists.get(host)?.agents ?? null;
+        state.error = "";
+        return this.agentsConfirmed(host, view, asked) && state.view !== null;
+      };
       // The settings first, at once; then the models, which take seconds (Codex and OpenCode are asked for theirs).
+      let asked = this.agentsWritten.get(host) ?? 0;
       const settings = await call("agents.read", { host, models: false });
-      if ("data" in settings) { state.view = { ...settings.data, models: state.view?.models }; state.error = ""; }
+      const first = asked;
+      if ("data" in settings) take(settings.data, asked);
       else if (!state.view) state.error = settings.error.message;
       cx.notify();
+      asked = this.agentsWritten.get(host) ?? 0;
       const whole = await call("agents.read", { host });
       state.loading = false;
-      if ("data" in whole) { state.view = whole.data; state.error = ""; } else if (!state.view) state.error = whole.error.message;
+      if ("data" in whole) take(whole.data, asked);
+      else if (!state.view) state.error = whole.error.message;
+      // A write sent or answered while either was read: read again after it, whether they answered or failed.
+      if (first !== (this.agentsWritten.get(host) ?? 0)) this.readAgents(host, cx);
       cx.notify();
     });
   }
@@ -6061,20 +7448,22 @@ export default class Console extends View {
   /** One choice, written at once: `profile` null gives a ticket back to its role, a role back to Claude Code. */
   setAgent(host: string, target: string, profile: AgentProfile | null, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy) return;
+    if (this.agentsWriting(host)) return; // one write at a time on a host, from either place
     state.busy = target;
     state.note = "";
     state.warn = false;
+    this.agentsTouched(host);
     cx.notify();
     cx.spawn(async (cx) => {
       const reply = await call("agents.set", { host, target, profile });
       state.busy = null;
       if ("data" in reply) {
         state.view = { ...reply.data, models: state.view?.models };
-        state.restart = target === "pilot";
-        state.note = target === "pilot" ? "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage."
-          : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
+        this.agentsConfirmed(host, reply.data);
+        if (target === "pilot") { this.pilotToRestart.add(host); this.pilotRestartSaid.delete(host); }
+        state.note = target === "pilot" ? "" : "Les missions en cours gardent leur outil ; les suivantes prennent ce réglage.";
       } else {
+        this.agentsTouched(host);
         state.warn = true;
         state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le réglage : la console le relit." : reply.error.message;
         this.readAgents(host, cx);
@@ -6085,7 +7474,7 @@ export default class Console extends View {
 
   restartPilot(host: string, cx: Context) {
     const state = this.agentsState(host);
-    if (state.busy) return;
+    if (this.agentsWriting(host)) return;
     state.busy = "restart";
     state.note = "Le Pilote redémarre…";
     state.warn = false;
@@ -6093,29 +7482,25 @@ export default class Console extends View {
     cx.spawn(async (cx) => {
       const reply = await call("agents.restartPilot", { host });
       state.busy = null;
-      state.restart = false;
-      if ("data" in reply) state.note = "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.";
-      else {
-        state.warn = true;
-        state.note = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message;
-      }
+      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
+      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
+      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
       this.readAgents(host, cx);
       cx.notify();
     });
   }
 
-  /** On a ticket's page: its agents, on the Agents page. */
   /**
    * One list of choices: a trigger showing the value, and the options in a surface under it. An option without `act`
    * is shown greyed, its `hint` saying why (a tool without its login on the host).
    */
-  agentSelect(id: string, value: string, options: { key: string; label: string; on: boolean; act?: (cx: Context) => void; hint?: string }[]): NativeElement {
+  agentSelect(id: string, value: string, options: { key: string; label: string; on: boolean; act?: (cx: Context) => void; hint?: string }[], width = 340): NativeElement {
     const open = this.agentsOpen === id;
-    const trigger = h_flex().id(`${id}-trigger`).w(340).h(36).px(12).gap(8).items_center().rounded(8).border_1()
+    const trigger = h_flex().id(`${id}-trigger`).w(width).h(36).px(12).gap(8).items_center().rounded(8).border_1()
       .border_color(open ? "#6B6CF5" : "#2E3340").bg("#20242D").cursor_pointer().hover((style) => style.border_color("#4A4F66"))
       .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color("#F4F6F8").child(value))
       .child(div().flex_none().text_size(11).text_color("#9AA2AD").child(open ? "▲" : "▼"));
-    const list = v_flex().id(`${id}-list`).w(340).max_h(320).overflow_y_scrollbar().mt(4).p(4).gap(2).rounded(8).border_1()
+    const list = v_flex().id(`${id}-list`).w(Math.max(width, 260)).max_h(320).overflow_y_scrollbar().mt(4).p(4).gap(2).rounded(8).border_1()
       .border_color("#2E3340").bg("#1B1F27").shadow_lg()
       .children(options.map((o, index) => {
         const row = h_flex().id(`${id}-option-${index}`).w_full().min_h(32).px(10).py(6).gap(8).items_center().rounded(6)
@@ -6142,8 +7527,7 @@ export default class Console extends View {
 
   /** The editor of one role: its tool, its model and its effort, each a list. */
   agentEditor(host: string, view: AgentsView, role: AgentRole): NativeElement[] {
-    const state = this.agentsState(host);
-    const idle = state.busy === null;
+    const idle = !this.agentsWriting(host);
     const profile = view.roles[role];
     const set = (next: AgentProfile) => idle ? (cx: Context) => this.setAgent(host, role, next, cx) : undefined;
     const tools = (["claude", "codex", "opencode"] as const).map((tool) => {
@@ -6184,39 +7568,25 @@ export default class Console extends View {
     }));
   }
 
-  agentsPage(): NativeElement[] {
-    const host = this.agentsOn();
-    const name = this.projectName(host) || host || "";
-    const header = this.header("Modèles", h_flex().child(div().child(`${name ? `${name} · ` : ""}l’outil, le modèle et l’effort de chaque rôle`)));
-    const projects = this.servers();
-    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) => {
-      const on = project.host === host;
-      return h_flex().id(`agents-project-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
-        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
-        .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => {
-          this.agentsHost = project.host;
-          this.agentsOpen = null;
-          this.readAgents(project.host, cx);
-          cx.notify();
-        }))
-        .child(project.name || project.host);
-    }))] : [];
-    if (!host) return [header, this.note("Choisissez un projet.")];
+  /** The Models tab: the tool, the model and the effort of each role, on the project's host. */
+  modelsTab(host: string): NativeElement[] {
     const state = this.agentsBy.get(host);
     const view = state?.view;
-    if (!view) return [header, ...picker, this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
+    if (!view) return [this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
 
     const button = (id: string, label: string, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
         .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
       return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
     };
-    const idle = state!.busy === null;
-    const out: NativeElement[] = [header, ...picker];
-    if (state!.note) {
-      out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(state!.warn ? "#2B2414" : "#1A1F2A")
-        .child(div().flex_1().min_w_0().text_size(13).text_color(state!.warn ? "#F1C25B" : "#C0C6CF").child(state!.note))
-        .when(state!.restart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+    const idle = !this.agentsWriting(host);
+    const toRestart = this.pilotToRestart.has(host);
+    const said = this.agentsNote(host, state!.note, state!.warn);
+    const out: NativeElement[] = [];
+    if (said) {
+      out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(said.warn ? "#2B2414" : "#1A1F2A")
+        .child(div().flex_1().min_w_0().text_size(13).text_color(said.warn ? "#F1C25B" : "#C0C6CF").child(said.text))
+        .when(toRestart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
     }
 
     const role = this.agentsRole;
@@ -6239,7 +7609,220 @@ export default class Console extends View {
       out.push(v_flex().gap(4).children(running.sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([container, p]) =>
         h_flex().gap(10).text_size(13).child(div().flex_none().w(120).text_color("#9AA2AD").child(runningName(container))).child(div().text_color("#C0C6CF").child(profileLine(p))))));
     }
-    return [v_flex().id("agents-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(out)];
+    return out;
+  }
+
+  // ---- the project's settings: the preview's launch list (launch.read, launch.write) -----------------------
+  /** Each host's launch list as last read (`read`: once read); `busy`: a write under way; `note`: what it said. */
+  launchBy = new Map<string, LaunchState>();
+  /** The list being edited, its fields made by the click that opened it (an input is never made while drawing). */
+  launchEdit: LaunchEdit | null = null;
+
+  launchState(host: string): LaunchState {
+    let state = this.launchBy.get(host);
+    if (!state) {
+      state = { list: null, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
+      this.launchBy.set(host, state);
+    }
+    return state;
+  }
+
+  readLaunch(host: string | undefined, cx: Spawner) {
+    if (!host) return;
+    const state = this.launchState(host);
+    if (state.loading || state.busy) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      const reply = await call("launch.read", { host });
+      state.loading = false;
+      if ("data" in reply) { state.list = reply.data.launch; state.previewMain = reply.data.previewMain; state.read = true; state.error = ""; }
+      else if (!state.read) state.error = reply.error.message;
+      cx.notify();
+    });
+  }
+
+  /** The fields of the list shown, filled with it; made here, in the click's handler. */
+  editLaunch(host: string, list: LaunchList | null, cx: Context) {
+    const form = formOfLaunch(list);
+    this.launchEdit = { host, error: "", setup: [], services: [] };
+    for (const step of form.setup) this.addLaunchRow("setup", step);
+    for (const service of form.services) this.addLaunchRow("services", service);
+    const state = this.launchState(host);
+    state.removing = false;
+    state.note = "";
+    cx.notify();
+  }
+
+  addLaunchRow(kind: "setup" | "services", values: Partial<LaunchForm["services"][number]> = {}) {
+    const edit = this.launchEdit;
+    if (!edit) return;
+    const field = (key: keyof LaunchForm["services"][number], placeholder: string) => InputState.new({ placeholder, value: values[key] ?? "" });
+    const step = { name: field("name", kind === "setup" ? "install" : "Web"), dir: field("dir", "."), run: field("run", kind === "setup" ? "pnpm install --frozen-lockfile" : "pnpm dev") };
+    if (kind === "setup") edit.setup.push(step);
+    else edit.services.push({ ...step, url: field("url", "http://localhost:3000/"), ports: field("ports", "4000, 8025") });
+  }
+
+  /** Write a list (null removes it): the engine checks it by the host's schema first, the host again. */
+  writeLaunch(host: string, launch: LaunchList | null, cx: Context) {
+    const state = this.launchState(host);
+    if (state.busy) return;
+    state.busy = true;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("launch.write", { host, launch });
+      state.busy = false;
+      state.removing = false;
+      if ("data" in reply) {
+        state.list = reply.data.launch;
+        state.read = true;
+        if (this.launchEdit?.host === host) this.launchEdit = null;
+        // The base branch's preview follows the list: none without one, its command read back with a new one.
+        state.previewMain = undefined;
+        if (reply.data.launch !== null) this.readLaunch(host, cx);
+        state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
+      } else if (gestureOutcome(reply) === "unknown") {
+        state.warn = true;
+        state.note = "Forge n’a pas confirmé l’écriture : la console relit la liste.";
+        this.readLaunch(host, cx);
+      } else if (this.launchEdit?.host === host && launch !== null) this.launchEdit.error = reply.error.message;
+      else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  settingsButton(id: string, label: string, act?: (cx: Context) => void, primary = false): NativeElement {
+    const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color(primary ? "#6B6CF5" : "#262A33").bg(primary ? "#2A2B5E" : "#20242D")
+      .text_size(13).font_semibold().text_color(act ? (primary ? "#F4F6F8" : "#C0C6CF") : "#6F7883").child(label);
+    return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+  }
+
+  /**
+   * The project's settings, kept on its host so every machine of the team reads them: two tabs, the preview's launch
+   * list and the agents' models. With several projects, the project is chosen at the top, for both tabs.
+   */
+  settingsPage(): NativeElement[] {
+    const host = this.settingsOn();
+    const name = this.projectName(host) || host || "";
+    const header = this.header("settings", "Paramètres", h_flex().child(div().child(`${name ? `${name} · ` : ""}les réglages du projet, gardés sur son hôte`)));
+    const projects = this.servers();
+    const picker = projects.length > 1 ? [h_flex().flex_wrap().gap(8).children(projects.map((project) => {
+      const on = project.host === host;
+      return h_flex().id(`settings-project-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+        .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
+        .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => {
+          this.settingsHost = project.host;
+          this.agentsOpen = null;
+          this.refresh(cx);
+          cx.notify();
+        }))
+        .child(project.name || project.host);
+    }))] : [];
+    const tabs = h_flex().id("settings-tabs").w_full().gap(4).border_b_1().border_color("#262A33").children(([["preview", "Prévisualisation"], ["models", "Modèles"]] as const).map(([tab, label]) => {
+      const on = this.settingsTab === tab;
+      return v_flex().id(`settings-tab-${tab}`).flex_none().px(14).pt(6).cursor_pointer()
+        .child(div().pb(8).text_size(14).font_semibold().text_color(on ? "#F4F6F8" : "#9AA2AD").child(label))
+        .child(div().h(2).w_full().bg(on ? "#6B6CF5" : CLEAR))
+        .when(!on, (el) => el.hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => {
+          this.settingsTab = tab;
+          this.agentsOpen = null;
+          this.refresh(cx);
+          cx.notify();
+        }));
+    }));
+    if (!host) return [header, this.note("Choisissez un projet.")];
+    const content = this.settingsTab === "models" ? this.modelsTab(host) : this.previewTab(host);
+    return [header, ...picker, tabs, v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(content)];
+  }
+
+  /** The Prévisualisation tab: the preview's launch list, which every machine of the team reads. */
+  previewTab(host: string): NativeElement[] {
+    const state = this.launchBy.get(host);
+    const out: NativeElement[] = [];
+    if (state?.note) {
+      out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
+    }
+    const card = v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Ce que lance la prévisualisation"))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
+    const edit = this.launchEdit?.host === host ? this.launchEdit : null;
+    if (edit) out.push(card.children(this.launchEditor(host, edit)));
+    else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
+    else out.push(card.children(this.launchShown(host, state)));
+    return out;
+  }
+
+  /** The list as the host keeps it, and what can be done with it. */
+  launchShown(host: string, state: LaunchState): NativeElement[] {
+    const idle = !state.busy;
+    const list = state.list;
+    if (list === null) {
+      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement : Voir reste grisé sur les tickets de ce projet."),
+        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, null, cx) : undefined, true))];
+    }
+    const row = (id: string, label: string, run: string, more: string[]) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(8).rounded(8).bg("#1B1F27")
+      .child(div().flex_none().w(150).truncate().text_size(13).font_semibold().text_color("#F4F6F8").child(label))
+      .child(v_flex().flex_1().min_w_0()
+        .child(div().truncate().font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(run))
+        .when(more.length > 0, (el) => el.child(div().truncate().text_size(12).text_color("#9AA2AD").child(more.join(" · ")))));
+    const out: NativeElement[] = [];
+    out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION"));
+    out.push(list.setup.length ? v_flex().gap(4).children(list.setup.map((step, index) => row(`launch-step-${index}`, step.name, step.run, step.dir ? [`dossier ${step.dir}`] : [])))
+      : div().text_size(13).text_color("#9AA2AD").child("Aucune étape."));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SERVICES"));
+    out.push(v_flex().gap(4).children(list.services.map((service, index) => row(`launch-service-${index}`, service.name, service.run, [
+      ...(service.dir ? [`dossier ${service.dir}`] : []), ...(service.url ? [service.url] : []), ...(service.ports?.length ? [`ports ${service.ports.join(", ")}`] : []),
+      ...(!service.url && !service.ports?.length ? ["reste dans le container"] : []),
+    ]))));
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, list, cx) : undefined, true));
+    // Removing asks first: the click shows the question, Supprimer removes, Annuler leaves the list as it is.
+    if (!state.removing) actions.child(this.settingsButton("launch-remove", "Supprimer la liste", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
+    else {
+      actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer la liste ? Voir sera grisé."))
+        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, null, cx) : undefined))
+        .child(this.settingsButton("launch-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
+    }
+    out.push(actions);
+    return out;
+  }
+
+  /** The fields of the list: a line per step and per service, each with its own ×, and the lines to add. */
+  launchEditor(host: string, edit: LaunchEdit): NativeElement[] {
+    const busy = this.launchState(host).busy;
+    const field = (label: string, input: InputState, width?: number) => v_flex().gap(3).min_w_0()
+      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
+      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
+      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
+    const remove = (id: string, act: () => void) => h_flex().id(id).flex_none().mt(18).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
+      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
+      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+    const out: NativeElement[] = [];
+    out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION · l’une après l’autre, chacune jusqu’au bout"));
+    out.push(v_flex().gap(8).children(edit.setup.map((step, index) => h_flex().id(`launch-edit-step-${index}`).w_full().gap(8).items_start()
+      .child(field("Nom", step.name, 150)).child(field("Dossier", step.dir, 130)).child(field("Commande", step.run))
+      .child(remove(`launch-edit-step-${index}-remove`, () => edit.setup.splice(index, 1))))));
+    out.push(h_flex().child(this.settingsButton("launch-add-step", "+ Ajouter une étape", (cx) => { this.addLaunchRow("setup"); cx.notify(); })));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SERVICES · ensemble, jusqu’à la fin de l’aperçu"));
+    out.push(v_flex().gap(10).children(edit.services.map((service, index) => v_flex().id(`launch-edit-service-${index}`).w_full().gap(6).p(10).rounded(8).bg("#1B1F27")
+      .child(h_flex().w_full().gap(8).items_start().child(field("Nom", service.name, 150)).child(field("Dossier", service.dir, 130)).child(field("Commande", service.run))
+        .child(remove(`launch-edit-service-${index}-remove`, () => edit.services.splice(index, 1))))
+      .child(h_flex().w_full().gap(8).pr(34).child(field("Adresse de sa page", service.url)).child(field("Autres ports", service.ports, 190))))));
+    out.push(h_flex().child(this.settingsButton("launch-add-service", "+ Ajouter un service", (cx) => { this.addLaunchRow("services"); cx.notify(); })));
+    out.push(div().text_size(12).text_color("#9AA2AD").child("Un dossier est relatif au dépôt (vide : sa racine). L’adresse est celle du service dans le container, avec son port (http://localhost:3000/) ; les autres ports sont relayés sans page (une API, Mailpit). Sans l’une ni les autres, le service reste dans le container. Huit ports au plus, de 1024 à 65535."));
+    if (edit.error) out.push(div().px(12).py(8).rounded(8).bg("#2B2414").text_size(13).text_color("#F1C25B").child(edit.error));
+    const save = (cx: Context) => {
+      const values = <K extends string>(row: Record<K, InputState>) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, (v as InputState).value()])) as Record<K, string>;
+      const parsed = launchOfForm({ setup: edit.setup.map(values), services: edit.services.map(values) });
+      if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
+      edit.error = "";
+      this.writeLaunch(host, parsed.launch, cx);
+    };
+    out.push(h_flex().gap(8).pt(4)
+      .child(this.settingsButton("launch-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
+      .child(this.settingsButton("launch-cancel", "Annuler", busy ? undefined : (cx) => { this.launchEdit = null; cx.notify(); })));
+    return out;
   }
 
   developmentPage(): NativeElement[] {
@@ -6247,7 +7830,7 @@ export default class Console extends View {
     const list = projectList(lists, "missions", up);
     const missions = list.rows;
     return [
-      this.header("Development", h_flex().child(pageLine(this.listName(), [countLine(pending?.missions ? null : missions, list.error, "mission en cours", "missions en cours")]))),
+      this.header("devs", "Development", h_flex().child(pageLine(this.listName(), [countLine(pending?.missions ? null : missions, list.error, "mission en cours", "missions en cours")]))),
       this.list("missions", "", missions?.map((mission) =>
         this.row(`mission-${mission.host ?? ""}-${mission.issueKey}`, mission.issueKey, mission.title, this.rowSide(mission.host, stageName(mission.stage)), mission.host)), list.error, "Aucune mission", undefined, list.problems, pending?.missions),
     ];
@@ -6553,6 +8136,7 @@ export default class Console extends View {
     const handed = created || (key !== null && writes().arrived[key] !== undefined);
     // An opening on its way or unknown comes first, a new conversation on a ticket already handed to Pilot included:
     // never « Demande validée » beside an opening not confirmed.
+    const closed = closedIssue(issue);
     const composer = phase === "sending" ? this.footer("transmission du ticket au Pilote…", this.offButton("Transmission…"))
       // Valider not confirmed: Relire and, apart, the operator's own gesture; neither is off because the entry exists.
       : phase === "unsettled" && entry ? this.footer(this.pageNotice() || openingUnknownLine(this.requested), h_flex().gap(12).items_center()
@@ -6561,6 +8145,11 @@ export default class Console extends View {
           .text_size(14.5).font_semibold().text_color(this.inflight.has("opening") ? "#6F7883" : "#B7B8FF")
           .when(!this.inflight.has("opening"), (el) => el.cursor_pointer().on_click((_event, cx) => this.recheckOpening([[key!, entry.attempt]], cx)))
           .child(this.inflight.has("opening") ? "Relecture…" : "Relire le ticket")))
+      // Done or cancelled: read, never handed to Pilot. After an opening on its way or unknown, whose ways out stay.
+      // Its mention stays whatever the page's notice says (a way out just taken advises to hand the ticket again).
+      : closed ? div().id("request-closed").flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+        .child(h_flex().rounded(14).border_1().border_color("#3A4049").bg("#1C2029").items_center().pl(18).pr(10).py(10)
+          .child(div().flex_1().min_w_0().truncate().text_size(13.5).text_color("#9AA2AD").child("Ce ticket est clos : il ne peut plus être transmis au Pilote.")))
       : handed
       ? this.composer("request", "Pilot a votre demande · la suite est à l’étape Questions", "Demande validée", null)
       : (this.bindPrecision(), this.composer("request", "ou validez la demande · Pilot prépare ensuite ses questions", "✓  Valider la demande",
@@ -6578,7 +8167,7 @@ export default class Console extends View {
         }));
     // A précision typed and never added, once its field is no longer drawn (the ticket handed to Pilot meanwhile): in sight,
     // to copy into Pilot's terminal, until the operator erases it.
-    const fieldDrawn = phase === "free" && !handed;
+    const fieldDrawn = phase === "free" && !handed && !closed;
     const typed = fieldDrawn ? "" : typedText(precisionOwner(here)) ?? "";
     return h_flex().flex_1().min_h_0().gap(14).items_stretch()
       .child(this.conversation("request", [
@@ -6590,7 +8179,7 @@ export default class Console extends View {
         ...(typed.trim() ? [v_flex().id("precision-kept").mt(14).px(12).py(10).gap(6).rounded(10).border_1().border_color("#6B5218").bg("#2A2112")
           .child(div().text_size(12).font_semibold().text_color("#F1C25B").child("VOTRE PRÉCISION, NON TRANSMISE AU PILOTE"))
           .child(TextView.markdown("precision-kept-text", fenced(typed)).selectable(true))
-          .child(div().text_size(13).text_color("#C0C6CF").child("Donnez-la au Pilote dans son terminal."))
+          .when(!closed, (el) => el.child(div().text_size(13).text_color("#C0C6CF").child("Donnez-la au Pilote dans son terminal.")))
           .child(div().id("precision-kept-drop").text_size(13).text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => {
             keepTyped(precisionOwner(here), "");
             if (this.requestFor === here) { this.inputs.request?.set_value(""); this.requestFor = undefined; }
@@ -7308,28 +8897,38 @@ export default class Console extends View {
     return card.child(top).child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6).children(content));
   }
 
-  /** Test and validation close the plan: drawn like sub-tasks, with a dashed border (`.cd.vq`). */
-  closingCard(sign: string, title: string, text: string, state = "À venir", color: `#${string}` = "#6F7883"): NativeElement {
-    return v_flex().flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_dashed().border_color("#3A4049").bg("#1C2029")
-      .child(div().text_size(11).text_color("#B7B8FF").child(sign))
+  /** A card of the "Valider" column: drawn like a sub-task, with a dashed border (`.cd.vq`). Clickable when `pick` is given. */
+  closingCard(id: string, sign: string, title: string, text: string, state = "À venir", color: `#${string}` = "#6F7883", on = false, pick?: (cx: Context) => void): NativeElement {
+    const card = v_flex().id(`valider-${id}`).flex_none().w(CARD_W).h(CARD_H).gap(6).px(15).py(14).rounded(10).border_1().border_dashed().border_color(on ? "#E6E9ED" : "#3A4049").bg("#1B1F2B")
+      .child(h_flex().flex_none().items_center().gap(6).text_size(11).text_color("#A9B4FF").child(div().child(sign)).child(div().child("Valider")))
       .child(div().text_size(15.5).font_semibold().text_color("#ffffff").child(title))
       .child(h_flex().items_center().gap(7).text_size(13).font_semibold().text_color(color)
         .child(div().w(8).h(8).rounded_full().border_1().border_color(color)).child(state))
       .child(div().text_size(13).text_color("#B3BAC4").child(text));
+    return pick ? card.cursor_pointer().on_click((_event, cx) => pick(cx)) : card;
   }
 
-  /** Test and Validation, as far as the mission has gone. */
-  closings(detail?: MissionDetail): NativeElement[] {
+  /**
+   * The "Valider" column that closes the plan (Mission Control V4): the rebase, the QA, then the operator's review, as
+   * far as the mission has gone. With `pick`, each card opens its panel on the right; `picked` is the one open.
+   */
+  closings(detail?: MissionDetail, picked = "", pick?: (id: ValidateCard, cx: Context) => void): NativeElement[] {
     const waiting = detail?.development?.requests.some((request) => request.answer === undefined) ?? false;
     const qa = detail ? qaStatus(detail.stage, detail.qaRuns ?? [], waiting).state : "none";
     const [test, testColor]: [string, `#${string}`] = qa === "waiting" ? ["Vous attend", "#F1C25B"] : qa === "running" ? ["En cours", "#B7B8FF"] : qa === "ok" ? ["Réussi", "#4DD4AE"] : qa === "ko" ? ["Échec", "#F1C25B"] : ["À venir", "#6F7883"];
     const delivery = detail?.delivery;
-    const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#B7B8FF"] : delivery === "held" ? ["Retenu", "#F1C25B"]
+    const [validation, validationColor]: [string, `#${string}`] = delivery === "human-review" ? ["À vous", "#FF9B94"] : delivery === "held" ? ["Retenu", "#F1C25B"]
       : delivery === "pr-review" ? ["PR à fusionner", "#B7B8FF"] : detail?.stage === "validate" ? ["Terminé", "#4DD4AE"] : ["À venir", "#6F7883"];
-    return [
-      this.closingCard("▶", "Test", "La QA du runtime teste le haut de la pile.", test, testColor),
-      this.closingCard("✓", "Validation", "Vous relisez, puis vous livrez en PR.", validation, validationColor),
-    ];
+    // The rebase: forge only says who rebases now (an executor's mission). Once the QA has begun, it is behind.
+    const rebasing = detail ? rebaseHolder(this.hostLists.get(detail.host ?? "")?.team, detail.issueKey) : undefined;
+    const [rebase, rebaseColor]: [string, `#${string}`] = rebasing ? [`En cours · ${rebasing}`, "#B7B8FF"]
+      : qa !== "none" || delivery || detail?.stage === "validate" ? ["Passé", "#4DD4AE"] : ["À venir", "#6F7883"];
+    const card = (id: ValidateCard, sign: string, title: string, text: string, state: string, color: `#${string}`) =>
+      this.closingCard(id, sign, title, text, state, color, picked === `@${id}`, pick ? (cx) => pick(id, cx) : undefined);
+    // One after the other, in the line: each is a step like a sub-task.
+    return [card("rebase", "⑂", "Rebase sur la base", "Si la base a bougé, la pile est rebasée avant la QA.", rebase, rebaseColor),
+      card("qa", "▶", "QA", "La QA du runtime teste le haut de la pile.", test, testColor),
+      card("review", "✓", "Votre relecture", "Vous relisez, puis vous livrez en PR.", validation, validationColor)];
   }
 
   /** The delivery of a ticket, created empty. */
@@ -7380,9 +8979,8 @@ export default class Console extends View {
         if (typeof address === "string") {
           delivery.terminals[gesture] = address;
           if (windowOpens(this.page, this.here(), id)) {
-            const overlay = this.showTerminal(address, this.deliveryTitle(gesture, detail));
-            // Voir: its window goes by itself once the server's page reaches the browser (pagesJob).
-            if (gesture === "preview") this.previewWindow = overlay;
+            // Voir: its window stays, the preview's terminal; its page opens in a browser of its own, outside the console.
+            this.showTerminal(address, this.deliveryTitle(gesture, detail));
           }
         } else delivery.error = failed;
       } catch {
@@ -7402,21 +9000,14 @@ export default class Console extends View {
     return openOverlay(terminalWindow(address, title));
   }
 
-  /** Closes Voir's window, once: the page it waited for is in the browser now. One already closed by the operator is no matter. */
-  closePreviewWindow() {
-    const overlay = this.previewWindow;
-    this.previewWindow = undefined;
-    if (overlay === undefined) return;
-    try { closeOverlay(overlay); } catch { /* already closed */ }
-  }
-
   /** `.dchip`: one executor at work, and what it builds. */
-  executorChip(executor: string, doing = ""): NativeElement {
+  executorChip(executor: string, doing = "", badge = "E", dot?: `#${string}`): NativeElement {
     return h_flex().h(30).pl(5).pr(10).gap(7).items_center().rounded(9).border_1().border_color("#262A33").bg("#20242D").text_size(13)
       .child(h_flex().flex_none().min_w(26).h(20).px(5).rounded(10).border_1().border_color("#6B6CF5").items_center().justify_center()
-        .text_size(11).font_bold().text_color("#B7B8FF").child("E"))
+        .text_size(11).font_bold().text_color("#B7B8FF").child(badge))
       .child(executor)
-      .when(doing, (el) => el.child(div().text_color("#9AA2AD").child(doing)));
+      .when(doing, (el) => el.child(div().text_color("#9AA2AD").child(doing)))
+      .when(dot !== undefined, (el) => el.child(div().flex_none().w(8).h(8).rounded_full().bg(dot!)));
   }
 
   /** A mission without sub-tasks, out of Pilot's split: its problems and the retry, or a plain line. */
@@ -7566,6 +9157,8 @@ export default class Console extends View {
     // Time actually spent, as far as the steps carry times: the runtime gives no estimate to compare it with.
     const time = (work?.tickets ?? []).reduce((sum, run) => sum + run.steps.reduce((total, step) => total + spent(step), 0), 0);
     const doing: Record<SubtaskState, string> = { todo: "à faire", running: "en cours", waiting: "vous attend", done: "terminée" };
+    // A sub-task that waits for its replacement on its base is never shown as work to do: it says what it waits for.
+    const saying = (ticket: PlanTicket, state: SubtaskState) => (ticket.waits ? waitsText(ticket.waits, runOf(ticket)?.executor) : doing[state]);
     // A fix is named as the fix of its target.
     const label = (ticket: PlanTicket) => (target(ticket) ? `correctif de ${target(ticket)}` : ticket.title);
     const who = (ticket: PlanTicket) => runOf(ticket)?.executor ?? "un exécuteur";
@@ -7579,7 +9172,7 @@ export default class Console extends View {
     const qa = qaStatus(detail.stage, runs, open !== undefined);
     const pilot = this.pilotTerminalOf(detail);
     type Button = [string, string, (cx: Context) => void];
-    type Banner = ["blue" | "amber" | "green", string, string, string, Button | null];
+    type Banner = ["blue" | "amber" | "green" | "human", string, string, string, Button | null];
     const toValidate = (cx: Context) => { this.tab = "validate"; this.choices++; this.ticket = ""; cx.notify(); };
     const testBanner = (): Banner => qa.state === "waiting" ? ["amber", "◆", "Le test attend votre réponse", count, null]
       : qa.state === "running" ? ["blue", SPIN, `Test en cours : ${ordinal(qa.pass)} passage`,
@@ -7603,7 +9196,7 @@ export default class Console extends View {
           this.openPilot(pilot, `Pilot · ${detail.pilotTerminal?.machine ?? ""}`);
           this.leavePilot();
         }] : null]
-      : detail.delivery === "human-review" ? ["blue", "✓", "À vous : relisez, puis livrez",
+      : detail.delivery === "human-review" ? ["human", "!", "À vous : relisez, puis livrez",
         `Test réussi${qa.pass > 1 ? ` au ${ordinal(qa.pass)} passage` : ""} · ${branches === 1 ? "1 branche prête" : `${branches} branches prêtes`} · rien n’est poussé sans vous`,
         readable ? ["fetch", "Relire", (cx) => this.deliver("fetch", detail, cx)] : null]
       : detail.delivery === "pr-review" ? ["green", "✓", "Livré : les PR attendent votre fusion", awaitingMerge(detail.pullRequests), null]
@@ -7621,11 +9214,13 @@ export default class Console extends View {
         [problem.retryAt ? `Prochain essai à ${hour(problem.retryAt)}` : "Aucun nouvel essai prévu",
           (detail.problems?.length ?? 0) > 1 ? `${detail.problems!.length} blocages` : "", count].filter(Boolean).join(" · "),
         null]
-      : open ? ["amber", "◆", `À vous : une demande ${ASKERS[open.from]}${about(open) ? ` sur ${name(about(open)!)}` : ""}`,
+      : open ? ["human", "!", `À vous : une demande ${ASKERS[open.from]}${about(open) ? ` sur ${name(about(open)!)}` : ""}`,
         `${about(open) ? `${name(about(open)!)} attend votre réponse · ` : ""}${count}`,
         null]
       : page === "test" ? testBanner()
       : page === "validate" ? validateBanner()
+      // The ticket is being replaced on its base: said before anything that would read as work to do or as finished.
+      : detail.replacement ? ["blue", detail.replacement.state === "recheck" ? "○" : SPIN, replacementText(detail.replacement), `${count} · ${detail.replacement.waitsForExecutor ? "l’orchestrateur attend un exécuteur libre" : next}`, null]
       : !work ? ["blue", SPIN, "L’orchestrateur prépare la première sous-tâche", `Le découpage est approuvé · ${next}`, null]
       : accepted === tickets.length ? ["green", "✓", tickets.length === 1 ? "La sous-tâche est terminée" : `Les ${tickets.length} sous-tâches sont terminées`,
         "La QA du runtime teste ensuite le haut de la pile", null]
@@ -7633,6 +9228,7 @@ export default class Console extends View {
         + (active.length > 1 ? ` (+${active.length - 1})` : ""), `${count} · ${next}`, null]
       : ["blue", SPIN, count[0]!.toUpperCase() + count.slice(1), next[0]!.toUpperCase() + next.slice(1), null];
     const [edge, back, disc, ink, soft] = tone === "blue" ? ["#6B6CF5", "#24254F", "#34357A", "#B7B8FF", "#C0C6CF"] as const
+      : tone === "human" ? ["#6B2B2E", "#1F1214", "#3A1B1D", "#FF9B94", "#C9B3B1"] as const // the red of "À toi" in the side column
       : tone === "amber" ? ["#6B5218", "#2A2112", "#54461F", "#F1C25B", "#C0C6CF"] as const : ["#1F5C49", "#10271F", "#1F3F35", "#4DD4AE", "#C0C6CF"] as const;
     // Functions: the board, its banner and its column are built only when shown, never for the conversation of a request.
     const banner = () => h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1().border_color(edge).bg(back)
@@ -7647,16 +9243,70 @@ export default class Console extends View {
       this.ticket = this.ticket === id ? "" : id;
       cx.notify();
     };
-    const row = () => h_flex().h(32).flex_none().items_center().gap(8)
+    const crew = planExecutors(this.hostLists.get(detail.host ?? "")?.team, detail.issueKey);
+    // Where the ticket stands among the Plan's columns (0: the lines' names): its first sub-task not done, else Valider's step.
+    const closingNow = detail.delivery || detail.stage === "validate" ? 2 : qa.state !== "none" ? 1 : 0;
+    const firstOpen = tickets.findIndex((ticket) => held.get(ticket.id) !== "done");
+    const columnsCount = 1 + tickets.length + 3;
+    const standsAt = firstOpen >= 0 ? 1 + firstOpen : 1 + tickets.length + closingNow;
+    // Opened, or moved to another step: that column comes into view by itself, once; the arrows then move from it.
+    const shownKey = `${ticketId(detail.host, detail.issueKey)}:${standsAt}`;
+    if (this.planShown !== shownKey) {
+      this.planShown = shownKey;
+      this.planAt = standsAt;
+      this.planScroll?.scroll_to_item(standsAt);
+    }
+    const slide = (id: string, sign: string, by: number) => h_flex().id(id).flex_none().w(30).h(30).rounded(15).items_center().justify_center().border_1().border_color("#6B6CF5").bg("#2A2B5E")
+      .text_size(16).font_semibold().text_color("#ffffff").cursor_pointer().hover((style) => style.bg("#34367A"))
+      .on_click((_event, cx) => {
+        this.planAt = Math.max(0, Math.min(columnsCount - 1, this.planAt + by));
+        this.planScroll?.scroll_to_item(this.planAt);
+        cx.notify();
+      })
+      .child(sign);
+    const row = () => h_flex().min_h(32).w_full().min_w_0().flex_none().flex_wrap().items_center().gap(8)
       .child(div().mr(4).text_size(17).font_semibold().child("Plan"))
-      .children(atWork.map((one) => {
-        const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
-        return this.executorChip(one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
-      }))
-      .when(atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(nobodyAtWork(detail.team))))
+      // Every executor of the forge with what it holds (forge's team); while the team is not read, those seen at work.
+      .children(crew.length ? crew.map((one) => this.executorChip(one.name, one.doing, one.badge,
+        one.tone === "working" ? "#6B6CF5" : one.tone === "human" ? "#FF5F57" : one.tone === "problem" ? "#F1C25B" : "#6F7883"))
+        : atWork.map((one) => {
+          const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
+          return this.executorChip(one.executor, ticket ? `${name(ticket)} ${saying(ticket, held.get(ticket.id)!)}` : "");
+        }))
+      .when(crew.length === 0 && atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(nobodyAtWork(detail.team))))
       .child(div().flex_1())
-      .when(time > 0, (el) => el.child(h_flex().id("develop-now").h(30).px(11).items_center().rounded(9).border_1().border_color(this.ticket ? "#262A33" : "#6B6CF5").bg("#20242D")
-        .font_family("JetBrains Mono").text_size(13).text_color("#ffffff").cursor_pointer().on_click((_event, cx) => pick(this.ticket, cx)).child(duration(time))));
+      // The time spent, always at the right (V4's `.estc`): it opens "En ce moment". Forge dates the steps this machine saw; none, a dash.
+      .child(h_flex().id("develop-now").h(30).px(11).gap(8).items_center().rounded(9).border_1().border_color(this.ticket ? "#262A33" : "#6B6CF5").bg("#20242D")
+        .cursor_pointer().on_click((_event, cx) => { this.ticket = ""; cx.notify(); })
+        .child(div().font_family("JetBrains Mono").text_size(13).font_semibold().text_color("#ffffff").child(time > 0 ? duration(time) : "—"))
+        .child(div().text_size(12).text_color("#9AA2AD").child("temps passé")))
+      // The arrows (V4's blue ones): one column of the Plan to the left, one to the right.
+      .child(slide("develop-left", "‹", -1)).child(slide("develop-right", "›", 1));
+    // The macro line (V4's `.mac`), between the header and the cards: each group with its count and time, then Valider.
+    const groups = macroGroups(tickets);
+    const groupTime = (group: MacroGroup) => (work?.tickets ?? []).filter((run) => group.ids.includes(run.id)).reduce((sum, run) => sum + run.steps.reduce((total, step) => total + spent(step), 0), 0);
+    const groupDone = (group: MacroGroup) => group.ids.filter((id) => held.get(id) === "done").length;
+    const picked = groups.find((group) => this.ticket === `#${group.key}`);
+    const macroChip = (id: string, mark: string, title: string, sub: string, tone: "done" | "active" | "todo" | "valider", on: boolean, act: (cx: Context) => void) => {
+      const [edge, fill, ink]: [`#${string}`, `#${string}`, `#${string}`] = tone === "done" ? ["#1F5C49", "#10271F", "#4DD4AE"] : tone === "active" ? ["#6B6CF5", "#24254F", "#B7B8FF"]
+        : tone === "valider" ? ["#3A4049", "#1B1F2B", "#A9B4FF"] : ["#262A33", "#20242D", "#9AA2AD"];
+      return v_flex().id(id).flex_none().min_w(200).h(50).px(12).justify_center().gap(2).rounded(9).border_1().border_color(on ? "#E6E9ED" : edge).bg(fill)
+        .when(tone === "valider", (el) => el.border_dashed()).cursor_pointer().on_click((_event, cx) => act(cx))
+        .child(h_flex().items_center().gap(7)
+          .child(h_flex().flex_none().min_w(18).h(18).px(4).rounded(9).border_1().border_color(ink).items_center().justify_center().text_size(10.5).font_bold().text_color(ink).child(mark))
+          .child(div().flex_1().min_w_0().truncate().text_size(13.5).font_semibold().text_color("#ffffff").child(title)))
+        .child(div().truncate().text_size(11.5).text_color("#9AA2AD").child(sub));
+    };
+    const arrow = () => div().flex_none().text_size(12).text_color("#4A515B").child("→");
+    const macro = () => h_flex().id("develop-macro").w_full().min_w_0().flex_none().flex_wrap().items_center().gap(8)
+      .children(groups.flatMap((group, index) => {
+        const done = groupDone(group);
+        const spentHere = groupTime(group);
+        const tone = done === group.ids.length ? "done" : group.ids.some((id) => held.get(id) !== "todo") ? "active" : "todo";
+        return [macroChip(`macro-${index + 1}`, tone === "done" ? "✓" : String(index + 1), group.name,
+          [`${done} sur ${group.ids.length}`, spentHere > 0 ? duration(spentHere) : ""].filter(Boolean).join(" · "), tone, picked === group, (cx) => pick(`#${group.key}`, cx)), arrow()];
+      }))
+      .child(macroChip("macro-valider", "✓", "Valider", "QA, puis votre relecture", "valider", this.ticket === "@review", (cx) => pick("@review", cx)));
 
     // The steps this machine saw (build or fix, with their times); the sub-task's state is the runtime's status.
     const work_ = (run: TicketRun) => run.steps.filter((step) => step.kind !== "review");
@@ -7677,14 +9327,15 @@ export default class Console extends View {
       const [border, fill]: [`#${string}`, `#${string}`] = state === "waiting" ? ["#6B5218", "#2A2112"] : state === "done" ? ["#1F5C49", "#10271F"]
         : state === "todo" ? ["#262A33", "#1C2029"] : ["#6B6CF5", "#24254F"];
       const holder: [string, `#${string}`, `#${string}`] = state === "waiting" ? ["Vous", "#F1C25B", "#54461F"]
-        : state === "running" ? ["E", "#B7B8FF", "#34357A"] : state === "done" ? ["✓", "#4DD4AE", "#10271F"] : ["●", "#6F7883", CLEAR];
+        : state === "running" ? [executorBadge(run?.executor), "#B7B8FF", "#34357A"] : state === "done" ? ["✓", "#4DD4AE", "#10271F"] : ["●", "#6F7883", CLEAR];
       const total = run ? work_(run).reduce((sum, step) => sum + spent(step), 0) : 0;
       const shown = state === "done" ? total : state === "running" && last ? spent(last) : 0;
       const section = (label: string, lines: NativeElement[]) => v_flex().mt(8).pt(10).gap(4).border_t_1().border_color("#262A33")
         .child(div().mb(1).text_size(10.5).font_semibold().text_color("#6F7883").child(label)).children(lines);
-      return v_flex().id(`ticket-${ticket.id}`).flex_none().w(241).h_full().gap(6).px(15).py(14).rounded(10).border_1().border_color(on ? "#E6E9ED" : border).bg(fill)
+      return v_flex().id(`ticket-${ticket.id}`).flex_none().w(CARD_W).h(CARD_H).gap(6).px(15).py(14).rounded(10).border_1().border_color(on || picked?.ids.includes(ticket.id) ? "#E6E9ED" : border).bg(fill)
         .cursor_pointer().on_click((_event, cx) => pick(ticket.id, cx))
         .child(h_flex().flex_none().min_h(20).items_center().gap(6).text_size(11).text_color("#9AA2AD")
+          .child(div().flex_none().font_semibold().text_color("#C0C6CF").child(String(tickets.indexOf(ticket) + 1)))
           .child(div().font_family("JetBrains Mono").child(ticket.key && ticket.key !== ticket.id ? `${ticket.id} · ${ticket.key}` : ticket.id)).child(div().flex_1())
           .when(target(ticket) !== undefined, (el) => el.child(div().text_color("#F1C25B").child(`correctif de ${target(ticket)}`)))
           .when(!target(ticket) && ticket.after.length > 0 && state === "todo", (el) => el.child(div().text_color("#6F7883").child(`après ${ticket.after.join(", ")}`))))
@@ -7692,7 +9343,7 @@ export default class Console extends View {
         .child(h_flex().flex_none().items_center().gap(7).text_size(13).font_semibold().text_color(holder[1])
           .child(h_flex().flex_none().min_w(20).h(18).px(5).rounded(9).bg(holder[2]).items_center().justify_center().text_size(10.5).child(holder[0]))
           .child(div().flex_1().child(state === "running" && run?.executor ? `${run.executor} ${target(ticket) ? "corrige" : "construit"}`
-            : doing[state].replace(/^./, (first) => first.toUpperCase())))
+            : saying(ticket, state).replace(/^./, (first) => first.toUpperCase())))
           .when(shown > 0, (el) => el.child(div().font_normal().text_color("#9AA2AD").child(duration(shown)))))
         // The code is done; what the ticket waits for now is the pull request: said on the card, as forge sync read it.
         .when(detail.delivery === "pr-review" && !target(ticket), (el) => {
@@ -7700,13 +9351,48 @@ export default class Console extends View {
           return el.child(div().text_size(12.5).text_color(toneColor(said.tone)).child(said.text));
         })
         .child(v_flex().id(`ticket-text-${ticket.id}`).flex_1().min_h_0().overflow_y_scrollbar().gap(6)
-          .when(run !== undefined && work_(run).length > 0, (el) => el.child(section("ÉTAPES", work_(run!).map((step) => stepLine(run!, step)))))
-          .when(ticket.change !== "", (el) => el.child(div().mt(run ? 6 : 0).text_size(13.5).text_color("#C0C6CF").child(ticket.change)))
-          .when(ticket.covers.length > 0, (el) => el.child(section("COUVRE, DANS LA SPEC", ticket.covers.map((line) => h_flex().items_start().gap(6).text_size(12.5).text_color("#B3BAC4")
-            .child(div().flex_none().text_size(10).text_color("#4DD4AE").child("✓")).child(div().flex_1().min_w_0().child(line)))))));
+          // No text on a card (Mission Control V4): what it changes and what it covers are in the column, on a click.
+          .when(run !== undefined && work_(run).length > 0, (el) => el.child(section("ÉTAPES", work_(run!).map((step) => stepLine(run!, step))))))
+        // The foot (V4's `.ft`): who holds or held it, and its branch.
+        .when(run?.executor !== undefined || !!run?.branch, (el) => el.child(h_flex().flex_none().pt(8).gap(7).items_center().border_t_1().border_color("#262A33").text_size(11).text_color("#9AA2AD")
+          .when(run?.executor !== undefined, (foot) => foot.child(h_flex().flex_none().min_w(22).h(17).px(5).rounded(9).border_1().border_color("#6B6CF5").items_center().justify_center()
+            .text_size(10).font_bold().text_color("#B7B8FF").child(executorBadge(run?.executor))))
+          .child(div().flex_1().min_w_0().truncate().font_family("JetBrains Mono").child(run?.branch ?? ""))));
     };
-    const board = () => scrolledRow("develop-board", h_flex().items_stretch().gap(12)
-      .children([...tickets.map(card), ...this.closings(detail)]));
+    // The line (V4): a column per step, sub-task after sub-task then the three of "Valider"; a line per executor at work,
+    // a single one otherwise. Cards keep one size: the space under the last line stays empty.
+    const lanes = Math.max(1, atWork.length);
+    const current = tickets.findIndex((ticket) => held.get(ticket.id) !== "done");
+    const band = (text: string, now: boolean) => v_flex().flex_none().w(CARD_W).h(22).justify_between()
+      .child(div().truncate().text_size(11).font_bold().text_color(now ? "#B7B8FF" : "#9AA2AD").child(text))
+      .child(div().h(2).w_full().rounded(1).bg(now ? "#6B6CF5" : "#2E333D"));
+    const laneLabel = (lane: number) => {
+      const mine = tickets.filter((ticket) => laneOf(ticket.id, atWork) === lane);
+      const done = mine.filter((ticket) => held.get(ticket.id) === "done").length;
+      const spentHere = (work?.tickets ?? []).filter((run) => mine.some((ticket) => ticket.id === run.id)).reduce((sum, run) => sum + run.steps.reduce((total, step) => total + spent(step), 0), 0);
+      const holder = atWork[lane];
+      const waits = mine.find((ticket) => held.get(ticket.id) === "waiting");
+      const running = holder ? tickets.find((ticket) => ticket.id === holder.ticketId) : undefined;
+      return v_flex().flex_none().w(LANE_W).h(CARD_H).justify_center().gap(4).text_size(12.5).text_color("#9AA2AD")
+        .child(div().text_size(14).font_semibold().text_color("#ffffff").child(holder ? holder.executor : `Ligne ${lane + 1}`))
+        .child(div().child(`${done} sur ${mine.length} ${done > 1 ? "terminées" : "terminée"}`))
+        .when(spentHere > 0, (el) => el.child(div().child(duration(spentHere))))
+        .when(waits !== undefined, (el) => el.child(div().text_color("#FF9B94").child(`attend votre réponse sur ${name(waits!)}`)))
+        .when(waits === undefined && running !== undefined, (el) => el.child(div().text_color("#B7B8FF").child(`${target(running!) ? "corrige" : "construit"} ${name(running!)}`)));
+    };
+    const empty = () => div().flex_none().w(CARD_W).h(CARD_H);
+    const closing = this.closings(detail, this.ticket, (id, cx) => pick(`@${id}`, cx));
+    // The Plan as columns, so the page can bring one into view: the lines' names, a column per sub-task, then Valider's three.
+    const column_ = (head: NativeElement, cells: NativeElement[]) => v_flex().flex_none().gap(12).child(head).children(cells);
+    const board = () => {
+      const row_ = h_flex().items_start().gap(12)
+        .child(column_(div().flex_none().w(LANE_W).h(22), Array.from({ length: lanes }, (_unused, lane) => laneLabel(lane))))
+        .children(tickets.map((ticket, index) => column_(band(`ÉTAPE ${index + 1}${index === current ? " · MAINTENANT" : ""}`, index === current),
+          Array.from({ length: lanes }, (_unused, lane) => laneOf(ticket.id, atWork) === lane ? card(ticket) : empty()))))
+        .children(["REBASE", "QA", "RELECTURE"].map((text, index) => column_(band(`VALIDER · ${text}`, current < 0 && index === closingNow),
+          Array.from({ length: lanes }, (_unused, lane) => lane === 0 ? closing[index]! : empty()))));
+      return scrolledRow("develop-board", this.planScroll ? row_.track_scroll(this.planScroll) : row_);
+    };
 
     const text = (value: string) => div().px(10).py(4).text_size(14).text_color("#EAEDF1").child(value);
     const sent = shown !== undefined && writeState(writes(), this.answerKey({ kind: "request", id: shown.id }), Date.now()) === "sending";
@@ -7723,9 +9409,10 @@ export default class Console extends View {
       const run = runOf(chosen);
       return this.column(`SOUS-TÂCHE ${tickets.indexOf(chosen) + 1} SUR ${tickets.length}`, "develop-side", [
         div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(chosen.title),
-        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child([doing[held.get(chosen.id)!], target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
+        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child([saying(chosen, held.get(chosen.id)!), target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
         ...(chosen.change ? [this.label("CE QUE ÇA CHANGE"), text(chosen.change)] : []),
         ...(chosen.how ? [this.label("COMMENT"), text(chosen.how)] : []),
+        ...(chosen.covers.length ? [this.label("COUVRE, DANS LA SPEC"), ...chosen.covers.map((line) => this.line("✓", line, "", "done"))] : []),
         ...(run?.executor ? [this.label("TENUE PAR"), this.line("E", run.executor, "un exécuteur du runtime")] : []),
         ...(run ? [
           this.label("DÉROULÉ"),
@@ -7753,7 +9440,7 @@ export default class Console extends View {
         this.label("QUI TRAVAILLE"),
         ...(atWork.length ? atWork.map((one) => {
           const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
-          return this.line("E", one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
+          return this.line("E", one.executor, ticket ? `${name(ticket)} ${saying(ticket, held.get(ticket.id)!)}` : "");
         }) : detail.team === "unavailable" ? [this.line("!", nobodyAtWork(detail.team), "qui tient chaque sous-tâche n’est pas connu", "fixed")]
         : [this.line("○", nobodyAtWork(detail.team), accepted === tickets.length ? "toutes les sous-tâches sont terminées" : next)]),
         ...(events.length ? [this.label("ACTIVITÉ RÉCENTE"), ...events.map((event) => h_flex().px(10).py(4).gap(12).text_size(13.5)
@@ -7822,7 +9509,7 @@ export default class Console extends View {
         ...(done.length ? [this.label("VOS RÉPONSES"), ...done.map((request) => row(request, "✓", "done"))] : []),
         ...(meanwhile.length ? [this.label("PENDANT CE TEMPS"), ...meanwhile.map((candidate) => {
           const state = held.get(candidate.id)!;
-          return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${doing[state]}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
+          return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${saying(candidate, state)}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
             state === "done" ? "done" : "todo").id(`meanwhile-${candidate.id}`).cursor_pointer().on_click((_event, cx) => pick(candidate.id, cx));
         })] : []),
         div().id("see-board").px(10).mt(16).py(4).text_size(13).text_color("#B7B8FF").cursor_pointer()
@@ -7868,7 +9555,7 @@ export default class Console extends View {
       ...(qa.state === "running" && qa.pass > runs.length ? [this.label(`${ordinal(qa.pass).toUpperCase()} PASSAGE`), this.line("●", "En cours", "la QA du runtime teste le haut de la pile")] : []),
       ...(fixes.length ? [this.label("CORRECTIFS"), ...fixes.map((fix) => {
         const state = held.get(fix.id)!;
-        return this.line(state === "done" ? "✓" : "●", `${name(fix)} · ${label(fix)} · ${doing[state]}`,
+        return this.line(state === "done" ? "✓" : "●", `${name(fix)} · ${label(fix)} · ${saying(fix, state)}`,
           [fix.title, runOf(fix)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : "todo");
       })] : []),
     ]);
@@ -7907,6 +9594,10 @@ export default class Console extends View {
         : detail.delivery || detail.stage === "validate" ? "Le test est passé. La suite est à vous : relire, livrer, fusionner."
         : "Elle vient quand le test est passé : rien n’est livré sans vous."),
       ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
+      // The review report first: what needs the human, then what was done and verified (the comments stay on the ticket).
+      ...(detail.reviewReport ? verbatim("COMPTE RENDU DE RELECTURE", detail.reviewReport) : []),
+      ...(detail.prProposals?.length ? verbatim("TEXTE PROPOSÉ POUR LES PR (livrer le montre, et le laisse corriger)",
+        detail.prProposals.map((x) => `${x.subtask} · ${x.title}`).join("\n")) : []),
       ...(detail.delivery === "pr-review" ? prList() : []),
       this.label("VOS TROIS GESTES"),
       this.line("1", "Relire", "les branches arrivent dans votre clone", detail.delivery === "pr-review" ? "done" : "todo"),
@@ -7934,14 +9625,41 @@ export default class Console extends View {
       ] : []),
       ...(detail.delivery === "pr-review" ? [] : prList()),
     ]);
-    const column = () => chosen ? side() : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
+    // The rebase: what forge says of it, nothing more.
+    const rebasing = rebaseHolder(this.hostLists.get(detail.host ?? "")?.team, key);
+    const rebaseColumn = () => this.column("REBASE", "rebase-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(rebasing ? "Rebase en cours" : qa.state !== "none" || detail.delivery || detail.stage === "validate" ? "Rebase passé" : "Avant la QA"),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Si la base a bougé, le runtime replace la pile avant la QA : un programme rejoue les branches sans conflit, un exécuteur ne prend que celle qui en a un."),
+      ...(rebasing ? [this.label("TENU PAR"), this.line(executorBadge(rebasing), rebasing, "un exécuteur du runtime")] : []),
+      ...((detail.replacements ?? []).length > 0 ? [this.label("REPLACEMENT"),
+        ...detail.replacements!.slice(-8).map((r) => this.line(r.by === "program" ? "⚙" : "E", r.line, `${r.subtask ?? "-"} · ${r.by === "program" ? "par le programme" : "par un exécuteur"}`))] : []),
+      this.label("LES BRANCHES"),
+      ...(implementations.some((ticket) => runOf(ticket)?.branch) ? implementations.filter((ticket) => runOf(ticket)?.branch).map((ticket) => this.line("⑂", runOf(ticket)!.branch, name(ticket)))
+        : [this.line("○", "Aucune branche encore", "elles viennent avec les sous-tâches")]),
+    ]);
+    // A group of the macro line: its sub-tasks, each opened by a click.
+    const groupColumn = (group: MacroGroup) => this.column(`ÉTAPE ${groups.indexOf(group) + 1} SUR ${groups.length}`, "group-side", [
+      div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(group.name),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child([group.key ? `dépôt ${group.key}` : "", `${groupDone(group)} sur ${group.ids.length} terminées`,
+        groupTime(group) > 0 ? duration(groupTime(group)) : ""].filter(Boolean).join(" · ")),
+      this.label("SOUS-TÂCHES"),
+      ...tickets.filter((ticket) => group.ids.includes(ticket.id)).map((ticket) => {
+        const state = held.get(ticket.id)!;
+        return this.line(state === "done" ? "✓" : state === "waiting" ? "!" : state === "running" ? "●" : "○", `${name(ticket)} · ${ticket.title}`,
+          [saying(ticket, state), runOf(ticket)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : state === "waiting" ? "fixed" : "todo")
+          .id(`group-ticket-${ticket.id}`).cursor_pointer().on_click((_event, cx) => { this.ticket = ticket.id; cx.notify(); });
+      }),
+    ]);
+    // A card of "Valider" picked opens its panel, on any page; else the page's own column.
+    const column = () => chosen ? side() : picked ? groupColumn(picked) : this.ticket === "@rebase" ? rebaseColumn() : this.ticket === "@qa" ? testColumn() : this.ticket === "@review" ? validateColumn()
+      : page === "test" ? testColumn() : page === "validate" ? validateColumn() : side();
 
     return v_flex().flex_1().min_h_0().gap(14).child(banner())
       .children(this.retryWayOut())
       // The answers the ledger keeps for this ticket, out of any prompt here: never out of reach.
       .children(this.answerHolds(requests, undefined))
       .child(h_flex().flex_1().min_h_0().gap(14).items_stretch()
-        .child(v_flex().flex_1().min_w_0().h_full().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#262A33").bg("#1C2029").child(row()).child(board()))
+        .child(v_flex().flex_1().min_w_0().h_full().gap(16).px(24).pt(20).pb(18).rounded(12).border_1().border_color("#262A33").bg("#1C2029").child(row()).child(macro()).child(board()))
         .child(column()));
   }
 
@@ -7966,10 +9684,16 @@ export default class Console extends View {
     const title = issue?.title ?? mission?.title;
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
-    const header = title ? this.header(title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
-      h_flex().flex_none().items_center().gap(10).when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)))
-      : this.header(this.projectName(this.requestedHost), h_flex().child("La demande"));
+    // A reading older than the page's opening is shown as such, and no gesture starts from it (Close, priority, what it waits for).
+    const live = this.provisionalAt === null ? issue : null;
+    const header = title ? this.header("issues", title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
+      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
+      .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
+      .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
+      : this.header("issues", this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
+    const waiting = this.provisionalAt === null ? [] : [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112").text_size(13.5).text_color("#F1C25B")
+      .child(`${this.issueError || this.detailError ? `Relecture impossible : ${this.issueError || this.detailError} · ` : ""}État lu il y a ${ageText(this.provisionalAt, Date.now())} : la console relit le ticket.`)];
     if (created && tab !== "request") {
       // The questions and the spec are local: they never wait for the tracker.
       const detail = this.detail;
@@ -7977,14 +9701,14 @@ export default class Console extends View {
       const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
         .text_size(13.5).text_color("#F1C25B").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
           : "Votre réponse est enregistrée, mais le reste de la page date d’avant elle : la console relit le ticket.")] : [];
-      return [header, this.steps(true, tab), ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
+      return [header, this.steps(true, tab), ...waiting, ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
         // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
         : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
         : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
         : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail)];
     }
     if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F1C25B" : "#9AA2AD")];
-    return [header, this.steps(created), this.requestBody(issue, created)];
+    return [header, ...waiting, this.steps(created), this.requestBody(issue, created)];
   }
 
   /**
@@ -7992,7 +9716,7 @@ export default class Console extends View {
    * (the human's gesture, never Pilot's). Not drawn before the ticket is read, nor for a ticket already done or cancelled.
    */
   closeControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
-    if (!issue || issue.key !== key || closedStatus(issue.status)) return undefined;
+    if (!issue || issue.key !== key || closedIssue(issue)) return undefined;
     const mine = this.closing && this.closing.key === key && (host === undefined || this.closing.host === host) ? this.closing : null;
     const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
@@ -8014,6 +9738,93 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /**
+   * What the ticket waits for (T-12), beside Close: each ticket it waits for, with a way to stop (ticket.depends-remove), and
+   * a way to wait for another open ticket of the same host (ticket.depends-add). forge refuses what the rule refuses (a loop,
+   * a cancelled ticket, a ticket already launched) and the screen says it as forge does. Not drawn for a ticket done or cancelled.
+   */
+  waitsControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedIssue(issue)) return undefined;
+    const waits = issue.dependsOn ?? [];
+    const chip = (id: string, label: string, color: `#${string}`, act: (cx: Context) => void) => h_flex().id(id).flex_none().h(30).px(10).items_center().rounded(8)
+      .border_1().border_color("#3A4049").text_size(12.5).text_color(color).cursor_pointer().hover((style) => style.text_color("#ffffff"))
+      .on_click((_event, cx) => act(cx)).child(label);
+    // A menu or an error left by another ticket is not this one's.
+    if (this.waitsMenu !== null && this.waitsMenu.key !== key) { this.waitsMenu = null; this.waitsError = ""; }
+    const open = this.waitsMenu?.key === key;
+    // The other tickets still open on this host that it does not wait for yet.
+    const offer = !open ? [] : (this.issues ?? []).filter((one) => one.key !== key && one.host === issue.host && !closedIssue(one)
+      && !waits.some((w) => w.key === one.key)).slice(0, 8);
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.waitsError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.waitsError)))
+      .children(waits.map((w) => chip(`ticket-undepend-${w.key}`, w.status === "Annulé" ? `${w.key} annulé : en attente de votre réponse ✕` : issue.startsFrom === w.key && issue.retained !== true ? `Part de ${w.key} ✕` : `Attend ${w.key} · ${w.satisfied ? "fusionné" : w.status} ✕`, w.satisfied ? "#7FD3A0" : "#F1C25B",
+        (cx) => this.changeWaits(key, host, w.key, false, cx))))
+      .children(offer.map((one) => chip(`ticket-depend-${one.key}`, `+ ${one.key}`, "#C0C6CF", (cx) => this.changeWaits(key, host, one.key, true, cx))))
+      .child(chip("ticket-depend-menu", open ? "Fermer" : "Attendre un ticket", "#C0C6CF", (cx) => {
+        this.waitsMenu = open ? null : { key, host }; this.waitsError = ""; cx.notify();
+      }));
+  }
+
+  /** One change of what the ticket waits for, then the ticket read again, whatever the answer. */
+  changeWaits(key: string, host: string | undefined, on: string, add: boolean, cx: Context) {
+    if (this.page !== "request" || this.requested !== key) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify();
+    this.waitsError = "";
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call(add ? "tickets.depend" : "tickets.undepend", { issueKey: key, on, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return;
+      this.waitsMenu = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.waitsError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.waitsError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
+  }
+
+  /**
+   * Priority, beside Close: 0 (none) and 1 to 4 (1 the most urgent), the current one lit. A press sends ticket.priority
+   * (the human's gesture, undone by pressing another); it counts at the next hand-out, a mission under way is kept.
+   */
+  priorityControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedIssue(issue) || issue.priority === undefined) return undefined;
+    const busy = this.prioritizing !== null && this.prioritizing.key === key;
+    const chip = (value: number) => {
+      const on = issue.priority === value;
+      const el = h_flex().id(`ticket-priority-${value}`).flex_none().h(36).w(36).items_center().justify_center().rounded(9).border_1()
+        .border_color(on ? "#3B6EA8" : "#262A33").bg(on ? "#243A55" : "#20242D").text_size(13.5).font_semibold()
+        .text_color(on ? "#9CC4F2" : "#C0C6CF").child(value === 0 ? "–" : `P${value}`);
+      return busy ? el.opacity(0.6) : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => this.setPriority(key, host, value, cx));
+    };
+    return h_flex().flex_none().items_center().gap(6)
+      .when(this.priorityError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.priorityError)))
+      .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
+      .children([0, 1, 2, 3, 4].map(chip));
+  }
+
+  /** ticket.priority, then the ticket read again, whatever the answer. */
+  setPriority(key: string, host: string | undefined, priority: number, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.prioritizing !== null || this.issue?.priority === priority) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify(); // its readings disagree, or no project is sure
+    this.prioritizing = { key, host: target };
+    this.priorityError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.priority", { issueKey: key, priority, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.prioritizing = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.priorityError = "Forge n’a pas confirmé le changement : la console relit le ticket.";
+      else if ("error" in reply) this.priorityError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
   }
 
   /** The confirmed Close: ticket.cancel, then the ticket read again, whatever the answer. */
@@ -8073,10 +9884,10 @@ export default class Console extends View {
       // The header of Pilot's page, as the Issues page's: the square icon, "Pilote", the project and its control machine.
       const state = shared("console.state") as ConsoleState | undefined;
       return v_flex().id("console-pilot-head").size_full().pt(16).px(24).bg("#0F1115").text_color("#EAEDF1").text_size(14)
-        .child(this.header("Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
+        .child(this.header("pilot", "Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
-      : this.page === "agents" ? this.agentsPage() : this.developmentPage();
+      : this.page === "settings" ? this.settingsPage() : this.page === "briefs" ? this.briefsPage() : this.suiviPage();
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

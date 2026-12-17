@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdTickets } from "../src/commands/ticket/list.ts";
 import { cmdTicket } from "../src/commands/ticket/show.ts";
+import { cmdTicketPriority } from "../src/commands/ticket/priority.ts";
 import { runWithDiagnostic } from "../src/ui/diagnostic.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { RPC, requests, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
+import { RPC, requests, rpcAnswers, rpcFails, rpcRefuses } from "../../tests/lib/fake-rpc.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -65,6 +66,19 @@ test("forge tickets says what each ticket waits for, held first, then a count; -
   assert.deepEqual(json.out_lines, [answer(TICKETS)]);
 });
 
+// T-23: a ticket whose awaited ticket was cancelled says so; it does not say it starts from that ticket's branch.
+test("forge tickets says that the ticket a stacked ticket starts from was cancelled", async () => {
+  const stacked = (status: string) => line({ tickets: [{ id: "T-2", title: "Next", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+    dependsOn: [{ id: "T-1", status, satisfied: false }], retained: false, startsFrom: { ticket: "T-1", branch: "agent/T-1.2" } }], problems: [] });
+  const live = fakeContext({ rules: [hostSays("tickets-read", stacked("human-review"))] });
+  assert.equal(await cmdTickets(live, [], { host: "forge-local" }), 0);
+  assert.match(live.out_lines[0]!, /starts from T-1's branch/);
+  const gone = fakeContext({ rules: [hostSays("tickets-read", stacked("cancelled"))] });
+  assert.equal(await cmdTickets(gone, [], { host: "forge-local" }), 0);
+  assert.match(gone.out_lines[0]!, /T-1 was cancelled/);
+  assert.doesNotMatch(gone.out_lines[0]!, /starts from/);
+});
+
 const WHOLE = line({
   ticket: { id: "T-3", title: "Cart \u001b[31mred\u001b[0m", description: "The cart.", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: null,
@@ -83,6 +97,30 @@ test("forge ticket shows a title without its escape sequence; --spec prints the 
   const spec = fakeContext({ rules: [hostSays("ticket-read", WHOLE)] });
   assert.equal(await cmdTicket(spec, "T-3", { host: "forge-local", file: "spec" }), 0);
   assert.deepEqual(spec.out_lines, ["# Spec"]);
+});
+
+test("forge ticket says how its stack was put back on its base: by the program or by an agent", async () => {
+  const w = JSON.parse(WHOLE);
+  const note = (subtask: string, text: string) => ({ ...w.comments[0], author: "orchestrator", kind: "note", subtask, text });
+  const whole = line({ ...w, comments: [
+    note("T-3.1", "[forge replay] agent/T-3.1 replayed by the program on origin/main (1 commit, aa to bb), without an agent, then QA again.\n"),
+    note("T-3.2", "[forge rebase] agent/T-3.2 goes to an agent: x conflicts with y (conflict), on agent/T-3.1, then QA again.\n"),
+  ] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", whole)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /Replacement[^\n]*\n {2}T-3\.1 {2}by the program {2}agent\/T-3\.1 replayed by the program/);
+  assert.match(out, /T-3\.2 {2}by an agent {2}agent\/T-3\.2 goes to an agent/);
+});
+
+test("forge ticket says what a sub-task waits for while the ticket is replaced, and where the replacement stands", async () => {
+  const w = JSON.parse(WHOLE);
+  const st = (id: string, position: number, status: string, reason: string | null) => ({ ...w.subtasks[0], id, position, rank: position, status, reason, branch: `agent/${id}`, runs: [{ id: "1", executor: "e1", kind: "dev", startedAt: "2026-12-16T09:00:00Z", endedAt: status === "in-dev" ? null : "2026-12-16T10:00:00Z", outcome: status === "in-dev" ? null : "done" }] });
+  const replaced = line({ ...w, subtasks: [st("T-3.1", 1, "done", "rebase"), st("T-3.2", 2, "in-dev", "rebase"), st("T-3.3", 3, "done", null)] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", replaced)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /replacing T-3\.2 · done: T-3\.1 · next: T-3\.3/);
 });
 
 // #262 : ce qu'un adaptateur externe peut donner passe par le filtre.
@@ -272,3 +310,37 @@ test("updatedAt, waitingSince, a sub-task's title and runs are checked: valid on
   await assert.rejects(cmdTicket(one(line(w)), "T-3", { host: "forge-local", }), /not a ticket/);
 });
 
+test("tickets.list briefs: paths pass, absent (an older host) passes and stays absent, a wrong form is refused", async () => {
+  const ok = { id: "T-2", title: "Asks", status: "dev", priority: 2, waiting: 1, held: false, lastQa: null, prs: [], subtasks: counts };
+  const list = (t: object) => fakeContext({ rules: [hostSays("tickets-read", line({ tickets: [t], problems: [] }))] });
+  for (const good of [{ ...ok, briefs: ["shop/stories/1.2.md"] }, { ...ok, briefs: [] }, ok]) {
+    const ctx = list(good);
+    assert.equal(await cmdTickets(ctx, [], { host: "forge-local", json: true }), 0, JSON.stringify(good));
+    const t = JSON.parse(ctx.out_lines.at(-1)!).data.tickets[0];
+    assert.equal(Object.hasOwn(t, "briefs"), Object.hasOwn(good, "briefs"));
+  }
+  for (const bad of [{ briefs: "shop/a.md" }, { briefs: [{ path: "shop/a.md" }] }, { briefs: null }]) {
+    await assert.rejects(cmdTickets(list({ ...ok, ...bad }), [], { host: "forge-local" }), /in a shape this forge does not know/, JSON.stringify(bad));
+  }
+});
+
+// Contrat (règle 5) : la commande envoie ticket.priority ; un refus de l'hôte (adaptateur sans l'opération) est son échec.
+test("forge ticket <id> priority sends ticket.priority; the host's refusal fails the command", async () => {
+  const ok = fakeContext({ rules: [rpcAnswers("ticket.priority", { ok: true, ticket: "T-3", already: false, phase: "dev", wake: false, pilot: null })] });
+  assert.equal(await cmdTicketPriority(ok, "T-3", "1", { host: "forge-local" }), 0);
+  const sent = requests(ok).find((r) => r.verb === "ticket.priority");
+  assert.deepEqual(sent?.params, { id: "T-3", priority: 1 });
+  const refused = fakeContext({ rules: [rpcRefuses("ticket.priority", "refused", "the ticket manager's adapter does not take priority changes")] });
+  await assert.rejects(cmdTicketPriority(refused, "T-3", "2", { host: "forge-local" }), /does not take priority/);
+  const bad = fakeContext({ rules: [] });
+  await assert.rejects(cmdTicketPriority(bad, "T-3", "5", { host: "forge-local" }));
+  assert.equal(requests(bad).length, 0);
+});
+
+test("forge tickets lists in the order of passage: priority 1 to 4, then 0, then the number", async () => {
+  const t = (id: string, priority: number) => ({ id, title: id, status: "dev", priority, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts });
+  const data = line({ tickets: [t("T-1", 0), t("T-2", 3), t("T-3", 1), t("T-4", 0)], problems: [] });
+  const ctx = fakeContext({ rules: [hostSays("tickets-read", data)] });
+  assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
+  assert.deepEqual(ctx.out_lines.map((l) => l.slice(0, 3)), ["T-3", "T-2", "T-1", "T-4"]);
+});

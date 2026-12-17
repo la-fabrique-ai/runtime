@@ -3,7 +3,8 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { isRunning } from "./containers.ts";
-import { instanceStatus, startInstance } from "./incus.ts";
+import { configUnset, instanceStatus, startInstance } from "./incus.ts";
+import { MEMORY_STOPPED_KEY } from "./containers.ts";
 import { egressBeforeStart } from "../egress/strict.ts";
 
 // Every path that starts a container goes through here (assign and converge). The egress check comes first, even on a
@@ -16,9 +17,12 @@ export async function ensureRunning(ctx: Context, container: string, opts: { tim
   await egressBeforeStart(ctx, container);
   if (await isRunning(ctx, container)) return;
   const started = await inTime(`incus start ${container}`, opts.timeoutMs, startInstance(ctx, container, opts));
-  if (started.code === 0) return;
+  // La VM tourne : la marque « arrêtée faute de mémoire » n'a plus lieu d'être (au mieux : une marque restée
+  // sur une VM qui tourne est retirée par le minuteur).
+  const clear = () => configUnset(ctx, container, MEMORY_STOPPED_KEY, opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }).catch(() => {});
+  if (started.code === 0) { await clear(); return; }
   // Another forge may have started it between our check and our start: only a
   // container that is still not Running makes this a failure.
-  if ((await instanceStatus(ctx, container)) === "Running") return;
+  if ((await instanceStatus(ctx, container)) === "Running") { await clear(); return; }
   await mustSucceed("incus start", Promise.resolve(started));
 }

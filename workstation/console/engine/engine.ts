@@ -6,15 +6,19 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, ticket, tickets } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
-import { webRun } from "../../src/services/git/preview.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
-import { readSyncNotes } from "../../src/services/git/sync-notes.ts";
+import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
+
+/** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
+  mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
+  ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
 
 const TERMINAL = "Ce geste se fait dans le terminal de Pilot : le runtime n’a pas encore de commande pour lui.";
 const AGENTS = "Cette action n’est pas autorisée pour cet agent.";
@@ -23,19 +27,15 @@ const NEWER = "Une version plus récente existe : rien n’est envoyé. Relisez-
 // Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
 const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
 
-// Voir : le clone de ce dépôt sur cette machine (hosts.json) est-il un projet web ? Lu dans son dossier de travail,
-// sans rien lancer ; une erreur de lecture vaut non.
-function webClone(host: string, repository: string | null | undefined): boolean {
-  if (!repository) return false;
-  try {
-    const clone = loadHosts().find((h) => h.name === host)?.clones?.[repository];
-    if (clone === undefined) return false;
-    let pkg: string | null = null;
-    try { pkg = readFileSync(join(clone, "package.json"), "utf8"); } catch { /* none */ }
-    return webRun(pkg, readdirSync(clone)) !== null;
-  } catch {
-    return false;
-  }
+// Voir : l'hôte a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une fois par
+// minute et par hôte ; une erreur de lecture vaut non.
+const launchSeen = new Map<string, { at: number; has: boolean }>();
+async function launchListed(forge: Forge): Promise<boolean> {
+  const seen = launchSeen.get(forge.host);
+  if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.has;
+  const has = await hasLaunchList(forge).catch(() => false);
+  launchSeen.set(forge.host, { at: Date.now(), has });
+  return has;
 }
 
 function saveSnapshot(path: string, value: unknown): void {
@@ -112,8 +112,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       if (!TICKET.test(key)) return;
       saveSnapshot(join(dir, key + ".json"), value);
     };
-    const show = async (key: string): Promise<MissionDetail> => {
-      const read = await ticket(forge, id(key));
+    // The mission of a ticket already read: `read` and `team` come from one `ticket.read` and one `status`, which start together.
+    const missionOf_ = async (key: string, read: Awaited<ReturnType<typeof ticket>>, team: Awaited<ReturnType<typeof members>> | undefined): Promise<MissionDetail> => {
       const notes = readSyncNotes(host)[key];
       const whole = withElsewhere({ ...read, status: read.ticket.status }, notes);
       const was = kept(key);
@@ -121,9 +121,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       if (!stage) throw new CommandError("Mission introuvable.");
       const seen = observe(was.seen ?? {}, whole.subtasks, new Date().toISOString());
       if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
-      const team = await members(forge).catch(() => undefined);
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (team === undefined) mission.team = "unavailable";
+      else mission.crew = crewOf(team);
       if (whole.ticket.status === "pr-review" && notes?.length) {
         mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base, openInto }) =>
           ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
@@ -132,10 +132,15 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
-          ...(webClone(host, whole.ticket.repositories[0]?.name ?? whole.subtasks[0]?.repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
+          ...(await launchListed(forge) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };
       }
       return mission;
+    };
+    const show = async (key: string): Promise<MissionDetail> => {
+      // The ticket and the team do not wait for each other; a team that fails is said by the mission, not thrown.
+      const [read, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
+      return missionOf_(key, read, team);
     };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
@@ -205,17 +210,23 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       },
       "briefs.push": async ({ folder, name }) => ({ data: await pushBriefs(forge, folder, name) }),
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
+      "briefs.sets": async () => ({ data: await briefSets(forge) }),
+      "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
+      "briefs.tickets": async () => ({ data: await briefTickets(forge) }),
+      "briefs.entries": async ({ set, files, tickets: cited, unread }) => ({ data: await briefEntriesRead(forge, set, files && cited ? { files, tickets: cited, unread: unread ?? 0 } : undefined) }),
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
         return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
-        const whole = await ticket(forge, id(key));
+        // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
+        const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
-        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const mission = await missionOf_(key, whole, team).catch(() => undefined);
+        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
@@ -224,6 +235,18 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const warnings = await restartPilot(forge);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
+      "launch.read": async () => {
+        const launch = await readLaunchList(forge);
+        return { data: { launch, ...(launch !== null ? { previewMain: [bin, "preview", "--main", "--yes", "--host", host] } : {}) } };
+      },
+      "launch.write": async ({ launch }) => {
+        // Only an explicit null removes the list: a payload without one never does.
+        if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");
+        return { data: { launch: await writeLaunchList(forge, launch) } };
+      },
+      "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
+      "sync.run": async () => ({ data: await syncNow(forge) }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
@@ -233,15 +256,33 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
+      "tickets.depend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      "tickets.undepend": async ({ issueKey, on }) => {
+        const { warnings } = await gesture(forge, "ticket.depends-remove", { id: id(issueKey), on: id(on) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // Le geste de l'humain : la priorité compte à la prochaine distribution ; un adaptateur qui ne la change pas la refuse, avec où la changer.
+      "tickets.priority": async ({ issueKey, priority }) => {
+        if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
+        const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {
-          const { key, title, missionStage } = issueOf(line, kept(line.id).opened);
-          return missionStage ? [{ issueKey: key, title, stage: missionStage, host }] : [];
+          const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issueOf(line, kept(line.id).opened);
+          return missionStage ? [{ issueKey: key, title, stage: missionStage, host, phase,
+            ...(waits ? { waits } : {}), ...(waitingSince ? { waitingSince } : {}), ...(working ? { working } : {}), ...(subtasks ? { subtasks } : {}), ...(problems?.length ? { problems } : {}) }] : [];
         });
         return { data, problems: list.problems };
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
+      "team.list": async () => ({ data: crewOf(await members(forge)) }),
+      "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.
         if (details.length) throw new CommandError("Le runtime ne sait pas encore ajouter une précision à un ticket : donnez-la à Pilot dans son terminal.");

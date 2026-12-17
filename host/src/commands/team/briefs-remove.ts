@@ -12,7 +12,7 @@
 // Les fichiers que le Pilote a écrits et que l'humain n'a pas rapportés partent avec le jeu : forge briefs remove le
 // dit avant le oui.
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
@@ -20,39 +20,63 @@ import type { ProjectConfig } from "../../../../shared/src/config/project-config
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { RpcError } from "../../../../shared/src/workstation-api/envelope.ts";
-import { briefsDir, isSetFolder, isSetName, pilotMarksPath } from "../../services/briefs/store.ts";
+import { bumpVersions, withBriefsLock } from "../../services/briefs/versions.ts";
+import { briefsDir, isBriefPath, isSetFolder, isSetName, pilotMarksPath, readPilotMarks, writePilotMarks } from "../../services/briefs/store.ts";
 import { readable } from "../../services/briefs/write.ts";
 import { readTickets } from "../../workstation-api/reads.ts";
 
-// Les tickets dont un lien mène dans le jeu, par id.
-function linkedTickets(store: string, set: string): string[] {
+// Les tickets dont un lien mène dans le jeu (ou dans ce brief du jeu, quand `brief` est dit), par id.
+function linkedTickets(store: string, set: string, brief?: string): string[] {
   const dir = join(store, ".forge", "links");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).map((n) => /^(.+)\.json$/.exec(n)?.[1]).filter((t): t is string => t !== undefined && isTicketId(t))
-    .filter((t) => readLinks(store, t).some((l) => l.path.startsWith(`${set}/`)))
+    .filter((t) => readLinks(store, t).some((l) => brief === undefined ? l.path.startsWith(`${set}/`) : l.path === `${set}/${brief}` || l.path.startsWith(`${set}/${brief}/`)))
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 }
 
-export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, set: string | undefined): Promise<number> {
+export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target: string | undefined): Promise<number> {
   const store = briefsDir(p);
+  // `<jeu>` : le jeu entier ; `<jeu>/<brief>` : un seul brief (T-41), jamais un chemin plus profond.
+  const cut = target?.indexOf("/") ?? -1;
+  const set = cut === -1 ? target : target!.slice(0, cut);
+  const brief = cut === -1 ? undefined : target!.slice(cut + 1);
+  if (brief !== undefined && (!isBriefPath(brief) || brief.includes("/"))) {
+    throw new ForgeError(`${JSON.stringify(brief.slice(0, 80))} is not a brief (a file or a folder at the root of a set): forge briefs remove <set>/<brief>`);
+  }
   if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
   if (!isSetFolder(store, set)) throw new ForgeError(`no brief set ${set} on this host: forge briefs lists them`);
   if (p.briefs.studio?.set === set) {
     throw new ForgeError(`${set} is kept in step with Le Studio (project.briefs.studio): nothing removed. Stop that link first, then remove it.`);
   }
-  const linked = linkedTickets(store, set);
+  const linked = linkedTickets(store, set, brief);
   if (linked.length > 0) {
     let underWay: Set<string>;
     try {
       underWay = new Set((await readTickets(ctx, p, {})).tickets.map((t) => t.id));
     } catch (e) {
       if (!(e instanceof RpcError) && !(e instanceof ForgeError)) throw e;
-      throw new ForgeError(`tickets come from ${set} (${linked.join(", ")}) and their state cannot be read (${e.message}): nothing removed.`);
+      throw new ForgeError(`tickets come from ${brief === undefined ? set : `${set}/${brief}`} (${linked.join(", ")}) and their state cannot be read (${e.message}): nothing removed.`);
     }
     const busy = linked.filter((t) => underWay.has(t));
     if (busy.length > 0) {
-      throw new ForgeError(`tickets under way come from ${set}: ${busy.join(", ")}. Nothing removed: they finish, or you cancel them, first.`);
+      throw new ForgeError(`tickets under way come from ${brief === undefined ? set : `${set}/${brief}`}: ${busy.join(", ")}. Nothing removed: they finish, or you cancel them, first.`);
     }
+  }
+  if (brief !== undefined) {
+    // Un brief : mis de côté d'un rename sous le verrou ; son numéro monte (la suppression est un changement) et ses
+    // marques du Pilote partent avec lui.
+    withBriefsLock(store, () => readable(() => {
+      const at = join(store, set, brief);
+      if (lstatSync(at, { throwIfNoEntry: false }) === undefined) throw new ForgeError(`no brief ${brief} in ${set} on this host: forge briefs lists them`);
+      const aside = join(store, `.removed-${set}-${randomUUID()}`);
+      renameSync(at, aside);
+      bumpVersions(store, set, [brief]);
+      const marks = readPilotMarks(store, set);
+      writePilotMarks(store, set, Object.fromEntries(Object.entries(marks).filter(([path]) => path.split("/")[0] !== brief)));
+      rmSync(aside, { recursive: true, force: true });
+    }));
+    ctx.out(JSON.stringify({ set, brief, removed: true, tickets: linked }));
+    return 0;
   }
   // Mis de côté d'un rename (le jeu disparaît d'un coup), puis effacé. Pas sous `.old-` : un dépôt y reprendrait le jeu.
   readable(() => {

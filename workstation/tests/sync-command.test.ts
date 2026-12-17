@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSync } from "../src/commands/git/sync.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
-import { readSyncNotes, syncNotesPath } from "../src/services/git/sync-notes.ts";
+import { chooseLevel } from "../src/services/git/mirror-push.ts";
+import { readManualMirrors, readSyncNotes, syncNotesPath } from "../src/services/git/sync-notes.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { rpcAnswers, rpcFails } from "../../tests/lib/fake-rpc.ts";
 
@@ -154,4 +155,146 @@ test("--json: tickets is null with the reason when gh could not read them; a dep
 // alone, the notes' path never leaves the state folder.
 test("syncNotesPath refuses a host name that is a path", () => {
   assert.throws(() => syncNotesPath("../evil"), /not a host name/);
+});
+
+// Rule 1: nothing in the background uses the human's personal key. A watch never forwards the agent,
+// never fetches a repository without a deploy key, and still tells the host which pull requests are merged.
+test("--watch never forwards the agent nor refreshes a repository without a deploy key, and still sends the merged sub-tasks", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", "Synced web.\n"), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), PR_STATES] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const calls = joined(ctx);
+  assert.ok(!calls.some((c) => c.includes("'forge-host' 'team' 'sync'")), calls.join("\n"));
+  assert.ok(!calls.some((c) => /\bssh\b.* -A /.test(c)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("'pr-states' 'T-4'")));
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.deepEqual(pass.repositories.map((r: { name: string; by: string; refreshed: unknown }) => [r.name, r.by, r.refreshed]),
+    [["web", "manual", null], ["api", "deploy-key", null]]);
+  // The console names the repositories a watch leaves.
+  assert.deepEqual(readManualMirrors("forge-local"), ["web"]);
+});
+
+test("a pass the human runs by hand still forwards the agent for the repository without a key", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  await cmdSync(ctx, [], { host: "forge-local" });
+  assert.equal(joined(ctx).filter((c) => c.includes("'forge-host' 'team' 'sync'") && c.includes(" -A ")).length, 1);
+  assert.deepEqual(readManualMirrors("forge-local"), ["web"]);
+});
+
+// Rule 2: forge sync --json's stdout is read by the console and by scripts: the final block never goes there, and
+// no colour code goes anywhere (these tests run off a terminal). Rule 7: no action, no block.
+test("a repository not refreshed ends on one block, on stderr with --json, and a clean pass has none", async () => {
+  const failing = hostSays("sync", "", 1, "Permission denied");
+  const ctx = fakeContext({ rules: [REPOSITORIES, failing, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  assert.equal(ctx.out_lines.length, 1);
+  assert.ok(JSON.parse(ctx.out_lines[0]!));
+  const all = [...ctx.out_lines, ...ctx.err_lines].join("\n");
+  assert.ok(!all.includes("\x1b["));
+  assert.equal(ctx.err_lines.filter((l) => l.trim() === "forge sync --host forge-local").length, 1);
+
+  const clean = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  await cmdSync(clean, [], { host: "forge-local" });
+  assert.ok(!clean.out_lines.some((l) => l.includes("To do next")));
+});
+
+// ---------------------------------------------------------------- niveau 2 : la machine de l'humain pousse
+const CLONE_OF = (url: string): ExecRule[] => [
+  { match: "rev-parse --show-toplevel", stdout: "/clones/web\n" }, { match: "config --get remote.origin.url", stdout: `${url}\n` },
+];
+const LEVEL2: ExecRule[] = [
+  hostSays("receive", line({ repository: "web", mirror: "kept" })), { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+];
+const withClone = () => saveHost({ ...host, clones: { web: "/clones/web" } });
+
+// Règle 7 : le choix du niveau par dépôt.
+test("the level of a repository: a deploy key wins, then gh and a known clone, else on demand", () => {
+  const ok = { ghReady: true, clone: true, cloud: false };
+  assert.equal(chooseLevel({ deployKey: true }, ok), 1);
+  assert.equal(chooseLevel({ deployKey: false }, ok), 2);
+  assert.equal(chooseLevel({ deployKey: false }, { ...ok, ghReady: false }), 3);
+  assert.equal(chooseLevel({ deployKey: false }, { ...ok, clone: false }), 3);
+  assert.equal(chooseLevel({ deployKey: false }, { ...ok, cloud: true }), 3);
+  assert.equal(chooseLevel({ deployKey: false, lfs: true }, ok), 3);
+});
+
+// Règle 1 : un dépôt de niveau 2 est rafraîchi, même par un --watch, sans que l'agent soit transmis ni l'hôte
+// sollicité pour GitHub ; la lecture est en HTTPS par gh et ne range que sous refs/forge/mirror.
+test("--watch refreshes a level-2 repository from this machine: gh over HTTPS, a push, no agent", async () => {
+  withClone();
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent/T-1.1\n" },
+    ...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const calls = joined(ctx);
+  assert.ok(!calls.some((c) => c.includes("'forge-host' 'team' 'sync'") || /\bssh\b.* -A /.test(c)), calls.join("\n"));
+  const fetch = calls.find((c) => / fetch /.test(c))!;
+  assert.ok(fetch.includes("https://github.com/o/web.git") && fetch.includes("credential.helper=!gh auth git-credential"), fetch);
+  assert.ok(fetch.includes("+refs/heads/*:refs/forge/mirror/heads/*") && !/refs\/heads\/\*:refs\/heads/.test(fetch), fetch);
+  const push = ctx.calls.findIndex((c) => c.includes("push"));
+  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent/")), "agent branches are dropped before the push");
+  assert.ok(push >= 0 && ctx.execOptions[push]!.env!.GIT_SSH_COMMAND!.includes("ForwardAgent=no"));
+  assert.ok(calls[push]!.includes("ssh://forge-local/web") && calls[push]!.includes("refs/forge/mirror/heads/*:refs/heads/*"));
+  const dflt = ctx.calls.findIndex((c) => c.join(" ").includes("'receive' 'default' 'web'"));
+  assert.equal(ctx.execOptions[dflt]!.input, "main");
+  assert.ok(calls.some((c) => c.includes("update-ref -d refs/forge/mirror/heads/agent/T-1.1")), calls.join("\n"));
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.deepEqual(pass.repositories[0], { name: "web", refreshed: true, by: "machine", error: null });
+  assert.deepEqual(readManualMirrors("forge-local"), []);
+});
+
+// Règle 1 : l'hôte ne fait pas lire avec l'identifiant de l'humain un dépôt que son clone n'est pas.
+test("a host naming another repository than the clone's is not read: the repository falls to the agent level", async () => {
+  withClone();
+  const ctx = fakeContext({ rules: [...CLONE_OF("git@github.com:o/other.git"), REPOSITORIES, ...LEVEL2, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  await cmdSync(ctx, [], { host: "forge-local" });
+  const calls = joined(ctx);
+  assert.ok(!calls.some((c) => / fetch /.test(c) || c.includes("ls-remote")), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("'forge-host' 'team' 'sync' 'web'")));
+});
+
+test("gh logged out: a level-2 repository is not read, and a watch leaves it alone", async () => {
+  withClone();
+  const ctx = fakeContext({ rules: [...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE,
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "no" }] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const calls = joined(ctx);
+  assert.ok(!calls.some((c) => / fetch /.test(c) || c.includes("push")), calls.join("\n"));
+  assert.equal(JSON.parse(ctx.out_lines[0]!).repositories[0].by, "manual");
+});
+
+// Règle 5 : un cas par échec qui revient à chaque passe du chemin de la machine ; chacun dit la cause, le remède
+// et le repli (`forge team sync`).
+async function level2Fails(rules: ExecRule[]): Promise<string> {
+  withClone();
+  const ctx = fakeContext({ rules: [...rules, ...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE, ...GH_OK, ...prs({}), PR_STATES] });
+  const stop = new AbortController();
+  stop.abort();
+  await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
+  const line = JSON.parse(ctx.out_lines[0]!).repositories[0];
+  assert.deepEqual([line.by, line.refreshed], ["machine", false]);
+  return line.error as string;
+}
+
+test("gh logged in without access to the repository: the cause, gh auth login, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
+  assert.ok(error.includes("gh auth login") && error.includes("forge team sync web"), error);
+});
+
+test("a git configuration rewriting https to ssh: the cause, the rule to remove, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "git@github.com:o/web.git\n" },
+    { match: " fetch ", code: 128, stderr: "fatal: transport 'ssh' not allowed" }]);
+  assert.ok(error.includes("insteadOf") && error.includes("forge team sync web"), error);
+});
+
+test("a shallow clone: the cause, git fetch --unshallow, and the fallback", async () => {
+  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" },
+    { match: "push", code: 1, stderr: "! [remote rejected] (shallow update not allowed)" },
+    { match: "--is-shallow-repository", stdout: "true\n" }]);
+  assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);
 });

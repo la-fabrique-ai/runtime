@@ -56,11 +56,14 @@ export const RULES: ExecRule[] = [
   { match: "ls-remote --symref", stdout: "ref: refs/heads/main\tHEAD\n" },
   // Chaque miroir d'origine a une branche : le dépôt n'est pas vide.
   { match: "for-each-ref --count=1", stdout: "refs/heads/main\n" },
+  // Avant de préparer un clone, l'hôte regarde si un git tourne (aucun) et lève les verrous orphelins (aucun).
+  { match: "-o comm=", stdout: "bash\nps\n" },
+  { match: "index.lock", stdout: "[]" },
   { match: "git config --global --includes user.name", stdout: "Host User\n" },
   { match: "git config --global --includes user.email", stdout: "host@example.com\n" },
 ];
 
-export const PROJECT = { project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };
+export const PROJECT = { limits: { memory: "1GiB" }, project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } } };
 
 // The rules a control built by inControl(opts) brings with it.
 const controlRules = new WeakMap<FakeIncus, ExecRule[]>();

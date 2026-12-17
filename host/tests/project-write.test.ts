@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
@@ -57,6 +57,14 @@ test("project-read without a project gives null, the host's figures, and no base
   assert.deepEqual(r.bases, {});
 });
 
+// Contrat (raison 2) : le guide du poste montre le disque du profil que l'hôte lit, pas un chiffre à lui.
+test("project-read gives the profile's disk of the host's config", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ limits: { rootDisk: "80GiB" } }));
+  const { ctx } = ctxOf();
+  assert.equal(await cmdTeam(ctx, ["project-read"]), 0);
+  assert.equal(lastJson(ctx).host.rootDisk, "80GiB");
+});
+
 test("project-read names the keys the guide does not know as kept, and never a key's path", async () => {
   writeFileSync(cfgFile, JSON.stringify({ project: {
     repositories: { web: { repo: "o/web", deployKey: "~/.ssh/web-deploy", specDir: "docs/specs" } },
@@ -68,7 +76,7 @@ test("project-read names the keys the guide does not know as kept, and never a k
   const r = lastJson(ctx);
   assert.deepEqual(r.project, {
     repositories: { web: { repo: "o/web", deployKey: true, base: null } },
-    executors: { count: 2, memory: "4GiB", kind: "container", disk: null, packages: [] }, control: { memory: null },
+    executors: { count: 2, memory: "4GiB", cpu: null, kind: "container", disk: null, packages: [] }, control: { memory: null },
   });
   for (const k of ["tickets.adapter", "repositories.web.specDir", "executors.plugins"]) assert.ok(r.kept.includes(k), `${k} in ${r.kept}`);
   const text = ctx.out_lines.join("\n");
@@ -125,6 +133,20 @@ test("project-write sets the kind vm with its disk and packages; kind container 
   const back = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "container", disk: null, packages: [] } }));
   assert.equal(await cmdTeam(back.ctx, ["project-write"], back.opts), 0);
   assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, { count: 1, memory: "4GiB" });
+});
+
+test("project-write accepts executors.cpu, and refuses more CPUs than the host has for VMs", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 } } }));
+  const ok = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: 1 } }));
+  assert.equal(await cmdTeam(ok.ctx, ["project-write"], ok.opts), 0);
+  assert.equal(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors.cpu, 1);
+  const before = readFileSync(cfgFile, "utf8");
+  const tooMany = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: cpus().length + 1 } }));
+  await assert.rejects(() => cmdTeam(tooMany.ctx, ["project-write"], tooMany.opts), new RegExp(`${cpus().length} CPUs`));
+  assert.equal(readFileSync(cfgFile, "utf8"), before);
+  const none = ctxOf(JSON.stringify({ ...NEW, executors: { ...NEW.executors, kind: "vm", cpu: null } }));
+  assert.equal(await cmdTeam(none.ctx, ["project-write"], none.opts), 0);
+  assert.equal("cpu" in JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, false);
 });
 
 // Un guide plus ancien ne connaît pas le type d'exécuteur (#347) : une écriture sans lui le garde.
@@ -291,6 +313,33 @@ test("studio-write keeps the token in a private file next to the configuration a
   assert.equal(await cmdTeam(r.ctx, ["project-read"]), 0);
   assert.deepEqual(lastJson(r.ctx).studio, { origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web" });
   assert.ok(!r.ctx.out_lines.join("\n").includes("api-token"));
+});
+
+test("studio-write keeps the token's organisation when forge connect studio sends one, and project-read gives it back", async () => {
+  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
+  const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, organisation: "acme" }));
+  assert.equal(await cmdTeam(ctx, ["studio-write"], opts), 0);
+  assert.equal(JSON.parse(readFileSync(cfgFile, "utf8")).project.tickets.studio.organisation, "acme");
+  const r = ctxOf();
+  assert.equal(await cmdTeam(r.ctx, ["project-read"]), 0);
+  assert.equal(lastJson(r.ctx).studio.organisation, "acme");
+});
+
+test("studio-write refuses an organisation that is not a Studio slug, and writes nothing", async () => {
+  const old = JSON.stringify(WITH_PROJECT);
+  for (const organisation of [7, "Acme Corp", "../x"]) {
+    writeFileSync(cfgFile, old);
+    const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, organisation }));
+    await assert.rejects(cmdTeam(ctx, ["studio-write"], opts));
+    assert.equal(readFileSync(cfgFile, "utf8"), old);
+  }
+});
+
+test("studio-write refuses a field it does not know with the line forge connect studio recognises", async () => {
+  // Contract: connect-studio.ts falls back on an older host by this fragment of the refusal.
+  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
+  const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, unknown: "x" }));
+  await assert.rejects(cmdTeam(ctx, ["studio-write"], opts), (e: Error) => e.message.includes("studio-write reads {origin"));
 });
 
 test("studio-write refused by the validation writes neither the configuration nor the token", async () => {

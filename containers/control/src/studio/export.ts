@@ -22,7 +22,15 @@ const CATEGORY: Partial<Record<TicketStatus, "todo" | "in_progress">> = {
   todo: "todo", spec: "in_progress", dev: "in_progress", qa: "in_progress", "human-review": "in_progress", "pr-review": "in_progress",
 };
 
-export type ExportResult = { problems: string[]; blocked: boolean };
+export type ExportResult = { problems: string[] };
+
+// Le recul d'une création incertaine, par ticket : 20 s, doublé à chaque échec
+// de suite, jusqu'à une heure (comme les publications). Il vit avec l'import
+// et repart de zéro à la première réussite.
+export type ExportBackoff = Map<string, { failures: number; until: number }>;
+const BACKOFF_MS = 20_000;
+const BACKOFF_MAX_MS = 3_600_000;
+export const backoffDelay = (failures: number) => Math.min(BACKOFF_MAX_MS, BACKOFF_MS * 2 ** Math.min(failures - 1, 8));
 
 // Le premier statut de chaque catégorie, dans l'ordre du backlog.
 async function statusIds(settings: StudioSettings, token: string, send: typeof fetch, signal?: AbortSignal): Promise<Map<string, string>> {
@@ -72,6 +80,10 @@ function reason(ticket: string, error: unknown): string {
       "Remove its pending export in the ticket base's .studio-exports folder to create a new task.";
   }
   if (error instanceof StudioBaseError) return error.message;
+  if (error instanceof StudioError && error.status >= 500) {
+    return `Studio export of ${ticket}: the Studio failed to create the task (HTTP ${error.status}). Runtime retries with a growing delay, up to an hour, ` +
+      "and the rest of the import goes on. If it keeps failing, check the backlog in the Studio (for example its last item number), or remove the pending export in the ticket base's .studio-exports folder.";
+  }
   return `Studio export of ${ticket}: ${error instanceof StudioError ? error.message : "cannot create the task. Check the Markdown base."}`;
 }
 
@@ -81,29 +93,41 @@ const stops = (error: unknown) => error instanceof StudioError && [401, 429].inc
 const refused = (error: unknown) => error instanceof StudioError && [400, 403, 404, 413, 422].includes(error.status);
 
 export async function exportToStudio(settings: StudioSettings, db: MarkdownBase, token: string,
-  send: typeof fetch, signal?: AbortSignal): Promise<ExportResult> {
+  send: typeof fetch, signal?: AbortSignal, backoff: ExportBackoff = new Map(), now: () => number = Date.now): Promise<ExportResult> {
   const problems: string[] = [];
-  // Une création incertaine (réseau, 5xx) garde sa commande et retient
-  // l'import ; un refus certain la retire.
+  // Une création incertaine (réseau, 5xx) garde sa commande, attend son recul
+  // et ne retient plus l'import ; un refus certain la retire.
   let uncertain = false;
   const failed = (ticket: string, error: unknown) => {
     if (stops(error)) throw error;
     problems.push(reason(ticket, error));
     if (refused(error)) db.dropStudioExport(settings.origin, ticket);
-    else if (!(error instanceof StudioError && error.status === 409) && !(error instanceof StudioBaseError)) uncertain = true;
+    else if (!(error instanceof StudioError && error.status === 409) && !(error instanceof StudioBaseError)) {
+      uncertain = true;
+      const failures = (backoff.get(ticket)?.failures ?? 0) + 1;
+      backoff.set(ticket, { failures, until: now() + backoffDelay(failures) });
+    }
   };
-  // D'abord les créations déjà commencées, avec leur commande gardée.
-  for (const pending of db.pendingStudioExports(settings.origin)) {
+  // D'abord les créations déjà commencées, avec leur commande gardée. Un recul
+  // dont la commande a disparu (refus, 409, fichier retiré à la main) s'oublie.
+  const pendings = db.pendingStudioExports(settings.origin);
+  for (const ticket of [...backoff.keys()]) if (!pendings.some((p) => p.ticket === ticket)) backoff.delete(ticket);
+  for (const pending of pendings) {
+    const wait = backoff.get(pending.ticket);
+    if (wait !== undefined && wait.until > now()) continue;
     try {
       await create(settings, db, pending, token, send, signal);
+      backoff.delete(pending.ticket);
     } catch (error) {
       failed(pending.ticket, error);
     }
   }
-  if (uncertain) return { problems, blocked: true };
+  // Tant qu'une création incertaine attend son recul (jusqu'à une heure), les
+  // tickets neufs ne partent pas : son état est inconnu. L'import, lui, continue.
+  if (uncertain || [...backoff.values()].some((w) => w.until > now())) return { problems };
 
   const candidates = db.studioExportCandidates(settings.origin, settings.repository).slice(0, MAX_PER_PASS);
-  if (candidates.length === 0) return { problems, blocked: false };
+  if (candidates.length === 0) return { problems };
   const statuses = await statusIds(settings, token, send, signal);
   for (const id of candidates) {
     if (signal?.aborted) break;
@@ -111,11 +135,12 @@ export async function exportToStudio(settings: StudioSettings, db: MarkdownBase,
       const ticket = await db.getTicket({ id });
       const pending = db.prepareStudioExport(settings.origin, id, exportBody(settings, ticket, token, statuses));
       await create(settings, db, pending, token, send, signal);
+      backoff.delete(id);
     } catch (error) {
       failed(id, error);
       // Un jeton sans écriture refuse chaque création : une seule suffit.
       if (error instanceof StudioError && error.kind === "scope") break;
     }
   }
-  return { problems, blocked: uncertain };
+  return { problems };
 }

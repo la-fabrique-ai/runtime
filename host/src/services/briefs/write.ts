@@ -7,9 +7,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordChange } from "./changes.ts";
+import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
-  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
+  BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
   writePilotMarks, type BriefLink,
 } from "../../../../shared/src/ticket/brief-links.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -57,15 +58,18 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
     throw new ForgeError(`brief-write: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
   }
   const storePath = `${set}/${path}`;
-  return readable(() => {
+  return withBriefsLock(store, () => readable(() => {
+    const before = hashBrief(store, storePath);
     mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
     writeAtomic(target, text);
     const hash = hashBrief(store, storePath)!;
+    // Le numéro de version du brief monte quand le fichier change (T-41).
+    const version = hash !== before ? bumpVersions(store, set, [entryOf(path)])[entryOf(path)]! : (readVersions(store, set)[entryOf(path)] ?? 0);
     writePilotMarks(store, set, { ...readPilotMarks(store, set), [path]: hash });
     const tickets = ticketsOf(store, storePath);
-    for (const t of tickets) writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath ? { path: l.path, hash } : l)));
+    for (const t of tickets) writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath ? { path: l.path, hash, version } : l)));
     return { tickets, bytes };
-  });
+  }));
 }
 
 export type Synced = {
@@ -111,13 +115,17 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
       throw new ForgeError(`brief-sync: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
     }
   }
-  return readable(() => {
+  return withBriefsLock(store, () => readable(() => {
+    // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
+    if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
     // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
+    // Le numéro monte avant : les liens des tickets le prennent avec leur nouveau hash (T-41).
+    const bumped = bumpVersions(store, set, [entryOf(path)]);
     const record = recordChange(store, set, join(store, set), {
       changed: current !== null && next !== null ? [path] : [],
       removed: current !== null && next === null ? [path] : [],
       added: current === null && next !== null ? [path] : [],
-    }, new Map(next === null ? [] : [[path, next]]));
+    }, new Map(next === null ? [] : [[path, next]]), bumped);
     const marks = readPilotMarks(store, set);
     if (text === null) {
       unlinkSync(target);
@@ -129,7 +137,7 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
     }
     writePilotMarks(store, set, marks);
     return { outcome: "written" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
-  });
+  }));
 }
 
 // La ligne que l'hôte tape au Pilote quand le Studio a écrit dans un jeu : une
@@ -157,8 +165,10 @@ export function setLinksOnHost(store: string, ticket: unknown, briefs: unknown):
     if (hash === null) throw new ForgeError(`brief-links: ${typeof p === "string" && p.length <= 400 ? p : "a path"} is not a file of the brief store`);
     if (seen.has(p as string)) throw new ForgeError(`brief-links: ${p} is listed twice`);
     seen.add(p as string);
-    return { path: p as string, hash };
+    const split = splitStorePath(p)!;
+    return { path: p as string, hash, version: readVersions(store, split.set)[entryOf(split.path)] ?? 0 };
   });
   readable(() => writeLinks(store, ticket, links));
-  return links;
+  // La réponse garde sa forme d'avant (chemin, hash) : un contrôle plus ancien la lit comme avant ; le numéro est dans le fichier.
+  return links.map(({ path, hash }) => ({ path, hash }));
 }

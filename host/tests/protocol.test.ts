@@ -6,24 +6,31 @@ import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
+import { repoOriginMirror } from "../src/services/project/project.ts";
+import { markPushed, markPushReceived } from "../src/services/project/pushed.ts";
 
 // Le protocole d'un écran (docs/superpowers/specs/2026-12-06-host-rpc-design.md).
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "hello", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.new", "ticket.note", "ticket.prepare", "ticket.read", "ticket.request-change",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
+    "ticket.approve", "ticket.cancel", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
 test("no verb of the reserved channel that belongs to ship, comments, sync or the brief deposit", () => {
   for (const v of Object.keys(VERBS)) assert.doesNotMatch(v, /shipped|merged|peer|pr-states|brief-changed/);
+});
+test("ticket.priority takes an integer from 0 to 4 and nothing else", () => {
+  const ok = (priority: unknown) => VERBS["ticket.priority"].params.safeParse({ id: "T-1", priority }).success;
+  assert.deepEqual([0, 4].map(ok), [true, true]);
+  assert.deepEqual([5, -1, 1.5, "2"].map(ok), [false, false, false, false]);
 });
 test("params are strict: an unknown field is refused", () => {
   assert.equal(VERBS["ticket.approve"].params.safeParse({ id: "T-1", file: "spec", revision: 1, extra: 1 }).success, false);
@@ -171,7 +178,10 @@ test("each write verb sends its op", async () => {
   assert.equal(await sent("ticket.request-change", { id: "T-1", file: "spec", revision: 1, text: "x", gesture: "g" }), "request-change");
   assert.equal(await sent("ticket.approve", { id: "T-1", file: "split", revision: 1 }), "approve");
   assert.equal(await sent("ticket.cancel", { id: "T-1" }), "cancel");
+  assert.equal(await sent("ticket.priority", { id: "T-1", priority: 2 }), "priority");
   assert.equal(await sent("ticket.retry", { id: "T-1" }), "retry");
+  assert.equal(await sent("ticket.depends-add", { id: "T-2", on: "T-1" }), "depends-add");
+  assert.equal(await sent("ticket.depends-remove", { id: "T-2", on: "T-1" }), "depends-remove");
   assert.equal(await sent("request.answer", { id: "T-1", request: 2, text: "x" }), "answer");
 });
 
@@ -266,6 +276,61 @@ test("pilot.open: one warning code per case, an empty mirror, a LFS fetch left s
   // Sans base de repli, learnBase rend null, que refreshOriginMirror dit vide (comme avant).
   assert.equal((await code([{ match: "ls-remote --symref", code: 2, stderr: "no route\n" }]))[0], "pilot-mirror-base");
 });
+// Règle 3 : un dépôt en retard n'empêche plus d'ouvrir le Pilote (un avertissement, avec la date de son dernier
+// rafraîchissement) ; un dépôt sans aucun miroir reste un refus.
+const FETCH_FAILS: ExecRule = { match: "fetch --prune", code: 128, stderr: "fatal: could not read from remote\n" };
+test("pilot.open: a repository the host cannot refresh is a warning with its last refresh, and the Pilot opens", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors");
+  try {
+    for (const name of ["web", "api"]) {
+      mkdirSync(repoOriginMirror(name), { recursive: true });
+      writeFileSync(join(repoOriginMirror(name), "HEAD"), "ref: refs/heads/main\n");
+    }
+    const f = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    const w = a.data.warnings.find((x: { code: string }) => x.code === "pilot-mirror-stale");
+    assert.match(w.message, /^(web|api) is not up to date.*last refreshed \d{4}-\d\d-\d\dT/, JSON.stringify(a));
+    assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
+});
+test("pilot.open: a repository with no mirror at all is refused, and the Pilot is not told", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors-none");
+  try {
+    const f = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, false);
+    assert.equal(a.error.code, "refused");
+    assert.deepEqual(typed(f), []);
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
+});
+test("pilot.open: a repository pushed by the human's machine is never read by the host; it opens late on an existing mirror, and is refused with none", async () => {
+  process.env.FORGE_MIRRORS = join(home, "mirrors-pushed");
+  try {
+    for (const name of ["web", "api"]) mkdirSync(repoOriginMirror(name), { recursive: true });
+    markPushed("web", new Date("2026-12-01T10:00:00.000Z"));
+    // Le miroir existe (noté par receive init), le premier envoi a échoué : le Pilote s'ouvre, en retard.
+    const before = pilotUp();
+    const early = await rpc(before, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(early.ok, true, JSON.stringify(early));
+    assert.ok(early.data.warnings.some((w: { code: string; message: string }) => w.code === "pilot-mirror-stale" && /^web is not up to date/.test(w.message)), JSON.stringify(early));
+    // Aucun miroir : refus.
+    rmSync(repoOriginMirror("web"), { recursive: true });
+    assert.equal((await rpc(pilotUp(), { v: 1, verb: "pilot.open", params: { id: "T-1" } })).error.code, "refused");
+    mkdirSync(repoOriginMirror("web"), { recursive: true });
+    markPushReceived("web", new Date("2026-12-01T11:00:00.000Z"));
+    const after = pilotUp(undefined, [FETCH_FAILS]);
+    const a = await rpc(after, { v: 1, verb: "pilot.open", params: { id: "T-1" } });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.ok(!after.ctx.calls.some((c) => c.join(" ").includes("fetch --prune") && c.join(" ").includes("repo-web")), "the host reads nothing of it");
+  } finally {
+    delete process.env.FORGE_MIRRORS;
+  }
+});
 test("pilot.start: the Pilot's tool without its login, or unreadable agent settings, each its code", async () => {
   const settings = join(home, "agent-forge", "agents.json");
   writeFileSync(settings, JSON.stringify({ version: 1, roles: { pilot: { agent: "codex", model: null, effort: null } } }));
@@ -332,6 +397,35 @@ test("agents.write: a profile is written and the settings answered; an unknown t
   assert.equal(back.data.settings.tickets["T-3"], undefined);
   assert.equal((await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "nobody", profile } })).error?.code, "usage");
 });
+// Raison 2 : la liste de lancement, gardée sur l'hôte ; ce qu'elle dit tourne dans le container d'aperçu.
+test("launch.write then launch.read: the list is kept on the host, null removes it; an unreadable file is internal", async () => {
+  const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [
+    { name: "Portail externe", dir: "apps/external", run: "pnpm dev --port 3000", url: "http://localhost:3000" },
+    { name: "Mailpit", run: "mailpit", ports: [8025] },
+  ] };
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch } })).data, { launch });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch });
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: null } })).data, { launch: null });
+  writeFileSync(join(home, "agent-forge", "launch.json"), "{ not json");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).error?.code, "internal");
+});
+// Raison 1 : un dossier hors du projet, une commande de plusieurs lignes, une page distante sont refusés.
+test("launch.write refuses what would run outside the project, over several lines, or open a remote page", async () => {
+  const service = { name: "web", run: "pnpm dev" };
+  for (const bad of [
+    { dir: "../other" }, { dir: "apps/../../x" }, { dir: "/etc" }, { dir: "-x" },
+    { run: "pnpm dev\ncurl evil" }, { run: "" }, { run: "pnpm dev \u202e lave" }, { run: "pnpm dev\u0085" },
+    { url: "https://example.com:3000" }, { url: "http://localhost.example.com:3000" }, { url: "file:///etc/passwd" },
+    { name: " web" },
+  ]) {
+    const a = await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [{ ...service, ...bad }] } } });
+    assert.equal(a.error?.code, "usage", JSON.stringify(bad));
+  }
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [] } } })).error?.code, "usage");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [service, service] } } })).error?.code, "usage");
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null }); // nothing written
+});
 test("pilot.start with fresh starts a new session even when one runs", async () => {
   const f = pilotUp();
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: false });
@@ -341,4 +435,70 @@ test("agents.write: a settings file that cannot be written is internal, not usag
   mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });
   const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "dev", profile: { agent: "claude", model: null, effort: null } } });
   assert.equal(a.error?.code, "internal", JSON.stringify(a));
+});
+
+// Les lectures de la console : briefs.list et project.read (T-16).
+test("the new reads are reads that forward no agent; project.read answers without a project", () => {
+  for (const v of ["briefs.list", "project.read"] as const) {
+    assert.equal(VERBS[v].kind, "read");
+    assert.equal("forwardAgent" in VERBS[v], false);
+  }
+});
+test("briefs.list: each set as values; a folder with no set is an empty list", async () => {
+  const f = { ctx: fakeContext() };
+  assert.deepEqual((await rpc(f, { v: 1, verb: "briefs.list" })).data, { sets: [] });
+  const store = join(home, "briefs");
+  mkdirSync(join(store, "notes"), { recursive: true });
+  writeFileSync(join(store, "notes", "a.md"), "12345");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.briefs = { dir: store };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const a = await rpc(f, { v: 1, verb: "briefs.list" });
+  assert.equal(a.data.sets.length, 1, JSON.stringify(a));
+  assert.deepEqual({ ...a.data.sets[0], modified: typeof a.data.sets[0].modified }, { set: "notes", files: 1, bytes: 5, modified: "string", pilot: 0 });
+  assert.equal(VERBS["briefs.list"].result.safeParse(a.data).success, true);
+  assert.equal((await rpc(f, { v: 1, verb: "briefs.list", params: { x: 1 } })).error.code, "usage");
+});
+test("project.read: the project's size and reading, shaped by its schema; no project is project: null", async () => {
+  const f = { ctx: fakeContext() };
+  const a = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(VERBS["project.read"].result.safeParse(a.data).success, true, JSON.stringify(a));
+  assert.deepEqual(a.data.project.repositories.web, { repo: "o/web", deployKey: false, base: null });
+  assert.equal(a.data.project.executors.count, 2);
+  assert.equal(typeof a.data.host.memoryBytes, "number");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read", params: { x: 1 } })).error.code, "usage");
+  // A host with no project: the verb answers, project is null.
+  writeFileSync(join(home, "agent-forge", "config.json"), "{}");
+  const none = await rpc(f, { v: 1, verb: "project.read" });
+  assert.equal(none.ok, true, JSON.stringify(none));
+  assert.equal(none.data.project, null);
+  assert.equal(VERBS["project.read"].result.safeParse(none.data).success, true);
+  writeFileSync(join(home, "agent-forge", "config.json"), "{ not json");
+  assert.equal((await rpc(f, { v: 1, verb: "project.read" })).error.code, "internal");
+});
+// Une frontière : un secret de l'hôte n'est pas dans la réponse.
+test("project.read gives no key of the host: not the deploy key, not its public half, not its path, no token", async () => {
+  const keyDir = join(home, "agent-forge", "deploy-keys");
+  mkdirSync(keyDir, { recursive: true });
+  const key = join(keyDir, "web");
+  writeFileSync(key, "PRIVATE-KEY-MATERIAL\n", { mode: 0o600 });
+  writeFileSync(`${key}.pub`, "ssh-ed25519 AAAAPUBLICKEYMATERIAL forge-deploy\n");
+  const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
+  cfg.project.repositories.web.deployKey = key;
+  cfg.project.tickets = { studio: { origin: "https://studio.example", backlog: "BK", epic: "BK-1", repository: "web", credential: "/secret/token-path" } };
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
+  const f = { ctx: fakeContext() };
+  const text = await answerLine(f.ctx, JSON.stringify({ v: 1, verb: "project.read" }),
+    { handlers: HANDLERS, project: () => loadConfig(configPath()).project, commit: () => null });
+  const a = JSON.parse(text);
+  assert.equal(a.ok, true, text);
+  assert.equal(a.data.project.repositories.web.deployKey, true);
+  for (const secret of ["PRIVATE-KEY-MATERIAL", "AAAAPUBLICKEYMATERIAL", "ssh-ed25519", key, "credential", "token-path"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+  assert.equal(a.data.studio.origin, "https://studio.example");
+  assert.equal(a.data.publicKeys, undefined);
+  assert.equal(a.data.kept, undefined);
+  // No connection to GitHub, no agent: the host ran nothing that reaches a remote.
+  assert.ok(!f.ctx.calls.some((c) => /ls-remote|SSH_AUTH_SOCK|github/.test(c.join(" "))), JSON.stringify(f.ctx.calls));
 });

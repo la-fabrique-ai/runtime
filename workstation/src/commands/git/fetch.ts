@@ -3,11 +3,13 @@
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRemote } from "../../services/git/clone.ts";
 import { remoteExec } from "../../services/host/remote.ts";
+import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../../services/git/ship-plan.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { readTicket } from "../../services/host/stack.ts";
 import { workingClone, type Repository } from "../../services/git/clones.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { printNextSteps } from "../../ui/next-steps.ts";
 import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
 
 export type Fetched = {
@@ -231,8 +233,10 @@ async function showTicket(
 ): Promise<number> {
   const t = await readTicket(ctx, host, id, repository);
   ctx.out(`${t.id}  ${printable(t.status)}  ${printable(t.title)}`);
-  const base = githubRef(t.base.slice("origin/".length));
-  let below: { ref: string; label: string } = { ref: base, label: t.base };
+  // T-23: a ticket that starts from another ticket's branch is read from that branch's top, not from the base.
+  const from = await checkedStartsFrom(ctx, root, remote, host, repository, t, "base");
+  const base = from === null ? githubRef(t.base.slice("origin/".length)) : agentRef(remote, from.branch.slice("agent/".length));
+  let below: { ref: string; label: string } = { ref: base, label: from === null ? t.base : `${from.branch} (${from.ticket})` };
   for (const s of t.subtasks) {
     const task = s.branch.slice("agent/".length);
     const head = agentRef(remote, task);
@@ -256,7 +260,10 @@ async function showTicket(
   if (t.unfinished.length > 0) ctx.out(`${t.id} is still moving: ${t.unfinished.join(", ")} not done`);
   const top = t.subtasks.at(-1);
   const topRef = top === undefined ? null : agentRef(remote, top.branch.slice("agent/".length));
-  if (topRef !== null) ctx.out(`Review it: git log -p ${base}..${topRef}`);
+  if (topRef !== null) {
+    printNextSteps(ctx, [{ todo: "review the stack", command: `git log -p ${base}..${topRef}`, canWait: true }],
+      { json: json !== undefined });
+  }
   if (json !== undefined) {
     // The two commits the review reads: the base's, and the top of the stack's;
     // null when the ref is not in this clone.

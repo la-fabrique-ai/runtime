@@ -10,6 +10,9 @@ export type Instance = {
   status: string;
   type: "container" | "virtual-machine";
   config: Record<string, string>;
+  // La config avec celle des profils dessous (`expanded_config`) : la limite que l'instance a vraiment.
+  // Absente des JSON minimaux : la config locale la remplace alors.
+  expandedConfig: Record<string, string>;
   // Les devices locaux de l'instance, sans ceux de ses profils.
   devices: Record<string, Record<string, string>>;
   expandedDevices: Record<string, Record<string, string>>;
@@ -97,6 +100,7 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
     if (!Array.isArray(parsed)) return null;
     type Raw = {
       name: string; status: string; type?: string; config?: Record<string, string>;
+      expanded_config?: Record<string, string>;
       devices?: Record<string, Record<string, string>>;
       expanded_devices?: Record<string, Record<string, string>>;
       state?: { network?: { eth0?: { addresses?: { family?: string; address?: string }[] } } };
@@ -111,6 +115,7 @@ async function readInstances(ctx: Context, opts: { timeoutMs?: number }): Promis
         status: i.status,
         type: i.type === "virtual-machine" ? "virtual-machine" as const : "container" as const,
         config: i.config ?? {},
+        expandedConfig: i.expanded_config ?? i.config ?? {},
         devices: i.devices ?? {},
         expandedDevices: i.expanded_devices ?? {},
         // Les JSON minimaux (tests) n'ont ni state ni adresses. Les adresses
@@ -195,7 +200,8 @@ export function configSet(ctx: Context, name: string, key: string, value: string
   // `clé=-`) : stdin vide, valeur vide, clé retirée.
   if (value === "-") throw new Error(`incus config set ${key}: a value of "-" is read from stdin`);
   const o = withTimeout(opts);
-  return o ? ctx.exec(incus("config", "set", name, key, value), o) : ctx.exec(incus("config", "set", name, key, value));
+  const argv = incus("config", "set", name, `${key}=${value}`);
+  return o ? ctx.exec(argv, o) : ctx.exec(argv);
 }
 
 export async function imageProperty(ctx: Context, alias: string, key: string): Promise<string> {

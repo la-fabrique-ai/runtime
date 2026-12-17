@@ -1,6 +1,8 @@
 // L’identité d’une tâche du Studio reste la même lorsque sa clé lisible change.
 export type StudioSource = { origin: string; id: string; backlog: string; key: string };
-export type StudioSettings = { origin: string; backlog: string; epic: string; repository: string; credential: string; briefs?: BriefsStudio };
+// `organisation` : le slug de l'organisation du Studio dont le jeton doit être
+// (forge connect studio l'écrit) ; absent, tout jeton est pris, comme avant.
+export type StudioSettings = { origin: string; backlog: string; epic: string; repository: string; credential: string; organisation?: string; briefs?: BriefsStudio };
 // Un dossier des spécifications du backlog (son chemin de titres, "" pour la
 // racine) tenu au pas d'un jeu de briefs.
 export type BriefsStudio = { folder: string; set: string };
@@ -24,6 +26,22 @@ export const studioId = (v: unknown): v is string =>
 export const studioKey = (v: unknown, backlog: string): v is string =>
   typeof v === "string" && /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,8}$/.test(v) && v.startsWith(backlog + "-");
 
+// Le slug d'une organisation du Studio, tel qu'il le fixe à sa création.
+export const studioOrganisationSlug = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 64 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(v);
+
+// L'organisation du jeton, dans la réponse de GET /api/v1/me : null quand le
+// Studio, d'avant les organisations, n'en donne pas. Un objet présent mais
+// illisible est refusé : le jeton n'est pas pris pour un autre.
+export function studioOrganisation(me: Record<string, unknown>): { slug: string; name: string } | null {
+  if (me.organisation === undefined || me.organisation === null) return null;
+  const o = me.organisation;
+  if (typeof o !== "object" || Array.isArray(o)) throw new Error("the Studio described the token's organisation in an unreadable way.");
+  const { slug, name } = o as Record<string, unknown>;
+  if (!studioOrganisationSlug(slug)) throw new Error("the Studio described the token's organisation in an unreadable way.");
+  return { slug, name: typeof name === "string" && name.trim() !== "" ? name : slug };
+}
+
 export function studioOrigin(raw: unknown): string | null {
   if (typeof raw !== "string" || !/^https:\/\/[a-z0-9.[\]:-]+\/?$/i.test(raw)) return null;
   try {
@@ -36,7 +54,7 @@ export function studioOrigin(raw: unknown): string | null {
 export function parseStudioSettings(raw: unknown, at: string): StudioSettings {
   // Une valeur collée à la place du chemin peut être le jeton lui-même.
   if (typeof raw !== "object" || raw === null || Array.isArray(raw) ||
-      Object.keys(raw).some(k => !["origin", "backlog", "epic", "repository", "credential", "briefs"].includes(k))) {
+      Object.keys(raw).some(k => !["origin", "backlog", "epic", "repository", "credential", "organisation", "briefs"].includes(k))) {
     throw new Error(`${at} must contain origin, backlog, epic, repository and credential`);
   }
   const { origin: url, backlog, epic, repository, credential } = raw as Record<string, unknown>;
@@ -48,9 +66,13 @@ export function parseStudioSettings(raw: unknown, at: string): StudioSettings {
   if (typeof credential !== "string" || !/^(?:~\/|\/).+/.test(credential) || /[\x00-\x1f\x7f]/.test(credential)) {
     throw new Error(`${at}.credential must be an absolute path (or ~/…) to the token file on the host`);
   }
-  const briefs = (raw as Record<string, unknown>).briefs;
+  const { briefs, organisation } = raw as Record<string, unknown>;
+  if (organisation !== undefined && !studioOrganisationSlug(organisation)) {
+    throw new Error(`${at}.organisation must be a Studio organisation slug (lower-case letters, digits and dashes)`);
+  }
   return {
     origin, backlog: backlog.toUpperCase(), epic: epic.toUpperCase(), repository, credential,
+    ...(organisation !== undefined && { organisation }),
     ...(briefs !== undefined && { briefs: parseBriefsStudio(briefs, `${at}.briefs`) }),
   };
 }

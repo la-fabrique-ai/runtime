@@ -2,7 +2,9 @@
 // lifecycle (launch, publish, stamp); host/ansible/image.yml only configures the
 // one instance it is given. Ansible's output streams live, as v1's
 // v1's image script did.
+import { cpus } from "node:os";
 import { join } from "node:path";
+import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../../services/config/config.ts";
@@ -53,7 +55,8 @@ export async function cmdImage(
   // 1. Preconditions, and the commit (step 7), before anything is created.
   await checkHost(ctx, { proc: opts.proc });
   const file = configPath();
-  await checkStoragePool(ctx, loadConfig(file).storagePool, file);
+  const config = loadConfig(file);
+  await checkStoragePool(ctx, config.storagePool, file);
   checkIpForward(opts.proc);
   const hasProject = (await listObjects(ctx, "project")).some((p) => p.name === project);
   if (!hasProject || !(await listObjects(ctx, "profile")).some((p) => p.name === profile)) {
@@ -82,8 +85,11 @@ export async function cmdImage(
   // HOME: the profile's /home/aiuser does not exist yet in a VM, where the
   // build's first commands fail without it (spike #347).
   ctx.out(`Launching ${BUILD_INSTANCE} from ${SOURCE_IMAGE}${kind === "vm" ? " as a VM" : ""}...`);
+  // Without a limits.cpu (the profile's, from the host config, or ours) Incus
+  // gives a VM one CPU.
+  const vmCpu = config.limits.cpu === null ? ["-c", `limits.cpu=${hostCpuRange(cpus().length) ?? defaultVmCpus(cpus().length)}`] : [];
   const launch = kind === "vm"
-    ? incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--vm", "--profile", profile, "-c", "environment.HOME=/root")
+    ? incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--vm", "--profile", profile, "-c", "environment.HOME=/root", ...vmCpu)
     : incus("launch", SOURCE_IMAGE, BUILD_INSTANCE, "--profile", profile);
   await mustSucceed(`launch ${BUILD_INSTANCE}`, ctx.exec(launch));
   try {

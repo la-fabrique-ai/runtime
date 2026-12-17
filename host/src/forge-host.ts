@@ -21,7 +21,7 @@ import { cmdNotify } from "./commands/internal/notify.ts";
 import { cmdTeam } from "./commands/team/index.ts";
 import { cmdHcExec } from "./commands/internal/hc-exec.ts";
 import { cmdPilot } from "./commands/pilot.ts";
-import { cmdRpc } from "./workstation-api/server.ts";
+import { cmdRpc, cmdRpcSession } from "./workstation-api/server.ts";
 import { help } from "./services/help.ts";
 import { exitWhenWritten } from "../../shared/src/system/exit.ts";
 
@@ -38,12 +38,14 @@ const usage = (): string => help("host");
 type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   by?: string;
+  // forge rpc --session.
+  session?: boolean;
   // forge call.
   paramsFile?: string;
   // forge image build|commit --vm.
   vm?: boolean;
 };
-type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
+type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; main?: boolean; ports?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The relay's client lives in contributor/, which only the dev VM's release holds (plan des sous-projets,
@@ -68,11 +70,11 @@ function dispatch(
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
     case "relay": return relayCommand(ctx, a, positionals.slice(2), relay);
-    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force });
+    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force, main: relay.main, ports: relay.ports });
     case "api": return cmdApi(ctx, a);
     case "rpc":
-      if (a !== undefined) throw new UsageError("usage: forge rpc < request.json (one request of the protocol on stdin, one answer line)");
-      return cmdRpc(ctx);
+      if (a !== undefined) throw new UsageError("usage: forge rpc [--session] < request.json (one request of the protocol on stdin, one answer line)");
+      return laptop.session ? cmdRpcSession(ctx) : cmdRpc(ctx);
     case "notify": return cmdNotify(ctx, a, b, notice);
     case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot":
@@ -180,7 +182,8 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
-      vm: { type: "boolean" },
+      vm: { type: "boolean" }, session: { type: "boolean" },
+      main: { type: "boolean" }, ports: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -225,6 +228,10 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
+  if ((values.main || values.ports !== undefined) && cmd !== "team") {
+    throw new ForgeError("--main and --ports only go with team preview run: forge team preview run --main --ports 3000=49213");
+  }
+  if (values.session && cmd !== "rpc") throw new UsageError("--session only goes with rpc: forge-host rpc --session");
   if (values.vm && cmd !== "image") throw new ForgeError("--vm only goes with image: forge image build --vm");
   if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
@@ -241,10 +248,10 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
-    by: values.by, paramsFile: values["params-file"], vm: values.vm === true,
+    by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },
+    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, main: values.main, ports: values.ports },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 

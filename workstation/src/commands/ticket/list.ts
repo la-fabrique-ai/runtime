@@ -3,11 +3,13 @@
 // readable form, every text from the ticket base passed through printableText.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { baseNote, guarded, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
+import { baseNote, dependsNote, guarded, pendingNote, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 
 const p = (s: string) => printableText(s);
+const rank = (t: { priority: number }) => (t.priority === 0 ? 5 : t.priority);
+const number = (t: { id: string }) => Number(t.id.replace(/\D+/g, "").replace(/^$/, "0"));
 
 export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
   for (const s of statuses) {
@@ -21,10 +23,14 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
       return 0;
     }
     if (reply.tickets.length === 0) ctx.out("no ticket under way");
-    for (const t of reply.tickets) {
+    // In the order they will go: priority 1 to 4, then 0 (none), then the number (the connector's own order).
+    const ordered = [...reply.tickets].sort((a, b) => rank(a) - rank(b) || number(a) - number(b));
+    for (const t of ordered) {
       const w = waitsFor(t);
       const b = baseNote(t);
-      ctx.out(`${t.id}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}`);
+      const dep = dependsNote(t);
+      const pend = pendingNote(t.pendingFixes, t.pendingWait);
+      ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}`);
       for (const l of stuckLines(t.problems)) ctx.out(l);
     }
     const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));

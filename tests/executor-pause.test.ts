@@ -1,0 +1,225 @@
+// forge team pause | resume (host/src/container-api/pause.ts) : la machine à
+// états de la pause d'un exécuteur, avec le faux incus et un faux hc.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
+import { FakeIncus } from "./lib/fake-incus.ts";
+import { parseConfig } from "../host/src/services/config/config.ts";
+import type { ApiDeps } from "../host/src/container-api/missions.ts";
+import { Journal } from "../host/src/container-api/journal.ts";
+import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
+import { humanPause, humanResume } from "../host/src/container-api/pause.ts";
+import { DRAIN_KEY, PAUSED_KEY, readPaused } from "../host/src/container-api/pause-marks.ts";
+import type { HeldMission } from "../shared/src/container-api/missions.ts";
+import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
+
+const cfg = parseConfig("/c.json", {
+  project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 }, tickets: { base: "~/tickets" } },
+});
+const p = cfg.project!;
+const E1 = executorName(1);
+const E2 = executorName(2);
+const CONVERSATION = "3f2b6c1e-8a4d-4e5f-9b7a-1c2d3e4f5a6b";
+const HELD: HeldMission = { kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "origin/main" };
+const member = (name: string) => projectMembers(p).find((m) => m.name === name)!;
+
+let home: string;
+let fake: FakeIncus;
+let ctx: FakeContext;
+let d: ApiDeps;
+let journal: Journal;
+// L'état que `hc get agent` rend, par container.
+let sessions: Record<string, string>;
+
+function setup(): void {
+  ctx = fakeContext({ incus: fake, rules: [] });
+  const inner = ctx.exec;
+  ctx.exec = async (argv, opts) => {
+    const hc = argv.indexOf("hc");
+    if (hc > 0 && argv[0] === "incus") {
+      const container = argv[argv.indexOf("exec") + 1];
+      const verb = argv[hc + 1];
+      if (verb === "get") {
+        ctx.calls.push(argv);
+        const state = sessions[container] ?? "none";
+        if (state === "none") return { code: 3, stdout: "", stderr: '{"error":{"kind":"not_found"}}' };
+        return { code: 0, stdout: JSON.stringify({ argv: ["/usr/local/bin/forge-agent"], state: "live", status: { state } }), stderr: "" };
+      }
+      if (verb === "ls") {
+        ctx.calls.push(argv);
+        return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, terminals: [] }), stderr: "" };
+      }
+      if (verb === "kill") sessions[container] = "exited";
+      if (verb === "run") sessions[container] = "working";
+    }
+    return inner(argv, opts);
+  };
+  journal = Journal.open(join(home, "api", "journal.jsonl"));
+  d = { ctx, cfg, journal, secrets: ["tok-123"], now: () => new Date("2026-12-14T10:00:00Z") };
+}
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "forge-pause-"));
+  process.env.FORGE_HOME = home;
+  process.env.XDG_DATA_HOME = join(home, "data");
+  process.env.FORGE_WORKSPACES = join(home, "workspaces");
+  process.env.FORGE_MIRRORS = join(home, "mirrors");
+  mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
+  writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-123\n");
+  fake = FakeIncus.withRuntime();
+  for (const name of [CONTROL, E1, E2]) fake.addInstance("agent-forge", name, { status: "Running" });
+  sessions = {};
+  setup();
+});
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+  for (const k of ["FORGE_HOME", "XDG_DATA_HOME", "FORGE_WORKSPACES", "FORGE_MIRRORS"]) delete process.env[k];
+});
+
+const instance = (name: string) => fake.instances.get("agent-forge")!.get(name)!;
+const keys = (name: string) => instance(name).config;
+const call = (caller: string, req: Record<string, unknown>) => handleMission(d, member(caller), JSON.stringify(req));
+const stops = (name: string) => ctx.calls.filter((c) => c[0] === "incus" && c.includes("stop") && c.includes(name)).length;
+// E1 tient une mission, lancée par l'hôte avec l'id de sa conversation (null : un outil sans reprise).
+const busy = (conversation: string | null = CONVERSATION) => {
+  keys(E1)[MISSION_KEY] = JSON.stringify(HELD);
+  keys(E1)[SESSIONS_KEY] = JSON.stringify([{ id: conversation, at: "2026-12-14T09:00:00.000Z" }]);
+};
+const sessionOf = async (name: string) =>
+  ((await call(CONTROL, { op: "status" })) as unknown as { executors: { name: string; session: string }[] }).executors.find((e) => e.name === name)!.session;
+
+test("pause never stops a working agent: it waits, then stops it at its idle session, mission and conversation kept", async () => {
+  busy();
+  sessions[E1] = "working";
+  let looks = 0;
+  await humanPause(ctx, p, journal, E1, {
+    sleep: async () => {
+      looks += 1;
+      // Pendant l'attente : toujours debout, et son vrai état pour l'orchestrateur.
+      assert.equal(stops(E1), 0);
+      assert.equal(instance(E1).status, "Running");
+      assert.equal(await sessionOf(E1), "working");
+      if (looks === 2) sessions[E1] = "idle";
+    },
+  });
+  assert.equal(looks, 2);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), HELD);
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, CONVERSATION);
+  assert.equal(await sessionOf(E1), "paused");
+});
+
+test("a free executor pauses at once; paused, it is never free: status says paused, and an assign is refused", async () => {
+  await humanPause(ctx, p, journal, E2, { sleep: async () => assert.fail("a free executor has nothing to wait for") });
+  assert.equal(instance(E2).status, "Stopped");
+  assert.equal(readPaused(keys(E2)[PAUSED_KEY])?.session, null);
+  assert.equal(await sessionOf(E2), "paused");
+  const r = await call(CONTROL, { op: "assign", to: E2, mission: {
+    ...HELD, instruction: "Fais la sous-tâche", files: { spec: null, answers: null, split: null }, briefs: [] } });
+  assert.equal((r as { ok: boolean }).ok, false);
+  assert.match((r as { error: string }).error, /is paused/);
+  assert.equal(instance(E2).status, "Stopped");
+});
+
+test("an executor waiting for its rest is not free either: its mission ends, it gets no other, and it is stopped", async () => {
+  busy();
+  sessions[E1] = "working";
+  await humanPause(ctx, p, journal, E1, {
+    sleep: async () => {
+      // Le `done` de l'agent : la mission part ; l'orchestrateur ne doit pas lui en donner une autre.
+      delete keys(E1)[MISSION_KEY];
+      assert.equal(await sessionOf(E1), "paused");
+    },
+  });
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, null);
+});
+
+test("a tool whose conversation forge cannot resume is paused only when its mission ends, never at an idle session", async () => {
+  busy(null);
+  sessions[E1] = "idle";
+  let looks = 0;
+  await humanPause(ctx, p, journal, E1, {
+    sleep: async () => {
+      looks += 1;
+      assert.equal(stops(E1), 0);
+      if (looks === 2) delete keys(E1)[MISSION_KEY];
+    },
+  });
+  assert.equal(looks, 2);
+  assert.equal(instance(E1).status, "Stopped");
+});
+
+test("resume starts the executor and its agent goes on in its own conversation; the marks go", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION });
+  await humanResume(ctx, cfg, p, journal, E1);
+  assert.equal(instance(E1).status, "Running");
+  const run = ctx.calls.find((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run")!;
+  assert.deepEqual(run.slice(run.indexOf("--resume"), run.indexOf("--resume") + 2), ["--resume", CONVERSATION]);
+  assert.equal(run.includes("--session-id"), false);
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), HELD);
+});
+
+test("resume of a pause still waiting cancels it: nothing was stopped, and the wait ends", async () => {
+  busy();
+  sessions[E1] = "working";
+  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: () => humanResume(ctx, cfg, p, journal, E1).then(() => {}) }), /was cancelled/);
+  assert.equal(stops(E1), 0);
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.equal(await sessionOf(E1), "working");
+});
+
+test("a release of a paused executor clears its mission and the conversation to resume, without touching the stopped container", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION });
+  ctx.calls.length = 0;
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, null);
+  assert.equal(ctx.calls.some((c) => c.includes("exec") && c.includes(E1)), false);
+  assert.equal(instance(E1).status, "Stopped");
+});
+
+test("a paused conversation id that is not a UUID never becomes an argument of claude", () => {
+  assert.equal(readPaused(JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: "--dangerously-skip-permissions" }))?.session, null);
+  assert.equal(readPaused("not json")?.session, null);
+});
+
+// T-37, point 1 (règle 3 et 4, le geste qui démarre) : la reprise d'une VM passe par la règle de la mémoire.
+// Un VM d'exécuteur de 8 GiB, le contrôle de 2, l'autre exécuteur qui tourne : 18 GiB en place.
+const vmCfg = parseConfig("/c.json", {
+  limits: { memory: "2GiB" },
+  project: { repositories: { web: { repo: "o/web" } }, executors: { kind: "vm", count: 2, memory: "8GiB" }, control: { memory: "2GiB" }, tickets: { base: "~/tickets" } },
+});
+const GIB = 2 ** 30;
+function pausedVm(): void {
+  for (const name of [E1, E2]) instance(name).vm = true;
+  keys(CONTROL)["limits.memory"] = "2GiB";
+  for (const name of [E1, E2]) keys(name)["limits.memory"] = "8GiB";
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION });
+}
+
+test("resume of a paused VM does not start it when its place was taken: it stays paused, with the figures", async () => {
+  pausedVm();
+  await assert.rejects(humanResume(ctx, vmCfg, vmCfg.project!, journal, E1, { hostMemory: 17 * GIB }), /stays paused.*missing/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+  assert.notEqual(keys(E1)[PAUSED_KEY], undefined);
+  assert.notEqual(keys(E1)[DRAIN_KEY], undefined);
+  // La place revenue, la même reprise passe.
+  await humanResume(ctx, vmCfg, vmCfg.project!, journal, E1, { hostMemory: 64 * GIB, vmStartMs: 1 });
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+});

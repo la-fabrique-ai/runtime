@@ -49,12 +49,15 @@ test("status renvoie les exécuteurs validés", async () => {
     executors: [
       { name: "agent-executor-1", mission: null, session: "idle" },
       { name: "agent-executor-2", mission: { kind: "dev", ticket: "T-1", subtask: "a", repository: "r", branch: "b", base: "main" }, session: "working" },
+      // Un exécuteur en pause (forge team pause), le mot que l'hôte envoie.
+      { name: "agent-executor-3", mission: null, session: "paused" },
     ],
   });
   await withServer(reply, async (path, received) => {
     const r = await socketHost(path).status();
-    assert.equal(r.length, 2);
+    assert.equal(r.length, 3);
     assert.equal(r[1].mission?.branch, "b");
+    assert.equal(r[2].session, "paused");
     assert.equal(received[0], '{"op":"status"}');
   });
 });
@@ -162,6 +165,22 @@ test("events lit le done d'une QA avec son compte rendu ; un défaut mal typé o
   for (const bad of [badDefect, { ...noMission, qa: null }]) {
     await withServer(JSON.stringify({ ok: true, events: [bad], last: 5 }), async (path) => {
       await assert.rejects(socketHost(path).events(0), HostError);
+    });
+  }
+});
+
+test("replace envoie la ligne du contrat et rend l'une des trois issues ; une forme inconnue est refusée", async () => {
+  const b = { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
+  const replaced = { kind: "replaced", onto: "a".repeat(40), oldTip: "b".repeat(40), tip: "c".repeat(40), commits: 2 };
+  for (const out of [replaced, { kind: "current", onto: "a".repeat(40) }, { kind: "needs-agent", reason: "conflict", detail: "x" }]) {
+    await withServer(JSON.stringify({ ok: true, ...out }), async (path, received) => {
+      assert.deepEqual(await socketHost(path).replace(b), out);
+      assert.equal(received[0], JSON.stringify({ op: "replace", ...b }));
+    });
+  }
+  for (const bad of [{ kind: "replaced", onto: "a" }, { kind: "other" }, { kind: "current", onto: "a", extra: 1 }]) {
+    await withServer(JSON.stringify({ ok: true, ...bad }), async (path) => {
+      await assert.rejects(socketHost(path).replace(b), (e) => e instanceof HostError && /replace/.test(e.message));
     });
   }
 });

@@ -27,10 +27,15 @@ or the launcher.
 
 While the console it starts is open, the launcher runs `forge sync --watch 10s`
 in the background for each host that `forge hosts` lists: a pass every ten
-seconds, which reads the pull requests, and fetches the mirrors at most once a
-minute. A pull request merged on GitHub then moves its ticket within about ten
-seconds, without a manual `forge sync`. Each sync uses the launcher's SSH
-agent and writes to `sync-<host>.log` in the installation. One watch runs per
+seconds, which reads the pull requests and tells the host which are merged. A
+pull request merged on GitHub then moves its ticket within about ten seconds,
+without a manual `forge sync`. The watch never forwards your SSH agent, so it
+does not fetch a repository without a deploy key (a repository with one is
+refreshed by the host itself): it writes to `sync-<host>.log` in the
+installation which repositories it leaves, why, and that a deploy key refreshes
+them. A project's page says the same, with a **Rafraîchir maintenant** button
+that runs `forge sync` for the host (your agent forwarded in a connection of
+its own, as when you type it: a hardware key asks for a touch). One watch runs per
 installation (`sync.pid`): launching a console that is already open starts it
 if none runs. The watch survives Herdr restarting itself after an update, and
 stops once no Herdr of the installation runs.
@@ -45,7 +50,7 @@ this checkout: keep the checkout in place. It then makes `console` the layout
 Herdr opens on (`layout` in the home's `shared.json`, the other keys kept) and
 asks the console to open on the Pilot's page (`console.start`, cleared once the
 Pilot's terminal is known): until then the page says it is opening the Pilot,
-and gives the Issues back after 30 seconds without its terminal. When the
+and gives the project's page back after 30 seconds without its terminal. When the
 console is already open, the launcher tells it through its socket instead
 (`layout.switch`, then the command `console.pilot`), since the running app
 writes its own state over the installer's. The standard `forge install` command installs the
@@ -66,7 +71,7 @@ directory for both settings and observations. For a host named
 }
 ```
 
-- `forge` names the executable for `briefs.push` and for the delivery commands
+- `forge` names the executable for `briefs.push`, `sync.run` and the delivery commands
   the screen starts in a terminal (`fetch`, `ship`, `preview`). It defaults to
   `cli/forge` in this checkout. Everything else goes to the host through the
   protocol (below), not through this executable.
@@ -95,22 +100,200 @@ may have observations in `runtime/default/` with no recorded host. The
 engine leaves them there. A ticket handed to the Pilot can temporarily
 drop out of the mission list until forge reports it in preparation.
 
+## What the console reads, and how it says a state is old
+
+The side menu always shows the last state the console read, whichever page is in
+front (the console, Pilot, a browser): each reading reaches the menu as it
+arrives, a hidden page needs no redraw. A list that could not be read again keeps
+its rows, and each of them says **non relu** and since when; a list read more than
+a minute ago says **ancien** the same way. The line goes when a reading answers.
+A host that does not answer is tried again every fifteen seconds or so, not at
+every turn of three seconds; and the alias `forge` writes (`ServerAliveInterval 5`,
+`ServerAliveCountMax 3`) makes a dead shared connection fail in fifteen seconds
+instead of forty-five.
+
+**What it reads, and when.** One list per host (`tickets.list`, one git command on
+the host for every ticket) answers the menu, the counters and the missions. It is
+read every six seconds while the console page is in front, every fifteen while
+Pilot or a browser is in front (the menu goes on), and at once when the page
+comes back in front. A ticket's page, and Suivi's team, are read every six
+seconds and only while they are on screen: a ticket behind Pilot, or Suivi once
+left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
+`status` for the team, started together, whose answer also feeds the page's
+team): no second reading of the mission follows. After a gesture, the reading it
+concerns starts at once. Briefs reads the folders and their tickets at each
+visit, and the files and texts of a folder only the first time (a folder
+deposited from here reads its own).
+
+**What a read costs.** The engine reads over one SSH session per host (`forge-host rpc --session`), kept open and
+closed by itself when nothing is read for a while; the reads of a page go together over it. Writes, and the
+commands that need your SSH agent, each have their own connection, as before. A host whose forge does not know
+the session is read as before, one request per read ([reading](reading.md), « Cost of a call, and the session »).
+
+A ticket already opened shows its last reading at once, with a line saying how old
+it is and that the console is reading it again; a ticket never read shows its title,
+from the list, while it is read. While that line is there, Close, the priority and what the
+ticket waits for are not offered: a gesture starts from a state read, never from
+the one kept.
+
+A sub-task that waits for its ticket to be replaced on its base is not shown as
+work to do: its card says what it waits for (never started, to be replaced,
+waiting for an executor, being replaced, to be rechecked by the QA), and the
+banner of the ticket says which branch is replaced and which comes next. `forge
+ticket` says the same ([reading](reading.md)).
+
+## The rail, the side menu and their pages
+
+**The rail.** At the far left, a circle stands for each forge host, with its
+state and the number of tickets that wait for you there. The first one is
+chosen at start. The chosen forge is the one every page shows: the Inbox and
+its red count, **Projets**, Briefs and Suivi. To see another forge's work,
+click its circle. The console keeps the page and the ticket each forge was
+left on.
+
+**The side menu** chooses the page. Five entries sit at its top: four in the
+order of a development, then the project's settings:
+
+| Entry | Page |
+|---|---|
+| **Briefs** | The brief folders of the chosen forge, where a development starts. |
+| **Pilote** | The Pilot's conversation and terminal. A green dot says its terminal is connected; the entry is dimmed until then. |
+| **Inbox** | The tickets of the chosen forge that wait for you. The entry counts them in red. |
+| **Suivi** | The work under way on the chosen forge. It takes the place of the former Issues and Development entries. |
+| **Paramètres** | The settings of the project on screen: the preview's launch list and the agents' models ([Project settings](#project-settings)). |
+
+Under them, **Projets** lists the chosen forge. Click the project to see its
+tickets: what is under way, then what is to do, with what waits for you first
+in each group. The tickets forge lists as missions (in preparation, handed to
+the Pilot or launched, and not finished) are also listed under the project in
+the menu, each with who has it in hand and, when forge dates it, since when;
+click one to open it. Any other ticket, opened from the project's page or from
+a brief, has no line of its own in the menu.
+
+**Briefs.** Each card is a brief: an entry of a brief set, a file at the
+set's root or a sub-folder with its main text and annexes ([Working with
+briefs](briefs.md#what-a-brief-is-in-a-set)). A set only groups: with several
+entries it is a heading over its cards, a set of one entry or a flat set is
+its card alone, as before. A card shows its state (no ticket, tickets under
+way, all done), its content, its size, the tickets that cite it (a path in a
+folder counts for the folder), and the files the Pilot wrote in its set that no
+machine has pulled yet; that count is the host's and is read by set. A ticket
+whose brief was renamed or removed is named under its set. A folder whose main
+text is not recognised is shown anyway, with its files, and says so. The chips
+above the list and their counts are about the entries: without a ticket, with
+tickets under way, all done, or in a set with files to pull. The left part of a
+card opens the brief; a ticket at its right opens that ticket's page.
+In an open brief, the main text is read large and first, **Fichiers** chooses
+another file (annexes are marked), the side column lists the tickets (click one
+to open it), and **‹ Tous les briefs** goes back to the list. Forge
+gives a file's text when it is valid UTF-8 text without a NUL byte, of at most 1 MiB (an SVG then
+shows as its source); for anything else, the page says that it is not shown.
+File names and titles from the host pass the safe text before they are shown.
+When a ticket's line lacks its briefs (an older host), the page says that the
+list of tickets may be short, and shows each set whole, with no state per entry;
+a ticket that forge could not read at all is
+not counted there. Depositing and pulling stay `forge briefs push` and
+`forge briefs pull` ([Working with briefs](briefs.md)). The deposit button
+follows the same rule as the command: it sends the briefs that changed in the
+folder, and when the host holds a version of one that this machine has not seen
+it is refused (`error.code = "brief_stale"`), the message naming the briefs and
+the remedy, `forge briefs pull`, then deposit again. Forcing, pulling and
+removing a brief stay in the terminal.
+
+**Suivi.** The forge has a panel and a row of columns. The panel gives the
+machine's figures, the project's repositories and Studio (with the organisation
+of its token, when the bridge names one), which tools the host
+holds a login for, and the tool, model and effort of each role (Pilote,
+Développement, QA). Choosing another one sends the engine's `agents.set`,
+which is `agents.write` on the host. Claude and Codex cannot be chosen
+without a login; OpenCode can, with its free models only. The columns are the
+team: the Pilot first, with the tickets it prepares, then each executor with
+its mission, or **Libre**. Click a ticket to open it.
+
+**Restart the Pilot.** A change to the Pilot's own setting applies when its
+session starts again. Suivi then shows **Relancer le Pilote maintenant** beside
+the note of the change: it restarts the Pilot (`agents.restartPilot`, which is
+`pilot.start` with `fresh`), whose conversation starts from nothing. A refusal
+shows its reason. When forge does not confirm, the page says to look at the
+Pilot's terminal.
+
+**Pin a page.** The pin at the right of the title of Inbox, Suivi, Briefs, a
+project's page and an open ticket keeps that page as a tab of the strip,
+between **PILOT** and the browsers. Click the tab to show the page; its cross,
+or a second click on the pin, takes the tab away and leaves the page. A pin
+made in an open brief folder shows the list of briefs, not that folder. The
+tab of a project or a ticket of another forge than the chosen one stays in the
+strip, but its click does nothing until you choose that forge on the rail. The
+pins are kept in the console's shared state (`console.pins`).
+
+## Project settings
+
+The gear at the end of the side menu's top entries, after **Suivi**, opens
+**Paramètres**: the settings of the project on screen, kept on its host, so
+every machine of the team reads the same. With several projects, the project
+is chosen at the top of the page, for both its tabs. Another entry of the menu
+leaves the page.
+
+**Modèles** is the tool, the model and the effort of each role (Pilote,
+Développement, QA), as `forge agents` reads and sets them (`agents.read`,
+`agents.write`). A change of the Pilot's offers to restart it now; a ticket with
+its own setting is named, since it overrides its roles'. Suivi's panel sets the
+same three roles.
+
+**Prévisualisation** is the preview's **launch list** (`launch.read`,
+`launch.write`), what **Voir** runs ([Previewing a ticket](preview.md#the-launch-list)):
+
+- Without one, the page says so and **Voir** stays greyed; **Écrire la liste**
+  opens the fields.
+- **Modifier** opens the list's fields: a line per preparation step (name,
+  folder, command) and per service (name, folder, command, the address of its
+  page, other ports such as `4000, 8025`). `+` adds a line, `×` removes one, an
+  empty line is dropped. **Enregistrer** writes the whole list; **Annuler**
+  leaves it as the host keeps it.
+- The page checks that each line has its name and command and that each port
+  is a number from 1024 to 65535. The engine then checks the list against the
+  host's own rules (a folder of the repository, a local address with its
+  port, no port twice, eight at most) before anything is sent, and the host
+  checks it again. A refused list stays in the fields, with the first fault
+  and where it is.
+- **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
+  **Voir** is greyed again.
+
+**Prévisualiser**, at the top right of a project's page, previews the project's
+base branch without a ticket: a terminal running `forge preview --main --yes
+--host <host>` opens over the console, as **Voir** does for a ticket, and the
+click is your yes. Clicked again, it ends the last preview's terminal first
+(one preview per host at a time; the console keeps that terminal across a
+relaunch), then starts a new one. Without a launch list, it opens the **Prévisualisation** tab of
+**Paramètres** instead.
+
 ## Follow a ticket
 
-The open ticket is the selected entry of the side menu, under its project.
-The tab strip starts with **PILOT**, always first, then the console's own
-page: its tab shows the open ticket's ID (or **ISSUES**, **DEVELOPMENT**).
-The browsers come after it. Click a tab to switch between the ticket, the Pilot and each browser.
+An open ticket is the selected entry of the side menu, under its project,
+when the menu lists it. The tab strip starts with **PILOT**, always first, then the pinned pages, then
+the browsers. The console's own page has no tab: the side menu, or a pin,
+brings it back from the Pilot or a browser.
 
 | Step | What you can do |
 |---|---|
-| Request | Open an existing ticket in **Issues**. Read its description and validate the request to hand it to the Pilot. Give the Pilot any extra details in its terminal. |
+| Request | Open an existing ticket from its project's page. Read its description and validate the request to hand it to the Pilot. Give the Pilot any extra details in its terminal. |
 | Questions | Open the Pilot's terminal when it appears and answer its preparation questions there. **Revenir à la console** closes the terminal window and leaves the session running. |
 | Spec | Read the Pilot's spec in the console. Ask for changes or give your approval in the Pilot's terminal. |
 | Plan | Agree on the split with the Pilot. The plan shows the sub-tasks forge has published, their descriptions and their dependencies. |
-| Development | Select a sub-task to see its branch and current executor when known. Open an executor's request to accept its recommendation or type an answer. If the orchestrator reports a problem, read the reason and retry the ticket. |
+| Development | The plan groups the sub-tasks by repository: click a repository's name to open its group, then a line to open its sub-task, or select a sub-task in the plan, to see its branch and current executor when known. Each arrow asks for the column before or after the one last brought into view (by an arrow, or by the plan itself when the ticket moves to another step), wherever the bar was dragged since; a column already in view does not move. The cards **Rebase sur la base**, **QA** and **Votre relecture** each open their panel (the first lists, under **REPLACEMENT**, how the stack was put back on its base: by the host's program, which replays the branches that have no conflict, or by an executor, for the one that has; the last eight lines, read from the ticket's notes), and the time spent, at the right, comes back to what is under way now. Open an executor's request to accept its recommendation or type an answer. If the orchestrator reports a problem, read the reason and retry the ticket. |
 | Test | Read each QA report and verdict as it arrives. QA tests the ticket's stack. You can reopen **Tester** after a failed pass sends work back to development. |
-| Validation | See whether the ticket awaits your review, is held after QA, or has pull requests awaiting merge. Review the changes locally and merge the pull requests on GitHub. A fix uses the branch of the implementation it corrects. |
+| Validation | See whether the ticket awaits your review, is held after QA, or has pull requests awaiting merge. Review the changes locally and merge the pull requests on GitHub. A fix uses the branch of the implementation it corrects. When you gave a review while the ticket was busy, the ticket's status line says the fixes are deposited and what they wait for (the replacement, the current development or the QA delay; when a request also waits for your answer, the line says that first); they are created without a further gesture. |
+
+A ticket prepared on a screen is answered in its own page instead: its
+questions, then the approval of its spec and of its split, or a change
+request, are the gestures the ticket offers there. The Pilot's terminal stays
+open for a discussion. A ticket done or cancelled can no longer be handed to
+the Pilot nor closed, even when a request of an executor was left open on it:
+its page offers neither **Valider la demande** nor **Close**. On a completed
+ticket, you can still answer an executor's open request shown in the
+Validation tab.
+
+On the page of a ticket that waits for another, the chip says `Part de T-3` (it starts from that ticket's branch, once that ticket has passed its QA) or `Attend T-3` (held back until the merge); its status is no longer `Retenu` when it starts from a branch. When the ticket it waits for is cancelled, the chip says `T-3 annulé : en attente de votre réponse`: the ticket stopped and asks you.
 
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
@@ -127,6 +310,12 @@ them together. A null report ID leaves the verdict on its own. If the
 association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
 
+**Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
+`–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
+`ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next
+hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
+changes, forge refuses and the console shows where to change it.
+
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
 protocol, as the ticket's **Cancel the ticket** in the loop of `forge` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in
@@ -135,41 +324,71 @@ the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the
 ticket again.
 
+**The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket.
+
 **Review before shipping.** In Validation, choose **Relire** to open a
 visible terminal running `forge fetch <ticket> --host <host>`. Read the
 diff in the ticket's working clone with the `git log -p` command printed
 by fetch. Return to the console and choose **Livrer** when you are ready
 to sign, push and open the pull requests. This opens a terminal running
-`forge ship <ticket> --host <host>`. Both actions use the engine's forge
+`forge ship <ticket> --host <host>`, where you see and may edit the text of each pull request before it is published. Both actions use the engine's forge
 executable and check that the host and ID match the ticket on screen.
 
-**See the result.** Before them, **Voir** opens a visible terminal running
-`forge preview <ticket> --host <host>`. It fetches like **Relire**, then puts
-the top of the ticket's stack in a worktree of its own, under
-`~/.local/share/agent-forge/previews/`, so your clone's working tree does not
-move. Git LFS files get their content when git-lfs can download it; one it
-cannot reach stays a pointer, and the preview goes on. The terminal opens in a window over the console, and the window goes by
-itself once the server's page is in the browser. The click is your yes: the code
-comes from the agents and runs on your Mac with your rights (run by hand,
-`forge preview` asks first; `--yes` skips the question). It installs the
-dependencies (pnpm, yarn, bun or npm, from the lockfile) and runs the
-project's `dev` script (or `start`). The first local address the server prints
-opens in a tab of the console's browser, which the console then shows. The server runs as long as its
-terminal does. A ticket has one preview at a time: clicking **Voir** again
-ends the previous terminal and its server, then starts afresh on the ticket's
-latest code. There is one preview at a time on your machine: a new one,
-whatever its ticket, first stops the server of the one before (a project often
-fixes its port). Run by hand, `forge preview` does the same (it keeps each
-server's process group beside its worktree).
+**See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
+`forge preview <ticket> --yes --host <host>`. The code never runs on your
+Mac: the host runs it in the project's preview container, `agent-preview`,
+by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
+ticket's stack as the agents pushed it. The click is your yes (run by hand,
+`forge preview` asks first; `--yes` skips the question; `forge preview
+--main` runs the project's base branch).
 
-**Voir** is greyed when your clone of the ticket's repository is not a web
-project. A web project has a `dev` or `start` script in its `package.json`
-together with an `index.html` at its root or a web framework, bundler or HTTP
-server among its dependencies (Next, Vite, Nuxt, Astro, SvelteKit, Express and
-the like). An `index.html` without a script counts too: `forge preview` then
-serves the folder as static files on `127.0.0.1`, with no question, since none
-of the project's code runs. The console reads your clone's working tree;
-`forge preview` checks again on the ticket's code.
+Your Mac first opens, for each port the launch list forwards, a listener on
+`127.0.0.1` at a port the system picks, so nothing of yours is in the way and
+two previews never collide. The host then runs the list's steps and services,
+their output in the terminal. Each connection of the browser to one of those
+ports goes to the container through its own `ssh … forge-host team preview
+pipe <port>`, on an SSH connection apart from the console's. At most eight
+are open at once: one more waits for one to close, 30 seconds at most, and the
+terminal says so once. A connection silent for ten minutes is closed. Once
+every page of the list answers, the terminal prints which port of your Mac
+goes to which port of the container, and the first page opens in a browser
+of its own: Chrome (or Chromium, Brave, Edge) with a new, empty profile in a
+private temporary folder, deleted when the preview stops. The page shares no
+cookie, storage, cache, extension or permission with your browsers or the
+console's, and reaches nothing of the console; a download stays in that
+profile and asks first. A profile a stopped preview could not delete is
+deleted by the next `forge preview`. Without such a browser, the
+terminal gives the address to open in a private window. The terminal's window
+stays over the console: closing it stops the preview.
+
+A page runs in your browser, so an address it calls must be your Mac's port,
+not the container's: each step and service gets
+`FORGE_PREVIEW_URL_<port>=http://127.0.0.1:<your Mac's port>` for each
+forwarded port, which the project reads at build time. Services reach each
+other inside the container on their own ports.
+
+Once its pages answer, the host notes the commit on the ticket, with its
+repository and once per commit (`[forge preview] T-24 at <commit> in web`, a
+note of the orchestrator). `forge ship` compares the note of its clone's
+repository with the top of the stack it signs: another commit, or none
+previewed while the host has a launch list, and it asks first. A preview of
+`--main` notes nothing. One preview runs at a time on a host; another is
+refused until it stops.
+
+Ctrl-C, or closing the terminal, stops the services, the container and the
+forwarding. A new preview, of any ticket, first stops the one before: there
+is one preview container per project. **Voir** is greyed when the host has no
+launch list.
+
+When the host lacks the memory, the terminal says how much the preview needs
+and how much the host has, then proposes to pause an executor for it: the
+free ones first, then the one whose session started last (`Pause
+agent-executor-3 for the preview (T-31.2 waits for it)?`). A yes waits for
+that executor's rest, as `forge team pause` does, then reads the memory
+again, and proposes the next one if it is still short. A no starts nothing.
+When the preview stops, however it stops (Ctrl-C included, even while it
+waits), the executors it paused resume one after the other, their
+conversation with them. The control and the proxy are never paused.
 
 ## Show the app or a mockup in the browser
 
@@ -217,12 +436,13 @@ The screen calls the local engine through `engine.sh`. Their shared action
 and reply types live in [the engine contract](../workstation/console/engine/contract.ts).
 The engine reaches a host only through the protocol
 (`docs/superpowers/specs/2026-12-06-host-rpc-design.md`): one request per
-call, `forge rpc` on the host over its SSH alias, through the same client as
+call, `forge-host rpc` on the host over its SSH alias, through the same client as
 `forge call` (`workstation/src/services/host/rpc-client.ts`), and one answer line. Each
 answer says `ok` with its data, or a code. The engine turns each code into
-a fixed French sentence (`workstation/console/engine/rpc.ts`) and never reads an
-exit code or a stderr text to guess what happened. `briefs.push` alone
-still runs the console's `forge` (`forge briefs push`).
+a fixed French sentence (`workstation/console/engine/rpc.ts`) and, for an answer of the protocol, never reads an exit code or a stderr text
+to guess what happened. `briefs.push` and `sync.run` alone still run the
+console's `forge` (`forge briefs push`, `forge sync`), and read its exit code
+and its diagnostics.
 
 - **A refusal** (`refused`, `not-found`, `phase`, a `pilot-*` refusal,
   `agent-settings`): nothing was written. The screen gets `failed`, or the
@@ -247,7 +467,7 @@ content: the same change sent twice is recorded once.
   `outcome_unknown`. For an answer, the engine first reads the ticket once:
   the same text stored is a success, another text is said, nothing stored
   stays `outcome_unknown`.
-- **A host not updated** (no `forge rpc`, or an answer of another shape):
+- **A host not updated** (no `forge-host rpc`, or an answer of another shape):
   the engine says to run `forge update --host` from this machine.
 - **Warnings** of an answer (a Pilot not told, a clone left behind…) go back
   in the reply's `warnings`, which the screen does not show yet.
@@ -271,10 +491,10 @@ From the repository root, install the development dependencies with
 
 ```sh
 pnpm run check
-node --test tests/console-engine.test.ts tests/console-screen.test.ts
+node --test workstation/tests/console-engine.test.ts tests/console-screen.test.ts
 ```
 
-The engine tests use a stand-in host: a fake `ssh` that answers `forge rpc`
+The engine tests use a stand-in host: a fake `ssh` that answers `forge-host rpc`
 and records each request. The screen tests cover its conversation,
 navigation and terminal helpers.
 
@@ -369,7 +589,8 @@ uses the folder's lower-case name by default. Supply `name` for a folder such
 as `Design notes`. On `error.code = "invalid_brief_set_name"`, offer a name field
 and pass the correction in `name`. A push replaces that set's files and may put tickets that
 reference changed briefs on hold. Forge identifies a local refusal before transfer
-with `brief_push_refused`. After an ambiguous exit 1 the engine reads the selected
+with `brief_push_refused`, and a host that holds a newer version of a brief
+with `brief_stale`. After an ambiguous exit 1 the engine reads the selected
 set once. A readable set and forge’s `brief_receipt_failed` diagnostic confirm
 the host accepted the push before the local receipt failed. A previously
 existing set alone leaves the result unknown. If the deposit returns `outcome_unknown`,
@@ -378,6 +599,38 @@ inspect the named set before sending the folder again. [Working with briefs](bri
 A successful deposit with `data.pilotNotified: false` needs an operator notice.
 Show that the set was deposited and ask them to tell the Pilot about the change.
 
+The pages read through these actions. With an explicit `host`, each is one
+request of the protocol and writes nothing. Without it, the engine first finds
+the host, which reads `status` and can save the aliases (above).
+
+| Engine action | Payload | Successful reply in `data` | Protocol verb |
+|---|---|---|---|
+| `briefs.sets` | `{ host }` | `{ host, sets: [{ set, files, bytes, modified, pilot }] }` | `briefs.list` |
+| `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
+| `briefs.entries` | `{ host, set }` | `{ host, set, entries: [{ name, kind, files, main, annexes, state, tickets }], gone: [{ key, entry }] }` | `briefs.list`, `brief.read`, `tickets.list` |
+| `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
+| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart? }]` | `status` |
+| `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
+
+`briefs.entries` has no verb of its own: it joins the set's files and the tickets
+by the rule shared with `forge briefs entries` (`state` is `none`, `open` or
+`done`; `main` is `null` for a folder with no recognised main text; `gone`
+names the tickets whose entry the set no longer holds). On an older host whose
+tickets do not name their briefs, `state` is `null` and the page shows the set
+whole. An engine without the action does the same.
+
+In `briefs.sets`, `pilot` counts the files the Pilot wrote in the folder that
+no machine has pulled yet: the host keeps the count, for every machine. In
+`briefs.file`, `path` is `<set>/<file>` and `text` is `null` for what forge
+does not give (anything but valid UTF-8 text without a NUL byte, of at most 1 MiB). `briefs.tickets`
+asks for the tickets in every status, done and cancelled included; each of
+`paths` is `<set>/<file>`, and `unread` counts the lines without a `briefs`
+field (an older host): the list may then be short. A ticket the host only
+names in its `problems` is not counted. In `team.list`, the control's `mission` is always `null`.
+In `host.size`, `null` in `executors` or `control` means forge leaves the value
+to its default, or does not give it (a forge installed without a project). On a host that does not know one of these verbs, the engine
+says to run `forge update --host`.
+
 For `briefs.list`, `path` is relative to the set, `bytes` is the file size,
 and `text` is a boolean. An empty set returns `files: []`. Omitting `set`
 requests the host's inventory and returns `error.code = "brief_inventory_unavailable"`
@@ -385,20 +638,17 @@ with no brief command. The operator can find a set name with `forge briefs --hos
 
 Opening a ticket normally keeps the Pilot's current conversation.
 `fresh: true` stops that session and opens the ticket in a new one with
-no previous conversation context. `pilot.open` forwards your SSH agent, as
-`forge pilot <ticket>` does, and is refused for a cloud host.
+no previous conversation context. `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
+`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, the Pilot does not open on a cloud host. A
+repository that is not up to date does not refuse the opening: the answer's `warnings` carries a `pilot-mirror-stale` entry
+naming it and the date of its last refresh. Only a repository with no mirror at all is refused.
 
 If SSH disconnects during `missions.create`, the engine returns `outcome_unknown`.
 Inspect the Pilot terminal before starting another fresh conversation.
 
 ## What the console still needs from forge
 
-- A JSON inventory of brief sets on the chosen host. `forge briefs` lists
-  their names for a human. `brief.read` already gives the files of a set
-  once the name is known.
-- The screen's preparation gestures (spec, split, approvals, ticket
-  creation): the protocol has their verbs (`ticket.*`), and `ticket.read`
-  says which ones a ticket accepts (`actions`); the screen does not call
-  them yet.
+- Ticket creation from the screen: the protocol has its verb (`ticket.new`),
+  and the screen does not call it yet.
 - Timestamps and authors for requests.
 - Pull request and CI states for reporting merge progress.

@@ -10,7 +10,7 @@ export async function remove(ctx: Context, args: string[], opts: TeamLaptopOptio
   const [a] = args;
   if (a === undefined) throw new ForgeError(`an executor is required.\n${TEAM_USAGE}`);
   const host = await selectHost(ctx, opts.host);
-  const yes = await ctx.prompt.confirm(`Remove ${printable(a)} from ${host.name}? Its container goes; its workspace stays on the host.`);
+  const yes = await ctx.prompt.confirm(`Remove ${printable(a)} from ${host.name}? It goes (its container or VM); its workspace stays on the host.`);
   if (yes !== true) {
     ctx.out("Nothing removed.");
     return 1;

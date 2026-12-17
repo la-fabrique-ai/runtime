@@ -5,21 +5,25 @@ import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
-import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
 import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
+import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } from "../../../../shared/src/container-api/missions.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
-import { branchOf, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
+import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
-import { addFix } from "./fixes.ts";
+import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
+import { addFix, applyReview } from "./fixes.ts";
+import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
+import { PASSED_QA, mirrorStale, stackedOn, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -34,6 +38,8 @@ export type Cursor = { read(): CursorState; write(s: CursorState): void };
 
 export type TickReport = {
   completed: string[];
+  // Les branches replacées par le programme de l'hôte ce tour-ci, sans mission (T-42).
+  replaced: string[];
   assigned: { subtask: string; executor: string }[];
   recovered: string[];
   problems: Problem[];
@@ -47,7 +53,30 @@ export type TickReport = {
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string> };
+// `pending` : les revues de l'humain déposées dont les correctifs ne sont pas encore créés (T-26).
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[]; from: string | null };
+
+// Le temps laissé à l'agent de QA, prévenu que sa QA n'a plus d'objet, pour rendre les
+// constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
+const QA_STOP_GRACE_MS = 5 * 60_000;
+
+// Créer les correctifs de revues déposées (T-26) : forge agit seul, une fois par revue (elle est
+// marquée créée), le ticket repasse `dev`, et le Pilote est réveillé sur ce qui a été créé pour le
+// dire à l'humain. Le réveil est au mieux : un Pilote absent ne défait rien.
+async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, reviews: Review[]): Promise<void> {
+  const ids: string[] = [];
+  let now = ticket;
+  for (const review of reviews) {
+    ids.push(...(await applyReview(tickets, now, review)));
+    now = { ...now, status: "dev" };
+  }
+  if (ids.length === 0) return;
+  try {
+    await host.notify("pilot", "fixes-created", ticket.id, [...new Set(ids)]);
+  } catch (e) {
+    if (!(e instanceof HostError)) throw e;
+  }
+}
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -101,6 +130,41 @@ const describe = (e: unknown): string => (local(e) || e instanceof HostError ? m
 // terminal) et `unknown` (container arrêté, exec en échec) ne la déclenchent pas.
 const LOST: readonly string[] = ["exited", "lost"];
 
+// Une préparation de clone qui échoue pour PREPARE_FAILURES_ASIDE missions de
+// suite met l'exécuteur de côté PREPARE_ASIDE_MS : la panne est la sienne (un
+// verrou que l'hôte n'a pas pu lever, un git qui tourne, un disque plein), pas
+// celle des tickets. Passé ce délai il reçoit une mission d'essai : un échec de
+// plus le remet de côté, une réussite le libère. `prep` garde, d'un tour à
+// l'autre, ce compte (en mémoire, comme `refusals` : un redémarrage l'oublie).
+export const PREPARE_FAILURES_ASIDE = 3;
+export const PREPARE_ASIDE_MS = 15 * 60_000;
+export type PrepareFault = { count: number; last: string; until: number | null };
+
+// Les sous-tâches dont l'assign a échoué ce tour-ci (leur id, et la marque d'un
+// exécuteur resté sans réponse), et ce que les préparations de clone ont dit.
+class Failed extends Set<string> {
+  // Les exécuteurs dont une préparation a échoué ce tour-ci, avec le motif.
+  readonly prepared = new Map<string, string>();
+  private readonly prep: Map<string, PrepareFault>;
+  private readonly clock: () => number;
+  constructor(prep: Map<string, PrepareFault>, clock: () => number) {
+    super();
+    this.prep = prep;
+    this.clock = clock;
+  }
+  fault(to: string, reason: string): void {
+    const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
+    f.count += 1;
+    f.last = reason;
+    if (f.count >= PREPARE_FAILURES_ASIDE) f.until = this.clock() + PREPARE_ASIDE_MS;
+    this.prep.set(to, f);
+    this.prepared.set(to, reason);
+  }
+  succeeded(to: string): void {
+    this.prep.delete(to);
+  }
+}
+
 // Une sous-tâche que l'hôte a refusé d'assigner n'est retentée qu'après ce
 // délai : refusée à chaque tour (dépôt inconnu de l'hôte, base absente), elle
 // prendrait sinon l'exécuteur à chaque tour et ferait l'aller-retour
@@ -136,6 +200,21 @@ async function openRunOf(tickets: Connector, report: TickReport, ticket: string,
   } catch (e) {
     if (!(e instanceof ConnectorError)) throw e;
     say(report, "base-error", `${ticket}: ${subtask}: run not recorded: ${e.message}`);
+  }
+}
+
+// Les verrous git orphelins que l'hôte a levés avant de préparer le clone : une note dans le ticket
+// (l'hôte les a aussi au journal). Une base qui refuse la note ne retient pas la mission.
+async function noteClearedLocks(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, cleared: string[]): Promise<void> {
+  if (cleared.length === 0) return;
+  try {
+    await tickets.addComment({
+      ticket, author: "orchestrator", kind: "note", subtask,
+      text: `[forge host] ${executor}: removed ${cleared.length === 1 ? "an orphan git lock" : `${cleared.length} orphan git locks`} before preparing its clone (no git was running): ${cleared.join(", ")}\n`,
+    });
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    say(report, "base-error", `${ticket}: ${subtask}: lock note not recorded: ${e.message}`);
   }
 }
 
@@ -199,6 +278,15 @@ const REFUSALS_PER_EXECUTOR = 2;
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
+// Une session `working` sur la même sous-tâche depuis ce délai est signalée
+// (`session-stalled`) : l'état de l'hôte ne donne aucun signe d'avancement
+// (ni écran, ni commit), donc seule la durée compte. Plus long que la
+// vérification la plus longue connue (`vm-test.sh`, ~45 min en VM). L'orchestrateur
+// ne tue ni ne relance rien. `working` garde, d'un tour à l'autre, depuis quand
+// chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur
+// repart de zéro.
+export const STALLED_SESSION_MS = 90 * 60_000;
+
 // Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
 // perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
 // reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
@@ -212,7 +300,9 @@ export const MAX_RESTARTS = 3;
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>;
+  restarts?: Map<string, number>; working?: Map<string, number>;
+  // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
+  prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
@@ -220,6 +310,12 @@ type TickDeps = {
   paused?: () => boolean;
   // Les tickets vus commencés, d'un tour à l'autre (en mémoire, comme `refusals`).
   begun?: Set<string>;
+  // Pour chaque ticket qui attend d'autres tickets, l'instant où ce tour-ci les a vus tous
+  // `done` (en mémoire : un redémarrage l'oublie, et le miroir doit alors être rafraîchi de nouveau).
+  satisfied?: Map<string, number>;
+  // Les tickets dont l'agent de QA a été prévenu que sa QA s'arrête (T-26), avec l'instant du
+  // message (en mémoire : un redémarrage le redit, une fois).
+  qaStopping?: Map<string, number>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -229,8 +325,155 @@ async function started(tickets: Connector, c: Candidate, begun: Set<string>): Pr
   return (await tickets.listRuns({ ticket: c.ticket.id })).length > 0;
 }
 
+// Le ticket attendu a-t-il (re)passé sa QA ? Tant qu'il est en `dev` ou `qa`, ses branches sont encore
+// réécrites par les correctifs : le ticket qui en part n'est pas replacé (T-23, jamais avant sa QA).
+async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boolean> {
+  try {
+    return PASSED_QA.includes((await tickets.getTicket({ id: (ticket.dependsOn ?? [])[0]! })).status);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return false;
+  }
+}
+
+// L'index de la plus basse branche à rebaser, ou -1. La première branche d'un ticket qui part d'un
+// autre (`fromTicket`) est ignorée tant que le ticket attendu n'a pas repassé sa QA.
+function staleIndex(states: { current: boolean }[], hold: boolean): number {
+  return states.findIndex((x, i) => !x.current && !(hold && i === 0));
+}
+
+// Un ticket attendu annulé (T-23) : le ticket qui l'attend, dans toute phase (dev, qa, human-review,
+// pr-review), s'arrête et la question va à l'humain : repartir de la branche par défaut (le ticket
+// est replacé dessus, sans les commits du ticket annulé), attendre un autre ticket, ou annuler.
+// Une demande de la première sous-tâche, écrite une fois par ticket attendu, répondue ou non :
+// rien n'est jeté sans sa réponse. Les trois choix sont des gestes de l'humain (`depends-remove`,
+// `depends-add`, `cancel`) que le canal accepte aussi pour un ticket commencé.
+const CANCELLED_WAIT = "[forge wait] cancelled ";
+async function askAboutCancelled(tickets: Connector, ticket: Ticket, cancelled: string[], report: TickReport): Promise<boolean> {
+  let opened = false;
+  try {
+    const subtasks = live(await tickets.listSubtasks({ ticket: ticket.id }));
+    const first = subtasks.sort((a, b) => a.position - b.position)[0];
+    if (first === undefined) return false;
+    // Seules comptent les demandes que l'orchestrateur a écrites sur une sous-tâche (elles portent un contexte,
+    // celle d'un développeur n'en a pas ; une question du Pilote n'a pas de sous-tâche) : ni un exécuteur qui
+    // copierait la première ligne, ni le Pilote, ne fait taire la question.
+    const asked = (await tickets.listRequests({ ticket: ticket.id })).filter((r) => fromDeveloper(r) && r.context !== null).map((r) => r.text.split("\n", 1)[0]);
+    for (const id of cancelled) {
+      if (asked.includes(`${CANCELLED_WAIT}${id}`)) continue;
+      await tickets.openRequest({
+        ticket: ticket.id, subtask: first.id, recommended: "Start from the default branch: remove the wait on the cancelled ticket",
+        context: `${id} is cancelled`,
+        text: `${CANCELLED_WAIT}${id}\n${id} is cancelled and ${ticket.id} waits for it` +
+          `${(ticket.dependsOn ?? []).length === 1 ? ", starting from its branch" : ""}. Decide: start from the default branch ` +
+          `(depends-remove ${id}: ${ticket.id} is rebased onto it, without the commits of ${id}), wait for another ticket ` +
+          `(depends-add that ticket, then depends-remove ${id}), or cancel ${ticket.id} too. Nothing is thrown away before your answer.\n`,
+      });
+      opened = true;
+    }
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${ticket.id}: question about ${cancelled.join(", ")}, cancelled: ${message(e)}`);
+  }
+  return opened;
+}
+
+// La question de l'annulation, dans toute phase (T-23) : un ticket de `dev`, `qa`, `human-review` ou
+// `pr-review` qui attend un ticket annulé s'arrête sur une demande ouverte (la photographie la compte
+// dans `waiting` : ni mission, ni QA ; `watchStacks` ne le renvoie pas au rebase). Une demande déjà
+// écrite, répondue ou non, n'est pas réécrite.
+const ASKED_PHASES = ["dev", "qa", "human-review", "pr-review"];
+async function askAboutCancelledBases(d: TickDeps, picture: Picture[], report: TickReport): Promise<void> {
+  let all: Ticket[];
+  try {
+    all = (await d.tickets.listTickets({})).tickets;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return;
+  }
+  const byId = new Map(all.map((t) => [t.id, t]));
+  for (const ticket of all) {
+    if (!ASKED_PHASES.includes(ticket.status)) continue;
+    const gone = (ticket.dependsOn ?? []).filter((id) => byId.get(id)?.status === "cancelled");
+    if (gone.length === 0 || !(await askAboutCancelled(d.tickets, ticket, gone, report))) continue;
+    const p = picture.find((x) => x.ticket.id === ticket.id);
+    if (p === undefined) continue;
+    try {
+      p.requests = await d.tickets.listRequests({ ticket: ticket.id });
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+    }
+  }
+}
+
+// Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
+// le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
+// retient le ticket et le dit.
+async function retainedByWaits(
+  d: TickDeps, dev: { ticket: Ticket; subtasks: Subtask[]; from: string | null }[], begun: Set<string>, report: TickReport,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const satisfied = d.satisfied ?? new Map<string, number>();
+  const waiters = dev.filter((p) => (p.ticket.dependsOn ?? []).length > 0);
+  for (const id of [...satisfied.keys()]) if (!waiters.some((p) => p.ticket.id === id && !begun.has(id))) satisfied.delete(id);
+  if (waiters.length === 0) return out;
+  let byId: Map<string, Ticket>;
+  try {
+    byId = new Map((await d.tickets.listTickets({})).tickets.map((t) => [t.id, t]));
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `tickets waited for: ${message(e)}`);
+    return new Set(waiters.filter((p) => !begun.has(p.ticket.id)).map((p) => p.ticket.id));
+  }
+  const at = (d.now ?? Date.now)();
+  for (const { ticket, from } of waiters) {
+    // Un ticket commencé (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu
+    // par une attente ; le ticket annulé dont il part l'arrête par la question de l'humain.
+    let started = begun.has(ticket.id);
+    try {
+      started = started || (await d.tickets.listRuns({ ticket: ticket.id })).length > 0;
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+      out.add(ticket.id);
+      continue;
+    }
+    // (Un ticket attendu annulé : la question a déjà été posée par `askAboutCancelledBases`.)
+    if (started) continue;
+    // Il part de la branche du ticket attendu (T-23) : ni la fusion ni le miroir ne le retiennent.
+    if (from !== null) {
+      satisfied.delete(ticket.id);
+      continue;
+    }
+    const w = waitsOf(ticket, byId);
+    if (w.kind !== "free") {
+      satisfied.delete(ticket.id);
+      out.add(ticket.id);
+      if (w.kind === "cancelled") {
+        say(report, "ticket-invalid", `${ticket.id}: waits for ${w.on.join(", ")}, cancelled: remove the wait or cancel ${ticket.id}`);
+      }
+      continue;
+    }
+    if (!satisfied.has(ticket.id)) satisfied.set(ticket.id, at);
+    let why: string | null;
+    try {
+      why = await mirrorStale(ticket, d.host, satisfied.get(ticket.id)!);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      why = `host: ${e.message}`;
+    }
+    if (why !== null) {
+      out.add(ticket.id);
+      say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why}`);
+    }
+  }
+  return out;
+}
+
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
+  const report: TickReport = { completed: [], replaced: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
   try {
     await run(d, report);
   } catch (e) {
@@ -247,6 +490,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
   const restarts = d.restarts ?? new Map<string, number>();
+  const working = d.working ?? new Map<string, number>();
+  const qaStopping = d.qaStopping ?? new Map<string, number>();
+  const prep = d.prep ?? new Map<string, PrepareFault>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -327,6 +573,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // 2. Photographie.
+  const begun = d.begun ?? new Set<string>();
   const executors = await host.status();
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
@@ -337,9 +584,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const ticket of listed.tickets) {
     try {
       const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const from = await stackedOn(tickets, ticket, begun.has(ticket.id) || subtasks.some((x) => x.status === "in-dev" || x.status === "done"));
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf((await tickets.listComments({ ticket: ticket.id })).comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments), from,
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -349,7 +598,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // Les tickets commencés, vus avant la reprise (la pause de la squad, plus bas).
-  const begun = d.begun ?? new Set<string>();
   for (const p of picture) if (p.subtasks.some((s) => s.status === "in-dev" || s.status === "done")) begun.add(p.ticket.id);
 
   // Un ticket en `qa` dont une sous-tâche n'est pas finie revient en `dev` (un
@@ -367,12 +615,54 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
+  await askAboutCancelledBases(d, picture, report);
   const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
+
+  // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
+  // ses correctifs est arrêté. L'agent de QA tenu est prévenu une fois et garde QA_STOP_GRACE_MS
+  // pour rendre ses constats (leur compte rendu est lu au tour suivant, le ticket étant encore
+  // en `qa`) ; passé le délai, ou sans agent, les correctifs sont créés, le ticket repasse `dev`
+  // et la mission de QA est libérée. La QA de la pile corrigée repasse sur tout.
+  for (const entry of picture) {
+    const { ticket } = entry;
+    if (ticket.status !== "qa" || entry.pending.length === 0) continue;
+    try {
+      const holder = executors.find((e) => e.mission?.kind === "qa" && e.mission.ticket === ticket.id);
+      if (holder !== undefined && holder.session !== "done") {
+        const since = qaStopping.get(ticket.id);
+        if (since === undefined) {
+          qaStopping.set(ticket.id, now());
+          try {
+            await host.notify(holder.name, "qa-stopped", ticket.id);
+          } catch (e) {
+            if (!(e instanceof HostError)) throw e;
+          }
+          continue;
+        }
+        if (now() - since < QA_STOP_GRACE_MS) continue;
+      }
+      qaStopping.delete(ticket.id);
+      await createPending(tickets, host, ticket, entry.pending);
+      ticket.status = "dev";
+      entry.pending = [];
+      entry.subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      if (holder !== undefined) {
+        await releaseRun(tickets, host, report, holder.name, ticket.id);
+        holder.mission = null;
+      }
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: review fixes: ${message(e)}`);
+    }
+  }
+  for (const id of [...qaStopping.keys()]) {
+    if (!picture.some((p) => p.ticket.id === id && p.ticket.status === "qa" && p.pending.length > 0)) qaStopping.delete(id);
+  }
 
   // 3. Reprise. Tout se recalcule depuis la photographie à chaque tour : un
   // évènement traité à moitié (crash, hôte muet) est rattrapé ici.
   // Les sous-tâches dont l'assign a échoué ce tour-ci ne sont pas retentées.
-  const failed = new Set<string>();
+  const failed = new Failed(prep, now);
   for (const ex of executors) {
     if (!ex.mission || !LOST.includes(ex.session)) continue;
     if (waiting.has(ex.mission.ticket)) {
@@ -389,7 +679,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
   const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
-  watchSessions(executors, silent, now(), report);
+  watchSessions(executors, silent, working, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -440,10 +730,19 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
-  for (const { ticket, subtasks } of picture) {
+  for (const entry of picture) {
+    const { ticket, subtasks } = entry;
     if (ticket.status !== "dev") continue;
     if (!finished(subtasks) || waiting.has(ticket.id)) continue;
     try {
+      // Des correctifs déposés pendant le développement ou le replacement sont créés avant la QA
+      // (T-26) : elle ne tourne qu'une fois, sur la pile corrigée.
+      if (entry.pending.length > 0) {
+        await createPending(tickets, host, ticket, entry.pending);
+        entry.pending = [];
+        entry.subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+        continue;
+      }
       await tickets.setTicketStatus({ id: ticket.id, status: "qa" });
       ticket.status = "qa";
     } catch (e) {
@@ -469,9 +768,18 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 
   // 4. Distribution : la QA d'abord (§2.5 : finir avant de commencer).
-  // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre.
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && !failed.has(unansweredBy(e.name))).map((e) => e.name).sort();
+  // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre,
+  // ni un exécuteur en pause (`paused`) : l'humain lui a repris sa mémoire.
   const t = now();
+  // Un exécuteur mis de côté ne reçoit rien ; son délai passé, un seul échec de plus l'y remet.
+  for (const f of prep.values()) {
+    if (f.until !== null && f.until <= t) {
+      f.until = null;
+      f.count = PREPARE_FAILURES_ASIDE - 1;
+    }
+  }
+  const aside = (name: string): boolean => (prep.get(name)?.until ?? 0) > t;
+  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name)).map((e) => e.name).sort();
   for (const [id, until] of refusals) {
     if (until <= t) {
       refusals.delete(id);
@@ -502,9 +810,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
-  await watchStacks(tickets, host, report, touched);
+  await watchStacks(tickets, host, report, touched, held);
 
-  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
+  // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
+  const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
+  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
   say(report, "ticket-invalid", ...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
@@ -520,24 +830,34 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
-    const stale = states.findIndex((x) => !x.current);
+    const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
     if (stale >= 0) {
       touched.add(q.ticket.id);
-      await sendBack(tickets, q, stale, report, null);
-      continue;
+      // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
+      // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
+      if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
     }
-    const to = free.shift();
-    if (to === undefined) continue;
-    const ex = executors.find((e) => e.name === to)!;
-    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
-      ex.mission = heldOf(q);
-      report.qa.push({ ticket: q.ticket.id, verdict: "started" });
-    } else {
+    // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
+    for (;;) {
+      const to = free.shift();
+      if (to === undefined) break;
+      const ex = executors.find((e) => e.name === to)!;
+      if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
+        ex.mission = heldOf(q);
+        report.qa.push({ ticket: q.ticket.id, verdict: "started" });
+        break;
+      }
+      if (failed.prepared.has(to)) continue;
       refused(key, to, !failed.has(unansweredBy(to)));
+      break;
     }
   }
 
-  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), held, waiting);
+  // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
+  // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
+  // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
+  const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
+  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
   const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {
@@ -547,17 +867,38 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
       continue;
     }
-    const to = free.shift();
-    if (to === undefined) break;
-    if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
-      report.assigned.push({ subtask: id, executor: to });
+    if (free.length === 0) break;
+    for (;;) {
+      const to = free.shift();
+      if (to === undefined) break;
+      if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
+        report.assigned.push({ subtask: id, executor: to });
+        break;
+      }
+      // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
+      if (failed.prepared.has(to)) continue;
+      // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
+      if (failed.has(id)) {
+        refused(id, to, !failed.has(unansweredBy(to)));
+      } else {
+        free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+      }
+      break;
+    }
+  }
+
+  // Un exécuteur dont le clone ne se prépare pas : une ligne, la sienne, pas une par ticket.
+  for (const [name, f] of [...prep]) {
+    if (!executors.some((e) => e.name === name)) {
+      prep.delete(name);
       continue;
     }
-    // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
-    if (failed.has(id)) {
-      refused(id, to, !failed.has(unansweredBy(to)));
-    } else {
-      free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+    if (aside(name)) {
+      say(report, "executor-failing",
+        `${name}: set aside, preparing its clone failed for ${f.count} missions in a row (${f.last}); it gets no mission until ` +
+        `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what to do)`);
+    } else if (failed.prepared.has(name)) {
+      say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
     }
   }
 
@@ -583,10 +924,15 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 // reprend : une session `blocked` (l'agent attend à son écran), signalée à
 // chaque tour ; une session `unknown` depuis SILENT_SESSION_MS. Signaler ne
 // change rien à la mission.
-function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>, t: number, report: TickReport): void {
+function watchSessions(
+  executors: ExecutorStatus[], silent: Map<string, number>, working: Map<string, number>, t: number, report: TickReport,
+): void {
   const seen = new Set<string>();
+  const busy = new Set<string>();
   for (const ex of executors) {
     const m = ex.mission;
+    // En pause : voulu par l'humain, rien à signaler ; sa mission attend sa reprise.
+    if (ex.session === "paused") continue;
     // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
     if (!m && ex.session === "unknown") {
       say(report, "executor-down", `${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
@@ -597,8 +943,19 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     if (ex.session === "blocked") {
       say(report, "session-blocked", `${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
     }
-    if (ex.session !== "unknown") continue;
     const key = `${ex.name} ${m.subtask}`;
+    if (ex.session === "working") {
+      busy.add(key);
+      const from = working.get(key) ?? t;
+      working.set(key, from);
+      // Le texte ne change pas d'un tour à l'autre (l'instant de départ, pas une durée) :
+      // la console ne le journalise qu'une fois.
+      if (t - from >= STALLED_SESSION_MS) {
+        say(report, "session-stalled", `${where}: the agent's session has been working without finishing since ${new Date(from).toISOString()} ` +
+          `(over ${STALLED_SESSION_MS / 60_000} minutes), forge does not stop it: read its screen with hc read ${ex.name}/agent`);
+      }
+    }
+    if (ex.session !== "unknown") continue;
     seen.add(key);
     const since = silent.get(key) ?? t;
     silent.set(key, since);
@@ -608,6 +965,18 @@ function watchSessions(executors: ExecutorStatus[], silent: Map<string, number>,
     }
   }
   for (const key of silent.keys()) if (!seen.has(key)) silent.delete(key);
+  for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
+}
+
+// Les propositions de pull request d'un compte rendu (spec T-24), gardées en
+// notes `[forge pr] <sous-tâche>` de l'orchestrateur : l'auteur est le sien,
+// jamais celui d'un exécuteur, pour qu'un texte d'agent ne se fasse pas passer
+// pour une proposition. Une proposition déjà la dernière de sa PR n'est pas réécrite.
+async function writeProposals(tickets: Connector, ticket: string, subtasks: Subtask[], report: string, own: string | null): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket });
+  for (const w of proposalsToWrite(subtasks, comments, report, own)) {
+    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
+  }
 }
 
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
@@ -631,7 +1000,11 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
+  if (ev.report !== null) {
+    await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
+    // Un rebase ne change pas ce que fait la PR : sa proposition reste.
+    if (s.reason !== "rebase") await writeProposals(tickets, ev.ticket, subtasks, ev.report, s.id);
+  }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
   await tickets.setSubtaskStatus({ id: s.id, status: "done" });
   s.status = "done";
@@ -688,7 +1061,32 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+  // La QA corrige une proposition qu'elle a trouvée fausse ; puis, à l'entrée en
+  // human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
+  const subs = await tickets.listSubtasks({ ticket: ev.ticket });
+  await writeProposals(tickets, ev.ticket, subs, text, null);
+  if (outcome !== "fixes") {
+    const notes = outcome === "held for the human"
+      ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
+      : [];
+    const body = assembleReview({
+      ticket: ev.ticket, subtasks: subs, comments: (await tickets.listComments({ ticket: ev.ticket })).comments,
+      qa: { subtask: ev.subtask, text }, notes,
+    });
+    if (reviewOf((await tickets.listComments({ ticket: ev.ticket })).comments)?.text !== body) {
+      await tickets.addComment({ ticket: ev.ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+    }
+  }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
+  // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
+  // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
+  if (outcome !== "fixes" && !marked && wasReviewed(comments)) {
+    try {
+      await host.notify("pilot", "returned", ev.ticket);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+    }
+  }
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
@@ -761,7 +1159,7 @@ async function recover(
   held: HeldMission,
   picture: Picture[],
   unreadable: Set<string>,
-  failed: Set<string>,
+  failed: Failed,
   report: TickReport,
   store: string | null,
   restarts: Map<string, number>,
@@ -788,7 +1186,7 @@ async function recover(
   let base: string;
   let branch: string;
   try {
-    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged);
+    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged, entry.from);
     branch = branchOf(entry.subtasks, s, entry.merged);
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
@@ -833,7 +1231,7 @@ async function launch(
   to: string,
   c: Candidate,
   resumed: boolean,
-  failed: Set<string>,
+  failed: Failed,
   report: TickReport,
   store: string | null,
   stillHeld = false,
@@ -893,12 +1291,14 @@ async function launch(
     say(report, codeOf(e), `${c.ticket.id}: ${s.id} to in-dev: ${message(e)}`);
     return false;
   }
+  let cleared: string[] = [];
   try {
-    await host.assign(to, mission);
+    cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     failed.add(s.id);
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
+    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     if (stillHeld) return false;
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
@@ -909,23 +1309,84 @@ async function launch(
     }
     return false;
   }
+  failed.succeeded(to);
+  await noteClearedLocks(tickets, report, c.ticket.id, s.id, to, cleared);
   await openRunOf(tickets, report, c.ticket.id, s.id, to, c.kind);
   return true;
 }
 
-// Renvoie un ticket au rebase : la plus basse branche à rebaser `ready` avec la
-// raison `rebase`, puis le ticket en `dev`. La sous-tâche d'abord : un crash
-// avant le ticket le laisse avec une sous-tâche pas finie, que la photographie
-// remet en `dev`. `note` : le commentaire de l'orchestrateur, écrit une fois.
-async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string | null): Promise<void> {
+// Replace une pile périmée, de la branche `stale` vers le haut (T-42) : chaque
+// branche se rejoue sur sa base par le programme de l'hôte, sans mission ni
+// exécuteur, jusqu'à la première qui a besoin d'un agent (un conflit, un commit
+// devenu vide, une branche inhabituelle) : seule celle-là est renvoyée, et celles
+// au-dessus attendent qu'il ait fini (le ticket repasse `qa`, la cascade reprend).
+// Aucun test ne tourne ici : la QA les lance une fois, sur le sommet de la pile.
+// Une branche qu'un exécuteur tient n'est jamais replacée sous lui.
+// `all` : toute la pile est posée ; `agent` : une branche est renvoyée à un agent ;
+// `held`/`failed` : rien de plus ce tour-ci (un exécuteur la tient ; l'hôte n'a pas répondu).
+type Replaced = "all" | "agent" | "held" | "failed";
+
+async function replaceFrom(
+  tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>,
+): Promise<Replaced> {
+  for (let i = stale; i < q.stack.length; i++) {
+    const b = q.stack[i]!;
+    if (held.has(q.subtasks[i]!.id)) return "held";
+    let out: ReplaceOutcome;
+    try {
+      out = await host.replace(b);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${q.ticket.id}: replace ${b.branch}: ${e.message}`);
+      // Une réponse perdue : l'hôte a pu replacer ; le tour suivant relit la pile.
+      if (e instanceof HostTimeout) return "failed";
+      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
+      return "agent";
+    }
+    if (out.kind === "needs-agent") {
+      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.`);
+      return "agent";
+    }
+    if (out.kind === "current") {
+      // Posée sur sa base alors que sa fiche disait le contraire (un replacement
+      // interrompu entre la réf et la fiche, que l'hôte vient de finir) : rien à
+      // rejouer, et le ticket le dit.
+      await noteOnce(tickets, q, i, report,
+        `[forge replay] ${b.branch} already stands on ${b.base} (${out.onto.slice(0, 12)}): nothing to replay, its record is updated, then QA again.`);
+    }
+    if (out.kind === "replaced") {
+      await noteOnce(tickets, q, i, report,
+        `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.`);
+      report.replaced.push(b.branch);
+    }
+  }
+  return "all";
+}
+
+// Un commentaire de l'orchestrateur sur la sous-tâche `i` de la pile, écrit une
+// fois (sa première ligne fait foi). Un commentaire qui n'a pas pu s'écrire est un problème.
+async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: TickReport, note: string): Promise<boolean> {
+  try {
+    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+    if (comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) return true;
+    await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
+    return true;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: note on ${q.subtasks[i]!.id}: ${message(e)}`);
+    return false;
+  }
+}
+
+// Renvoie une branche d'un ticket au rebase par un agent : la sous-tâche
+// `stale` `ready` avec la raison `rebase`, puis le ticket en `dev`. La
+// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas
+// finie, que la photographie remet en `dev`. `note` : le commentaire de
+// l'orchestrateur (ce qui est vrai : pourquoi un agent), écrit une fois.
+async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string): Promise<void> {
   const s = q.subtasks[stale]!;
   try {
-    if (note !== null) {
-      const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-      if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
-        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: `${note}\n` });
-      }
-    }
+    if (!(await noteOnce(tickets, q, stale, report, note))) return;
     await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
     s.status = "ready";
     s.reason = "rebase";
@@ -940,7 +1401,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
-async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>): Promise<void> {
+async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>): Promise<void> {
   let listed;
   try {
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
@@ -953,15 +1414,25 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
     let subtasks: Subtask[];
     let merged: Set<string>;
     try {
+      // Les correctifs d'une revue déposée pendant un replacement ou une QA (T-26) :
+      // le ticket est en revue, premier moment sûr ; créés une seule fois (la
+      // revue est marquée créée), le ticket repasse `dev`.
+      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+      const waiting = pendingReviews(comments);
+      if (waiting.length > 0) {
+        await createPending(tickets, host, ticket, waiting);
+        touched.add(ticket.id);
+        continue;
+      }
       if ((await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      merged = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+      merged = mergedOf(comments);
     } catch (e) {
       if (!local(e)) throw e;
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
       continue;
     }
-    const watched = stacksToWatch([{ ticket, subtasks, merged }]);
+    const watched = stacksToWatch([{ ticket, subtasks, merged, from: await stackedOn(tickets, ticket, true) }]);
     say(report, "ticket-invalid", ...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
     for (const q of watched.candidates) {
       let states;
@@ -972,11 +1443,22 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
         continue;
       }
-      const stale = states.findIndex((x) => !x.current);
+      const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) continue;
       touched.add(q.ticket.id);
-      const b = q.stack[stale]!;
-      await sendBack(tickets, q, stale, report, `[forge rebase] ${b.branch} conflicts with ${b.base}: rebased, then QA again.`);
+      // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
+      // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
+      // Interrompu, le tour suivant retrouve le ticket en `qa` et la pile à finir de replacer ;
+      // si une branche va à un agent, `sendBack` le remet en `dev`.
+      try {
+        await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
+        q.ticket.status = "qa";
+      } catch (e) {
+        if (!local(e)) throw e;
+        say(report, codeOf(e), `${q.ticket.id}: to qa: ${message(e)}`);
+        continue;
+      }
+      await replaceFrom(tickets, host, q, stale, report, held);
     }
   }
 }
@@ -1005,7 +1487,7 @@ function briefsOf(store: string | null, ticket: string): string[] {
 }
 
 async function launchQa(
-  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Set<string>,
+  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Failed,
 ): Promise<boolean> {
   let mission: MissionSpec;
   try {
@@ -1019,13 +1501,16 @@ async function launchQa(
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
     return false;
   }
+  let cleared: string[] = [];
   try {
-    await host.assign(to, mission);
+    cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
+    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }
+  failed.succeeded(to);
   await openRunOf(tickets, report, q.ticket.id, mission.subtask, to, "qa");
   return true;
 }

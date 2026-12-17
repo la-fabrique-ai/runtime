@@ -10,7 +10,7 @@ import { worktreeDirs } from "./worktrees.ts";
 const BRANCH = /^agent\/[A-Za-z0-9._-]+$/;
 
 export async function checkWorktree(ctx: Context, container: string, dir: string): Promise<void> {
-  const dirty = await execAsAgent(ctx, container, `cd ${dir} && git status --porcelain`);
+  const dirty = await execAsAgent(ctx, container, `cd ${dir} && git --no-optional-locks status --porcelain`);
   if (dirty.stdout.trim()) {
     throw new ForgeError(
       `${container} has uncommitted changes in ${dir}:\n${dirty.stdout.trimEnd()}\n` +

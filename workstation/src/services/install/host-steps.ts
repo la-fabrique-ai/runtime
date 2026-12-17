@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../../../../shared/src/config/agent.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
+import { ensureAdminConnection } from "../host/admin-connection.ts";
 import { adminAttach, adminExec, answered, HostUnreachable, remoteAttach, remoteExec as rawRemoteExec } from "../host/remote.ts";
 
 // Les étapes de l'hôte : un hôte qui ne répond pas (255) est HostUnreachable.
@@ -306,6 +307,8 @@ const BOT_TOKEN = /^ghp_[A-Za-z0-9]{36}$/;
 export async function ensureRelayCredentials(ctx: Context, host: LaptopHost): Promise<"stored" | "already"> {
   const relay = host.relayAddress;
   if (!relay) throw new ForgeError(`${host.name} has no relay address yet: run forge cloud create --host ${host.name}`);
+  // One connection to the relay for the three calls below (and for the playbook that ran before, if it did).
+  await ensureAdminConnection(ctx, host, relay);
   const stored = (await adminExec(ctx, host, relay, ["sudo", "test", "-s", RELAY_TOKEN_FILE])).code === 0;
   const replace = stored &&
     (await ctx.prompt.pick("A bot token is already stored on the relay", ["keep it", "paste a new one"])) === 2;

@@ -10,7 +10,9 @@ import type { MissionVerb } from "./missions.ts";
 // Les verbes de mission (api/missions.ts). Un journal tenu avant le modèle à
 // tickets garde ses lignes et leurs ids : elles se lisent, leur `op` (les
 // verbes des équipes) n'est plus écrit.
-export type JournalOp = MissionVerb;
+// `pause` et `resume` : la main de l'humain seulement (forge team pause | resume), jamais un verbe d'une socket.
+// `abandon` : le geste de l'humain qui abandonne la branche d'un clone (`forge team abandon`), jamais un verbe du socket.
+export type JournalOp = MissionVerb | "pause" | "resume" | "abandon";
 
 // `op` est null pour une ligne que le protocole n'a pas pu lire : elle n'a pas de verbe.
 // `notify` n'est pas un verbe : c'est un avis que forge a écrit de lui-même

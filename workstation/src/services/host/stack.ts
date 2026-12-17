@@ -9,12 +9,21 @@ import type { LaptopHost } from "./state.ts";
 
 export type TicketStack = {
   id: string; title: string; status: string; repository: string; base: string;
-  subtasks: { id: string; branch: string; text: string; pr: string | null }[];
+  // `carries`: the sub-tasks its pull request carries (itself and its fixes); 1 from a host that does not say.
+  subtasks: { id: string; branch: string; text: string; pr: string | null; carries: number }[];
+  // The title and body the team proposed for each sub-task's pull request (spec T-24); [] from a host or a
+  // ticket without any: the mechanical text.
+  proposals: { subtask: string; title: string; body: string }[];
+  // T-23: the ticket this one starts from, and the branch of its stack's top; null: from `base`.
+  startsFrom: { ticket: string; branch: string } | null;
   // The folder of the repository the ship writes the spec to, null: no copy.
   specDir: string | null;
   fixes: number; unfinished: string[]; spec: string | null; answers: string | null;
   // The last QA verdict of the ticket, null without one.
   lastQa: "ok" | "ko" | null;
+  // The last commit the human previewed in this repository (null: none), and whether the project has a launch
+  // list. A host older than the preview answers neither: none, and no list.
+  previewed: string | null; launch: boolean;
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -38,11 +47,27 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (!raw.unfinished.every((u) => isStr(u) && SUBTASK_ID.test(u)) || !nullableStr(raw.spec) || !nullableStr(raw.answers)) return bad();
   // Absent ou inconnu, le dernier verdict est illisible : jamais « aucune QA ».
   if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
+  const launch = raw.launch ?? false;
+  if (typeof launch !== "boolean") return bad();
   const id = raw.id;
-  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; subtasks: TicketStack["subtasks"] } => {
+  // Absent from an older host: no proposal. Never a reason to refuse the ticket: the pull requests get the mechanical text.
+  const proposals = !Array.isArray(raw.prProposals) ? [] : raw.prProposals.flatMap((p: unknown) =>
+    isObj(p) && isStr(p.subtask) && SUBTASK_ID.test(p.subtask) && p.subtask.startsWith(`${id}.`) && isStr(p.title) && isStr(p.body)
+      ? [{ subtask: p.subtask, title: p.title, body: p.body }] : []);
+  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; startsFrom: TicketStack["startsFrom"]; subtasks: TicketStack["subtasks"]; previewed: string | null } => {
     if (!isObj(s) || !isStr(s.repository) || !isStr(s.base) || !SAFE_BASE.test(s.base) || s.base.includes("..")) return bad();
+    const previewed = s.previewed ?? null;
+    if (!(previewed === null || (isStr(previewed) && /^[0-9a-f]{40}$/.test(previewed)))) return bad();
     if (!(s.specDir === null || (isStr(s.specDir) && SPEC_DIR.test(s.specDir) && !s.specDir.split("/").some((x) => x === "." || x === "..")))) {
       return bad();
+    }
+    // Optional (a host from before T-23 does not say): absent is null. The branch becomes a git argument too.
+    let startsFrom: TicketStack["startsFrom"] = null;
+    if (s.startsFrom !== undefined && s.startsFrom !== null) {
+      const f = s.startsFrom;
+      if (!isObj(f) || !isStr(f.ticket) || !TICKET_ID.test(f.ticket) || f.ticket === id) return bad();
+      if (!isStr(f.branch) || !f.branch.startsWith("agent/") || !isTaskName(f.branch.slice("agent/".length))) return bad();
+      startsFrom = { ticket: f.ticket, branch: f.branch };
     }
     if (!Array.isArray(s.subtasks)) return bad();
     const subtasks = s.subtasks.map((t) => {
@@ -51,9 +76,10 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
       }
       // The branch becomes a git argument: agent/ and a task name, nothing else.
       if (!isStr(t.branch) || !t.branch.startsWith("agent/") || !isTaskName(t.branch.slice("agent/".length))) return bad();
-      return { id: t.id, branch: t.branch, text: t.text, pr: t.pr };
+      const carries = t.carries === undefined ? 1 : Number.isSafeInteger(t.carries) && (t.carries as number) >= 1 ? (t.carries as number) : bad();
+      return { id: t.id, branch: t.branch, text: t.text, pr: t.pr, carries };
     });
-    return { repository: s.repository, base: s.base, specDir: s.specDir as string | null, subtasks };
+    return { repository: s.repository, base: s.base, startsFrom, specDir: s.specDir as string | null, subtasks, previewed };
   });
   const mine = stacks.find((s) => s.repository === repository);
   if (!mine) {
@@ -63,9 +89,9 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
       : `${id} has no sub-task in ${repository}: its stack is in ${others}`);
   }
   return {
-    id, title: raw.title, status: raw.status, repository, base: mine.base, subtasks: mine.subtasks, specDir: mine.specDir,
+    id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
-    lastQa: raw.lastQa as "ok" | "ko" | null,
+    lastQa: raw.lastQa as "ok" | "ko" | null, previewed: mine.previewed, launch,
   };
 }
 

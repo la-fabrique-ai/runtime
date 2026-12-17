@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, linkSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { checkDependsOn } from "../../../../shared/src/ticket/depends.ts";
 import { studioId, studioKey, studioOrigin, type StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
 import { StudioOutbox, outboxFolder } from "../studio/outbox.ts";
 import type { Connector } from "./connector.ts";
@@ -211,6 +212,9 @@ export interface MarkdownBase extends Connector {
   // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
   // lecture de l'epic : ticket.md ne change que s'ils ont changé.
   setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
+  // L'UUID décide, la clé suit : une tâche déjà importée revue sous une autre clé
+  // (backlog renommé) met à jour la clé et le backlog enregistrés, ticket et reçu.
+  setStudioKey(origin: string, ticket: string, uuid: string, key: string, backlog: string): boolean;
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -268,6 +272,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       gesture: newer(fields.gesture), createdBy: newer(fields["created-by"]),
       // Ce que le pont du Studio sait de sa planification ; absents d'un ticket qui n'en vient pas.
       ...planningOf(fields),
+      // Les tickets attendus (T-12) : `depends-on: T-3,T-5` ; absent, aucun.
+      ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
     }), id, path);
   }
 
@@ -643,6 +649,22 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     }
   }
 
+  function listAll(status?: Ticket["status"][]): { tickets: Ticket[]; problems: Problem[] } {
+    const tickets: Ticket[] = [];
+    const problems: Problem[] = [];
+    for (const name of entries(dir)) {
+      if (!isTicketId(name) || !existsSync(join(dir, name, "ticket.md"))) continue;
+      try {
+        const t = loadTicket(name);
+        if (!status || status.includes(t.status)) tickets.push(t);
+      } catch (e) {
+        problems.push({ id: name, message: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    tickets.sort((a, b) => sortKey(a) - sortKey(b) || idNumber(a.id) - idNumber(b.id));
+    return { tickets, problems };
+  }
+
   return {
     studioTargets(origin) {
       const imports = studioImports(origin);
@@ -688,6 +710,34 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
       replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
       return true;
+    },
+    setStudioKey(origin, ticket, uuid, key, backlog) {
+      if (!isTicketId(ticket) || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio key target");
+      const path = join(ticketDir(ticket), "ticket.md");
+      requireTicket(ticket);
+      const current = readDocument(path);
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
+        throw new StudioBaseError("Studio key: the ticket's provenance changed.");
+      }
+      const next = { "studio-key": key, "studio-backlog": backlog };
+      let changed = false;
+      // Le reçu d'abord : un arrêt entre les deux écritures laisse le ticket à
+      // l'ancienne clé, et la passe suivante reprend. Le reçu garde la même
+      // identité, sans quoi une restauration du ticket redonnerait l'ancienne clé.
+      const receipt = join(receipts(origin), uuid + ".md");
+      if (existsSync(receipt)) {
+        const r = readDocument(receipt);
+        if (r.fields["studio-id"] === uuid && r.fields.id === ticket &&
+            Object.entries(next).some(([k, v]) => r.fields[k] !== v)) {
+          replaceFile(receipt, formatDocument({ ...r.fields, ...next }, r.body));
+          changed = true;
+        }
+      }
+      if (Object.entries(next).some(([k, v]) => current.fields[k] !== v)) {
+        replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+        changed = true;
+      }
+      return changed;
     },
     recoverStudioImports(origin) {
       try {
@@ -775,19 +825,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       return imports.resume(uuid)!;
     },
     async listTickets({ status }) {
-      const tickets: Ticket[] = [];
-      const problems: Problem[] = [];
-      for (const name of entries(dir)) {
-        if (!isTicketId(name) || !existsSync(join(dir, name, "ticket.md"))) continue;
-        try {
-          const t = loadTicket(name);
-          if (!status || status.includes(t.status)) tickets.push(t);
-        } catch (e) {
-          problems.push({ id: name, message: e instanceof Error ? e.message : String(e) });
-        }
-      }
-      tickets.sort((a, b) => sortKey(a) - sortKey(b) || idNumber(a.id) - idNumber(b.id));
-      return { tickets, problems };
+      return listAll(status);
     },
     async getTicket({ id }) {
       return loadTicket(id);
@@ -828,6 +866,26 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // Les lignes d'en-tête existantes sont gardées ; seul le statut change.
       const current = readDocument(path);
       replaceFile(path, formatDocument({ ...current.fields, status: t.status }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketDependsOn({ id, dependsOn }) {
+      loadTicket(id);
+      if (!Array.isArray(dependsOn) || new Set(dependsOn).size !== dependsOn.length || !dependsOn.every(isTicketId)) {
+        throw new ConnectorError("dependsOn must be a list of ticket ids, without duplicates");
+      }
+      checkDependsOn(id, dependsOn, listAll().tickets);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { "depends-on": _old, ...keep } = current.fields;
+      replaceFile(path, formatDocument({ ...keep, ...(dependsOn.length > 0 ? { "depends-on": dependsOn.join(",") } : {}) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketPriority({ id, priority }) {
+      const t = parseTicket({ ...loadTicket(id), priority });
+      const path = join(ticketDir(id), "ticket.md");
+      // Comme le statut : les autres lignes d'en-tête sont gardées.
+      const current = readDocument(path);
+      replaceFile(path, formatDocument({ ...current.fields, priority: str(t.priority) }, current.body));
       return loadTicket(id);
     },
     async createSubtask({ ticket: ticketId, repository, position, rank, kind, fixes, title, text }) {

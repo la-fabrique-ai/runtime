@@ -52,6 +52,14 @@ if [ -z "$FORGE_MODE_FILE" ]; then
 fi
 FORGE_MODE=$(cat "$FORGE_MODE_FILE" 2>/dev/null || echo autonomous)
 
+# Lieu : "vm" dans une VM d'exécuteur, écrit par forge à sa création, à côté du
+# marqueur de mode (FORGE_PLACE_FILE overridable pour les tests). La VM est
+# l'isolation (noyau à part) : le passage root y est accordé par l'humain
+# (T-25.3). Le test porte sur "vm" ET "supervised" exactement : un marqueur
+# absent, vide ou inconnu garde la règle, comme dans un container.
+FORGE_PLACE_FILE="${FORGE_PLACE_FILE:-$(dirname "$FORGE_MODE_FILE")/forge-place}"
+FORGE_PLACE=$(cat "$FORGE_PLACE_FILE" 2>/dev/null || echo container)
+
 # Règles git et gh (push, gh, checkout main, merge, rebase) : appliquées dans
 # tous les modes sauf supervised. Dans un container supervisé, aucune
 # credential n'existe et origin est un miroir en lecture seule : ces règles ne
@@ -171,9 +179,12 @@ if echo "$COMMAND" | grep -qE 'rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*
   block "rm -rf non autorisé."
 fi
 
-# Bloquer sudo
-if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
-  block "sudo non autorisé."
+# Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
+# des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.
+if [ "$FORGE_PLACE" != "vm" ] || [ "$FORGE_MODE" != "supervised" ]; then
+  if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
+    block "sudo non autorisé."
+  fi
 fi
 
 # Bloquer l'upload de données via curl/wget vers des hosts non autorisés

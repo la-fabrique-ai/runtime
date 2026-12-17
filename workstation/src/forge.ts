@@ -25,6 +25,8 @@ import { cmdStart } from "./commands/machine/start.ts";
 import { cmdConnect } from "./commands/project/connect-studio.ts";
 import { cmdAdd } from "./commands/project/add.ts";
 import { cmdAgents } from "./commands/project/agents.ts";
+import { cmdConnection, openConnections } from "./commands/machine/connection.ts";
+import { loadHosts } from "./services/host/state.ts";
 import { cmdHosts } from "./commands/machine/hosts.ts";
 import { cmdTickets } from "./commands/ticket/list.ts";
 import { cmdTicket } from "./commands/ticket/show.ts";
@@ -38,6 +40,8 @@ import { cmdCall } from "./commands/call.ts";
 import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
+import { cmdTicketDepends } from "./commands/ticket/depends.ts";
+import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
 import { exitWhenWritten } from "../../shared/src/system/exit.ts";
@@ -63,16 +67,33 @@ type LaptopOptions = {
   remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   // forge init.
   agent?: string;
+  // forge preview.
+  main?: boolean;
   // forge call.
   by?: string; paramsFile?: string;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
-function dispatch(
+// The commands that reach a forge host: the shared connection is opened first, once, without the
+// agent (services/host/connection.ts), so that what follows reuses it instead of each opening its own.
+const REACHES_HOST = ["start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "team", "pilot", "preview", "call"];
+
+// The host is the --host one or the only one installed; with several and no --host the command
+// asks which, and the connection then opens as its first ssh does. A failure here is the command's
+// own to report: it meets the same host.
+async function openFirst(ctx: Context, cmd: string | undefined, host: string | undefined): Promise<void> {
+  if (cmd === undefined || !REACHES_HOST.includes(cmd)) return;
+  const wanted = host ?? (loadHosts().length === 1 ? loadHosts()[0].name : undefined);
+  if (wanted === undefined) return;
+  try { await openConnections(ctx, wanted); } catch { /* the command reports it */ }
+}
+
+async function dispatch(
   ctx: Context, positionals: string[], force: boolean, laptop: LaptopOptions, relay: RelayArgs, notice: NoticeArgs,
 ): Promise<number> {
   const [cmd, a, b] = positionals;
+  await openFirst(ctx, cmd, laptop.host);
   switch (cmd) {
     case "team": return cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base });
     case "call":
@@ -98,7 +119,7 @@ function dispatch(
       if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
       if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
       return cmdReview(ctx, a, { host: laptop.host });
-    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
+    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes, main: laptop.main });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
@@ -109,7 +130,7 @@ function dispatch(
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, model: relay.model, effort: relay.effort });
-    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
+    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json, brief: laptop.brief, force });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
       // forge ticket <id> prs (lot 5), or one ticket whole.
@@ -117,10 +138,20 @@ function dispatch(
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> prs [--json] [--host <name>]");
         return cmdTicketPrs(ctx, a, { host: laptop.host, json: relay.json });
       }
+      // forge ticket <id> depend|undepend <ticket> (T-12): a ticket it waits for, added or removed.
+      if (b === "depend" || b === "undepend") {
+        if (positionals.length !== 4) throw new UsageError(`forge ticket <id> ${b} <ticket> [--json] [--host <name>]`);
+        return cmdTicketDepends(ctx, a, b, positionals[3], { host: laptop.host, json: relay.json });
+      }
+      if (b === "priority") {
+        if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
+        return cmdTicketPriority(ctx, a, positionals[3], { host: laptop.host, json: relay.json });
+      }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
     }
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
+    case "connection": return cmdConnection(ctx, positionals.slice(1), { host: laptop.host });
     case "hosts": return cmdHosts(ctx, { json: relay.json });
     case "help": {
       // forge help [all|host|internal] : l'aide courte, toutes les commandes de la machine, ou une autre liste.
@@ -182,7 +213,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
-      agent: { type: "string" },
+      agent: { type: "string" }, main: { type: "boolean" },
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
@@ -214,7 +245,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
     throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
-  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call"].includes(cmd)) {
+  if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "cloud", "team", "pilot", "preview", "call", "connection"].includes(cmd)) {
     throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, cloud, team and pilot: forge install --host <name>, " +
       "forge fetch --host <name>, forge ship <ticket> --host <name>, forge cloud start --host <name>");
   }
@@ -225,7 +256,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values["bypass-permissions"] && ((cmd !== "pilot" && cmd !== "start") || !values.fresh)) {
     throw new ForgeError("--bypass-permissions only goes with pilot --fresh and start --fresh: forge start --fresh --bypass-permissions");
   }
-  if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
+  if (values.brief !== undefined && cmd !== "pilot" && cmd !== "briefs") throw new ForgeError("--brief only goes with pilot and briefs push: forge pilot --brief <set>/<path>, forge briefs push --brief <brief>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
   if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
     throw new ForgeError("--title and --body-file only go with relay, on the contributor's dev VM: forge-host relay pr <task> --title <text> --body-file <file>");
@@ -234,12 +265,13 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values["params-file"] !== undefined && cmd !== "call") throw new ForgeError("--params-file only goes with call: forge call ticket.read --params-file <file|->");
   if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
   if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
-    throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
+    throw new ForgeError("--repository and --base only go with team assign (--repository also with team abandon): forge team assign <executor> <sub-task> --repository <name>");
   }
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
+  if (values.main && cmd !== "preview") throw new ForgeError("--main only goes with preview: forge preview --main");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -254,7 +286,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
-    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
     by: values.by, paramsFile: values["params-file"],
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,

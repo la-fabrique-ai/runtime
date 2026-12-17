@@ -27,6 +27,11 @@ reason, is a line of `~/.local/share/agent-forge/api/journal.jsonl` (readable
 by the forge user only), and so are `forge team assign` and `release`, under
 the caller `human`. A mission that holds the Claude token is refused.
 
+The project's preview container, `agent-preview`, is not an executor: it runs
+the agents' code for a human to see it, with the executors' image, network
+rules and environment file, and no way to call the host ([Previewing a
+ticket](preview.md)).
+
 ## Strict egress mode
 
 By default a container reaches the internet, but not private, link-local,
@@ -94,7 +99,27 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   and again at each `forge team up` (only what is missing; a name taken off
   the list is not uninstalled). What the agent installs itself lasts as long
   as its VM.
-- `disk`: the size of each VM's root disk; the profile's otherwise.
+- What the agent is told: the instructions forge pushes carry, after the common instructions and before the role's prompt, a section
+  for the executor's kind (`agent-place-vm.md` or `agent-place-container.md`
+  in `containers/common/`), so a container never receives what only a VM
+  allows. A VM's section lists the project's `packages` as installed in that
+  VM (read from the instance, so a list that changed, or an install still
+  waiting on a VM holding a mission, shows in the next session's
+  instructions) and tells the agent to prepare anything else its work needs
+  itself and say so in its report; a group added to `aiuser` is used at once
+  with `sg <group> -c '<command>'`, no VM restart. `aiuser` has
+  passwordless `sudo` in a VM, and the maintainer granted it: `pre-bash.sh` lets
+  `sudo` through when forge's place marker (`~/.claude/forge-place`, `vm`,
+  written when the VM is created) and the supervised mode marker both say so;
+  its other rules (recursive force deletes, privileged Docker, bind mounts
+  outside `/workspace`) still hold, and a container keeps the `sudo` refusal. The Pilot's
+  instructions say whether the executors are VMs or containers.
+- `disk`: the size of each VM's root disk; the profile's otherwise. `forge project` asks it as a number of GiB (`80` is written `80GiB`), like the memory.
+- `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
+  if the profile has one, else, from 4 host CPUs, the range `1-(N-1)` (`1-7` on 8
+  CPUs: CPU 0 stays with the host), else the host's CPUs minus one, at least 1,
+  whatever the number of VMs: they share the CPUs. See `project.executors.cpu` in
+  [Project](project.md).
 - `strict: true` is refused with `kind: vm`.
 - Changing the kind does not convert the executors already made:
   `forge team up` refuses them, named. Remove each with
@@ -103,6 +128,9 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 
 ### What a VM costs
 
+- **Its CPUs**: each VM has a fixed number of CPUs, set at its creation
+  (`forge project` asks it). They are shared, not reserved: the VMs may
+  together have more than the host, and then compete for them.
 - **The first VM from a new image** waits while Incus unpacks the image into
   a volume, once per image: about 3 minutes, measured on a host that is
   itself a VM. The next VMs start from it at once.
@@ -117,8 +145,55 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 - **A change restarts it**: memory, CPU, disk, or the repositories (each is
   a share of the VM). `forge team up` restarts a free executor at once. One
   that holds a mission keeps it: `forge team status` shows
-  `waits for a restart (<what>)`, it gets no new mission, and the next
-  `forge team up` after its release restarts it.
+  `waits for a restart (<what>)`, and it gets no new mission until it is
+  restarted. The host restarts it itself once the mission is released, and at
+  the latest when a mission is assigned to it, the same way `forge team up`
+  does; no command is needed. If that restart fails, `forge team status`
+  says so, the host does not try again, and the executor gets no mission
+  until the cause is fixed and `forge team up` restarts it.
+- **The memory in place never passes the host.** At every step of
+  `forge team up`, the sum of the memory limits *in place* (an executor that
+  waits for a restart still has its old, larger one) plus the host's reserve
+  stays within the host's RAM. What does not fit waits instead of being
+  created, started or enlarged: a VM that shrinks goes first. Only a VM waits:
+  a container executor and the control container never do (past the host's
+  RAM they only get the warning), but a running container still counts, at its
+  limit in place, in the sum a VM is checked against. `forge team up` prints `WAITING: <instance>…` with
+  the memory that is missing. A stopped VM that holds a mission is placed before a VM to create. A paused VM
+  never waits and is never started by this rule (nor at the host's start): it counts for nothing while
+  stopped, and its resume is the one that needs its room: `forge team resume` (and the
+  resume at the end of a preview) checks the same rule, and when the room is gone it says so, starts
+  nothing and leaves the pause in place; run it again once memory is free. A change of a setting
+  (`forge project`, `forge team apply restart`) on a stopped VM that holds a mission is checked the same way:
+  the VM is marked and stays stopped until it fits. If the host's reserve cannot be read, the
+  Ansible role's default (640 MiB) counts, never zero. Once the shrinking VM is free and restarted, the
+  host creates what waited; if it cannot (no SSH agent for the mirrors, say),
+  run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
+  touching all of it) and a container's limit (the profile's when it has none);
+  a stopped instance counts for nothing.
+- **At the host's start, not everything restarts at once.** Incus restarts only
+  the control container and the container executors (`boot.autostart` is `true`
+  on the control container and `false` on the VM executors; `forge team up`
+  sets it, live, and leaves a container executor on Incus's own default). The forge service, which starts
+  with the host, then starts the stopped executors that were running when the host
+  stopped (Incus notes it; one you stopped by hand stays stopped) one by one, the ones that
+  hold a mission first and the others in the order of the configuration, as
+  long as the same rule holds (VM executors only: a container executor restarts with
+  Incus as before), counting the control container even if it is not
+  back yet. What does not fit stays stopped, and the service says which and by
+  how much on its log (`journalctl --user -u forge-api`), and, for one that holds a mission, in
+  `forge team status` and in the problems of `tickets.list`; the host marks it (an instance key, so the mark survives a restart of the host) and starts it by itself, within a minute,
+  once there is room (and before it creates a VM that waits), and `forge team up` does too. Only a marked VM is retried: a VM that holds a mission and that you stopped by hand is never started by the host, and shows in the same problems as a mission held by a stopped VM. The mark goes when the VM starts. The control container is never the one left stopped (it now restarts with the
+  host even if you had stopped it). This
+  runs only in the first 15 minutes after the host's start: a service restarted
+  later (by `forge team up`) does not turn back on an executor you stopped. An
+  executor stopped when the host went down also restarts if it fits.
+- **A state already over the limit is a problem.** When the running instances'
+  limits in place add up to more than the host has for them (a project written
+  by hand, a host with less RAM than before), `forge team status` lists it
+  under `PROBLEMS` and `forge tickets` at its end: the sum, how much is over,
+  the biggest instance, and what to do. The host stops nothing by itself: a VM
+  on a mission is not cut under you.
 
 ### The VM image
 

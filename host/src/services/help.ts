@@ -13,6 +13,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
                                     The human's hand: give an executor a sub-task, the instruction read from stdin
                                     (a fresh session), without the orchestrator
   team release <executor>           Free an executor (its branch and clone stay)
+  team pause <executor>             Wait until it rests, then stop it: mission, clone and conversation stay
+  team resume <executor>            Start a paused executor again, its agent back in its conversation
   team sync <repository>            Refresh a repository's origin mirror (needs the forwarded SSH agent)
   image build                       Build the agent-base image (Ansible, through Incus)
   rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
@@ -45,13 +47,18 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     Read by forge fetch and forge ship
   team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
                                     Read by forge fetch, forge ship and forge comments
-  team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+  team briefs-push <set> <seen> [force] | briefs-versions <set> | briefs-send <set> [<briefs>] | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line
-  team project-read | project-write | repo-check <repository>
+  team preview start|stop           The project's preview container: built if needed, reset to its clean state
+                                    and started; or stopped
+  team preview run <ticket>|--main  The launch list run in it on the commit, streamed until Ctrl-C
+  team preview pipe <port>          One connection to a port the running preview forwards, on stdin/stdout
+  team apply install|restart | project-read | project-write | project-waits | repo-check <repository>
                                     Called by forge project: the project as one JSON line, written from stdin
-                                    (validated whole, the old file kept as config.json.before), a repository read
+                                    (validated whole, the old file kept as config.json.before), what a project
+                                    would make wait for memory (stdin, nothing written), a repository read
   team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
                                     the token kept in a private file next to the configuration
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay

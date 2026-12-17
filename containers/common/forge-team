@@ -62,8 +62,10 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team answer-request <id> <n>                   (the answer on stdin)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
-       forge-team create-ticket <from>                      (a JSON object {title, text} on stdin)
-       forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs} on stdin)
+       forge-team create-ticket <from>                      (a JSON object {title, text, priority?, on?} on stdin; on: tickets it waits for)
+       forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin)
+       forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
+       forge-team set-depends-on <id> [<ticket>…]           (the tickets <id> waits for, all of them; none clears it; before <id> is launched)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
        forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
@@ -150,7 +152,7 @@ function controlRequest(command, args) {
     }
     case "create-ticket": {
       exactly(1, "the id of the ticket it comes from");
-      const shape = "create-ticket reads a JSON object {title, text} on stdin";
+      const shape = "create-ticket reads a JSON object {title, text, priority?} on stdin";
       let t;
       try {
         t = JSON.parse(readStdin("new ticket"));
@@ -158,7 +160,7 @@ function controlRequest(command, args) {
         usage(shape);
       }
       if (typeof t !== "object" || t === null || Array.isArray(t)) usage(shape);
-      return { op: "create-ticket", from: args[0], title: t.title, text: t.text };
+      return { op: "create-ticket", from: args[0], title: t.title, text: t.text, ...(t.priority === undefined ? {} : { priority: t.priority }), ...(t.on === undefined ? {} : { on: t.on }) };
     }
     case "inbox":
     case "end-interview":
@@ -192,6 +194,14 @@ function controlRequest(command, args) {
       if (!Array.isArray(subtasks)) usage(shape);
       return { op: command, id: args[0], subtasks, note };
     }
+    case "set-depends-on":
+      if (args.length < 1) usage("set-depends-on takes a ticket id, then the tickets it waits for");
+      return { op: "set-depends-on", id: args[0], on: args.slice(1) };
+    case "priority": {
+      exactly(2, "a ticket id and a priority from 0 to 4");
+      if (!/^[0-4]$/.test(args[1])) usage("priority takes a ticket id and a priority from 0 to 4");
+      return { op: "priority", id: args[0], priority: Number(args[1]) };
+    }
     case "cancel-subtasks":
       if (args.length < 2) usage("cancel-subtasks takes a ticket id and the sub-tasks to cancel");
       return { op: "cancel-subtasks", id: args[0], subtasks: args.slice(1) };
@@ -200,7 +210,7 @@ function controlRequest(command, args) {
       return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief", true) };
     case "create-tickets": {
       exactly(0, "no argument");
-      const shape = "create-tickets reads a JSON array of {title, text, repository, base?, briefs} on stdin";
+      const shape = "create-tickets reads a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin";
       let list;
       try {
         list = JSON.parse(readStdin("list of tickets"));
@@ -333,6 +343,17 @@ function call(req) {
 }
 
 // Ce que le canal rend, pour un humain ou un agent qui le lit.
+// Ce qu'un ticket attend (T-12) : `\t(held back: waits for T-2 [dev], T-3 [done, satisfied])`.
+function waitNote(t) {
+  const on = t.dependsOn ?? [];
+  if (on.length === 0) return "";
+  const gone = on.find((x) => x.status === "cancelled");
+  if (gone) return `\t(${gone.id} was cancelled: waits for the human's answer)`;
+  if (t.startsFrom) return `\t(starts from ${t.startsFrom.ticket}'s branch)`;
+  const list = on.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ");
+  return `\t(${t.retained ? "held back: " : ""}waits for tickets ${list})`;
+}
+
 function printControl(req, reply) {
   const w = (s) => process.stdout.write(`${s}\n`);
   switch (req.op) {
@@ -344,7 +365,7 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) return w(JSON.stringify(reply.tickets));
       for (const t of reply.tickets) {
         const note = t.held ? "\t(held after two failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
-        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}`);
+        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}`);
       }
       for (const p of reply.problems) w(`problem: ${p}`);
       return;
@@ -359,11 +380,17 @@ function printControl(req, reply) {
           questions: reply.questions ?? [], revisions: reply.revisions ?? [],
           // Ce qui bloque le ticket au dernier tour (forge ticket <id> le montre).
           problems: reply.problems ?? [],
+          // Les tickets qu'il attend et s'ils sont satisfaits (T-12), et s'il est retenu par eux.
+          dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
+          // La branche du ticket attendu d'où il part (T-23), ou null.
+          startsFrom: reply.startsFrom ?? null,
         }));
       }
       const t = reply.ticket;
       w(`${t.id} [${t.status}] P${t.priority} ${t.title}`);
       w(`repositories: ${t.repositories.map((r) => `${r.name} (base ${r.base})`).join(", ")}`);
+      if ((reply.dependsOn ?? []).length > 0) w(`waits for tickets: ${reply.dependsOn.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ")}${reply.retained ? " (held back: not launched yet)" : ""}`);
+      if (reply.startsFrom && !(reply.dependsOn ?? []).some((x) => x.status === "cancelled")) w(`starts from ${reply.startsFrom.ticket}'s branch (${reply.startsFrom.branch}): it does not wait for the merge`);
       w("");
       w(t.description);
       w("");
@@ -411,13 +438,16 @@ function printControl(req, reply) {
       return;
     case "create-stack":
     case "create-fixes":
-      w(`ok ${reply.subtasks.join(" ")}`);
+      w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
       return;
     case "create-ticket":
       w(`ok ${reply.id}`);
       return;
     case "create-tickets":
       w(`ok ${reply.tickets.join(" ")}`);
+      return;
+    case "priority":
+      w(reply.already ? "ok (already)" : "ok");
       return;
     case "cancel-subtasks":
       w(`ok ${reply.cancelled.join(" ")}`);

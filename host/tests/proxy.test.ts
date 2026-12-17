@@ -99,7 +99,7 @@ test("a missing proxy is launched with its address, configured, then stamped las
     "squid -k parse",
     "systemctl enable squid",
     "systemctl restart squid",
-    "config set forge-proxy user.forge.proxy_recipe 1",
+    "config set forge-proxy user.forge.proxy_recipe=1",
   ].map((s) => idx(calls, s));
   assert.ok(order.every((i) => i >= 0), order.join());
   assert.deepEqual([...order].sort((a, b) => a - b), order);
@@ -109,7 +109,7 @@ test("a missing proxy is launched with its address, configured, then stamped las
   const inst = fake.instances.get("agent-forge")!.get("forge-proxy")!;
   assert.match(inst.config["user.forge.proxy_config"], /^[0-9a-f]{64}$/);
   assert.ok(idx(calls, "user.forge.proxy_config") < idx(calls, "user.forge.proxy_recipe"));
-  assert.equal(idx(calls, "config set forge-proxy user.forge.proxy_recipe 1"), calls.length - 1);
+  assert.equal(idx(calls, "config set forge-proxy user.forge.proxy_recipe=1"), calls.length - 1);
   assert.equal(fake.files.get(`agent-forge/forge-proxy${SQUID_CONF}`)?.content, conf);
   assert.equal(fake.files.get(`agent-forge/forge-proxy${SQUID_ALLOWLIST}`)?.content, allowlistText(ENTRIES));
   assert.equal(fake.files.get("agent-forge/forge-proxy/etc/apt/apt.conf.d/20auto-upgrades")?.content,

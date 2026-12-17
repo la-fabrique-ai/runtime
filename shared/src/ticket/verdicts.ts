@@ -154,3 +154,9 @@ export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {
   const last = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "")).at(-1);
   return last !== undefined && last.text.split("\n").includes(NO_DEFECT) ? "no-defect" : "two-kos";
 }
+
+// Un ticket déjà passé par la revue de l'humain : un verdict l'a envoyé en
+// human-review (ok, ou ko retenu). Repassé en `dev` par ses corrections, il
+// passe avant un ticket jamais revu, à priorité égale.
+export const wasReviewed = (comments: Comment[]): boolean =>
+  verdictsOf(comments).some((v) => v.outcome !== "fixes");

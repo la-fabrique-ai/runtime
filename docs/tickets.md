@@ -76,6 +76,12 @@ rotations and item renames. A local ticket sent to the Studio gets the same
 four fields once its task is created; until then, its creation command waits
 in the hidden `.studio-exports/<sha256-of-origin>/<ticket>.json`.
 
+Renaming a backlog in Le Studio rewrites the keys but not the UUIDs. Runtime
+does not follow the rename by itself and never adopts a task for a similar key:
+it keeps what it could not send, says so in a problem, and resumes once the human
+has fixed the backlog in the configuration (see
+[a backlog renamed in Le Studio](project.md#a-backlog-renamed-in-le-studio)).
+
 The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
 allocated forge ticket ID and its initial document. Keep it with the ticket
 base when copying or restoring a host. After an interrupted import, forge
@@ -134,6 +140,83 @@ forge ticket T-3               # one ticket whole: its briefs, sub-tasks, open r
 forge ticket T-3 --spec        # one of its mission files (--answers, --split); a spec under review: its last version
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
+
+### A ticket waits for other tickets
+
+A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
+while T-5 is not launched. Its preparation goes on as usual; its launch waits
+until every ticket it waits for is `done` (merged), then forge refreshes the
+mirrors and launches it by itself, from the main that holds that work. Until
+then `forge tickets`, `forge ticket`, `forge team status` and the console say
+`held back, not launched: waits for T-3 dev`, which is not the same as a
+ticket waiting for an executor. (For the moment between the last wait
+being merged and the mirror being refreshed, the ticket reads as waiting
+for tickets that are all `done`, and the orchestrator's notice says why it is
+not launched yet.) A waited ticket that is cancelled stops the
+ticket, in any phase (`dev`, `qa`, `human-review`, `pr-review`): forge asks you
+once, as a request of its first sub-task, and nothing is thrown away before your
+answer. Three choices: start from the default branch (`undepend`: the ticket is
+rebased onto it, without the commits of the cancelled ticket, and goes through QA
+again; the gesture answers the question), wait for another ticket (`depend` a ticket that passed its QA, then
+`undepend` the cancelled one), or cancel. Removing the last wait that was not satisfied launches
+the ticket. In the console, the ticket's page lists what it waits for, each
+with a way to stop, and a way to wait for another open ticket. The fields are in
+[reading](reading.md); a ticket base that does not keep the data is in
+[the connector](connector.md#what-a-ticket-waits-for-optional).
+
+#### Starting from the branch of the ticket it waits for
+
+A ticket that waits for **one** ticket of the **same repository** does not wait
+for the merge. Once the ticket it waits for has passed its QA (`human-review`,
+`pr-review` or `done`), its first sub-task starts from the top of that ticket's
+stack (its last sub-task), not from the default branch. Before that, while the
+other ticket is in development or in QA, its branches are still rewritten by
+fixes, so the ticket stays held back as above. A ticket already `done` whose
+work is in the refreshed mirror starts from the default branch, as before.
+
+- `forge tickets`, `forge ticket`, `forge team status` and the console say
+  `starts from T-3's branch` instead of `held back`; `startsFrom` in
+  [reading](reading.md) names the ticket and its branch.
+  Once the ticket it starts from is cancelled, they say `T-3 was cancelled` and
+  that the ticket waits for your answer, not `starts from`.
+- When the ticket it starts from changes after its review (you send it back,
+  fixes, a rebase), the sub-tasks that start from it are rebased on it, as a
+  sub-task is when the one below changes: only when there is a conflict or the
+  base was rewritten, never on principle.
+- When the ticket it starts from is cancelled, the ticket stops and asks you
+  (start from the default branch, cancel too, or keep waiting). Nothing is
+  thrown away before your answer.
+- **Delivery keeps the order.** `forge ship` refuses to ship a ticket before
+  the one it starts from (the message names it), and pushes nothing. Its first
+  pull request aims at the branch of that ticket while it is not merged, then
+  at the default branch. `forge fetch` and `forge review` give the range from
+  the top of the ticket it starts from to the top of the ticket: you do not
+  review the first ticket twice.
+- **The ticket it starts from is merged after you shipped yours.** If you merge
+  it by squash or by rebase, GitHub writes new commits that are not the ones
+  your ticket is built on, so the pull request of your ticket keeps the commits
+  of the other ticket in its list. forge does not repair this: `forge ship
+  <ticket>` run again pushes nothing new (it only says that it signs the
+  commits of your ticket alone), and it never changes a pull request. What to do
+  is yours, on GitHub: make sure the first pull request aims at the default
+  branch (GitHub does it itself when the other branch is deleted at the merge;
+  change it by hand if not). Its diff then shows only the changes of your
+  ticket, because the rest is already on the base, so you can review and merge
+  it as it is; its commit list stays longer than the ticket. To get a clean
+  list, rebase the branch yourself, in your clone, onto the default branch and
+  push it under your own credentials; forge does not do it. A plain merge
+  commit keeps the commits as they were and needs none of this.
+- **Several tickets waited for**: a ticket starts from one branch only, with no
+  merge commit, so it stays held back until all of them are merged, as above.
+  The Pilot offers to put them in line (T-3 waits for T-1 and T-2: T-2 waits
+  for T-1 and starts from it, T-3 starts from T-2: one queue, one merge order).
+  The cost is that T-2 can no longer be merged before T-1. You decide; if you
+  refuse, the ticket stays held back.
+- Two tickets of different repositories: the wait stays a hold until the
+  merge.
+
+Only that information is new for a ticket base: it needs nothing more than
+`dependsOn` ([the connector](connector.md#what-a-ticket-waits-for-optional)).
 
 What waits for you, in this order: a ticket held after two failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
@@ -305,7 +388,7 @@ goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
-`human-review`. The QA's report is kept in the ticket. The loop has a bound:
+`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. Each implementation sub-task's agent also proposes the title and body of its pull request, following the rules of the target repository that it reads itself (its `CLAUDE.md`, its pull request template; without a rule, a plain text in the language of its commits). Runtime imposes no format. A fix updates the proposal of the pull request it corrects (a pull request per implementation sub-task, its fixes included), and the QA corrects a proposal it found false. A sub-task without a proposal ships with the mechanical text, which `forge ship` shows and checks too. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
 at the second QA in a row that finds defects, no fix is created; the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
 `human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
@@ -321,10 +404,32 @@ it.
 (an answer, a review); `forge ticket <id>` reads one whole. `forge fetch <ticket>` brings
 its branches to your clone and shows its stack with the command that reads it
 (see [Get the work back](#get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
-it sorts each point with you (a fix of a sub-task, a new sub-task, or a new
-ticket for what does not hold this one), and creates them only once you
-agree. Any fix sends the ticket through development, the rebases and the QA
+it sorts each point (a fix of a sub-task, a new sub-task, or a new
+ticket for what does not hold this one). Your review is an order: the Pilot
+creates them and tells you what it created and how it split them; it asks you
+for more only on a precise point it doubts, which it names, and the rest does not wait. Any fix sends the ticket through development, the rebases and the QA
 again before it comes back to you.
+
+Your review is written in the ticket as soon as the Pilot files its fixes
+(`[forge fixes] received`), so it is never lost: a new Pilot session, `forge ticket`
+and the console find it. A ticket that is busy (a rebase after another ticket was merged,
+or a QA running) takes the fixes too: forge keeps them in the ticket and creates them
+at the first safe moment, once, without a further gesture from you or the Pilot (the
+ticket is then in review: `[forge fixes] created`). A fix deposited while a replacement
+runs is created when it ends, before the QA, which then runs once on the corrected
+stack. A QA already under way is useless: its agent is told to stop and report the
+findings it has (the QA's verdict and defects are kept), has five minutes to do so,
+then its mission is released, the fixes are created and the ticket goes back to `dev`.
+On a ticket in development, a question of yours still open holds the fixes until you answer.
+When forge creates the fixes on its own, it wakes the Pilot with a line that names them,
+so that you are told; you never have to call the Pilot back. It also wakes the Pilot when a ticket that was already reviewed comes back to `human-review` after a replacement and a QA, so that a review you gave and it had not yet filed is filed then. Until then `forge tickets`,
+`forge ticket`, `forge team status` and the console say how many fixes are deposited and
+not yet created, with what they wait for: the end of a replacement, of the current
+development, the QA delay, your answer to a request, or the next orchestrator turn. A review
+still deposited when the ticket is cancelled or done is closed: `forge ticket` and `forge tickets` show it as closed, never as
+deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
+the whole list is the key, so the same list sent twice is one review.
+The review comment is at most 262144 bytes; a larger one, or one the ticket base does not keep as written, is refused with its cause, never deposited silently.
 
 ## Get the work back
 
@@ -348,7 +453,10 @@ whole:
 T-3  human-review  Paginate the list
   agent/T-3.1  2 commits on origin/main
   agent/T-3.2  3 commits on agent/T-3.1, 1 not shipped
-Review it: git log -p refs/remotes/origin/main..refs/remotes/forge-web/agent/T-3.2
+
+To do next:
+  review the stack: can wait
+    git log -p refs/remotes/origin/main..refs/remotes/forge-web/agent/T-3.2
 ```
 
 A sub-task not done yet is said (`T-3 is still moving: …`), and so is a branch
@@ -375,10 +483,35 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   configuration, in a temporary worktree (your checkout is never touched, and
   no git hook runs there: the tree is the agent's), and pushes each
   `agent/<sub-task>`;
+- shows the text of each pull request before anything is signed. When the team
+  proposed a title and body for a pull request (`forge ticket` shows them), you
+  choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
+  proposal as the starting text: the first line is the title), take the
+  mechanical text instead (the commits' subjects: it is then shown whole and
+  checked like the proposal, and you publish it, edit it or stop), or stop: a stop, or no terminal to ask, ships
+  nothing. The text comes from a container and is published under your name,
+  so it is cleaned of control characters and checked, **also after your
+  edit**: a title over 200 characters or a body over 20000, a mention of an
+  account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
+  a github.com URL) and what looks like a secret are refused, and the
+  question then offers no way to publish it as it is. A text that closes an
+  issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
+  or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
+  says so apart (`this text closes #12`) before it asks. A pull request that is
+  already open: if the proposal differs from its title and body on GitHub,
+  forge shows both and asks before replacing the text there; keeping GitHub's
+  text is the other answer. Without a proposal (an older host, none written,
+  or a title that is only the name of a block such as `Tests`), a pull request
+  that is about to be created gets the mechanical text, **shown whole and
+  checked like a proposal**: you publish it, edit it or stop, and a stop
+  signs and publishes nothing. An open pull request without a proposal keeps
+  the text GitHub has;
 - opens one pull request per sub-task, or finds the one that exists: the
   bottom one against the ticket's base (`main`), each other against the
-  branch below. The title is the sub-task's first line when the branch has
-  several commits, and the body says `Ticket T-3, sub-task 2 of 2.`;
+  branch below. Without a proposal (the mechanical text you were shown), the title is the sub-task's first line when
+  the branch has several commits, and the body says `Ticket T-3, pull request 2
+  of 2, carrying 1 sub-task.` (a pull request carries its sub-task and its
+  fixes);
 - links the pull requests as a GitHub stack with the `gh-stack` extension
   (`gh extension install github/gh-stack`), when it is installed: optional,
   the bases are right without it;
@@ -448,14 +581,44 @@ case.
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
-  `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
-  mission (a ticket sent back after its QA, from `human-review` or
-  `pr-review`, says why in a `[forge rebase]` comment; one sent back from
-  `qa` gets none), the stack
-  above is rebased in cascade, the ticket goes through QA again and comes back
-  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
+  `human-review` or `pr-review` alike. No executor is needed for a branch
+  that replays without conflict: the host's program replays its own commits
+  one by one on the new base (same author, date and message, never signed,
+  nothing checked out), from the lowest branch up, and runs no test. Only the
+  first branch that does not replay as it is (a conflict, a commit that became
+  empty, a merge commit, a branch of more than 100 commits) is sent to an
+  agent, as a rebase mission, and the branches above it wait; once the agent
+  is done they are replayed by the program in the same way, or go to an agent
+  in their turn. The ticket then goes through QA again, always, and comes back
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
+  The ticket says what happened in an `orchestrator` comment on each
+  sub-task: `[forge replay]` for a branch replayed by the program (on what,
+  how many commits), `[forge rebase]` for one that went to an agent (why).
+  `forge ticket <id>` gathers these notes under **Replacement**, one line per
+  branch (`by the program` or `by an agent`), and the console's **Rebase sur la
+  base** panel shows the same lines.
+  The QA runs the tests once, on the top of the stack; an agent that solved a
+  conflict only checks what it touched.
+  **An interrupted replacement resumes.** A crash or a stop of the host in the
+  middle of a stack leaves each branch either on its old tip or replayed whole:
+  the program writes the new commits first, then moves the branch with one
+  `update-ref` that only succeeds if the branch is still where it was read.
+  The ticket goes back to `qa` before any branch moves, so a stack put back
+  never sits in `human-review` without its QA. The next turn finds the first
+  branch not yet on its base and goes on from there; a branch whose tip had
+  moved but whose record had not is only brought up to date, and noted as
+  `already stands on`. Nothing is replayed twice. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
+  A ticket that starts from another ticket's branch follows the same rule: it
+  is put back on that branch only when the branch was rewritten (the commit it
+  is built on is no longer an ancestor) or when the trial merge conflicts, never
+  because the awaited ticket only moved, and never before that ticket has
+  passed its QA again. If the awaited ticket was shipped but its pull request was
+  closed without being merged, nothing in forge sees it: `forge ship` of the
+  ticket that starts from it stops and says so. `undepend` does not help: the
+  channel refuses it on a started ticket. Reopen the pull request, or cancel the
+  ticket and create it again on the default branch.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
@@ -486,6 +649,9 @@ case.
 
     ```bash
     forge sync --watch        # every 5 minutes; --watch 10 for every 10
+                              # (pull requests only: it never uses your agent,
+                              # so a repository without a deploy key waits for
+                              # a forge sync by hand or the console's button)
     ```
 
   - **your trigger**, one pass:
@@ -495,8 +661,8 @@ case.
     ```
 
   `forge sync` refreshes the origin mirror of each repository without a
-  deploy key (through your SSH agent: a hardware key asks for a touch per
-  repository), reads with `gh` the state of the pull requests of every ticket
+  deploy key (through your SSH agent, forwarded in a connection of its own: a
+  hardware key asks for a touch per repository), reads with `gh` the state of the pull requests of every ticket
   in `pr-review`, and tells the host which are merged. Without `gh`, or logged
   out, it refreshes the mirrors and says it read no pull request. `forge pilot`
   and `forge team sync` keep refreshing as before.

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import type { Ticket } from "../../../shared/src/ticket/model.ts";
-import { addFix, resolveFixed } from "../src/orchestrator/fixes.ts";
+import { addFix, applyReview, resolveFixed } from "../src/orchestrator/fixes.ts";
 
 // T-1 : A (T-1.1, position 1) et B (T-1.2, position 2), finies, dans web.
 async function setup(): Promise<{ tickets: Connector; t: Ticket; dir: string }> {
@@ -56,4 +56,29 @@ test("un correctif sans saut de ligne final est reconnu par le même défaut", a
   const old = await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 3, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "slow" });
   const again = await addFix(tickets, t, { fixes: "T-1.1", title: null, text: "slow" });
   assert.equal(again.id, old.id);
+});
+
+// T-26 : un arrêt entre la création et la marque `created` ne double rien, même
+// quand une sous-tâche créée est déjà finie (la reprise lit le lien item).
+test("applyReview repris après un arrêt ne recrée pas les correctifs, finis compris", async () => {
+  const { tickets, t } = await setup();
+  const review = { id: "c1", created: null, fixes: [{ fixes: "T-1.1", title: "One", text: "first" }, { fixes: null, title: "Two", text: "second" }] };
+  const ids = await applyReview(tickets, t, review);
+  // Simule l'arrêt : la marque `created` est perdue, le premier correctif a fini.
+  const keep = (await tickets.listComments({ ticket: t.id })).comments.filter((c) => c.text.includes(" created "));
+  assert.equal(keep.length, 1);
+  await tickets.setSubtaskStatus({ id: ids[0]!, status: "done" });
+  const rewritten = await applyReview(tickets, t, review);
+  assert.deepEqual(rewritten, ids);
+  assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 4);
+});
+
+test("applyReview : un élément dont la sous-tâche visée a été annulée est dit dans le ticket", async () => {
+  const { tickets, t } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  const [id] = await applyReview(tickets, t, { id: "c1", created: null, fixes: [{ fixes: "T-1.2", title: "X", text: "late" }] });
+  const s = (await tickets.listSubtasks({ ticket: t.id })).find((x) => x.id === id)!;
+  assert.equal(s.kind, "implementation");
+  const notes = (await tickets.listComments({ ticket: t.id })).comments.filter((c) => c.text.includes("[forge fixes] note:") && c.text.includes("T-1.2"));
+  assert.equal(notes.length, 1);
 });

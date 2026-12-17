@@ -5,9 +5,10 @@
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
 
@@ -57,7 +58,21 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const w = waitsFor(line);
   ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
+  const dep = dependsNote(reply);
+  if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
+  // Each review deposited: what it waits for, or that it is closed (the ticket is cancelled or done).
+  for (const r of reply.pendingFixes ?? []) {
+    const closed = r.wait === "closed";
+    ctx.out(closed ? `review ${p(r.review)}: ${r.fixes.length} fix${r.fixes.length === 1 ? "" : "es"} deposited, never created: closed with the ticket`
+      : `review ${p(r.review)}: ${pendingNote(r.fixes.length, r.wait)}`);
+    for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
+  }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
+  // The review report first (spec T-24): what the human must look at, then what was done and verified.
+  if (reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review")) {
+    ctx.out("");
+    for (const l of p(reply.reviewReport.text).replace(/\n$/, "").split("\n")) ctx.out(l);
+  }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
   const prep = reply.preparation ?? null;
@@ -82,17 +97,31 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   if (reply.briefs.length > 0) {
     ctx.out("");
     ctx.out("Briefs:");
-    for (const b of reply.briefs) ctx.out(`  ${p(b.path)}${b.present ? "" : "  (gone from the store)"}`);
+    for (const b of reply.briefs) ctx.out(`  ${p(b.path)}${b.version === undefined ? "" : `  (from version ${b.version})`}${b.present ? "" : "  (gone from the store)"}`);
   }
   ctx.out("");
   ctx.out("Sub-tasks:");
+  const { waits, replacement } = replacementOf(t.status, reply.subtasks);
+  const replacing = replacementLine(replacement);
+  if (replacing !== null) ctx.out(`  ${p(replacing)}`);
   if (reply.subtasks.length === 0) ctx.out("  none yet");
   for (const s of [...reply.subtasks].sort((a, b) => a.rank - b.rank)) {
     const kind = s.kind === "fix" ? `fix of ${s.fixes ?? "?"}` : s.kind;
     // Its title (lot 3), else the first line of its text (a host from before).
     const title = s.title ?? s.text.split("\n", 1)[0] ?? "";
     ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(title)}`);
+    // What it waits for while the ticket is replaced on its base: a ready sub-task is not always work to do.
+    const w = waits.get(s.id);
+    if (w !== undefined) ctx.out(`      ${waitsLine(w, p([...(s.runs ?? [])].reverse().find((r) => r.endedAt === null)?.executor ?? "") || undefined)}`);
     if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
+  }
+  if ((reply.prProposals ?? []).length > 0) {
+    ctx.out("");
+    ctx.out("Proposed pull requests (shown, and editable, by forge ship):");
+    for (const pr of reply.prProposals ?? []) {
+      ctx.out(`  ${pr.subtask}: ${p(pr.title)}`);
+      for (const l of p(pr.body).replace(/\n$/, "").split("\n")) if (l !== "") ctx.out(`      ${l}`);
+    }
   }
   const open = reply.requests.filter((r) => r.answer === null);
   if (open.length > 0) {
@@ -104,6 +133,13 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
       if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
       ctx.out("    answer it: open the ticket in forge");
     }
+  }
+  // What became of the stack when its base moved (T-42): replayed by the program, or sent to an agent.
+  const replacements = replacementsOf(reply.comments);
+  if (replacements.length > 0) {
+    ctx.out("");
+    ctx.out("Replacement (the stack put back on its base):");
+    for (const r of replacements) ctx.out(`  ${r.subtask ?? "-"}  ${r.by === "program" ? "by the program" : "by an agent"}  ${p(r.line)}`);
   }
   if (reply.comments.length > 0) {
     ctx.out("");

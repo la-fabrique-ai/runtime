@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readPilotMarks, writePilotMarks } from "../src/services/briefs/store.ts";
 import { hashFile, writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
-import { confirmSent, listSets, receiveSet, sendSet } from "../src/services/briefs/receive.ts";
+import { confirmSent, listSets, pushEntries, sendSet } from "../src/services/briefs/receive.ts";
+import { deposit as receiveSet } from "../../tests/lib/briefs-deposit.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
 // ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
@@ -45,7 +46,7 @@ function gnuTar(cwd: string, args: string[]): string {
   assert.equal(r.status, 0, r.stderr);
   return out;
 }
-const leftovers = () => readdirSync(store).filter((n) => n.startsWith("."));
+const leftovers = () => readdirSync(store).filter((n) => n.startsWith(".") && n !== ".forge");
 const setFiles = (set: string) => {
   const out: Record<string, string> = {};
   const walk = (d: string, rel: string) => {
@@ -59,15 +60,20 @@ const setFiles = (set: string) => {
   return out;
 };
 
-test("a clean deposit replaces the set and says what was added, changed and removed", () => {
-  const v1 = folder("v1", { "a.md": "a", "epics/e 1/tickets.toml": "t", "gone.md": "g" });
-  assert.deepEqual(receiveSet(store, "shop", archive(v1, ["a.md", "epics/e 1/tickets.toml", "gone.md"])),
-    { added: ["a.md", "epics/e 1/tickets.toml", "gone.md"], changed: [], removed: [], change: null });
+test("a clean deposit replaces the briefs it carries, says what was added, changed and removed, and leaves every other brief of the set", () => {
+  const v1 = folder("v1", { "a.md": "a", "epics/e 1/tickets.toml": "t", "epics/gone.md": "g", "other.md": "o" });
+  assert.deepEqual(receiveSet(store, "shop", archive(v1, ["a.md", "epics/e 1/tickets.toml", "epics/gone.md", "other.md"])),
+    { added: ["a.md", "epics/e 1/tickets.toml", "epics/gone.md", "other.md"], changed: [], removed: [], change: null,
+      entries: { "a.md": { version: 1, outcome: "pushed" }, epics: { version: 1, outcome: "pushed" }, "other.md": { version: 1, outcome: "pushed" } } });
   const long = `${"d".repeat(150)}/${"f".repeat(200)}.md`;
-  const v2 = folder("v2", { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
-  assert.deepEqual(receiveSet(store, "shop", archive(v2, ["a.md", "epics/e 1/tickets.toml", long])),
-    { added: [long], changed: ["a.md"], removed: ["gone.md"], change: null });
-  assert.deepEqual(setFiles("shop"), { "a.md": "a2", "epics/e 1/tickets.toml": "t", [long]: "long" });
+  const v2 = folder("v2", { "epics/e 1/tickets.toml": "t", [long]: "long", "a.md": "a2" });
+  // `a.md` and `epics` are sent, `other.md` is not: it stays; `epics/gone.md` is not in the new `epics`: it goes.
+  assert.deepEqual(receiveSet(store, "shop", archive(v2, ["a.md", "epics/e 1/tickets.toml"])),
+    { added: [], changed: ["a.md"], removed: ["epics/gone.md"], change: null,
+      entries: { "a.md": { version: 2, outcome: "pushed" }, epics: { version: 2, outcome: "pushed" } } });
+  const again = receiveSet(store, "shop", archive(v2, ["a.md", "epics/e 1/tickets.toml"]));
+  assert.deepEqual(again.entries, { "a.md": { version: 2, outcome: "same" }, epics: { version: 2, outcome: "same" } });
+  assert.deepEqual(setFiles("shop"), { "a.md": "a2", "epics/e 1/tickets.toml": "t", "other.md": "o" });
   assert.deepEqual(leftovers(), []);
 });
 
@@ -101,18 +107,18 @@ test("an archive with ../escape, a symbolic link, a file over the bound or 5,001
   assert.deepEqual(leftovers(), []);
 });
 
-test("a deposit that drops, or changes, a file the Pilot wrote and nobody pulled is refused naming it", () => {
-  const v1 = folder("v1", { "a.md": "a" });
-  receiveSet(store, "shop", archive(v1, ["a.md"]));
-  writeFileSync(join(store, "shop", "pilot.md"), "from the Pilot");
-  writePilotMarks(store, "shop", { "pilot.md": hashFile(join(store, "shop", "pilot.md")) });
-  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled/);
-  const other = folder("other", { "a.md": "a", "pilot.md": "mine" });
-  assert.throws(() => receiveSet(store, "shop", archive(other, ["a.md", "pilot.md"])), /pilot\.md was written by the Pilot/);
+test("a deposit that drops, or changes, a file the Pilot wrote in a brief it carries and nobody pulled is refused naming it", () => {
+  const v1 = folder("v1", { "d/a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["d/a.md"]));
+  writeFileSync(join(store, "shop", "d", "pilot.md"), "from the Pilot");
+  writePilotMarks(store, "shop", { "d/pilot.md": hashFile(join(store, "shop", "d", "pilot.md")) });
+  assert.throws(() => receiveSet(store, "shop", archive(v1, ["d/a.md"])), /d\/pilot\.md was written by the Pilot and never pulled/);
+  const other = folder("other", { "d/a.md": "a", "d/pilot.md": "mine" });
+  assert.throws(() => receiveSet(store, "shop", archive(other, ["d/a.md", "d/pilot.md"])), /d\/pilot\.md was written by the Pilot/);
   // Pulled, then pushed back as it was: accepted, and the marks follow the set.
-  const same = folder("same", { "a.md": "a2", "pilot.md": "from the Pilot" });
-  receiveSet(store, "shop", archive(same, ["a.md", "pilot.md"]));
-  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["pilot.md"]);
+  const same = folder("same", { "d/a.md": "a2", "d/pilot.md": "from the Pilot" });
+  receiveSet(store, "shop", archive(same, ["d/a.md", "d/pilot.md"]));
+  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["d/pilot.md"]);
 });
 
 test("briefs-send archives only the Pilot's files; briefs-sent clears a mark only when its hash matches", { skip: NEEDS_PROC }, () => {
@@ -177,18 +183,19 @@ test("briefs-send and a deposit never follow a set folder replaced by a link", (
 });
 
 // Relecture de la PR 215, point 3.
-test("a crash between the two renames of a swap loses neither the Pilot's marks nor the set", () => {
-  const v1 = folder("v1", { "a.md": "a" });
-  receiveSet(store, "shop", archive(v1, ["a.md"]));
-  writeFileSync(join(store, "shop", "pilot.md"), "from the Pilot");
-  writePilotMarks(store, "shop", { "pilot.md": hashFile(join(store, "shop", "pilot.md")) });
-  // The swap stopped between its two renames: the set is aside, the new tree in staging.
-  renameSync(join(store, "shop"), join(store, ".old-shop-crashed"));
+test("a crash between the two renames of a swap loses neither the Pilot's marks nor the brief", () => {
+  const v1 = folder("v1", { "d/a.md": "a" });
+  receiveSet(store, "shop", archive(v1, ["d/a.md"]));
+  writeFileSync(join(store, "shop", "d", "pilot.md"), "from the Pilot");
+  writePilotMarks(store, "shop", { "d/pilot.md": hashFile(join(store, "shop", "d", "pilot.md")) });
+  // The swap stopped between its two renames: the brief is aside, the new one in staging.
+  mkdirSync(join(store, ".old-shop.crashed"));
+  renameSync(join(store, "shop", "d"), join(store, ".old-shop.crashed", "d"));
   mkdirSync(join(store, ".staging-shop-crashed"));
-  // The next deposit drops the Pilot's file: refused, the marks still there; the set is back.
-  assert.throws(() => receiveSet(store, "shop", archive(v1, ["a.md"])), /pilot\.md was written by the Pilot and never pulled/);
-  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["pilot.md"]);
-  assert.equal(readFileSync(join(store, "shop", "pilot.md"), "utf8"), "from the Pilot");
+  // The next deposit (from a machine that saw version 1) drops the Pilot's file: refused, the marks still there; the brief is back.
+  assert.throws(() => receiveSet(store, "shop", archive(v1, ["d/a.md"]), { d: 1 }), /d\/pilot\.md was written by the Pilot and never pulled/);
+  assert.deepEqual(Object.keys(readPilotMarks(store, "shop")), ["d/pilot.md"]);
+  assert.equal(readFileSync(join(store, "shop", "d", "pilot.md"), "utf8"), "from the Pilot");
 });
 
 test("an archive holding a file and then a folder of the same name is refused as a deposit", () => {

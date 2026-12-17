@@ -74,12 +74,15 @@ test("a host without forge rpc is host-outdated", async () => {
   const a = await callHost(old, host, "hello", {});
   assert.equal(a.ok === false && a.error.code, "host-outdated");
 });
-test("pilot.open forwards the agent and is refused for a cloud host", async () => {
+test("pilot.open forwards the agent when the host cannot say its repositories; a cloud host is refused", async () => {
   const ctx = answering('{"v":1,"ok":true,"data":{}}');
   await callHost(ctx, host, "pilot.open", { id: "T-1" });
-  assert.ok(ctx.calls[0]!.includes("-A") && ctx.calls[0]!.includes("ControlPath=none"), ctx.calls[0]!.join(" "));
-  const cloud = await callHost(fakeContext(), { ...host, kind: "cloud" }, "pilot.open", { id: "T-1" });
-  assert.equal(cloud.ok === false && cloud.error.code, "refused");
+  const call = ctx.calls.find((c) => c.join(" ").includes(RPC))!;
+  assert.ok(call.includes("-A") && call.includes("ControlPath=none"), call.join(" "));
+  const cloud = answering('{"v":1,"ok":true,"data":{}}');
+  const refused = await callHost(cloud, { ...host, kind: "cloud" }, "pilot.open", { id: "T-1" });
+  assert.equal(refused.ok === false && refused.error.code, "refused");
+  assert.equal(cloud.calls.length, 0, "nothing is sent to a cloud host");
 });
 
 let home: string;
@@ -112,4 +115,28 @@ test("forge call exits 2 for every unknown outcome of the design", async () => {
     assert.equal(await cmdCall(ctx, "tickets.list", {}), 2, code);
   }
   assert.equal(await cmdCall(answering('{"v":1,"ok":false,"error":{"code":"stale","message":"m"}}'), "tickets.list", {}), 1);
+});
+
+test("a host that does not know a verb is host-outdated, in words the human can act on", async () => {
+  const ctx = answering('{"v":1,"ok":false,"error":{"code":"unknown-verb","message":"this forge does not know the verb briefs.list"}}');
+  const a = await callHost(ctx, host, "briefs.list", {});
+  assert.ok(!a.ok && a.error.code === "host-outdated" && a.error.message.includes("forge update"), JSON.stringify(a));
+});
+
+// A shape the client does not know says "update forge" only when the two versions differ (the branch is logic, not wording).
+test("an answer of another shape asks for an update only when the host's commit differs from this checkout's", async () => {
+  const bad = '{"v":1,"ok":true,"data":{"ok":true}}';
+  const hello = (commit: string) => `{"v":1,"ok":true,"data":{"protocol":1,"commit":"${commit}","verbs":[]}}`;
+  const asked = async (hostCommit: string) => {
+    const ctx = fakeContext({ rules: [
+      { match: "rev-parse", stdout: "aaa\n" },
+      { match: RPC, input: '"verb":"hello"', stdout: `${hello(hostCommit)}\n` },
+      { match: RPC, stdout: `${bad}\n` },
+    ] });
+    const r = await callHost(ctx, host, "ticket.cancel", { id: "T-1" });
+    assert.equal(r.ok, false);
+    return r.ok ? "" : r.error.message;
+  };
+  assert.match(await asked("bbb"), /update forge on both sides/);
+  assert.doesNotMatch(await asked("aaa"), /update forge on both sides/);
 });

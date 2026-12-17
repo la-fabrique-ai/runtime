@@ -5,7 +5,7 @@
 // (`herdr.d.ts`, `gpui-kit.d.ts`).
 import { View, div } from "gpui-kit";
 import { exec, run, spaces, theme } from "herdr";
-import { barText, shouldPoll, spaceRenames } from "./logic.js";
+import { barText, hasFailure, shouldPoll, spaceRenames } from "./logic.js";
 
 const TICK_MS = 5000;
 
@@ -14,6 +14,7 @@ export default class Forge extends View {
     this.report = null;
     this.inFlight = false;
     this.lastStart = null;
+    this.failures = 0;
     this.renamed = new Set();
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     this.tick(cx);
@@ -21,7 +22,7 @@ export default class Forge extends View {
 
   tick(cx) {
     this.rename();
-    if (!shouldPoll(this.inFlight, this.lastStart, Date.now())) return;
+    if (!shouldPoll(this.inFlight, this.lastStart, Date.now(), this.failures)) return;
     cx.spawn(async (cx) => {
       await this.poll();
       this.rename();
@@ -40,6 +41,7 @@ export default class Forge extends View {
     } catch (e) {
       this.report = { hosts: [{ host: "forge", executors: { working: 0, idle: 0, free: 0 }, orchestrator: null, error: String(e?.message ?? e) }] };
     } finally {
+      this.failures = hasFailure(this.report) ? this.failures + 1 : 0;
       this.inFlight = false;
     }
   }

@@ -3,11 +3,13 @@
 // sub-task to an executor, its QA tests the stack. Nothing is invented here;
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
+import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
+import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
 
 const STATUS: Record<string, string> = {
@@ -21,10 +23,20 @@ export function stageOf(status: string, opened = false): Stage | undefined {
   return STAGE[status] ?? (status === "todo" && opened ? "prepare" : undefined);
 }
 
+/** What a deposited review waits for (T-26), as the console says it. */
+const CREATED_AFTER: Record<string, string> = {
+  replacement: "le replacement", development: "le développement en cours", qa: "le délai de la QA",
+  answer: "votre réponse", creation: "le prochain tour",
+};
+
 /** What waits for the human comes first, in the order of docs/reading.md: held, then a question without an answer. */
-function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting">>): string {
+function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "pendingFixes" | "pendingWait">>): string {
   if (line.held) return "Retenu : le test a échoué";
   if (line.waiting) return "Attend votre réponse";
+  // Ready but held back by the tickets it waits for: not a ticket that waits for an executor.
+  if (line.retained) return "Retenu : attend d’autres tickets";
+  // Les correctifs d'une revue déposés, pas encore créés (T-26).
+  if (line.pendingFixes) return `Correctifs de la revue déposés, créés après ${CREATED_AFTER[line.pendingWait ?? ""] ?? "le premier moment sûr"}`;
   return STATUS[line.status] ?? line.status;
 }
 
@@ -41,10 +53,16 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "startsFrom">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
-  return { key: line.id, title: line.title, status: statusOf(line), missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+  return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+    // Who works on it and its sub-tasks, as forge says: absent from an older host.
+    ...(Array.isArray(line.working) ? { working: line.working.map(({ subtask, executor, kind }) => ({ subtask, executor, kind })) } : {}),
+    ...(line.subtasks ? { subtasks: { ready: line.subtasks.ready, inDev: line.subtasks.inDev, done: line.subtasks.done, cancelled: line.subtasks.cancelled } } : {}),
+    ...(line.pilot ? { pilot: { state: line.pilot.state, on: line.pilot.on, since: line.pilot.since } } : {}),
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
+    ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
+    ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }
@@ -104,6 +122,7 @@ function planOf(subtasks: LiveSubtask[]): Plan {
         id: subtask.id, key: subtask.id, status: subtask.status, kind: subtask.kind, fixes,
         title: title || subtask.id, change: rest, how: "", covers: [],
         after: before ? [before] : [], minutes: 0, sensitive: false, parallel: { dev: 1, step: index + 1 },
+        ...(subtask.repository ? { repository: subtask.repository } : {}),
       };
     }),
   };
@@ -223,7 +242,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
       const before = last.get(item.repository);
       last.set(item.repository, id);
       return { id, title: item.title, change: item.text, how: "", covers: item.covers, after: before ? [before] : [], minutes: 0, sensitive: false,
-        parallel: { dev: 1, step: index + 1 } };
+        parallel: { dev: 1, step: index + 1 }, ...(item.repository ? { repository: item.repository } : {}) };
     }),
   };
 }
@@ -248,10 +267,14 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   const control = team.find((m) => m.kind === "control" && m.present);
   const detail: MissionDetail = {
     issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
-    qaRuns: qaRunsOf(whole), problems: screenProblems(whole.problems),
+    qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
+  if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
+  if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
+    detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
+  }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
   }
@@ -276,6 +299,10 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
       detail.spec = { version: 1, note: "", sections: sections(mission.spec, "Pilot"), requests: [], ...(subtasks.length || stage !== "prepare" ? { validated: true } : {}) };
     }
     if (subtasks.length) detail.plan = planOf(subtasks);
+    // What each sub-task waits for while the ticket is replaced on its base, from the fields `ticket.read` already gives.
+    const { waits, replacement } = replacementOf(ticket.status, whole.subtasks);
+    if (detail.plan) for (const t of detail.plan.tickets) { const w = waits.get(t.id); if (w) t.waits = w; }
+    if (replacement.state !== "none") detail.replacement = replacement;
     if (stage === "prepare" && control?.session === "working" && !subtasks.length) detail.pilotBusy = mission.spec === null ? "questions" : mission.split === null ? "spec" : "split";
   }
   if (subtasks.length && (stage !== "prepare" || subtasks.some((s) => s.status !== "ready"))) {

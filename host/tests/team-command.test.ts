@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pilotInstructionsStale } from "../src/services/sessions/pilot.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { INSTANCE_CALL_MS } from "../src/services/incus/incus.ts";
@@ -35,7 +37,7 @@ const NO_CLONE: ExecRule[] = [{ match: "-- test -d /workspace/", code: 1 }, { ma
 
 test("converge of a fresh project creates both mirrors of each repository, then the control and two executors, then restarts the API", async () => {
   const { fake, ctx } = project(undefined, NO_CLONE);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const calls = ctx.calls.map((c) => c.join(" "));
   const launches = ctx.calls.filter((c) => c.includes("launch")).map((c) => c[c.indexOf("launch") + 2]);
   assert.deepEqual(launches, ["agent-control", "agent-executor-1", "agent-executor-2"]);
@@ -55,8 +57,35 @@ test("converge of a project converges the present members, never deletes a stray
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(!ctx.calls.some((c) => c.includes("launch") || c.includes("delete")), ctx.calls.map((c) => c.join(" ")).join("\n"));
+});
+
+// forge team pause : converge ne démarre pas un exécuteur en pause, ni ne le touche ; il converge une fois repris.
+test("converge leaves a paused executor stopped and untouched, and updates the others", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor" } });
+  fake.addInstance("agent-forge", "agent-executor-2", { status: "Stopped", config: {
+    "user.forge.role": "executor", "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(fake.instances.get("agent-forge")!.get("agent-executor-2")!.status, "Stopped");
+  // Des lectures seulement : ni start, ni exec, ni écriture.
+  const touching = ctx.calls.filter((c) => c[0] === "incus" && c.includes("agent-executor-2") && !c.includes("list") && !(c.includes("config") && c.includes("get")));
+  assert.deepEqual(touching, []);
+  assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the other executor converges");
+});
+
+// Revue de sécurité : une marque d'attente seule (un Ctrl-C pendant forge team pause) ne retire pas de converge
+// un exécuteur qui tourne encore.
+test("converge updates an executor that runs and only waits for its pause", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.drain": "2026-12-14T10:00:00.000Z" } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the draining executor converges");
 });
 
 const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
@@ -136,6 +165,18 @@ test("status prints the orchestrator's problems under the table; unreachable, it
   assert.ok(down.out_lines.at(-1)?.includes("unavailable"), down.out_lines.join("\n"));
 });
 
+// Règle 3 : un orchestrateur muet reste dit quand un problème de mémoire est aussi là.
+test("status --json keeps an unavailable orchestrator beside a memory problem", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", vm: true, config: { "limits.memory": "100000GiB" } });
+  const { ctx } = project(fake, [LIVE_IDLE, { match: "forge-team problems --json", code: 2 }]);
+  await cmdTeam(ctx, ["status"], { json: true });
+  const problems = JSON.parse(ctx.out_lines[0]).problems as string[];
+  assert.equal(problems.length, 2, problems.join("\n"));
+  assert.ok(problems.at(-1)!.includes("unavailable"), problems.join("\n"));
+});
+
 test("status shows a blocked session, and warns of a mission whose agent waits on its screen", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
@@ -210,7 +251,7 @@ test("sync <repository> of a project refreshes that repository's origin mirror f
 
 test("without a project, every subcommand says to declare one; for-repo answers nothing, exit 1", async () => {
   writeFileSync(join(home, "agent-forge", "config.json"), "{}");
-  await assert.rejects(() => cmdTeam(fakeContext(), ["converge"]), /no project in .*config\.json/);
+  await assert.rejects(() => cmdTeam(fakeContext(), ["converge"], { hostMemory: 2 ** 40 }), /no project in .*config\.json/);
   const ctx = fakeContext();
   assert.equal(await cmdTeam(ctx, ["for-repo", "o/web"]), 1);
   assert.deepEqual(ctx.out_lines, []);
@@ -223,7 +264,8 @@ test("converge warns, without refusing, when the containers' limits add up to mo
   // Le contrôle et deux exécuteurs sans limite propre : 75 % de 4 GiB chacun, soit 9 GiB.
   const fake = FakeIncus.withRuntime();
   for (const n of ["agent-control", "agent-executor-1", "agent-executor-2"]) fake.addInstance("agent-forge", n, { status: "Running" });
-  const { ctx } = project(fake);
+  const { ctx } = project(fake, [{ match: "systemctl show -p MemoryMin --value", stdout: "0\n" }]);
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: PROJECT.project }));
   assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 4 * GIB }), 0);
   const warning = ctx.err_lines.find((l) => l.startsWith("WARNING: the 3 containers' memory limits add up to 9.0 GiB"));
   assert.ok(warning?.includes("4.0 GiB of RAM, 0.0 GiB kept for the host"), ctx.err_lines.join("\n"));
@@ -320,12 +362,19 @@ test("assign to a busy executor is refused by the host and journaled refused; re
 });
 
 test("converge: a running Pilot is left alone, and a change of its instructions is said; with none, it is started", async () => {
+  // The stale marker lives in the data dir: a dir of its own, never the developer's.
+  const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
+  const before = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = data;
+  try {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
-  assert.ok(ctx.out_lines.some((l) => l.startsWith("NOTE: the Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
+  assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  assert.equal(pilotInstructionsStale(), true);
   assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
 
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
@@ -337,8 +386,13 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
     }
     return exec(argv, opts);
   };
-  assert.equal(await cmdTeam(none, ["converge"]), 0);
+  assert.equal(await cmdTeam(none, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.equal(pilotInstructionsStale(), false, "a started session reads the new instructions");
   assert.ok(none.calls.some((c) => c.join(" ").includes("exec agent-control") && c.join(" ").includes("-- hc run ")), none.calls.map((c) => c.join(" ")).join("\n"));
+  } finally {
+    if (before === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = before;
+    rmSync(data, { recursive: true, force: true });
+  }
 });
 
 test("status shows the kind of a mission that is not dev", async () => {
@@ -380,6 +434,14 @@ test("status prints the tickets under way, by priority, and says when one waits 
   assert.equal(await cmdTeam(held, ["status"]), 0);
   const heldOut = held.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
   assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after two failed QAs)"), heldOut.join("\n"));
+  // T-23: a ticket that starts from another ticket's branch says so, and says it when that ticket was cancelled.
+  const stacked = (status: string) => project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[1], dependsOn: [{ id: "T-0", status, satisfied: false }], retained: false, startsFrom: { ticket: "T-0", branch: "agent/T-0.1" } }]) }, problems]).ctx;
+  const live = stacked("human-review");
+  await cmdTeam(live, ["status"]);
+  assert.ok(live.out_lines.some((l) => l.includes("starts from T-0's branch")), live.out_lines.join("\n"));
+  const gone = stacked("cancelled");
+  await cmdTeam(gone, ["status"]);
+  assert.ok(gone.out_lines.some((l) => l.includes("T-0 was cancelled")) && !gone.out_lines.some((l) => l.includes("starts from")), gone.out_lines.join("\n"));
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
   assert.ok(call.includes("exec agent-control --user 1001") && call.endsWith("tickets --json spec dev qa human-review pr-review"), call);
   const json = project(fake, [LIVE_IDLE, tickets, problems]).ctx;
@@ -416,12 +478,21 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
     id: "T-1", title: "Paginate", status: "human-review",
-    stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
-      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1" },
-      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null },
-    ] }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null,
+    stacks: [{ repository: "web", base: "origin/main", startsFrom: null, specDir: null, subtasks: [
+      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
+      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
+    ], previewed: null }],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
   });
+  // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
+  const from = { ticket: "T-0", branch: "agent/T-0.2" };
+  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, dependsOn: ["T-0"] }, startsFrom: from };
+  const stacked = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]).ctx;
+  assert.equal(await cmdTeam(stacked, ["ticket", "T-1"]), 0);
+  assert.deepEqual(JSON.parse(stacked.out_lines.join("\n")).stacks[0].startsFrom, from);
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;
   const blind = project(inControl(), [
@@ -600,7 +671,7 @@ test("ticket.new: no ticket id, the only repository filled by the host, several 
 
 // ------------------------------------------- les briefs, reçus et rendus par l'hôte (plan a des briefs, tâche 2)
 
-test("team briefs-receive takes an archive on stdin and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
+test("team briefs-push takes an archive and the versions seen on stdin/argv and prints what changed; briefs-list then lists the set; briefs-send writes the Pilot's files", async () => {
   const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
   const src = join(home, "src");
   mkdirSync(src);
@@ -608,8 +679,8 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
   const tar = join(home, "a.tar");
   writeArchive(tar, src, ["a.md"]);
   const { ctx } = project();
-  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
-  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [], change: null });
+  assert.equal(await cmdTeam(ctx, ["briefs-push", "shop", '{"a.md":null}'], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { added: ["a.md"], changed: [], removed: [], change: null, entries: { "a.md": { version: 1, outcome: "pushed" } } });
   assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
   const listed = project().ctx;
   assert.equal(await cmdTeam(listed, ["briefs-list"]), 0);
@@ -617,11 +688,24 @@ test("team briefs-receive takes an archive on stdin and prints what changed; bri
   let sent: Buffer | null = null;
   assert.equal(await cmdTeam(project().ctx, ["briefs-send", "shop"], { stdoutBytes: (b) => { sent = b; } }), 0);
   assert.equal(sent!.length, 1024, "no Pilot file: an empty archive");
-  await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "Mes Specs"], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), /update forge/);
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-push", "Mes Specs", '{"a.md":null}'], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
+  // T-41, raison 1 : ce que les arguments neufs peuvent dire est borné. Des noms de briefs qui sortent du brief ou du jeu,
+  // un mot autre que `force`, un tableau qui n'en est pas un : refusés, rien n'est envoyé ni écrit.
+  for (const names of ['["../x"]', '["a/b"]', '[".forge"]', '[".forge-x"]', '"a.md"', "{", '[1]']) {
+    let out: Buffer | null = null;
+    await assert.rejects(cmdTeam(project().ctx, ["briefs-send", "shop", names], { stdoutBytes: (b) => { out = b; } }), /briefs-send takes the briefs/, names);
+    assert.equal(out, null, names);
+  }
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-push", "shop", '{"a.md":1}', "forced"], { stdinBytes: async () => readFileSync(tar) }), /takes no argument/);
+  for (const target of ["shop/..", "shop/", "shop/a/b", "shop/.forge", "../shop/a.md"]) {
+    await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", target]), /is not a brief|not a brief set name/, target);
+  }
+  assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
 });
 
 // Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.
-test("team briefs-receive tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
+test("team briefs-push tells the orchestrator of each touched ticket, then types the set and a count to the Pilot, no path", async () => {
   const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
   const { hashBrief, writeLinks } = await import("../../shared/src/ticket/brief-links.ts");
   const src = join(home, "src");
@@ -629,14 +713,14 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   writeFileSync(join(src, "story.md"), "v1");
   const tar = join(home, "a.tar");
   writeArchive(tar, src, ["story.md"]);
-  assert.equal(await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.equal(await cmdTeam(project().ctx, ["briefs-push", "shop", '{"story.md":null}'], { stdinBytes: async () => readFileSync(tar) }), 0);
   const store = join(home, ".local", "share", "agent-forge", "briefs");
   writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
   writeFileSync(join(src, "story.md"), "v2");
   writeArchive(tar, src, ["story.md"]);
   const client: ExecRule = { match: "/opt/forge/containers/control/src/human-client.ts", stdout: '{"ok":true,"outcome":"stopped"}\n' };
   const { ctx } = project(inControl(), [...ORCH_IDS, client, LIVE_IDLE, IDENTITY, SENT]);
-  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.equal(await cmdTeam(ctx, ["briefs-push", "shop", '{"story.md":1}'], { stdinBytes: async () => readFileSync(tar) }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
   assert.deepEqual([out.change, out.tickets, out.pilot], [{ number: 1, tickets: ["T-3"] }, [{ ticket: "T-3", outcome: "stopped" }], "told"]);
   const sent = ctx.execOptions[ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"))]!.input!;
@@ -646,7 +730,7 @@ test("team briefs-receive tells the orchestrator of each touched ticket, then ty
   assert.ok(!line.includes("story.md"), line);
 });
 
-for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit after ${failedSend ? "a status mismatch" : "the Pilot exits"}`, async () => {
+for (const failedSend of [false, true]) test(`briefs-push keeps the deposit after ${failedSend ? "a status mismatch" : "the Pilot exits"}`, async () => {
   const { writeArchive } = await import("../../shared/src/workstation-api/briefs-archive.ts");
   const { hashBrief, writeLinks } = await import("../../shared/src/ticket/brief-links.ts");
   const src = join(home, "src");
@@ -654,7 +738,7 @@ for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit a
   writeFileSync(join(src, "story.md"), "v1");
   const tar = join(home, "a.tar");
   writeArchive(tar, src, ["story.md"]);
-  await cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) });
+  await cmdTeam(project().ctx, ["briefs-push", "shop", '{"story.md":null}'], { stdinBytes: async () => readFileSync(tar) });
   const store = join(home, ".local", "share", "agent-forge", "briefs");
   writeLinks(store, "T-3", [{ path: "shop/story.md", hash: hashBrief(store, "shop/story.md") }]);
   writeFileSync(join(src, "story.md"), "v2");
@@ -662,7 +746,7 @@ for (const failedSend of [false, true]) test(`briefs-receive keeps the deposit a
   const exited: ExecRule = { match: "hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' };
   const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"outcome":"noted"}\n' };
   const { ctx } = project(inControl(), [...ORCH_IDS, client, ...(failedSend ? [LIVE_IDLE, IDENTITY, { match: " hc send", code: 10 }] : [exited])]);
-  assert.equal(await cmdTeam(ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), 0);
+  assert.equal(await cmdTeam(ctx, ["briefs-push", "shop", '{"story.md":1}'], { stdinBytes: async () => readFileSync(tar) }), 0);
   const reply = JSON.parse(ctx.out_lines.at(-1)!);
   assert.equal(reply.pilot, "not running");
   assert.equal(reply.pilotDelivery, failedSend ? "not told" : "not running");
@@ -716,6 +800,32 @@ test("team briefs-remove removes a set and the Pilot's marks, keeps a finished t
   assert.ok(existsSync(join(store, "studio-specs", "story.md")));
 });
 
+// T-41, raison 4 et 1 : un brief se retire seul ; le refus d'un ticket en cours ne vaut que pour ce brief.
+test("team briefs-remove <set>/<brief> removes that brief only, raises its version, drops its Pilot marks; a ticket under way on another brief does not stop it", async () => {
+  const { writeLinks, writePilotMarks, readPilotMarks } = await import("../../shared/src/ticket/brief-links.ts");
+  const { readVersions } = await import("../src/services/briefs/versions.ts");
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop", "d"), { recursive: true });
+  writeFileSync(join(store, "shop", "d", "x.md"), "x");
+  writeFileSync(join(store, "shop", "a.md"), "a");
+  writePilotMarks(store, "shop", { "d/x.md": "h", "a.md": "h2" });
+  writeLinks(store, "T-3", [{ path: "shop/a.md", hash: null }]);
+  const underWay: ExecRule = { match: "--json --full", stdout: JSON.stringify({ tickets: [TICKETS_FULL.tickets[0]], problems: [] }) };
+  // T-3 is under way on a.md: a.md stays, d goes.
+  await assert.rejects(cmdTeam(project(inControl(), [underWay]).ctx, ["briefs-remove", "shop/a.md"]), /under way come from shop\/a\.md: T-3/);
+  assert.ok(existsSync(join(store, "shop", "a.md")));
+  const { ctx } = project(inControl(), [underWay]);
+  assert.equal(await cmdTeam(ctx, ["briefs-remove", "shop/d"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { set: "shop", brief: "d", removed: true, tickets: [] });
+  assert.ok(!existsSync(join(store, "shop", "d")));
+  assert.ok(existsSync(join(store, "shop", "a.md")));
+  assert.deepEqual(readPilotMarks(store, "shop"), { "a.md": "h2" });
+  assert.equal(readVersions(store, "shop").d, 1);
+  // Not a brief: a path, a missing brief.
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", "shop/d/x.md"]), /is not a brief/);
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", "shop/nope.md"]), /no brief nope\.md in shop/);
+});
+
 test("tickets.list lists the tickets under way, as the channel reads them", async () => {
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(TICKETS_FULL) }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
@@ -740,7 +850,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "lastQa", "awaits", "waitingSince", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "pendingFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
   assert.equal(out.preparation, null);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
@@ -748,6 +858,8 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   assert.deepEqual(out.mission, { spec: "# Spec\n", answers: "A1\n", split: null });
   assert.deepEqual(Object.keys(out.subtasks[0]), ["id", "repository", "position", "rank", "status", "kind", "fixes", "reason", "branch", "pr", "title", "text", "runs"]);
   assert.deepEqual([out.held, out.lastQa, out.requests, out.comments, out.qa], [false, null, [], [], []]);
+  // A ticket without a review report or a proposal (spec T-24): null and none, the mechanical text.
+  assert.deepEqual([out.reviewReport, out.prProposals], [null, []]);
 });
 
 // Lot 4 : un ticket préparé sur un écran, tel que le canal le rend.
@@ -833,13 +945,15 @@ test("tickets.list says, from the host's mirrors, whether each ticket's stack is
     setBuiltOn("web", `agent/${t}.1`, built);
   }
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(full) },
-    { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${TIP}\n` }]);
+    { match: "for-each-ref", stdout: `${TIP} refs/heads/main\n` }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!) as { tickets: Record<string, unknown>[] };
   assert.deepEqual(out.tickets.map((t) => [t.id, t.base, t.baseBranch, t.repository]), [
     ["T-5", "behind", "main", "o/web"], ["T-6", "current", "main", "o/web"], ["T-7", "rebasing", "main", "o/web"], ["T-8", null, "main", "o/web"],
   ]);
   assert.ok(out.tickets.every((t) => !("stack" in t) && !("rebasing" in t)));
+  // One git answers for every ticket of the list (a call made or not), not one `rev-parse` per ticket.
+  assert.equal(ctx.calls.filter((c) => c.includes("git") && c.some((a) => a.includes("--git-dir"))).length, 1);
 });
 
 // #240, lot 2 : le détail d'un ticket dit où en est sa pile face à sa base, comme la liste.
@@ -930,7 +1044,7 @@ test("team repositories lists the project's repositories and which ones have a d
   } }));
   assert.equal(await cmdTeam(ctx, ["repositories"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { version: 1, repositories: [
-    { name: "web", repo: "o/web", deployKey: true, base: null }, { name: "api", repo: "o/api", deployKey: false, base: null },
+    { name: "web", repo: "o/web", deployKey: true, lfs: false, base: null, pushed: false, pushedAt: null }, { name: "api", repo: "o/api", deployKey: false, lfs: false, base: null, pushed: false, pushedAt: null },
   ] });
   assert.ok(!ctx.out_lines.join("\n").includes("web-deploy"));
 });
@@ -943,7 +1057,7 @@ test("converge creates the origin mirror of a repository with a deploy key, and 
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: {
     repositories: { web: { repo: "o/web", lfs: true, deployKey: key } }, executors: { count: 1 },
   } }));
-  await cmdTeam(ctx, ["converge"]).catch(() => 1);
+  await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }).catch(() => 1);
   for (const what of ["clone --bare", "lfs fetch"]) {
     const i = ctx.calls.findIndex((c) => c.join(" ").includes(what));
     assert.ok(i >= 0, `${what}: ${ctx.calls.map((c) => c.join(" ")).join("\n")}`);
@@ -970,7 +1084,7 @@ test("status says when a ticket's base moved", async () => {
 // Première installation, plan 1, tâche 1 : un dépôt vide est dit, les autres convergent.
 test("converge warns of a repository with no commit, and still creates the other's mirrors", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "repo-web.git for-each-ref --count=1", stdout: "" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: web (o/web) has no commit yet")), ctx.err_lines.join("\n"));
   const calls = ctx.calls.map((c) => c.join(" "));
   assert.ok(calls.some((c) => c.includes("clone --bare") && c.endsWith("/repo-api.git")), calls.join("\n"));
@@ -980,7 +1094,7 @@ test("converge warns of a repository with no commit, and still creates the other
 test("team repositories says each repository's base: the remote's default branch, or null for an empty one", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", stdout: "ref: refs/heads/develop\tHEAD\nabc\tHEAD\n" },
     { match: "repo-api.git for-each-ref --count=1", stdout: "" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const r = project().ctx;
   assert.equal(await cmdTeam(r, ["repositories"]), 0);
   const out = JSON.parse(r.out_lines.at(-1)!) as { repositories: { name: string; base: string | null }[] };
@@ -997,7 +1111,7 @@ test("team sync of an empty repository warns, and exits 0", async () => {
 // Un distant qu'on ne peut pas lire (pas d'agent transmis) n'arrête pas converge : un avertissement, et la base d'avant.
 test("converge with a remote it cannot read warns and goes on, keeping the base it knew", async () => {
   const { ctx } = project(undefined, [...NO_CLONE, { match: "ls-remote --symref git@github.com:o/web.git", code: 128, stderr: "Permission denied (publickey)" }]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(ctx.err_lines.some((l) => l.startsWith("WARNING: cannot read the default branch of o/web: Permission denied (publickey)")), ctx.err_lines.join("\n"));
 });
 
@@ -1020,7 +1134,7 @@ test("converge with a recorded base still in the mirror does not read the remote
   recordBase("web", "main");
   recordBase("api", "main");
   const { ctx } = project(undefined, NO_CLONE);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.deepEqual(ctx.calls.filter((c) => c.includes("ls-remote")).map((c) => c.join(" ")), []);
 });
 
@@ -1068,8 +1182,42 @@ test("converge says when the instructions of an executor that holds a mission ch
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const notes = ctx.out_lines.filter((l) => l.startsWith("NOTE: agent-executor"));
   assert.deepEqual(notes.map((l) => l.split(":")[1]!.trim().split(" ")[0]), ["agent-executor-1"], ctx.out_lines.join("\n"));
   assert.match(notes[0]!, /T-1\.2/);
+});
+
+// Contract with `forge ticket` and the console: each deposited review says what it waits for,
+// and a cancelled ticket closes it (T-26).
+test("ticket.read says what a deposited review waits for, and closes it on a cancelled ticket", async () => {
+  const deposit = { id: "000003", ticket: "T-1", author: "orchestrator", kind: "note", at: "2026-12-02T10:00:00Z",
+    text: `[forge fixes] received\n${JSON.stringify([{ fixes: "T-1.1", title: "T x", text: "x" }])}\n` };
+  const read = async (status: string, subtasks = TICKET_REPLY.subtasks) => {
+    const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, status }, subtasks, comments: [deposit] };
+    const { ctx } = project(inControl(), [
+      { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+      { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+    ]);
+    assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
+    return JSON.parse(ctx.out_lines.at(-1)!).pendingFixes.map((r: { wait: string }) => r.wait);
+  };
+  assert.deepEqual(await read("dev"), ["development"]);
+  assert.deepEqual(await read("dev", TICKET_REPLY.subtasks.map((s) => s.id === "T-1.3" ? { ...s, reason: "rebase" } : s) as never), ["replacement"]);
+  assert.deepEqual(await read("qa"), ["qa"]);
+  assert.deepEqual(await read("cancelled"), ["closed"]);
+});
+
+// Contrat (règle 2) : ce que l'hôte rend d'un ticket qui part de la branche d'un autre (T-23).
+test("ticket.read gives the ticket a ticket starts from, null from a control that does not say it", async () => {
+  const run = async (extra: object) => {
+    const { ctx } = project(inControl(), [
+      { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, ...extra }) },
+      { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+    ]);
+    assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
+    return JSON.parse(ctx.out_lines.at(-1)!).startsFrom;
+  };
+  assert.deepEqual(await run({ startsFrom: { ticket: "T-0", branch: "agent/T-0.2" } }), { ticket: "T-0", branch: "agent/T-0.2" });
+  assert.equal(await run({}), null);
 });

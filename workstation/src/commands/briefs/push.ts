@@ -1,4 +1,7 @@
-// forge briefs push: deposit a folder as a brief set on the host, an archive on SSH's stdin.
+// forge briefs push: send the briefs that changed here (or the one named) to the host, an archive on SSH's stdin.
+// A brief is an entry of the set (a file, or a folder with its annexes): the push replaces its content exactly and
+// never removes a brief that is missing here. The host refuses a brief it holds in a version this machine has not
+// seen (T-41); the refusal is decided there, from the versions sent.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +11,12 @@ import { noticeProblem } from "../../../../shared/src/workstation-api/pilot-diag
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExecFiles } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
-import { type BriefsOptions, writeRecord, filesOf, checkBounds } from "../../services/briefs/local.ts";
+import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
+import { readTickets, Unreachable } from "../../services/host/reading.ts";
+import { citingTickets } from "./entries.ts";
+import { ticketsOfEntry } from "../../../../shared/src/ticket/brief-entries.ts";
+import { hostBriefs, standings, versionsText } from "../../services/briefs/state.ts";
+import { type BriefsOptions, type Record_, briefOf, changedBriefs, checkBounds, filesOf, readRecord, seenVersion, versionsOf, writeRecord } from "../../services/briefs/local.ts";
 
 // Up to this many paths of each kind after a push.
 const SHOWN = 20;
@@ -17,20 +25,68 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
   let attempted = false;
   let work: string | undefined;
   try {
-    const paths = await filesOf(ctx, dir);
-    checkBounds(dir, paths);
+    const all = await filesOf(ctx, dir);
     const host = await selectHost(ctx, opts.host);
+    const record = readRecord(dir, host.name, set);
+    const names = [...new Set(all.map(briefOf))].sort();
+    let pushed: string[];
+    if (opts.brief !== undefined) {
+      if (!isBriefPath(opts.brief) || opts.brief.includes("/") || !names.includes(opts.brief)) {
+        throw new ForgeError(`${printable(opts.brief)} is not a brief of ${printable(dir)} (a file or a folder at its root): forge briefs push --brief <brief>`);
+      }
+      pushed = [opts.brief];
+    } else {
+      pushed = changedBriefs(dir, all, record);
+    }
+    if (pushed.length === 0) {
+      ctx.out(`Nothing to push: no brief changed here since the last push or pull.`);
+      return 0;
+    }
+    const paths = all.filter((p) => pushed.includes(briefOf(p)));
+    checkBounds(dir, paths);
     work = mkdtempSync(join(tmpdir(), "forge-briefs-"));
     const archive = join(work, "set.tar");
     writeArchive(archive, dir, paths);
     const hashes = Object.fromEntries(paths.map((p) => [p, hashFile(join(dir, p))]));
-    ctx.out(`Sending ${paths.length} file${paths.length === 1 ? "" : "s"} to ${host.name} as ${set}…`);
+    // The version this machine has seen of each brief it sends: the host decides from it.
+    const seen: Record<string, number | null> = Object.fromEntries(pushed.map((n) => [n, seenVersion(record, n)]));
+    // --force: the briefs the host holds in a version this machine did not see, said, with their tickets, before a
+    // yes. Those briefs are then sent as seen at the version the host holds now: if it changes again meanwhile, the
+    // host refuses again.
+    let forced = false;
+    if (opts.force) {
+      const theirs = await hostBriefs(ctx, host, set);
+      if (theirs === null) throw new ForgeError(`${host.name} does not give the version of its briefs: update it (forge update), then push again`);
+      const over = standings(dir, all, record, theirs).filter((s) => pushed.includes(s.name) && s.host !== null && s.host !== s.seen && s.differing.length > 0);
+      if (over.length > 0) {
+        ctx.out(`These briefs hold something on ${host.name} that you have not seen; --force replaces it with yours:`);
+        const cited = await ticketsCiting(ctx, host);
+        for (const s of over) {
+          const tickets = cited === null ? null : ticketsOfEntry(set, s.name, cited);
+          ctx.out(`  ${printable(s.name)}  ${versionsText(s)}${tickets === null ? "  (tickets unknown)" : tickets.length > 0 ? `  tickets: ${tickets.map((t) => `${printable(t.id)} (${printable(t.status)})`).join(", ")}` : "  no ticket"}`);
+        }
+        ctx.out("A ticket under way that comes from one of them stops, and what the other machine or the Pilot wrote there is lost.");
+        const yes = await ctx.prompt.confirm(`Replace ${over.length === 1 ? "this brief" : `these ${over.length} briefs`} on ${host.name}?`);
+        if (yes !== true) {
+          ctx.out("Nothing pushed.");
+          return 1;
+        }
+        for (const s of over) seen[s.name] = s.host;
+        forced = true;
+      }
+    }
+    ctx.out(`Sending ${pushed.length} brief${pushed.length === 1 ? "" : "s"} (${paths.length} file${paths.length === 1 ? "" : "s"}) to ${host.name} as ${set}: ${pushed.map(printable).join(", ")}…`);
     attempted = true;
-    const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-receive", set], { inputFile: archive });
-    if (r.code !== 0) throw new ForgeError(`${host.name} refused the set: ${r.stderr.trim() || `exit code ${r.code}`}`);
+    const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : [])], { inputFile: archive });
+    if (r.code !== 0) {
+      // A refusal of the deposit (nothing written) is said as one; a failure of the connection is not.
+      const why = `${host.name} refused the push: ${r.stderr.trim() || `exit code ${r.code}`}`;
+      throw new ForgeError(/the deposit is refused/.test(r.stderr) ? `brief_push_refused: ${why}` : why);
+    }
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
-      tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string;
+      entries?: Record<string, { version: number; outcome: string }>; tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string;
     };
+    for (const n of pushed) if (d.entries?.[n]?.outcome === "same") ctx.out(`${printable(n)}: already as on the host (version ${d.entries[n]!.version}).`);
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
       for (const p of d[kind].slice(0, SHOWN)) ctx.out(`  ${kind}: ${printable(p)}`);
@@ -45,7 +101,7 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
         else ctx.out("The Pilot was told.");
       }
     }
-    try { writeRecord(dir, { set, host: host.name, files: hashes }); } catch (error) {
+    try { writeRecord(dir, afterPush(record, set, host.name, pushed, hashes, d.entries ?? {})); } catch (error) {
       throw new ForgeError(`brief_receipt_failed: ${host.name} accepted ${set}, but its local receipt could not be saved (${(error as Error).message})`);
     }
     return 0;
@@ -55,4 +111,24 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
   } finally {
     if (work) rmSync(work, { recursive: true, force: true });
   }
+}
+
+// The tickets as they cite briefs, for what --force says; null when the host cannot tell.
+async function ticketsCiting(ctx: Context, host: Parameters<typeof readTickets>[1]) {
+  try {
+    return citingTickets((await readTickets(ctx, host, [])).reply.tickets);
+  } catch (e) {
+    if (e instanceof Unreachable) return null;
+    throw e;
+  }
+}
+
+// The record after a push: the files and versions of the briefs sent replace the old ones, the others stay. A record
+// from before versions gives its briefs version 0 first, so that adding a number does not make them unseen.
+export function afterPush(record: Record_ | null, set: string, host: string, pushed: string[], hashes: Record<string, string>,
+  entries: Record<string, { version: number }>): Record_ {
+  const versions = versionsOf(record);
+  const files = Object.fromEntries(Object.entries(record?.files ?? {}).filter(([p]) => !pushed.includes(briefOf(p))));
+  for (const n of pushed) if (entries[n] !== undefined) versions[n] = entries[n]!.version;
+  return { set, host, files: { ...files, ...hashes }, versions };
 }

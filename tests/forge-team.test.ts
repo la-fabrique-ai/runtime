@@ -135,6 +135,18 @@ test("control: ticket prints a request without answer as WAITING", async () => {
   assert.match(r.stdout, /request 1 on T-1\.1: WAITING\nWhich limit\?\n/);
 });
 
+test("control: tickets and ticket say that the ticket a stacked ticket starts from was cancelled (T-23)", async () => {
+  const line = { id: "T-2", title: "Next", status: "dev", priority: 2, waiting: 0, held: false, dependsOn: [{ id: "T-1", status: "cancelled", satisfied: false }], retained: false, startsFrom: { ticket: "T-1", branch: "agent/T-1.2" } };
+  answer = JSON.stringify({ ok: true, tickets: [line], problems: [] });
+  const list = await control(["tickets"]);
+  assert.match(list.stdout, /T-1 was cancelled/);
+  assert.doesNotMatch(list.stdout, /starts from/);
+  answer = JSON.stringify({ ok: true, ticket: { id: "T-2", title: "Next", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
+    subtasks: [], comments: [], requests: [], dependsOn: line.dependsOn, startsFrom: line.startsFrom });
+  const one = await control(["ticket", "T-2"]);
+  assert.doesNotMatch(one.stdout, /starts from/);
+});
+
 // Lu par l'hôte (forge team ticket) : la réponse du canal, en JSON.
 test("control: ticket --json prints the reply's ticket, sub-tasks, requests and comments; mission --json the three files", async () => {
   const reply = {
@@ -144,7 +156,7 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
-  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [] }]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [], dependsOn: [], retained: false, startsFrom: null }]);
   assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
   answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
   const m = await control(["mission", "T-1", "--json"]);
@@ -216,12 +228,17 @@ test("control: create-fixes sends the stdin array, create-ticket the stdin objec
   assert.deepEqual([r.code, r.stdout], [0, "ok T-1.3\n"]);
   assert.equal(received[0], JSON.stringify({ op: "create-fixes", id: "T-1", fixes }));
   assert.equal((await control(["create-fixes", "T-1"], '{"fixes":null}')).code, 64);
+  // Deposited, not created: the Pilot must tell it from zero sub-tasks created.
+  answer = '{"ok":true,"subtasks":[],"pending":true}';
+  const p = await control(["create-fixes", "T-1"], JSON.stringify(fixes));
+  assert.match(p.stdout, /^ok pending/);
+  answer = '{"ok":true,"subtasks":["T-1.3"]}';
   answer = '{"ok":true,"id":"T-2"}';
   const t = await control(["create-ticket", "T-1"], JSON.stringify({ title: "Spinner", text: "Show it." }));
   assert.deepEqual([t.code, t.stdout], [0, "ok T-2\n"]);
-  assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
+  assert.equal(received[2], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
   assert.equal((await control(["create-ticket", "T-1"], "[]")).code, 64);
-  assert.equal(received.length, 2);
+  assert.equal(received.length, 3);
 });
 
 // Plan b des briefs, tâche 2 : l'importation et les liens, par stdin.
@@ -247,6 +264,20 @@ test("control: cancel-subtasks sends the ticket and the sub-tasks; without a sub
   assert.deepEqual([r.code, r.stdout], [0, "ok T-1.2 T-1.3\n"]);
   assert.equal(received[0], JSON.stringify({ op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }));
   assert.equal((await control(["cancel-subtasks", "T-1"])).code, 64);
+});
+
+// T-15 : la priorité d'un ticket, de 0 à 4.
+test("control: priority sends the ticket and the number, and create-ticket its optional priority; 5 exits 64", async () => {
+  answer = '{"ok":true,"already":false}';
+  const r = await control(["priority", "T-1", "2"]);
+  assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
+  assert.equal(received[0], JSON.stringify({ op: "priority", id: "T-1", priority: 2 }));
+  assert.equal((await control(["priority", "T-1", "5"])).code, 64);
+  assert.equal((await control(["priority", "T-1"])).code, 64);
+  answer = '{"ok":true,"id":"T-2"}';
+  await control(["create-ticket", "T-1"], JSON.stringify({ title: "Urgent", text: "x", priority: 1 }));
+  assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Urgent", text: "x", priority: 1 }));
+  assert.equal(received.length, 2);
 });
 
 // Un brief s'écrit tel quel : son saut de ligne final compris.

@@ -6,8 +6,10 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { remoteExec, remoteExecForwarding } from "./remote.ts";
+import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
+import { sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
+import { repoRoot } from "../install/paths.ts";
 
 // L'hôte n'a pas répondu (une lecture), ne dit pas si l'écriture a eu lieu, ou parle
 // autre chose que ce protocole.
@@ -25,28 +27,46 @@ export async function callHost<V extends VerbName>(
   ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string } = {},
 ): Promise<Called<V>> {
   const spec = VERBS[verb];
-  const input = JSON.stringify({ v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) });
+  const request = { v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) };
+  const input = JSON.stringify(request);
   const timeoutMs = spec.budgetMs + SSH_MARGIN_MS;
   let r;
+  // The late repositories this machine could not push, said in the answer's warnings.
+  const late: { code: string; message: string }[] = [];
   if ("forwardAgent" in spec && spec.forwardAgent) {
-    try {
-      r = await remoteExecForwarding(ctx, host, RPC, input, timeoutMs);
-    } catch (e) {
-      if (!(e instanceof ForgeError)) throw e;
-      return { ok: false, error: { code: "refused", message: e.message } };
+    // A verb that reads the mirrors: this machine pushes the ones it can first (level 2, no agent), within
+    // half of the verb's budget so that the pushes never eat the verb's own; the agent is forwarded only
+    // when a repository has no other way. A cloud host never gets the agent: the verb is not for it.
+    if (host.kind === "cloud") {
+      return { ok: false, error: { code: "refused", message: `${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.` } };
     }
+    // Loaded here: the mirror levels read the host through reading.ts, which imports this client.
+    const { prepareMirrors, staleMessage } = await import("../git/mirror-levels.ts");
+    const prepared = await prepareMirrors(ctx, host, undefined, spec.budgetMs / 2);
+    for (const l of prepared.late) late.push({ code: "pilot-mirror-stale", message: staleMessage(l) });
+    r = prepared.needAgent
+      ? await remoteExecForwarding(ctx, host, RPC, input, timeoutMs)
+      : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {
-    r = await remoteExec(ctx, host, RPC, input, timeoutMs);
+    // A read goes over the host's session when there is one (rpc-session.ts), else as a request of its own.
+    r = (spec.kind === "read" ? await sessionExec(ctx, host, request, timeoutMs) : null) ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
   }
   const line = r.stdout.trimEnd().split("\n").at(-1) ?? "";
   const a = r.timedOut ? null : parseAnswer(line);
   if (a !== null) {
+    // A verb this host's forge does not know: an older forge, which the human updates.
+    if (!a.ok && a.error.code === "unknown-verb") {
+      return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge that does not know ${verb}: update forge on both sides (forge update --host ${host.name})` } };
+    }
     if (!a.ok) return { ok: false, error: a.error };
     const data = spec.result.safeParse(a.data);
     if (!data.success) {
-      return { ok: false, error: { code: "host-outdated", message: `${host.name} answered ${verb} in another shape: update forge on both sides (forge update --host ${host.name})` } };
+      return { ok: false, error: { code: "host-outdated", message: await shapeMessage(ctx, host, spec.kind, verb) } };
     }
-    return { ok: true, data: (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V> };
+    const ok = (verb === "pilot.messages" ? checkedActions(data.data) : data.data) as Result<V>;
+    if (late.length === 0) return { ok: true, data: ok };
+    const warned = (ok as { warnings?: unknown[] }).warnings ?? [];
+    return { ok: true, data: { ...ok, warnings: [...late, ...warned] } as Result<V> };
   }
   // 127: the shell found no forge-host, a host from before it (plan des sous-projets, étape B).
   if (r.code === 127) {
@@ -57,7 +77,7 @@ export async function callHost<V extends VerbName>(
   }
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
-  const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}`;
+  const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}${banHint(host, r.stderr)}`;
   return spec.kind === "read"
     ? { ok: false, error: { code: "unreachable", message } }
     : { ok: false, error: { code: "outcome-unknown", message: `${message}; whether it was applied is unknown: read the ticket again before retrying` } };
@@ -71,4 +91,40 @@ function checkedActions(data: unknown): unknown {
   const { actions: _sent, ...reading } = data as Record<string, unknown>;
   const actions = pilotConversation({ version: 1, ...data })?.actions;
   return actions ? { ...reading, actions } : reading;
+}
+
+// The host answered ok, in a shape this client does not know. Two versions that differ: an older
+// forge on one side, which the human updates. The same version: a defect of forge, nothing the human
+// did, and a write may have happened. The host's commit is asked by `hello` (only on this path).
+async function shapeMessage(ctx: Context, host: LaptopHost, kind: "read" | "write", verb: VerbName): Promise<string> {
+  const base = `${host.name} answered ${verb} in a shape this forge does not know`;
+  const mine = await ownCommit(ctx);
+  const theirs = await hostCommit(ctx, host);
+  if (mine !== null && theirs !== null && mine !== theirs) return `${base}: update forge on both sides (forge update --host ${host.name})`;
+  if (mine !== null && theirs !== null) {
+    const wrote = kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : "";
+    return `${base}, and both sides run the same version: this is a defect of forge, not something you did${wrote}`;
+  }
+  return `${base}: the versions of the two sides could not be compared; update forge on both sides (forge update --host ${host.name}), and if it stays, this is a defect of forge${kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : ""}`;
+}
+
+async function ownCommit(ctx: Context): Promise<string | null> {
+  try {
+    const r = await ctx.exec(["git", "-C", repoRoot(), "rev-parse", "HEAD"]);
+    return r.code === 0 && r.stdout.trim() !== "" ? r.stdout.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function hostCommit(ctx: Context, host: LaptopHost): Promise<string | null> {
+  try {
+    const r = await remoteExec(ctx, host, RPC, JSON.stringify({ v: PROTOCOL, verb: "hello", params: {} }), VERBS.hello.budgetMs + SSH_MARGIN_MS);
+    const a = r.timedOut ? null : parseAnswer(r.stdout.trimEnd().split("\n").at(-1) ?? "");
+    if (a === null || !a.ok) return null;
+    const hello = VERBS.hello.result.safeParse(a.data);
+    return hello.success ? hello.data.commit : null;
+  } catch {
+    return null;
+  }
 }

@@ -8,12 +8,16 @@ import { selectHost } from "../../services/host/state.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { fetchAgents, ticketClone } from "./fetch.ts";
+import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePr, linkStack, prState, requireGh } from "../../services/git/pr.ts";
+import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
+import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
+import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
+import { printNextSteps } from "../../ui/next-steps.ts";
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge ship <ticket> [--host <name>]";
@@ -22,7 +26,31 @@ const SPEC_MAX = 1_048_576;
 
 const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
 
-type Step = { plan: TaskPlan; merged: boolean; subtask: TicketStack["subtasks"][number]; n: number };
+type Step = { plan: TaskPlan; merged: boolean; open?: string; subtask: TicketStack["subtasks"][number]; n: number };
+
+// What is shipped is what the human saw (spec of the host preview, §6.3): the top of the stack, as the agents
+// pushed it, against the last commit previewed. Another one, or none while the project can preview, asks; a no
+// ships nothing.
+async function confirmPreviewed(ctx: Context, root: string, remote: string, t: TicketStack): Promise<void> {
+  const ref = (s: TicketStack["subtasks"][number]) => agentRef(remote, s.branch.slice("agent/".length));
+  const top = await resolveRef(ctx, root, ref(t.subtasks.at(-1)!));
+  if (top === null || (t.previewed === null && !t.launch)) return;
+  let what: string;
+  if (t.previewed === null) what = `${t.id} was never previewed (its top is ${top.slice(0, 12)})`;
+  else if (top !== t.previewed) what = `what you ship is not what was previewed: ${t.previewed.slice(0, 12)} previewed, ${top.slice(0, 12)} now`;
+  else {
+    // The same top, and every branch below inside it: a lower branch that moved since is not what was seen.
+    const moved: string[] = [];
+    for (const s of t.subtasks.slice(0, -1)) {
+      const r = await ctx.exec(["git", "merge-base", "--is-ancestor", ref(s), top], { cwd: root });
+      if (r.code !== 0) moved.push(s.branch);
+    }
+    if (moved.length === 0) return;
+    what = `${moved.join(", ")} moved since the preview of ${top.slice(0, 12)}`;
+  }
+  const yes = await ctx.prompt.pick(`${what}: ship it anyway?`, ["yes", "no"]);
+  if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id} is not what was previewed, and shipping it was not confirmed`);
+}
 
 export async function cmdShip(
   ctx: Context, ticket: string | undefined, opts: { host?: string; cwd?: string; sign?: boolean } = {},
@@ -62,6 +90,9 @@ export async function cmdShip(
       throw new ForgeError(`${s.branch} is not in the team mirror: nothing shipped (forge fetch ${t.id})`);
     }
   }
+  // T-23: a ticket that starts from another ticket's branch ships after it, whatever the order of the clicks.
+  const from = await startingPoint(ctx, root, remote, ownerRepo, host, team, t);
+  await confirmPreviewed(ctx, root, remote, t);
   const spec = specFile(t);
   if (spec) await requireSpecPath(ctx, root, agentRef(remote, t.subtasks.at(-1)!.branch.slice("agent/".length)), spec);
 
@@ -70,8 +101,8 @@ export async function cmdShip(
   const steps: Step[] = [];
   const total = t.subtasks.length;
   const urls = new Map<string, string>();
-  let below: { prBase: string; merged: boolean; changes?: boolean } | undefined;
-  let base: Base = { kind: "branch", branch: t.base.slice("origin/".length), assumed: false };
+  let below: { prBase: string; merged: boolean; changes?: boolean } | undefined = from?.below;
+  let base: Base = from?.base ?? { kind: "branch", branch: t.base.slice("origin/".length), assumed: false };
   for (const [i, s] of t.subtasks.entries()) {
     const task = s.branch.slice("agent/".length);
     const pr = await prState(ctx, root, ownerRepo, s.branch);
@@ -88,7 +119,7 @@ export async function cmdShip(
     const plan = await planTask(ctx, root, remote, task, base, below, top && spec ? { spec: { ticket: t.id, path: spec.path } } : {});
     if (merged && plan.commits.length > 0) await confirmNewPr(ctx, task, pr.mergedUrl!, plan.commits.length);
     if (merged && pr.mergedUrl) urls.set(s.id, pr.mergedUrl);
-    steps.push({ plan, merged, subtask: s, n: i + 1 });
+    steps.push({ plan, merged, subtask: s, n: i + 1, ...(pr.open ? { open: pr.open } : {}) });
     below = { prBase: plan.prBase, merged: false, changes: plan.commits.length > 0 || plan.rewrite };
     base = { kind: "task", task };
   }
@@ -96,11 +127,13 @@ export async function cmdShip(
   // 4. What will be signed and replaced, then the one question.
   const specCommit = spec !== null && !(await specThere(ctx, root, steps.at(-1)?.plan, spec));
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
+  // The proposed texts of the pull requests, shown before anything is signed.
+  const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
   await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null);
 
   // 5. Bottom first: replay, push, fetch, the pull request.
   const branches = t.subtasks.map((s) => s.branch);
-  for (const [i, { plan, merged, subtask, n }] of steps.entries()) {
+  for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
     const branch = `agent/${plan.task}`;
     const top = i === steps.length - 1;
     const pushed = (await replayAndPush(ctx, root, plan, {
@@ -119,7 +152,11 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, { ticket: t.id, n, total, text: subtask.text });
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch) ?? undefined);
+      // An open pull request whose text the human chose to replace.
+      const chosen = texts.get(branch);
+      // Only a pull request the human was shown as open: one opened since is not replaced unseen.
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen);
       urls.set(subtask.id, pr.url);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
@@ -131,7 +168,9 @@ export async function cmdShip(
   // 6. The GitHub stack, when there are at least two open pull requests.
   const open = steps.filter((s) => !s.merged && urls.has(s.subtask.id)).map((s) => urls.get(s.subtask.id)!);
   if (open.length >= 2) {
-    const why = await linkStack(ctx, root, t.base.slice("origin/".length), open);
+    // The first open pull request's own base: the awaited ticket's branch while it is not merged.
+    const linkBase = steps.find((s) => !s.merged && urls.has(s.subtask.id))?.plan.prBase ?? t.base.slice("origin/".length);
+    const why = await linkStack(ctx, root, linkBase, open);
     ctx.out(why === null
       ? `The ${open.length} pull requests are linked as a stack on GitHub.`
       : `the pull requests are not linked as a stack: ${why}`);
@@ -142,12 +181,81 @@ export async function cmdShip(
   const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
-    ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}. ` +
-      `Run forge ship ${t.id} again: it signs nothing new and marks it.`);
+    ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}.`);
+    printNextSteps(ctx, [{
+      todo: "mark the ticket shipped", command: `forge ship ${t.id} --host ${host.name}`,
+      why: ["the pull requests are open, the host does not know it"], cost: "signs nothing new", canWait: true,
+    }]);
     return 1;
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// The pull requests that have a text to show: a new one (the proposal, or the
+// mechanical text when there is none or its title is only a block name), or an
+// open one whose text on GitHub is not the proposal. An open pull request
+// without a proposal keeps what GitHub has. Nothing is created unseen.
+async function textItems(
+  ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean,
+): Promise<TextItem[]> {
+  const items: TextItem[] = [];
+  for (const [i, step] of steps.entries()) {
+    let proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
+    if (proposal && isBlockName(cleanPrText(proposal).title)) {
+      ctx.out(`${step.subtask.id}: the proposed title is only the name of a block ("${printable(proposal.title).slice(0, 40)}"): the proposal is not used`);
+      proposal = undefined;
+    }
+    const { plan } = step;
+    const branch = `agent/${plan.task}`;
+    const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.text, carries: step.subtask.carries };
+    const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
+    if (step.open) {
+      // Without a proposal an open pull request keeps the text GitHub has.
+      if (!proposal) continue;
+      const text = await openPrText(ctx, root, ownerRepo, step.open);
+      const a = cleanPrText(text), b = cleanPrText(proposal);
+      if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
+    } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
+      items.push(base);
+    }
+  }
+  return items;
+}
+
+// Where a ticket that starts from another ticket's branch begins (T-23): nothing is signed or pushed
+// before the ticket it waits for is shipped (pr-review, or done). Its first pull request aims at that
+// ticket's top branch while it is not merged, then at the repository's base, as a merged sub-task does.
+async function startingPoint(
+  ctx: Context, root: string, remote: string, ownerRepo: string, host: Parameters<typeof readTicket>[1], team: string, t: TicketStack,
+): Promise<{ base: Base; below?: { prBase: string; merged: boolean } } | null> {
+  // Only when the ticket stands on that branch, as this clone sees it (the host's reading says "merged" too).
+  const from = await checkedStartsFrom(ctx, root, remote, host, team, t, "refuse");
+  if (from === null) return null;
+  const { ticket, branch, stack: waited } = from;
+  if (waited.status === "cancelled") {
+    throw new ForgeError(`${t.id} starts from ${ticket}'s branch (${branch}), and ${ticket} is cancelled: ${t.id} waits for your answer (start from ${t.base}, wait for another ticket, or cancel), nothing shipped`);
+  }
+  if (waited.status !== "pr-review" && waited.status !== "done") {
+    throw new ForgeError(`${t.id} starts from ${ticket}'s branch (${branch}), and ${ticket} is ${printable(waited.status)}, not shipped: ` +
+      `ship ${ticket} first, nothing shipped`);
+  }
+  const base: Base = { kind: "task", task: branch.slice("agent/".length) };
+  const pr = await prState(ctx, root, ownerRepo, branch);
+  const merged = waited.status === "done" || (pr.merged && pr.open === undefined);
+  if (!merged && pr.open === undefined && pr.closedUrl !== undefined) {
+    throw new ForgeError(`${ticket}'s pull request for ${branch} was closed without being merged (${printable(pr.closedUrl)}): ${t.id} stands on a branch that will not land, and nothing in forge moves a started ticket off it (undepend is refused once a ticket is started); reopen the pull request, or cancel ${t.id} and create it again on ${t.base}, nothing shipped`);
+  }
+  // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
+  ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);
+  if (merged) return { base, below: { prBase: t.base.slice("origin/".length), merged: true } };
+  // Not merged: the awaited ticket's branch is the PR base, and `below` says so, so that a re-ship checks the
+  // branch it stands on is still under the ticket's own (a rewrite of the awaited ticket is seen, not skipped).
+  if (!(await refExists(ctx, root, githubRef(branch)))) {
+    throw new ForgeError(`${branch} (the top of ${ticket}) is not in your clone's refs of origin: run forge fetch ${ticket}, nothing shipped`);
+  }
+  return { base, below: { prBase: branch, merged: false } };
 }
 
 // The spec file of a ticket whose repository has a specDir: the spec, then its

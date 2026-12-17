@@ -3,7 +3,7 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import type { Instance } from "./incus.ts";
-import { configGet, imageProperty, instanceExists, instanceStatus, listInstances } from "./incus.ts";
+import { configGet, configSet, imageProperty, instanceExists, instanceStatus, listInstances } from "./incus.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -32,6 +32,21 @@ export const PROVISIONING_WORKSPACE_KEY = "user.forge.provisioning_workspace";
 // (la mémoire, un partage...). Posé par converge quand elle tient une mission ;
 // assign la refuse tant qu'il est là, la converge suivante la redémarre.
 export const RESTART_KEY = "user.forge.restart";
+// Le redémarrage que l'hôte a tenté d'une VM libre marquée, et qui a échoué : la raison. Tant qu'elle est là,
+// l'hôte ne le retente pas (pas de boucle) ; `forge team converge` le relance et la retire.
+// Une VM qui tient une mission et que la règle de la mémoire a laissée arrêtée faute de place (T-37) : l'hôte
+// seul la pose (au démarrage de l'hôte, au changement de réglage), le minuteur ne réessaie que les VM qui la
+// portent, et elle part quand la VM démarre (ensureRunning). Une VM arrêtée à la main ne la porte jamais :
+// l'hôte ne la rallume pas. Une clé de la config de l'instance, donc elle survit à un redémarrage de l'hôte.
+export const MEMORY_STOPPED_KEY = "user.forge.memory-stopped";
+export async function markMemoryStopped(ctx: Context, name: string): Promise<void> {
+  const r = await configSet(ctx, name, MEMORY_STOPPED_KEY, new Date().toISOString());
+  if (r.code !== 0) throw new ForgeError(`could not mark ${name} as stopped for lack of memory: ${r.stderr.trim().slice(0, 200)}`);
+}
+export const RESTART_FAILED_KEY = "user.forge.restart-failed";
+// Les paquets apt qu'une VM d'exécuteur a installés (la liste, séparée par des espaces) : ce qui dit à converge
+// qu'une VM qui tient une mission attend une installation, sans la lancer chez un agent au travail.
+export const PACKAGES_KEY = "user.forge.packages";
 
 // null hors provisioning. Une valeur de workspace inconnue se lit "kept" : dans
 // le doute, on ne supprime jamais un workspace.

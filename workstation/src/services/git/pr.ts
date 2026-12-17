@@ -4,12 +4,13 @@
 // the wrong one.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { githubRef, resolveRef } from "./ship-plan.ts";
+import { prTextProblems, type PrText } from "./pr-text.ts";
 
 // What a pull request says of its ticket: the sub-task's place in the stack,
 // and its text (from the ticket base) as a title when the branch has several
 // commits.
-export type PrAbout = { ticket: string; n: number; total: number; text: string };
+// `carries`: the sub-tasks the pull request carries (the sub-task and its fixes).
+export type PrAbout = { ticket: string; n: number; total: number; text: string; carries?: number };
 
 const TITLE_MAX = 100;
 
@@ -44,7 +45,7 @@ export async function requireGh(ctx: Context, root: string): Promise<void> {
 // below, not in the repository's base: merged for GitHub, yet its work reaches
 // the base only if that merge commit does (reachedBase).
 // `openInto`: the branch the open PR goes into (a stacked one: the branch below it, until GitHub retargets it).
-export type PrState = { open?: string; openInto?: string; merged: boolean; mergedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
+export type PrState = { open?: string; openInto?: string; merged: boolean; mergedUrl?: string; closedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
 export async function prState(
   ctx: Context, root: string, ownerRepo: string, branch: string,
 ): Promise<PrState> {
@@ -60,7 +61,8 @@ export async function prState(
   const mergeCommits = prs.filter((p) => p.state === "MERGED").map((p) => p.mergeCommit?.oid)
     .filter((o): o is string => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
   const open = prs.find((p) => p.state === "OPEN");
-  return { open: open?.url, openInto: open?.baseRefName, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
+  const closedUrl = prs.find((p) => p.state === "CLOSED")?.url;
+  return { open: open?.url, closedUrl, openInto: open?.baseRefName, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
 }
 
 // Whether a merged PR of the branch reached the repository's base: merged into
@@ -84,20 +86,21 @@ export function mergedElsewhere(pr: PrState, base: string): string {
   return `merged into ${into}, not into ${base}: its work is not in ${base}; open a pull request of that branch into ${base}`;
 }
 
+// `proposed`: the title and body the human saw and accepted (shown and checked
+// by forge ship, ship-texts.ts). A pull request is never created with a text
+// that was not shown: without it, or with one that fails the checks, nothing is
+// created.
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, about?: PrAbout,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
-  const described = await describe(ctx, root, branch, base);
-  let { title, body } = described;
-  if (about) {
-    const text = prTitle(about.text);
-    if (described.several && text !== "") title = text;
-    body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, sub-task ${about.n} of ${about.total}.`;
-  }
-  // No --fill: with --head, gh derives its defaults from a LOCAL branch, which
+  if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
+  const problems = prTextProblems(proposed, ownerRepo);
+  if (problems.length > 0) throw new ForgeError(`the text of ${branch}'s pull request is refused (${problems[0]}): no PR opened`);
+  const { title, body } = proposed;
+  // No --fill: gh would derive its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
     "gh", "pr", "create", "--repo", ownerRepo, "--base", base, "--head", branch, "--title", title, "--body", body,
@@ -108,28 +111,59 @@ export async function ensurePr(
   return { url, created: true };
 }
 
-// One commit: its subject and body. Several: the task name from the branch and
-// one line per commit, oldest first. Reads origin/<branch>, which ship fetched,
-// by its exact full name: a tag named origin/<base>, or refs/remotes/origin/<base>
-// when that ref is missing, must not change the range.
-async function describe(ctx: Context, root: string, branch: string, base: string): Promise<{ title: string; body: string; several: boolean }> {
-  const [from, to] = await Promise.all([base, branch].map(async (b) => {
-    const sha = await resolveRef(ctx, root, githubRef(b));
-    if (sha === null) throw new ForgeError(`origin/${b} is not in this clone: no PR opened`);
-    return sha;
-  }));
-  // \x1f ends the subject, \x1e ends the commit.
-  const r = await ctx.exec(
-    ["git", "log", "--no-merges", "--reverse", "--format=%s%x1f%b%x1e", `${from}..${to}`],
-    { cwd: root },
-  );
+// The title and body an open pull request has on GitHub now.
+export async function openPrText(ctx: Context, root: string, ownerRepo: string, url: string): Promise<PrText> {
+  const r = await ctx.exec(["gh", "pr", "view", url, "--repo", ownerRepo, "--json", "title,body"], { cwd: root });
+  if (r.code !== 0) throw new ForgeError(`gh pr view failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  try {
+    const v = JSON.parse(r.stdout) as { title?: unknown; body?: unknown };
+    if (typeof v.title !== "string") throw new Error("no title");
+    return { title: v.title, body: typeof v.body === "string" ? v.body : "" };
+  } catch {
+    throw new ForgeError(`gh pr view printed something unreadable: ${r.stdout.trim()}`);
+  }
+}
+
+// Replaces the title and body of an open pull request, once the human said yes.
+export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
+  const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
+  if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+}
+
+type CommitText = { subject: string; body: string };
+function formatCommits(branch: string, commits: CommitText[]): { title: string; body: string; several: boolean } {
+  if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body, several: false };
+  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n"), several: true };
+}
+
+// The ticket line the mechanical text ends with, and the title of a several-commit pull request.
+function withAbout(d: { title: string; body: string; several: boolean }, about?: PrAbout): PrText {
+  let { title, body } = d;
+  if (about) {
+    const text = prTitle(about.text);
+    if (d.several && text !== "") title = text;
+    const carries = about.carries ?? 1;
+    body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, pull request ${about.n} of ${about.total}, ` +
+      `carrying ${carries} sub-task${carries === 1 ? "" : "s"}.`;
+  }
+  return { title, body };
+}
+
+// The mechanical text of a task's pull request, known before anything is
+// signed: the task's own commits (limit..tip) in the team's clone. They are the
+// ones the pull request will carry, so forge ship can show it and check it
+// like the proposal (spec T-24, second review).
+export async function mechanicalPrText(
+  ctx: Context, root: string, branch: string, limit: string, tip: string, about?: PrAbout,
+): Promise<PrText> {
+  const r = await ctx.exec(["git", "log", "--no-merges", "--reverse", "--format=%s%x1f%b%x1e", `${limit}..${tip}`], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`git log failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
   const commits = r.stdout.split("\x1e").filter((c) => c.trim() !== "").map((c) => {
     const [subject, body = ""] = c.split("\x1f");
     return { subject: subject.trim(), body: body.trim() };
   });
-  if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body, several: false };
-  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n"), several: true };
+  if (commits.length === 0) return withAbout({ title: branch.replace(/^agent\//, ""), body: "", several: false }, about);
+  return withAbout(formatCommits(branch, commits), about);
 }
 
 // Links open pull requests as a GitHub stack, bottom first, with the optional

@@ -53,10 +53,12 @@ Host forge-local
   UserKnownHostsFile /state/known_hosts
   IdentityFile /state/forge-local/forge-key.pub
   IdentitiesOnly yes
-  ForwardAgent yes
+  ForwardAgent no
   ControlMaster auto
   ControlPath ${dir}/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 
 Host forge-acme
   HostName 203.0.113.10
@@ -66,11 +68,19 @@ Host forge-acme
   IdentityFile /state/forge-acme/forge-key.pub
   IdentitiesOnly yes
   IdentityAgent /run/agent.sock
-  ForwardAgent yes
+  ForwardAgent no
   ControlMaster auto
   ControlPath ${dir}/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 `);
+}));
+
+test("the alias detects a dead shared connection within 15 seconds", () => withSshDir(() => {
+  const text = renderForgeSshConfig([lima], o);
+  const seconds = (key: string) => Number(new RegExp(`^ {2}${key} (\\d+)$`, "m").exec(text)?.[1]);
+  assert.ok(seconds("ServerAliveInterval") * seconds("ServerAliveCountMax") <= 15);
 }));
 
 test("a host's sshPersist sets ControlPersist, and the control directory is private", () => withSshDir((dir) => {
@@ -261,7 +271,7 @@ const inEffect = [
   "user forge", "hostname 127.0.0.1", "port 60022", "identitiesonly yes", "stricthostkeychecking accept-new",
   "hostkeyalias forge-local", "identityagent /run/agent.sock", `identityfile ${KEY_PATH}`,
   "identityfile ~/.ssh/id_ed25519", "userknownhostsfile /state/known_hosts /home/a/.ssh/known_hosts2",
-  "forwardagent yes", "controlmaster auto", "controlpersist 28800",
+  "forwardagent no", "controlmaster auto", "controlpersist 28800", "serveraliveinterval 5", "serveralivecountmax 3",
 ].join("\n") + "\n";
 // ssh -G prints %C expanded to a 40-hex hash.
 const hash = "0123456789abcdef0123456789abcdef01234567";
@@ -272,8 +282,8 @@ test("overriddenSettings is empty when forge's values are in effect", () => with
   assert.deepEqual(await overriddenSettings(ctx, withAgent, o), []);
   // A host name compares without case.
   const upper = fakeContext({ rules: [{ match: "ssh -G forge-acme", stdout: "hostname host.example\nport 22\nuser forge\n" +
-    "userknownhostsfile /state/known_hosts\nidentityfile /state/forge-acme/forge-key.pub\nidentitiesonly yes\nforwardagent yes\n" +
-    `controlmaster auto\ncontrolpath ${dir}/forge-cm/${hash}\ncontrolpersist 28800\n` }] });
+    "userknownhostsfile /state/known_hosts\nidentityfile /state/forge-acme/forge-key.pub\nidentitiesonly yes\nforwardagent no\n" +
+    `controlmaster auto\ncontrolpath ${dir}/forge-cm/${hash}\ncontrolpersist 28800\nserveraliveinterval 5\nserveralivecountmax 3\n` }] });
   assert.deepEqual(await overriddenSettings(upper, { ...remote, address: "Host.Example", identityAgent: undefined }, o), []);
 }));
 
@@ -291,8 +301,8 @@ test("overriddenSettings names each setting of the developer's that wins over fo
   const probe = [
     "user me", "hostname 127.0.0.1", "port 60022", "identitiesonly yes", "stricthostkeychecking yes",
     "hostkeyalias forge-local", "identityagent /run/other.sock", "identityfile ~/.ssh/id1", "identityfile ~/.ssh/id2",
-    `identityfile ${KEY_PATH}`, "userknownhostsfile /home/a/.ssh/other /state/known_hosts", "forwardagent no",
-    "controlmaster auto", `controlpath ${dir}/forge-cm/${hash}`, "controlpersist 28800",
+    `identityfile ${KEY_PATH}`, "userknownhostsfile /home/a/.ssh/other /state/known_hosts", "forwardagent yes",
+    "controlmaster auto", `controlpath ${dir}/forge-cm/${hash}`, "controlpersist 28800", "serveraliveinterval 5", "serveralivecountmax 3",
   ].join("\n") + "\n";
   const ctx = fakeContext({ rules: [{ match: "ssh -G forge-local", stdout: probe }] });
   assert.deepEqual(await overriddenSettings(ctx, withAgent, o), [
@@ -301,7 +311,7 @@ test("overriddenSettings names each setting of the developer's that wins over fo
     "`UserKnownHostsFile /home/a/.ssh/other /state/known_hosts` from your ~/.ssh/config wins over forge's `UserKnownHostsFile /state/known_hosts`",
     `\`IdentityFile ~/.ssh/id1\` from your ~/.ssh/config is offered before forge's \`IdentityFile ${KEY_PATH}\``,
     "`IdentityAgent /run/other.sock` from your ~/.ssh/config wins over forge's `IdentityAgent /run/agent.sock`",
-    "`ForwardAgent no` from your ~/.ssh/config wins over forge's `ForwardAgent yes`",
+    "`ForwardAgent yes` from your ~/.ssh/config wins over forge's `ForwardAgent no`",
   ]);
 }));
 
@@ -324,11 +334,11 @@ test("hostDefinedElsewhere compares the resolved hostname", async () => {
   assert.equal(await hostDefinedElsewhere(failing, "forge-acme"), false);
 });
 
-test("a cloud host never gets the agent and has no HostKeyAlias; a remote host does", () => {
+// Rule 1: no alias hands the agent over; the shared connection is opened without it.
+test("no host's alias forwards the agent, whatever its kind", () => {
   const cloud: LaptopHost = { ...remote, name: "forge-dev", kind: "cloud" };
-  const text = renderForgeSshConfig([cloud, remote], o);
-  const [c, r] = text.split("Host ").slice(1);
-  assert.match(c, /ForwardAgent no/);
-  assert.doesNotMatch(c, /ForwardAgent yes|HostKeyAlias/);
-  assert.match(r, /ForwardAgent yes/);
+  const text = renderForgeSshConfig([cloud, remote, lima], o);
+  assert.equal(text.match(/ForwardAgent no/g)?.length, 3);
+  assert.doesNotMatch(text, /ForwardAgent yes/);
+  assert.doesNotMatch(renderForgeSshConfig([cloud], o), /HostKeyAlias/);
 });

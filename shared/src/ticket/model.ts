@@ -50,6 +50,9 @@ export type Ticket = {
   // un gestionnaire sans sprint ne les donne pas.
   sprint?: Sprint | null;
   rank?: string | null;
+  // Les tickets qu'il attend (T-12) : facultatif, un gestionnaire qui ne connaît pas
+  // la donnée ne la donne pas, et aucun ticket n'y attend rien. Sans doublon, sans lui-même.
+  dependsOn?: string[];
 };
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
@@ -204,9 +207,11 @@ export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v 
 // Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
 export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
 
+const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTicketId) && new Set(v).size === v.length;
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -219,6 +224,7 @@ export function parseTicket(raw: unknown): Ticket {
     createdBy: field(raw, "ticket", "createdBy", nullOr(isLabel)),
     ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
     ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
+    ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
   };
 }
 

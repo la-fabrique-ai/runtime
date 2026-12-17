@@ -1,7 +1,7 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, SessionState, SessionUsage, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -9,11 +9,13 @@ import type {
 //
 // Format sur le fil, une ligne JSON dans chaque sens :
 //   {"op":"status"}                                  -> {"ok":true,"executors":[ExecutorStatus…]}
-//   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true}
+//   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true,"cleared":["<chemin sous le clone>"…]} (cleared : facultatif, les verrous git orphelins levés)
 //   {"op":"release","to":…}                          -> {"ok":true}
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
-//   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…}…]}
+//   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…,"top"?:…,"fromTicket"?:<bool>}…]}   (fromTicket : T-23, la base est le sommet d'un autre ticket)
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
+//   {"op":"replace","repository":…,"branch":…,"base":…}
+//                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
 //   tout refus                                       -> {"ok":false,"error":"…"}
 //
@@ -44,17 +46,25 @@ const KINDS: readonly string[] = ["dev", "rebase", "qa"];
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
-  assign(to: string, mission: MissionSpec): Promise<void>;
+  // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
+  assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
   release(to: string): Promise<void>;
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
+  // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
+  replace(branch: StackBranch): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
   // La base d'un dépôt (null : aucun commit) et si le miroir d'origine a cette
   // branche, ou `branch` quand il est donné.
-  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean }>;
+  // `fetchedAt` : l'instant (ms) du dernier fetch du miroir, null s'il n'y en a pas ; absent d'un
+  // hôte plus ancien. `pushedAt` : pour un dépôt que la machine de l'humain pousse, l'instant (ms) du
+  // dernier envoi reçu (null avant le premier) ; il remplace `fetchedAt`, qu'un envoi n'écrit pas.
+  // Absent d'un hôte plus ancien ou d'un dépôt qui n'est pas poussé.
+  base(repository: string, branch?: string): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null }>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -68,6 +78,10 @@ export interface HostApi {
   // Ce qu'a consommé la session Claude Code lancée sur `executor` avant `since` (le début
   // d'un passage) ; null : aucune (une autre session, un autre outil, pas de transcription).
   usage(executor: string, since: string): Promise<SessionUsage | null>;
+  // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet,
+  // `fixes-created` au Pilote, réveillé sur ce que forge a créé seul (ids seulement). Rend
+  // si la ligne a été tapée ; une session absente ou occupée n'est pas une erreur.
+  notify(to: string, what: "qa-stopped" | "fixes-created" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
 }
 
 const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;
@@ -106,7 +120,8 @@ export class HostError extends Error {}
 // Une requête restée sans réponse dans son délai : l'hôte a pu l'appliquer.
 export class HostTimeout extends HostError {}
 
-const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown"];
+// `paused` : un exécuteur que l'humain a mis en pause (forge team pause) ; il garde sa mission.
+const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused"];
 const MAX_REPLY = 4 * 1024 * 1024;
 
 type Obj = Record<string, unknown>;
@@ -195,6 +210,18 @@ function parseStack(r: Obj, asked: number): StackState[] {
     }
     return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind };
   });
+}
+
+function parseReplaced(r: Obj): ReplaceOutcome {
+  const { ok: _ok, ...o } = r;
+  if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
+  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits)) {
+    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits };
+  }
+  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"]) && isStr(o.reason) && isStr(o.detail)) {
+    return { kind: "needs-agent", reason: o.reason, detail: o.detail };
+  }
+  throw new Error("réponse replace invalide");
 }
 
 function parseWritten(r: Obj): { tickets: string[] } {
@@ -291,9 +318,10 @@ function parseRefreshed(r: Obj): Refreshed {
 export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeoutMs?: number } = {}): HostApi {
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const assignTimeoutMs = opts.assignTimeoutMs ?? 120_000;
+  // `replace` attend comme `assign` : le rejeu de l'hôte a un budget de 60 s (replay.ts), plus que `timeoutMs`.
   // Valide la réponse ; toute erreur de forme devient une HostError nommant l'op.
   const run = async <T>(request: Obj, pick: (r: Obj) => T): Promise<T> => {
-    const reply = await call(path, request.op === "assign" ? assignTimeoutMs : timeoutMs, request);
+    const reply = await call(path, request.op === "assign" || request.op === "replace" ? assignTimeoutMs : timeoutMs, request);
     try {
       return pick(reply);
     } catch (e) {
@@ -302,19 +330,33 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   };
   return {
     status: () => run({ op: "status" }, (r) => parseExecutors(r.executors)),
-    assign: (to, mission) => run({ op: "assign", to, mission }, () => undefined),
+    assign: (to, mission) => run({ op: "assign", to, mission }, (r) => {
+      if (r.cleared === undefined) return undefined;
+      if (!Array.isArray(r.cleared) || !r.cleared.every(isStr)) throw new Error("cleared invalide");
+      // Les noms viennent du clone d'un agent : seuls des chemins simples et courts, au plus vingt et un, passent.
+      return { cleared: (r.cleared as string[]).filter((n) => /^(?:\.git\/[A-Za-z0-9._@+\/-]{1,200}|\d{1,6} more)$/.test(n)).slice(0, 21) };
+    }),
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: (repository, branch) => run({ op: "base", repository, ...(branch === undefined ? {} : { branch }) }, (r) => {
       if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
-      return { base: r.base as string | null, present: r.present };
+      if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
+      if (r.pushedAt !== undefined && r.pushedAt !== null && typeof r.pushedAt !== "number") throw new Error("base invalide");
+      return {
+        base: r.base as string | null,
+        present: r.present,
+        ...(r.fetchedAt !== undefined && { fetchedAt: r.fetchedAt as number | null }),
+        ...(r.pushedAt !== undefined && { pushedAt: r.pushedAt as number | null }),
+      };
     }),
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
+    notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
   };
 }

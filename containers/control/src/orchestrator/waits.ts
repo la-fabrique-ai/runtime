@@ -1,0 +1,117 @@
+// Le lancement qui attend (T-12) : un ticket préparé (`dev`, ses sous-tâches créées) qui
+// attend d'autres tickets ne reçoit aucun exécuteur tant qu'une attente n'est pas satisfaite.
+// Satisfaite : le ticket attendu est `done` (ses pull requests fusionnées), rien d'autre.
+// Le tour de l'orchestrateur s'en sert avant de chercher les candidats.
+import { ConnectorError, stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import type { Connector } from "../tickets/connector.ts";
+import type { HostApi } from "./host-client.ts";
+
+export type Waits =
+  | { kind: "free" } // rien à attendre, ou tout est `done`
+  | { kind: "waiting"; on: string[] } // des tickets attendus ne sont pas encore `done`
+  | { kind: "cancelled"; on: string[] }; // un ticket attendu est annulé : arrêté, l'humain tranche
+
+// Un ticket attendu qui n'existe plus n'est jamais `done` : l'attente reste non satisfaite.
+export function waitsOf(ticket: Ticket, byId: Map<string, Ticket>): Waits {
+  const on = ticket.dependsOn ?? [];
+  const cancelled = on.filter((id) => byId.get(id)?.status === "cancelled");
+  if (cancelled.length > 0) return { kind: "cancelled", on: cancelled };
+  const open = on.filter((id) => byId.get(id)?.status !== "done");
+  return open.length > 0 ? { kind: "waiting", on: open } : { kind: "free" };
+}
+
+// Le miroir de chaque dépôt du ticket doit avoir été rafraîchi (fetch réussi) après
+// l'instant où l'orchestrateur a vu la dernière attente satisfaite : c'est ce qui
+// garantit que `origin/<base>` contient les pull requests fusionnées. Un hôte qui ne dit
+// pas l'instant de son dernier fetch ne le prouve pas : le ticket ne part pas.
+// Rend la raison de l'attente, ou null quand le miroir est à jour.
+export async function mirrorStale(ticket: Ticket, host: HostApi, since: number): Promise<string | null> {
+  for (const r of ticket.repositories) {
+    const b = await host.base(r.name, r.base);
+    if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;
+    // Un dépôt poussé par la machine de l'humain : la date du dernier envoi reçu tient lieu de fetch
+    // (un envoi n'écrit pas FETCH_HEAD). Avant le premier envoi, il n'y a rien à attendre de l'hôte.
+    if (b.pushedAt !== undefined) {
+      if (b.pushedAt === null || b.pushedAt < since) {
+        return `${r.name}: your machine has not pushed its mirror since the tickets it waits for were merged: run forge sync from your machine`;
+      }
+      continue;
+    }
+    if (b.fetchedAt === undefined) return `${r.name}: the host does not say when its mirror was fetched: update forge on the host`;
+    if (b.fetchedAt === null || b.fetchedAt < since) {
+      return `${r.name}: its mirror was not fetched since the tickets it waits for were merged: run forge sync (or wait for the host to refresh it)`;
+    }
+  }
+  return null;
+}
+
+// Un ticket qui attend un seul ticket du même dépôt part du sommet de la pile de ce ticket (T-23),
+// sans attendre sa fusion ni le miroir : la branche `agent/<dernière sous-tâche>` du ticket attendu.
+// `waited` : le ticket attendu avec ses sous-tâches et leurs PR fusionnées, ou null s'il n'existe plus.
+// `begun` : le ticket est déjà commencé (une sous-tâche confiée ou finie, un passage ouvert).
+// Rend la branche de départ, ou null : la branche par défaut du dépôt, avec la retenue de T-12.
+//  - plusieurs tickets attendus, un autre dépôt, ou aucune pile à lui (sans sous-tâche, ou toute
+//    fusionnée) : null ; un ticket ne part que d'une branche, sans commit de fusion ;
+//  - pas encore commencé : seulement quand le ticket attendu a passé sa QA (`human-review`,
+//    `pr-review`, `done`), jamais avant (ses branches sont encore réécrites par les correctifs) ;
+//    annulé, il ne retient plus rien : l'humain tranche (voir `cancelledWait`) ;
+//  - déjà commencé : il reste posé sur cette branche, quel que soit le statut du ticket attendu
+//    (renvoyé par l'humain, correctifs) ; la cascade le replace au besoin, comme une sous-tâche.
+// (Ce que `ticket.read` annonce est autre chose : voir `candidateBranch`, la candidate sans ces limites.)
+export const PASSED_QA: readonly string[] = ["human-review", "pr-review", "done"];
+
+export function startsFrom(
+  ticket: Ticket, waited: { ticket: Ticket; subtasks: Subtask[]; merged: Set<string> } | null, begun: boolean,
+  // Lecture seule : compter aussi les sous-tâches fusionnées du ticket attendu (voir `stackedOn`).
+  keepMerged = false,
+): string | null {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1 || waited === null || waited.ticket.id !== on[0]) return null;
+  if (ticket.repositories.length !== 1 || waited.ticket.repositories.length !== 1) return null;
+  const repository = ticket.repositories[0]!.name;
+  if (waited.ticket.repositories[0]!.name !== repository) return null;
+  const top = stackOf(waited.subtasks, repository, keepMerged ? new Set() : waited.merged).at(-1);
+  if (top === undefined) return null;
+  if (!begun && !PASSED_QA.includes(waited.ticket.status)) return null;
+  return `agent/${top.id}`;
+}
+
+// La branche que `ticket.read` annonce comme candidate (`startsFrom`, T-23) : le sommet de la pile
+// ENTIÈRE du seul ticket attendu (même dépôt), tant que ce ticket existe. Elle ne dit pas que le
+// ticket est posé dessus : la machine de l'humain décide de la limite (`forge ship`, `fetch`,
+// `review`), car la pile attendue peut être fusionnée (squash compris), réécrite, ou le ticket
+// replacé sur la base. Le contrôle ne la restreint donc ni par la fusion, ni par le statut.
+export function candidateBranch(
+  ticket: Ticket, waited: { ticket: Ticket; subtasks: Subtask[] } | null,
+): string | null {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1 || waited === null || waited.ticket.id !== on[0]) return null;
+  if (ticket.repositories.length !== 1 || waited.ticket.repositories.length !== 1) return null;
+  const repository = ticket.repositories[0]!.name;
+  if (waited.ticket.repositories[0]!.name !== repository) return null;
+  const top = stackOf(waited.subtasks, repository).at(-1);
+  return top === undefined ? null : `agent/${top.id}`;
+}
+
+// La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
+// attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
+// `keepMerged` (la lecture `ticket.read`, jamais le placement) : la pile du ticket attendu est
+// comptée entière, fusionnée ou non. Un ticket commencé reste posé sur cette branche du miroir, dont
+// ses commits descendent : `forge ship` n'en signe que ceux du ticket, quelle que soit la façon dont
+// le ticket attendu a été fusionné (fusion, squash, rebase).
+export async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean, keepMerged = false): Promise<string | null> {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1) return null;
+  try {
+    const waited = await tickets.getTicket({ id: on[0]! });
+    const started = begun || (await tickets.listRuns({ ticket: ticket.id })).length > 0;
+    if (waited.status === "cancelled" && !started) return null;
+    const subtasks = await tickets.listSubtasks({ ticket: waited.id });
+    const merged = mergedOf((await tickets.listComments({ ticket: waited.id })).comments);
+    return startsFrom(ticket, { ticket: waited, subtasks, merged }, started, keepMerged);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return null;
+  }
+}

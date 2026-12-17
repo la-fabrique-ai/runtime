@@ -35,33 +35,53 @@ const hosts = ${JSON.stringify(hosts)};
 const args = process.argv.slice(2);
 const dash = args.indexOf("--");
 const host = args[dash - 1];
-const req = JSON.parse(await text(process.stdin));
-fs.appendFileSync(home + "/calls", JSON.stringify({ host, verb: req.verb, params: req.params ?? {}, ...(req.by ? { by: req.by } : {}), forward: args.includes("-A") }) + "\\n");
+const session = args.some((a) => /rpc.*--session/.test(a));
 const dir = hosts.length === 1 ? home : home + "/" + host;
-if (!hosts.includes(host) || fs.existsSync(dir + "/offline")) process.exit(255);
-if (fs.existsSync(dir + "/outdated")) { console.error("Error: unknown command 'rpc'"); process.exit(1); }
+const gate = () => {
+  if (!hosts.includes(host) || fs.existsSync(dir + "/offline")) process.exit(255);
+  if (fs.existsSync(dir + "/outdated")) { console.error(session ? "Error: Unknown option '--session'" : "Error: unknown command 'rpc'"); process.exit(1); }
+};
 const file = (name) => dir + "/" + name + ".json";
 const read = (name) => JSON.parse(fs.readFileSync(file(name), "utf8"));
 const ok = (data) => ({ v: 1, ok: true, data });
-let answer;
-if (fs.existsSync(file(req.verb))) {
-  answer = read(req.verb);
-  if (Array.isArray(answer)) {
-    const n = Number(fs.existsSync(file(req.verb + ".n")) ? fs.readFileSync(file(req.verb + ".n"), "utf8") : "0");
-    fs.writeFileSync(file(req.verb + ".n"), String(n + 1));
-    answer = answer[Math.min(n, answer.length - 1)];
+// One request: record it, answer it (a session answers each line, an isolated request its only one).
+const serve = (req, before = () => {}) => {
+  fs.appendFileSync(home + "/calls", JSON.stringify({ host, verb: req.verb, params: req.params ?? {}, ...(req.by ? { by: req.by } : {}), forward: args.includes("-A") }) + "\\n");
+  before();
+  let answer;
+  if (fs.existsSync(file(req.verb))) {
+    answer = read(req.verb);
+    if (Array.isArray(answer)) {
+      const n = Number(fs.existsSync(file(req.verb + ".n")) ? fs.readFileSync(file(req.verb + ".n"), "utf8") : "0");
+      fs.writeFileSync(file(req.verb + ".n"), String(n + 1));
+      answer = answer[Math.min(n, answer.length - 1)];
+    }
+    if (answer && typeof answer === "object" && !("v" in answer) && !("exit" in answer)) answer = ok(answer);
+  } else if (req.verb === "tickets.list") answer = ok(read("tickets"));
+  else if (req.verb === "status") answer = ok(read("status"));
+  else if (req.verb === "ticket.read") {
+    answer = fs.existsSync(file("ticket-" + req.params.id)) ? ok(read("ticket-" + req.params.id))
+      : { v: 1, ok: false, error: { code: "not-found", message: "ticket not found: " + req.params.id } };
+  } else if (req.verb === "pilot.start") answer = ok({ running: false });
+  else if (req.verb.startsWith("pilot.")) answer = ok({});
+  else answer = ok({ ticket: req.params.id ?? "T-1", already: false, phase: null, pilot: null });
+  return answer;
+};
+if (session) {
+  gate();
+  const rl = (await import("node:readline")).createInterface({ input: process.stdin });
+  for await (const l of rl) {
+    const req = JSON.parse(l);
+    const answer = serve(req);
+    if ("exit" in answer) { if (answer.stderr) console.error(answer.stderr); process.exit(answer.exit); }
+    console.log(JSON.stringify({ ...answer, id: req.id }));
   }
-  if (answer && typeof answer === "object" && !("v" in answer) && !("exit" in answer)) answer = ok(answer);
-} else if (req.verb === "tickets.list") answer = ok(read("tickets"));
-else if (req.verb === "status") answer = ok(read("status"));
-else if (req.verb === "ticket.read") {
-  answer = fs.existsSync(file("ticket-" + req.params.id)) ? ok(read("ticket-" + req.params.id))
-    : { v: 1, ok: false, error: { code: "not-found", message: "ticket not found: " + req.params.id } };
-} else if (req.verb === "pilot.start") answer = ok({ running: false });
-else if (req.verb.startsWith("pilot.")) answer = ok({});
-else answer = ok({ ticket: req.params.id ?? "T-1", already: false, phase: null, pilot: null });
-if ("exit" in answer) { if (answer.stderr) console.error(answer.stderr); process.exit(answer.exit); }
-console.log(JSON.stringify(answer));
+} else {
+  const req = JSON.parse(await text(process.stdin));
+  const answer = serve(req, gate);
+  if ("exit" in answer) { if (answer.stderr) console.error(answer.stderr); process.exit(answer.exit); }
+  console.log(JSON.stringify(answer));
+}
 `;
 
 const HOST = (name: string) => ({ name, kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
@@ -83,6 +103,7 @@ import fs from "node:fs";
 const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
 fs.appendFileSync(home + "/forge-calls", JSON.stringify(args) + "\\n");
+if (args[0] === "sync") { console.log(JSON.stringify({ version: 1, repositories: [{ name: "web", refreshed: true, by: "agent", error: null }, { name: "api", refreshed: null, by: "deploy-key", error: null }] })); process.exit(0); }
 if (fs.existsSync(home + "/push-error.json")) { console.error(JSON.parse(fs.readFileSync(home + "/push-error.json", "utf8")).message); process.exit(1); }
 if (fs.existsSync(home + "/missed-notice.json")) console.error("pilot_notice_unconfirmed: tell the Pilot about the change.");
 console.log("Briefs sent.");

@@ -124,6 +124,8 @@ function laptop(
   return ctx;
 }
 
+// The admin connections forge opened: the ssh -fN calls to user@address.
+const adminOpens = (ctx: FakeContext) => ctx.calls.filter((c) => c[0] === "ssh" && c.includes("-fN") && c.at(-1)!.includes("@"));
 const attached = (ctx: FakeContext) => ctx.attachCalls.map((a) => a.argv.join(" "));
 const called = (ctx: FakeContext) => ctx.calls.map((c) => c.join(" "));
 // The labels of the questions asked (the fake prompt logs `label> ` or `label> [items]`).
@@ -520,8 +522,7 @@ test("a remote install asks its questions once and saves them first", async () =
   const rules: ExecRule[] = [{ match: "ssh -G github.com", stdout: "user git\nidentityagent /run/agent.sock\n" }];
   // The first connection fails: the answers are saved already.
   const first = laptop(world, {
-    rules, answers: ["acme", "", 2, "alice", 1, 2, "~/keys/admin"],
-    attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }],
+    rules: [...rules, { match: "ubuntu@203.0.113.10", code: 255 }], answers: ["acme", "", 2, "alice", 1, 2, "~/keys/admin"],
   });
   await assert.rejects(cmdInstall(first, REMOTE),
     /The first SSH connection step failed: the next forge install --host forge-acme offers to try again or to change these answers\./);
@@ -531,10 +532,9 @@ test("a remote install asks its questions once and saves them first", async () =
   ]);
   assert.match(asked(first)[3], /^Forge user name \(default .+\)$/);
   assert.match(asked(first)[4], /^Can this host start VMs for executors\?/);
-  assert.deepEqual(first.attachCalls.map((a) => a.argv), [[
-    "ssh", "-o", `UserKnownHostsFile=${knownHostsPath()}`, "-o", "IdentitiesOnly=yes",
-    "-o", "IdentityAgent=/run/agent.sock", "-i", join(home, "keys/admin"), "ubuntu@203.0.113.10", "true",
-  ]]);
+  const [opened] = adminOpens(first);
+  assert.ok(opened.includes("IdentityAgent=/run/agent.sock") && opened.includes(join(home, "keys/admin")), opened.join(" "));
+  assert.equal(adminOpens(first).length, 1);
   assert.deepEqual(loadHosts(), [{
     name: "forge-acme", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
     adminKey: join(home, "keys/admin"), exposure: "lan", identityAgent: "/run/agent.sock", done: [],
@@ -563,7 +563,7 @@ test("a remote install asks its questions once and saves them first", async () =
 const FAILED_FIRST = { match: "ubuntu@203.0.113.10", code: 255 };
 
 async function remoteFailedAtFirstConnection(world: World, listed = ["forge-acme"]): Promise<void> {
-  const first = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", 1, null], attachRules: [FAILED_FIRST] });
+  const first = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", 1, null], rules: [FAILED_FIRST] });
   await assert.rejects(cmdInstall(first, REMOTE), ForgeError);
   assert.deepEqual(loadHosts().map((h) => h.name), listed);
   assert.deepEqual(loadHosts().find((h) => h.name === "forge-acme")?.done, []);
@@ -587,13 +587,11 @@ test("trying again re-runs the first connection with the saved answers and asks 
   const saved = readFileSync(join(home, ".config/agent-forge/hosts.json"), "utf8");
   // null (no answer) also tries again.
   for (const answer of [1, null]) {
-    const ctx = laptop(world, { answers: [answer], attachRules: [FAILED_FIRST] });
+    const ctx = laptop(world, { answers: [answer], rules: [FAILED_FIRST] });
     await assert.rejects(cmdInstall(ctx, { ...OPTS, host: "forge-acme" }), /offers to try again or to change these answers/);
     assert.deepEqual(asked(ctx), [RETRY]);
-    assert.deepEqual(ctx.attachCalls.map((a) => a.argv), [[
-      "ssh", "-o", `UserKnownHostsFile=${knownHostsPath()}`, "-o", "IdentitiesOnly=yes",
-      "-i", forgeKeyPath("forge-acme"), "ubuntu@203.0.113.10", "true",
-    ]]);
+    assert.deepEqual(adminOpens(ctx).map((a) => a.at(-1)), ["ubuntu@203.0.113.10"]);
+    assert.ok(adminOpens(ctx)[0].includes(forgeKeyPath("forge-acme")));
     assert.equal(readFileSync(join(home, ".config/agent-forge/hosts.json"), "utf8"), saved);
   }
 });
@@ -607,6 +605,7 @@ test("forgetting the answers removes the host and lets --remote ask again", asyn
     e instanceof ForgeError && /forge install --remote 203\.0\.113\.10/.test(e.message));
   assert.deepEqual(asked(ctx), [RETRY]);
   assert.deepEqual(ctx.attachCalls, []);
+  assert.deepEqual(adminOpens(ctx), []);
   assert.deepEqual(loadHosts(), []);
   assert.equal(existsSync(join(home, ".config/agent-forge/hosts/forge-acme")), false);
   assert.deepEqual(changedOutsideForge(before, snapshot(home)).changed, [
@@ -621,7 +620,7 @@ test("forgetting the answers removes the host and lets --remote ask again", asyn
   assert.equal(asked(fresh)[0], "Host name: forge-<name>");
   assert.ok(!asked(fresh).includes(RETRY));
   assert.equal(loadHosts()[0].admin, "debian");
-  assert.equal(fresh.attachCalls[0].argv.at(-2), "debian@203.0.113.10");
+  assert.equal(adminOpens(fresh)[0].at(-1), "debian@203.0.113.10");
 });
 
 test("a remote admin that accepts the GitHub key uses its public half", async () => {
@@ -633,10 +632,14 @@ test("a remote admin that accepts the GitHub key uses its public half", async ()
   assert.equal(h.exposure, "public");
   assert.ok(readFileSync(inventoryPath("forge-acme"), "utf8")
     .includes(`ansible_ssh_private_key_file: "${forgeKeyPath("forge-acme")}"`));
-  assert.deepEqual(ctx.attachCalls[0].argv, [
-    "ssh", "-o", `UserKnownHostsFile=${knownHostsPath()}`, "-o", "IdentitiesOnly=yes",
-    "-i", forgeKeyPath("forge-acme"), "ubuntu@203.0.113.10", "true",
-  ]);
+  // One admin connection, opened without the agent, in front of a message; the playbook gets its socket by the environment.
+  const [opened, ...more] = adminOpens(ctx);
+  assert.deepEqual(more, []);
+  assert.ok(opened.includes("-i") && opened.includes(forgeKeyPath("forge-acme")) && opened.includes("ForwardAgent=no") && opened.at(-1) === "ubuntu@203.0.113.10", opened.join(" "));
+  // Closed when the install ends.
+  assert.ok(ctx.calls.some((c) => c[0] === "ssh" && c.includes("exit") && c.at(-1) === "ubuntu@203.0.113.10"));
+  const play = ctx.attachCalls.find((a) => a.argv[0] === "ansible-playbook")!;
+  assert.match(play.opts?.env?.ANSIBLE_SSH_ARGS ?? "", /ControlPath=\S*admin-/);
 });
 
 test("a remote re-run finds its host by address or by name", async () => {
@@ -1074,8 +1077,6 @@ const metadataFlags = (): unknown[] => {
   return [vars.dev_metadata_enabled, vars.relay_metadata_enabled];
 };
 
-const devFirst = (address: string) =>
-  `ssh -o UserKnownHostsFile=${knownHostsPath()} -o IdentitiesOnly=yes -o ForwardAgent=no -i ${forgeKeyPath("forge-dev")} ubuntu@${address} true`;
 const galaxy = () =>
   `ansible-galaxy collection install -r ${CHECKOUT}/host/ansible/requirements.yml -p ${join(home, ".local/share/agent-forge/collections")}`;
 // The dev VM's playbook with the relay link, then the relay's.
@@ -1111,11 +1112,11 @@ test("a new cloud host: settings asked, infra applied, address recorded, contrib
   // relay's setup, herdr.
   assert.ok(called(ctx).includes("ssh-keyscan -T 5 203.0.113.20"), called(ctx).join("\n"));
   assert.ok(called(ctx).includes("ssh-keyscan -T 5 203.0.113.21"), called(ctx).join("\n"));
+  // By address, not by the alias, and opened once each, without the agent.
+  assert.deepEqual(adminOpens(ctx).map((c) => c.at(-1)), ["ubuntu@203.0.113.20", "ubuntu@203.0.113.21"]);
+  assert.ok(adminOpens(ctx).every((c) => c.includes("ForwardAgent=no")));
   assert.deepEqual(attached(ctx), [
     `tofu -chdir=${CHECKOUT}/contributor/infra/aws apply -var-file=${join(hostDir("forge-dev"), "tofu.tfvars.json")}`,
-    // By address, not by the alias: the alias's ForwardAgent no would not apply.
-    devFirst("203.0.113.20"),
-    devFirst("203.0.113.21"),
     galaxy(),
     ...playbooks(),
     `ssh -o UserKnownHostsFile=${knownHostsPath()} -o IdentitiesOnly=yes -o ForwardAgent=no -i ${forgeKeyPath("forge-dev")} ` +
@@ -1142,9 +1143,8 @@ test("the relay's first connection happens while its key is unknown", async () =
   assert.deepEqual(metadataFlags(), [false, true]);
   // The dev VM's wait is the admin's login, the relay's a key scan.
   assert.deepEqual(called(ctx).filter((c) => c.startsWith("ssh-keyscan")), ["ssh-keyscan -T 5 203.0.113.21"]);
-  const first = attached(ctx).indexOf(devFirst("203.0.113.21"));
-  assert.ok(first >= 0 && first < attached(ctx).indexOf(galaxy()), attached(ctx).join("\n"));
-  assert.ok(!attached(ctx).includes(devFirst("203.0.113.20")), attached(ctx).join("\n"));
+  // The relay's, where its key is asked about, then the dev VM's for its playbook: one each.
+  assert.deepEqual(adminOpens(ctx).map((c) => c.at(-1)), ["ubuntu@203.0.113.21", "ubuntu@203.0.113.20"]);
   assert.ok(asked(ctx).includes(TRUSTED_LABEL), asked(ctx).join("\n"));
   const host = loadHosts()[0];
   assert.equal(host.relayAddress, "203.0.113.21");
@@ -1229,7 +1229,7 @@ test("a cloud host whose first connection failed is retried, never forgotten", a
   saveCloudSettings("forge-dev", CLOUD_SETTINGS);
   const state = join(hostDir("forge-dev"), "terraform.tfstate");
   writeFileSync(state, "{}\n");
-  const ctx = cloudLaptop({ attachRules: [{ match: "ubuntu@203.0.113.20", code: 255 }] });
+  const ctx = cloudLaptop({ rules: [{ match: "ubuntu@203.0.113.20", code: 255 }] });
   await assert.rejects(cmdInstall(ctx, { checkout: CHECKOUT, host: "forge-dev", sleep: noWait }),
     /The VM step failed: run forge cloud create --host forge-dev to resume there\./);
   assert.ok(attached(ctx).some((a) => a.startsWith("tofu ") && a.includes(" apply ")), attached(ctx).join("\n"));
@@ -1379,7 +1379,7 @@ test("a host that does not answer at a step is said unreachable, not refused", a
   // No token is asked of a host that did not answer.
   assert.ok(!asked(ctx).includes("Claude token"), asked(ctx).join("\n"));
 
-  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1, 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
+  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1, 1], rules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
   await assert.rejects(cmdInstall(remote, REMOTE), (e: Error) => e instanceof HostUnreachable);
 });
 

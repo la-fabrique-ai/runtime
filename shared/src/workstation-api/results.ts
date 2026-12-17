@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/agent.ts";
 import type { HeldMission, SessionState } from "../container-api/missions.ts";
 import type { ProjectMember } from "../config/project-config.ts";
+import { launchSchema } from "./launch.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -21,8 +22,31 @@ export const statusResult = z.looseObject({
 });
 
 export const ticketsListResult = z.looseObject({
-  tickets: z.array(z.looseObject({ id: str, title: str, status: str })),
+  // `briefs` : les chemins `<dossier>/<fichier>` des briefs du ticket ; absent d'un hôte plus ancien.
+  tickets: z.array(z.looseObject({ id: str, title: str, status: str, briefs: z.array(str).optional() })),
   problems: z.array(str),
+});
+
+// Les jeux de briefs de l'hôte : des valeurs (octets, date ISO), pas des phrases. `pilot` : les fichiers
+// que le Pilote y a écrits et qui n'ont pas été rapatriés.
+export const briefsListResult = z.looseObject({
+  sets: z.array(z.looseObject({ set: str, files: z.number(), bytes: z.number(), modified: str, pilot: z.number() })),
+});
+
+// Le projet et la taille de la forge : ce que `forge team project-read` rend, sans `version`, sans `kept`
+// (des clés de config) ni `publicKeys` (la moitié publique des clés de déploiement : la console n'en a pas
+// l'usage). `deployKey` dit seulement qu'une clé est déclarée. Aucun jeton, aucun chemin de clé.
+export const projectReadResult = z.looseObject({
+  project: z.looseObject({
+    repositories: z.record(str, z.looseObject({ repo: str, deployKey: z.boolean(), base: strOrNull })),
+    executors: z.looseObject({ count: z.number(), memory: strOrNull }),
+    control: z.looseObject({ memory: strOrNull }),
+  }).nullable(),
+  vm: z.boolean(),
+  host: z.looseObject({ memoryBytes: z.number(), cpus: z.number(), reserveBytes: z.number(), rootDisk: str.optional() }),
+  bases: z.record(str, strOrNull),
+  read: z.record(str, z.boolean()),
+  studio: z.looseObject({ origin: str, backlog: str, epic: str, repository: str, organisation: str.optional() }).nullable(),
 });
 
 export const ticketReadResult = z.looseObject({
@@ -31,6 +55,9 @@ export const ticketReadResult = z.looseObject({
   requests: z.array(loose),
   comments: z.array(loose),
   preparation: loose.nullable().optional(),
+  // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
+  reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
+  prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
 });
@@ -74,6 +101,14 @@ export const agentsResult = z.looseObject({
   models: loose.optional(),
 });
 
+// Ce que le clone d'un exécuteur porte d'une branche : `commits`, ceux que le miroir d'équipe n'a pas, sont ce que
+// executor.abandon abandonnerait ; `tip` est la pointe à renvoyer pour agir.
+export const executorBranchResult = z.looseObject({
+  executor: str, repository: str, branch: str, tip: str, commits: z.number(), behind: z.number(),
+  onBranch: z.boolean(), dirty: z.number(), marked: z.boolean(), held: strOrNull,
+});
+export const executorAbandonResult = z.looseObject({ executor: str, repository: str, branch: str, abandoned: z.number(), tip: str });
+
 export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
 export const pilotOpenResult = z.looseObject({ warnings });
@@ -115,5 +150,15 @@ export type StatusTicketLine = {
   id: string; title: string; status: string; priority: number; waiting: number; held?: boolean;
   // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
+  // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux. Absents d'un contrôle d'avant.
+  dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
+  // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
+  pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
+  // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
+  startsFrom?: { ticket: string; branch: string } | null;
 };
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null };
+// `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
+
+// Ce que rendent launch.read et launch.write : la liste de lancement du projet, null quand il n'en a pas.
+export const launchResult = z.looseObject({ launch: launchSchema.nullable() });

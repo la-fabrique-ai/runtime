@@ -279,6 +279,35 @@ test("the agents' settings are read and written through the protocol", async (t)
   ]);
 });
 
+// The launch list (the console's Paramètres page): the host's schema is checked before anything leaves this machine,
+// and only an explicit null removes it.
+const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [{ name: "Web", dir: "apps/web", run: "pnpm dev", url: "http://localhost:3000/" }] };
+
+test("the launch list is read and written through the protocol", async (t) => {
+  const r = runtime(t);
+  r.put("launch.read", { launch: null });
+  r.put("launch.write", { launch });
+  assert.deepEqual((await r.action("launch.read", {})).data, { launch: null }); // no list, no preview of main
+  assert.deepEqual((await r.action("launch.write", { launch })).data.launch, launch);
+  assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("launch.")).map((c) => [c.verb, c.params]), [["launch.read", {}], ["launch.write", { launch }]]);
+  // With a list, the base branch's preview: forge preview --main, on this host, the click being the yes.
+  r.put("launch.read", { launch });
+  assert.deepEqual((await r.action("launch.read", {})).data.previewMain?.slice(1), ["preview", "--main", "--yes", "--host", "forge-dev"]);
+});
+
+test("a launch list the host's schema refuses, or a payload without one, never reaches the host", async (t) => {
+  const r = runtime(t);
+  r.put("launch.write", { launch: null });
+  const outside = { ...launch, services: [{ ...launch.services[0], dir: "../elsewhere" }] };
+  assert.match((await r.action("launch.write", { launch: outside })).error.message, /services\.0\.dir/);
+  const twice = { setup: [], services: [{ name: "A", run: "a", ports: [4000] }, { name: "B", run: "b", ports: [4000] }] };
+  assert.match((await r.action("launch.write", { launch: twice })).error.message, /same port/);
+  assert.equal((await r.action("launch.write", {})).error.code, "failed"); // never read as a removal
+  assert.equal(r.calls().filter((c) => c.verb === "launch.write").length, 0);
+  assert.equal((await r.action("launch.write", { launch: null })).data.launch, null);
+  assert.deepEqual(r.calls().filter((c) => c.verb === "launch.write").map((c) => c.params), [{ launch: null }]);
+});
+
 // ---------------------------------------------------------------- the writes
 
 // A ticket in preparation as ticket.read gives it: its Pilot's questions under `preparation.questions` (docs/reading.md).
@@ -407,11 +436,25 @@ test("an answer in doubt is read back once: the same text is a success, another 
   }
 });
 
+test("the tickets of the briefs are asked in every status: a folder whose tickets are done keeps them", async (t) => {
+  const r = runtime(t);
+  r.put("tickets.list", { tickets: [{ ...line("T-1", "done"), briefs: ["shop/a.md"] }, { ...line("T-2", "dev"), briefs: [] }], problems: [] });
+  assert.deepEqual((await r.action("briefs.tickets", {})).data, { host: "forge-dev", tickets: [{ key: "T-1", title: "Ticket T-1", status: "done", paths: ["shop/a.md"] }], unread: 0 });
+  assert.deepEqual(r.calls().at(-1)?.params.statuses, ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"]);
+});
+
 test("retry and cancel send their gesture once for the selected ticket and host", async (t) => {
   const r = runtime(t, ["forge-local", "forge-dev"]);
   assert.deepEqual(await r.action("tickets.retry", { issueKey: "T-7", host: "forge-dev" }), { data: null });
   assert.deepEqual(await r.action("tickets.cancel", { issueKey: "T-7", host: "forge-local" }), { data: null });
   assert.deepEqual(r.calls().map((c) => [c.host, c.verb, c.params]), [["forge-dev", "ticket.retry", { id: "T-7" }], ["forge-local", "ticket.cancel", { id: "T-7" }]]);
+});
+
+test("adding and removing a wait send their gesture once, with the ticket waited for", async (t) => {
+  const r = runtime(t, ["forge-local"]);
+  assert.deepEqual(await r.action("tickets.depend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(await r.action("tickets.undepend", { issueKey: "T-7", on: "T-2", host: "forge-local" }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.verb, c.params]), [["ticket.depends-add", { id: "T-7", on: "T-2" }], ["ticket.depends-remove", { id: "T-7", on: "T-2" }]]);
 });
 
 test("a message to the Pilot goes with its conversation, and a refusal keeps its code", async (t) => {
@@ -483,6 +526,31 @@ test("briefs.push still runs the console's forge, and reads the set back after a
   r.put("push-error", { message: "brief_receipt_failed: the host could not confirm" });
   r.put("brief.read", { set, files: [] });
   assert.equal((await r.action("briefs.push", { folder })).data.set, set);
+});
+
+// T-41: the host holds a version of a brief that this machine never saw: the deposit button says so, with the remedy.
+test("briefs.push says a refusal for a version not seen as brief_stale, naming the brief and forge briefs pull", async (t) => {
+  const r = runtime(t);
+  const folder = mkdtempSync(join(tmpdir(), "briefs-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  r.put("push-error", { message: "Error: brief_push_refused: forge-dev refused the push: Error: the deposit is refused: story.md is at version 4 on the host, you last saw 3: forge briefs pull first, then push again" });
+  const reply = await r.action("briefs.push", { folder, name: "notes" });
+  assert.equal(reply.error.code, "brief_stale");
+  assert.match(reply.error.message, /story\.md/);
+  assert.match(reply.error.message, /forge briefs pull/);
+  // Any other refusal stays the generic one.
+  r.put("push-error", { message: "Error: brief_push_refused: the folder is not a folder" });
+  assert.notEqual((await r.action("briefs.push", { folder, name: "notes" })).error.code, "brief_stale");
+});
+
+// The button runs the human's own `forge sync` (its agent forwarding is the command's, tested with it); the engine reads
+// which repositories no background pass refreshes from what the last pass wrote.
+test("sync.run runs forge sync for the host and names the repositories fetched with the agent; sync.mirrors reads the list a pass wrote", async (t) => {
+  const r = runtime(t);
+  assert.deepEqual((await r.action("sync.mirrors", {})).data, { manual: [] });
+  const reply = await r.action("sync.run", {});
+  assert.deepEqual(reply.data, { manual: ["web"], refreshed: ["web"], failed: [] });
+  assert.deepEqual(r.forgeCalls()[0], ["sync", "--json", "--host", "forge-dev"]);
 });
 
 // ---------------------------------------------------------------- the mapping, moved from the old fixture unchanged
@@ -685,4 +753,27 @@ test("a refusal of an agents setting keeps the host's reason", async (t) => {
   r.put("agents.write", refusal("usage", "profile: effort must be null or, for codex, one of low, medium, high, xhigh"));
   const reply = await r.action("agents.set", { target: "T-3/qa", profile: { agent: "codex", model: null, effort: "max" } });
   assert.match(reply.error.message, /effort must be null or, for codex/);
+});
+
+// Règle 5 : le geste de la console envoie ticket.priority pour le ticket et l'hôte choisis ; une valeur hors bornes n'envoie rien.
+test("priority sends ticket.priority once for the selected ticket and host; a value outside 0 to 4 sends nothing", async (t) => {
+  const r = runtime(t, ["forge-local", "forge-dev"]);
+  assert.deepEqual(await r.action("tickets.priority", { issueKey: "T-7", host: "forge-dev", priority: 2 }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.host, c.verb, c.params]), [["forge-dev", "ticket.priority", { id: "T-7", priority: 2 }]]);
+  assert.ok((await r.action("tickets.priority", { issueKey: "T-7", host: "forge-dev", priority: 5 })).error);
+  assert.equal(r.calls().length, 1);
+});
+
+test("a ticket replaced on its base: the page's model says what each sub-task waits for, and where the replacement stands", async (t) => {
+  const r = runtime(t);
+  r.put("ticket-T-3", whole("dev", { mission: { spec: "Texte", answers: null, split: "…" }, subtasks: [
+    subtask("T-3.1", "done", { reason: "rebase" }), subtask("T-3.2", "ready", { reason: "rebase" }), subtask("T-3.3", "done"),
+  ] }));
+  const { data } = await r.action("missions.show");
+  assert.deepEqual(data.plan.tickets.map((x: any) => [x.id, x.waits]), [["T-3.1", undefined], ["T-3.2", "replace-waiting"], ["T-3.3", "to-replace"]]);
+  assert.deepEqual(data.replacement, { state: "waiting-executor", current: "T-3.2", done: ["T-3.1"], next: ["T-3.3"], waitsForExecutor: true });
+  // The same reading without a replacement under way says nothing of it (a host from before sends no reason at all).
+  r.put("ticket-T-3", whole("dev", { mission: { spec: "Texte", answers: null, split: "…" }, subtasks: [subtask("T-3.1", "done"), subtask("T-3.2", "ready", { reason: null })] }));
+  const plain = (await r.action("missions.show")).data;
+  assert.equal(plain.replacement, undefined);
 });

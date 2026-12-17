@@ -22,8 +22,9 @@ forge project
   another one, or a `git clone` into a folder you name (next to the current
   clone by default, never inside it), after a yes (see
   [The working clone](#the-working-clone));
-- **how the host refreshes it**: from your machine (`forge sync`, through your
-  SSH agent), or with a deploy key the host uses by itself. A deploy key is
+- **how the host refreshes it**: from your machine (`forge sync` by hand or
+  the console's button, through your SSH agent; nothing refreshes it in the
+  background), or with a deploy key the host uses by itself. A deploy key is
   created on the host; the guide shows its public half and the repository's
   deploy-keys page, `https://github.com/<owner>/<repo>/settings/keys/new`: add
   it **read-only** (leave write access off), then answer `check`, and the host
@@ -39,9 +40,12 @@ forge project
 - **the executors' kind**, only on a host that can start a VM (QEMU and
   `/dev/kvm`): containers, or VMs where the agent is root. The guide says
   what a VM costs (minutes to start, its memory held, a restart for a change
-  of memory, CPU, disk or repositories), then asks each VM's root disk (the
-  profile's size by default) and the apt packages installed in it (see
-  [VM executors](executors.md#vm-executors));
+  of memory, CPU, disk or repositories). The question opens on the kind in
+  place; keeping it asks nothing more. Going to VMs asks each VM's disk (a number of GiB, like the memory; the
+  profile's size, the host's `limits.rootDisk` read from the host (50 GiB by default), by default,
+  shown as a number too), its CPUs (see below) and the apt packages installed
+  in it, with an example and the reminder that the agent installs what is missing
+  itself (see [VM executors](executors.md#vm-executors));
 - **where the briefs live**: a folder of the working clone (`docs/briefs`
   offered), a folder of its own, or later, and the set's name. It is kept on
   your machine, so that `forge briefs push` and `forge briefs pull` need no
@@ -55,8 +59,9 @@ deploy key) and its default branch; a repository it cannot read stops the
 guide before the team, with what to check. The repositories read with your
 agent go through one forwarded connection, whatever their number: one touch
 of a hardware key for that connection, then one for each fetch from GitHub.
-It ends on
-`Next: forge team up --host <host>`.
+It ends on a separate final block: `forge team up --host <host>`, alone on its
+line, with what that creates and that it can wait. The block is coloured only
+on a terminal (never when piped, with `NO_COLOR`, or with `--json`).
 
 Run again on a host that has a project, `forge project` first checks the
 repositories the host has never read (showing a deploy key's public half
@@ -67,7 +72,22 @@ and offers to add a repository, change the size, change how a repository is
 refreshed, change a clone's path, change the briefs folder or remove a
 repository; on a host that can start a VM, or for a project of VMs, also
 change the executors' kind (the executors already made stay as they are
-until removed: [VM executors](executors.md#vm-executors)). While a repository does not read, it ends on 1, and `forge init`
+until removed: [VM executors](executors.md#vm-executors)). A project of VMs
+has one entry per setting of its own: the CPUs of each VM, the disk, and
+the apt packages, which are added or removed one at a time (the others stay,
+and nothing else is asked). Every question opens on the value in place.
+Before writing, the guide says what the change does to the team that runs:
+nothing, an install of the apt packages in each VM, a restart of each VM (a
+change of memory, CPUs or disk), or, for anything else (a repository, the
+number of executors, a size), `forge team up`, which converges the whole team.
+It names each VM executor and whether it holds a mission. After writing it
+offers to apply it now, and applies only that: `forge-host team apply install`
+and/or `restart` on the host, never a whole converge. A VM that holds a mission
+is never restarted or installed into: it is marked, takes no new mission, and
+the host does the work once the mission is released (the restart of a free VM
+the host already does). `forge team up` keeps its role, converging everything
+on request; like `apply`, it no longer installs packages in a VM that holds a
+mission, it marks it. While a repository does not read, it ends on 1, and `forge init`
 comes back to it rather than going on to the team. « Change the size »
 asks which: the executors (their number and size, beside the control
 container's size as it is set) or the control container (2 GiB by default and
@@ -84,8 +104,8 @@ it; when the tickets cannot be read (the control container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
-`forge project --json` prints the project as the host has it,
-without any key's path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
+`forge project --json` prints the protocol's answer for the project (`project.read`),
+without any key or key path (see [Reading the tickets from your machine](reading.md#forge-project---json)).
 
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
 settings of [Configuration](#configuration), which stays the reference: the
@@ -117,6 +137,35 @@ container gets the profile's 75% of the host's memory, and a few of those add
 up to more than the host has. These 2 × 2 GiB, plus the control container's
 2 GiB, are what `forge team converge` adds up, and it warns when they exceed
 the host's memory minus what the host keeps for itself (640 MiB by default).
+
+A project also has a preview container, `agent-preview`, built at the first
+preview: the launch list runs there instead of on your machine
+([the design](superpowers/specs/2026-12-14-host-preview-design.md)). It takes
+`preview.memory` (`"preview": { "memory": "2GiB" }`, 2 GiB without it) only
+while a preview runs. It gets the executors' image, network rules (strict when
+they are) and environment file (`executors.env`), the repositories' mirrors
+read-only, and nothing else: no agent login, no git identity, no way to call
+the host. The agents' code reads that environment file, in the executors and
+in the preview: put test values in it, never a production key.
+
+The launch list, kept on the host (`launch.json`, written with `forge call
+launch.write`), says what the preview runs: steps, run one after the other (`pnpm install`), then services, run
+together, each in a folder of the repository. A service with a page gives its
+`url` with its port (`http://localhost:3000`); `ports` adds other ports to
+forward (a WebSocket, Mailpit's `8025`), at most four per service and eight in
+all. A port the list does not name is never forwarded. A service reads the
+address the Mac shows for a forwarded port in `FORGE_PREVIEW_URL_<port>`.
+An example list, and what a preview does: [Previewing a ticket](preview.md).
+
+When you change the sizes of a project that already runs, `forge project` asks
+the host what the change would make wait before it asks to write (only VM
+executors wait; a project of container executors has nothing to preview): an executor
+that holds a mission keeps its old size until it is free and restarted, so the
+new ones cannot all be created at once. The guide prints the `WAITING:` lines
+(which instance, what, how much memory is missing) and still lets you write;
+`forge team up` then creates what waits as the room appears
+([executors](executors.md#vm-executors)). A host older than this check gives no
+preview.
 
 The sizes `forge project` offers rest on one measure, on a real host after two
 days of small tickets with QA in a browser: a peak of 1.54 GiB for the control
@@ -219,12 +268,15 @@ It asks for the instance's URL and an API token, nothing else. Use a token
 with the write scope: its owner needs permission to read the backlog, comment
 on tasks and transition their status. A read-only token still imports tasks
 and leaves publications pending; the command says so and asks first. The
-command checks the token against the Studio, takes the backlog when the token
+command checks the token against the Studio and names the organisation the
+token belongs to, when the Studio has organisations (a token sees the backlogs
+of one organisation only), takes the backlog when the token
 reads only one (otherwise you pick it), lists the backlog's open epics for you
 to pick, and takes the project's repository when there is only one. The host
 keeps the token in a private file next to its configuration (directory 0700,
 file 0600, outside every directory mounted in a container) and writes
-`project.tickets.studio`; then `forge team up` installs the token in the
+`project.tickets.studio`, with the token's organisation (`organisation`, its
+slug) when the Studio gave one; then `forge team up` installs the token in the
 control container for `forge-orch`. The control must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
@@ -247,7 +299,20 @@ the import retries the interrupted request. A scan stops and reports a
 pagination problem after 1,000 pages if more remain.
 
 To change the token, the URL or the epic, run `forge connect studio` again and
-choose to change it. To disable the bridge, run it again and choose
+choose to change it. A new token for the same Studio must belong to the same
+organisation: the command refuses one of another organisation, since the
+tasks already imported are out of its reach. To move the project to another
+organisation, disconnect first, then connect again.
+
+When `project.tickets.studio` names an organisation, the control checks the
+token against it (`GET /api/v1/me`) before the bridge sends anything with it.
+A token of another organisation sends nothing: `forge tickets` reports that it
+belongs to another organisation, and you reconnect with a token of the right
+one (`forge connect studio`). Once written, the organisation stays required:
+a token for which the Studio names no organisation sends nothing either, and
+`forge tickets` reports it. A bridge without `organisation` (connected to a
+Studio from before organisations, or by an older forge) is not checked; run
+`forge connect studio` again to record it. To disable the bridge, run it again and choose
 disconnect: this removes the `studio` member, the token file and the control
 container's credential.
 
@@ -292,6 +357,9 @@ The same settings, without the command:
      "credential": "~/.config/studio-example/api-token"
    }
    ```
+
+   `"organisation": "<slug>"` is optional: the slug of the Studio organisation
+   the token must belong to (the bridge refuses a token of another one).
 
 3. From your computer, run `forge team up --host "$host"`. The host needs a
    version of forge that includes the bridge. Converge installs the token
@@ -416,8 +484,15 @@ same way.
 
 The creation command, with its `Idempotency-Key`, is saved in the hidden
 `.studio-exports/` folder before it is sent. After a lost answer the same
-command goes again and the Studio returns the same task; the epic is not read
-until then, so the new task is never imported as another ticket. A definite
+command goes again and the Studio returns the same task. A creation that
+fails in a way that may pass (a network error, a 5xx such as a 500) keeps its
+command and waits before the next try: 20 seconds, doubled after each failure,
+up to one hour. `forge tickets` reports it, with the thing to check (for
+example the backlog's last item number in the Studio), and the rest of the
+import (tasks, sprints, ranks, publications) goes on while it waits; no new local ticket is exported until it is
+created or its command is removed. If the
+Studio had created the task before the failure, the same command still returns
+it later; adopting the item twice is refused and reported. A definite
 refusal (400, 403, 404, 413 or 422) creates nothing: the saved command goes
 and `forge tickets` reports it, with code `studio-import`, and the next pass
 tries again. A token without the write scope stops the exports of the pass at
@@ -493,12 +568,37 @@ stays the same from one attempt to the next.
 The body waits in the orchestrator's state
 (`~/.local/share/agent-forge/orchestrator/<project>/studio-agent-runs/` on the
 host) until the Studio answers 201, or 200 with `replayed: true`. A refusal that
-cannot change (400, 404, 409 for an id sent to another task, 413, 422) drops
-the report; another failure is retried after 20 seconds, doubling up to one
+cannot change (400, 409 for an id sent to another task, 413, 422) drops
+the report; a 404 never does (see [a backlog renamed in Le Studio](#a-backlog-renamed-in-le-studio)); another failure is retried after 20 seconds, doubling up to one
 hour, and a 401 or a token without the write scope pauses every report. None of
 this holds a mission back: a failure is written to the orchestrator's log,
 and `forge tickets` shows the reports still waiting with code `studio-import`.
 Sessions of Codex or OpenCode are not reported.
+
+### A backlog renamed in Le Studio
+
+Renaming a backlog in Le Studio rewrites the key of each of its items
+(`OLD-12` becomes `NEW-12`) and the old key answers 404. Renaming is a single
+event: Runtime does not look for the new key by itself, and the human fixes the
+setting.
+
+- **Nothing is dropped on a 404.** The journey events and the agent-run reports
+  of a task stay in the orchestrator's state and are retried (20 seconds,
+  doubling up to one hour). The orchestrator reports a problem that names the
+  backlog and the task, says the backlog was probably renamed or deleted, and
+  names the command that fixes it. Only a refusal that cannot change (400, 403,
+  409, 413, 422) drops an event.
+- **The squad's pause is never lifted by an error.** A failed read of the squad,
+  a 404 included, keeps the last known state and reports a problem. "No pause"
+  is read only from an answer that says so.
+- **After the fix, everything resumes by itself.** Run `forge connect studio`
+  again with the new backlog key. When the import sees a task it already
+  knows (by its UUID, from the same origin) under another key, it updates the
+  `studio-key` and `studio-backlog` recorded in the ticket, so the journey
+  events, agent-run reports and publications that were waiting go to the new
+  key. No prefix to declare and no file to edit by hand.
+- **What was lost before the fix is not redone.** Events and reports that an
+  earlier version dropped on a 404 are not rebuilt.
 
 ### Executors have a `.env`
 
@@ -660,8 +760,10 @@ Both files live on the host and are optional; `forge setup` reads them.
 
   - `network.ipv4Address`: the bridge's address, a /27 or wider inside
     `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`;
-  - `limits`: per container. `cpu` is `null` (no limit), a number or a CPU
-    set; `memory` a size or a percentage of the host's; `rootDisk` is a guard
+  - `limits`: per container. `cpu` is `null` (the default: from 4 host CPUs,
+    forge's containers, the control container included, run on the range
+    `1-(N-1)` and CPU 0 stays with the host; below 4, no limit), a number or a
+    CPU set, which then wins; `memory` a size or a percentage of the host's; `rootDisk` is a guard
     rail, not a hard limit.
 
   - `project` (optional, `null` by default): the project of
@@ -677,6 +779,19 @@ Both files live on the host and are optional; `forge setup` reads them.
       `kind` (`"container"`, the default, or `"vm"`: see
       [VM executors](executors.md#vm-executors)); with `"vm"` only,
       `disk` (a size) and `packages` (at most 64 apt package names);
+    - `executors.cpu` (a whole number, at least 1, or `null`): for a
+      container, its CPU limit (when absent, the range above, or none below 4 host CPUs). For a VM, its number of
+      CPUs: Incus gives a VM one CPU without a limit, so forge always sets
+      one. When `cpu` is absent, a `limits.cpu` of the VM profile
+      is used; otherwise, from 4 host CPUs, forge pins the VM to the range
+      `1-(N-1)` (8 CPUs: `1-7`), so CPU 0 stays with the host; below 4 CPUs it
+      picks the host's CPUs minus one, at least 1. Whatever the number of VMs:
+      the VMs share the CPUs, they are not divided. `forge project` asks it for VMs, showing it as
+      automatic when `cpu` is `null` (Enter leaves it unwritten; only a typed number is written,
+      `auto` puts a written one back to `null`), and refuses more CPUs than the host has;
+      choosing containers afterwards keeps `cpu` (it is then a container's
+      CPU limit). A VM made before this keeps one CPU until
+      its next restart, which `forge team up` plans like any other change;
     - `control`: `memory`, the control container's limit (a size; the
       profile's limit otherwise);
     - `tickets`: `base` (an absolute path or `~/…` on the host, a folder of its

@@ -35,6 +35,8 @@ import {
 import { anchorForgeBar } from "../../services/herdr/bar.ts";
 import { checkPrerequisites } from "../../services/install/prereqs.ts";
 import { adminExec, adminSsh, HostUnreachable } from "../../services/host/remote.ts";
+import { ansibleSshEnv, closeAdminConnections, ensureAdminConnection, keyOnCard } from "../../services/host/admin-connection.ts";
+import { ensureConnection } from "../../services/host/connection.ts";
 import { CONTROL, EXECUTOR_MIN, gib, HOST_RESERVE, sizeLines } from "../../services/install/sizing.ts";
 import {
   addInclude, forgeSshConfigDefines, forgeSshConfigPath, hostDefinedElsewhere, INCLUDE_LINE, includeState,
@@ -46,6 +48,7 @@ import {
   type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
@@ -87,11 +90,12 @@ const SSH_TRIES = 36;
 // A remote's VM step is its first connection (it has no VM to create). The
 // credential step keeps its id "claude" in the done list (resume
 // compatibility); its label names the chosen agent (spec
-// 2026-12-14-opencode-first-init-design).
-const label = (step: InstallStep, kind: LaptopHost["kind"], agent: string): string =>
+// 2026-12-14-opencode-first-init-design). The image step names the images
+// the host builds: the VM image too on a host that starts VM executors.
+const label = (step: InstallStep, kind: LaptopHost["kind"], agent: string, vmImage = false): string =>
   step === "vm" && kind === "remote" ? "first SSH connection"
     : step === "claude" ? `credential: ${agent}`
-    : LABELS[step];
+    : step === "image" && vmImage ? "agent-base and agent-base-vm images" : LABELS[step];
 
 // The command that resumes a host's install.
 export const resumeCommand = (host: LaptopHost): string =>
@@ -114,6 +118,15 @@ async function hostAgentKind(ctx: Context, host: LaptopHost): Promise<AgentKind 
 }
 
 export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promise<number> {
+  // The admin's connection forge opens (once, before the playbook) is closed when the install ends, however it ends.
+  try {
+    return await install(ctx, opts);
+  } finally {
+    await closeAdminConnections(ctx);
+  }
+}
+
+async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
@@ -127,6 +140,10 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
     await retryOrForget(ctx, target.listed);
   }
   const { key, agent } = await forgeKey(ctx, target.listed);
+  // A key on a card asks for a touch at each signature: said before anything starts.
+  if (keyOnCard(key)) {
+    ctx.out(`The key ${keyLabel(key)} is on a card: forge asks for a PIN or a touch when it opens each connection (the admin's, then the host's), and reuses them.`);
+  }
   // 4-5. A new host is saved, with its key, before anything is created.
   let host: LaptopHost;
   let vm: LimaInstance | null = null;
@@ -166,7 +183,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
       const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
-      throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind)} step failed: ${next(s)}`);
+      throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind, host.vmSupport === true)} step failed: ${next(s)}`);
     }
     host.done = steps.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
@@ -216,6 +233,9 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   });
   // 9. Every run: forge's file follows the list of hosts.
   await step("ssh", () => sshConfig(ctx, host), true);
+  // The shared connection to the forge user, opened once and without the agent now that the alias exists:
+  // the steps below, and every command after them, reuse it.
+  await ensureConnection(ctx, host);
   // 10. The host's account and runtime, over the alias.
   await step("identity", async () => ((await ensureGitIdentity(ctx, host)) === "set" ? "done" : "already there"));
   // Every run: a host installed before the credential has this step recorded
@@ -247,7 +267,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // 12. What was done, what was already there, what was declined; then what
   // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
-  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, agentKind)}: ${outcome}`);
+  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, agentKind, host.vmSupport === true)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);
@@ -255,7 +275,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
     const what = QUESTION_LABELS.filter(([q]) => declined.has(q)).map(([, l]) => l).join(", ");
     ctx.out(`  declined: ${what} (forge install --ask-again asks again)`);
   }
-  ctx.out(await nextLine(ctx, host));
+  printNextSteps(ctx, [await nextAction(ctx, host)]);
   return 0;
 }
 
@@ -266,11 +286,13 @@ const QUESTION_LABELS: [Question, string][] = [
 
 // What comes after an install: the team, once the host has a project. A cloud
 // host has none: its agent is reached in herdr, as forge cloud start does.
-async function nextLine(ctx: Context, host: LaptopHost): Promise<string> {
-  if (host.kind === "cloud") return `Next: herdr --remote ${host.name} --remote-keybindings server`;
+async function nextAction(ctx: Context, host: LaptopHost): Promise<NextAction> {
+  if (host.kind === "cloud") {
+    return { todo: "open the host's agent in herdr", command: `herdr --remote ${host.name} --remote-keybindings server`, canWait: true };
+  }
   return (await hasProject(ctx, host))
-    ? `Next: forge team up --host ${host.name}`
-    : `Next: forge project --host ${host.name}`;
+    ? { todo: "start the team", command: `forge team up --host ${host.name}`, why: ["the host has a project that no team runs yet"], canWait: true }
+    : { todo: "describe the project", command: `forge project --host ${host.name}`, why: ["the host has no project yet"], canWait: true };
 }
 
 // No option: forge-local when it is listed or nothing is (a first install),
@@ -651,13 +673,8 @@ async function waitForSsh(
 // the open; exactly one key is offered (sshd allows two attempts, fail2ban bans).
 async function firstConnection(ctx: Context, host: LaptopHost, address: string): Promise<Outcome> {
   mkdirSync(dirname(knownHostsPath()), { recursive: true, mode: 0o700 });
-  const code = await ctx.attach(adminSsh(host, address));
-  if (code === 255) {
-    throw new HostUnreachable(`ssh ${host.admin}@${address} failed (exit code 255): ${address} did not answer, or refused the admin's key; check the address, the admin account and its key`);
-  }
-  if (code !== 0) {
-    throw new ForgeError(`ssh ${host.admin}@${address} failed (exit code ${code}): check the address, the admin account and its key`);
-  }
+  // The admin connection the playbook and the later admin calls reuse: opened here, where the host's key is asked about.
+  await ensureAdminConnection(ctx, host, address);
   await requireRoom(ctx, host, address);
   return "done";
 }
@@ -692,21 +709,26 @@ export async function playbook(ctx: Context, host: LaptopHost, checkout: string,
   const requirements = join(checkout, "host", "ansible", "requirements.yml");
   const galaxy = await ctx.attach(["ansible-galaxy", "collection", "install", "-r", requirements, "-p", collections], opts);
   if (galaxy !== 0) throw new ForgeError(`ansible-galaxy collection install failed (exit code ${galaxy})`);
-  const run = async (inventory: string, file: string, ...extra: string[]): Promise<void> => {
-    const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "host", "ansible", file), ...extra], opts);
+  // The admin's connection to the machine the playbook is for, opened once in front of a message, and the
+  // playbook reuses it (the environment tells Ansible where it is; the inventory does not).
+  const run = async (inventory: string, file: string, address: string, ...extra: string[]): Promise<void> => {
+    await ensureAdminConnection(ctx, host, address);
+    const play = await ctx.attach(["ansible-playbook", "-i", inventory, join(checkout, "host", "ansible", file), ...extra],
+      { ...opts, env: { ...opts.env, ...ansibleSshEnv(host, address) } });
     // 4: a host did not answer.
     if (play === 4) throw new HostUnreachable(`${host.name} does not answer: ansible-playbook ${file} could not reach it (exit code 4)`);
     if (play !== 0) throw new ForgeError(`ansible-playbook ${file} failed (exit code ${play})`);
   };
   if (popts.tags) {
-    return run(inventoryPath(host.name), "site.yml", "--tags", popts.tags.join(","), "--skip-tags", "always");
+    return run(inventoryPath(host.name), "site.yml", host.address, "--tags", popts.tags.join(","), "--skip-tags", "always");
   }
-  if (host.kind !== "cloud") return run(inventoryPath(host.name), "site.yml");
+  if (host.kind !== "cloud") return run(inventoryPath(host.name), "site.yml", host.address);
   // contributor.yml makes the dev VM's relay client key and fetches its public
   // half to this machine; relay.yml lets that key in. The key file goes as
   // JSON: Ansible's key=value form would cut a path at a space.
-  await run(inventoryPath(host.name), "contributor.yml", "-e", `@${await writeRelayLink(ctx, host, checkout)}`);
-  await run(relayInventoryPath(host.name), "relay.yml",
+  await run(inventoryPath(host.name), "contributor.yml", host.address, "-e", `@${await writeRelayLink(ctx, host, checkout)}`);
+  if (!host.relayAddress) throw new ForgeError(`${host.name} has no relay address yet: run forge cloud create --host ${host.name}`);
+  await run(relayInventoryPath(host.name), "relay.yml", host.relayAddress,
     "-e", JSON.stringify({ forge_relay_client_key_file: relayClientKeyPath(host.name) }));
 }
 

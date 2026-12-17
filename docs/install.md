@@ -52,7 +52,9 @@ later step reads it. In order:
    than the line is resized after a yes (it is stopped and started). For
    another machine, the size is asked at the project step, from its memory;
    one too small for the control container and one executor of 2 GiB is told
-   so right after its first connection, before the playbook.
+   so right after its first connection, before the playbook. A preview takes
+   2 GiB more while it runs, taken from the executors (paused, after your
+   yes) when the host is full: see [Previewing a ticket](preview.md#memory).
 4. **Install**: what `forge install` does (below), with the VM's size.
 5. **Project**: `forge project`'s first run (see
    [Set up a project](project.md#set-up-a-project)).
@@ -222,7 +224,7 @@ In between it does, in order:
    these questions, or to linking `~/.local/bin/forge`, is remembered and not
    asked again: the summary lists it, and `forge install --ask-again` asks
    again;
-10. prints a summary, then what comes next: `forge team up`, or
+10. prints a summary (with the VM image, `agent-base-vm`, when the host starts VM executors), then what comes next: `forge team up`, or
    `forge project` first ([Set up a project](project.md#set-up-a-project)).
 
 What step 3 writes and replays, under `~/.config/agent-forge/hosts/<name>/`
@@ -240,12 +242,26 @@ A run that fails stops with the step to fix; run `forge install` again and it
 resumes. `forge install` refuses a `forge-local` Lima VM or a `Host` entry it
 did not create, and says what to remove.
 
-With a touch-to-use hardware key, a first install asks for about a dozen
-touches: one per SSH connection. Once installed, one touch opens a connection
+With a touch-to-use hardware key, a first install asks for a few touches, each
+in front of a message that says so. When the key you choose comes from a card
+(its comment says `cardno:`), forge says so before it starts. The admin
+account's connection is opened once, before the playbook (the touch), and the
+playbook and every call of forge to the admin account reuse it until the
+install ends, where it is closed (for a cloud host, the relay's has its own).
+The setting goes through Ansible's environment (`ANSIBLE_SSH_ARGS`), not the
+inventory, and the agent is never forwarded to the admin account. A Lima VM
+keeps its own connections: its key is a file, with no touch to save. If a
+connection is refused with `agent refused operation`, the PIN was not entered
+or a touch was missed: run the command again. Once installed, one touch opens a connection
 that every later command reuses for 8 hours after its last use
-(`forge install --ssh-persist 2h` changes the duration). `forge team up` and
-`forge team sync`, which forward your agent, open their own connection: one
-touch each.
+(`forge install --ssh-persist 2h` changes the duration). forge opens that
+connection itself, once, before anything else reaches the host (two commands
+started together share it: the second waits for the first), and without your
+agent. `forge team up` and `forge team sync`, which forward your agent, open
+their own connection: one touch each. The console's launcher opens it before
+the app starts and closes it when no console of its installation runs any more.
+A host installed by an earlier forge gets the current alias at the next command
+that reaches it, or with `forge connection open`; no reinstall.
 
 #### What `forge install` changes on your machine
 
@@ -280,10 +296,12 @@ Host forge-local
   UserKnownHostsFile ~/.config/agent-forge/known_hosts
   IdentityFile ~/.config/agent-forge/hosts/forge-local/forge-key.pub
   IdentitiesOnly yes
-  ForwardAgent yes
+  ForwardAgent no
   ControlMaster auto
   ControlPath ~/.ssh/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 ```
 
 - forge writes your home's full path where this shows `~`.
@@ -299,11 +317,15 @@ Host forge-local
   time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
   lives, a program running under your account can open sessions on the host
   without a touch. Signatures with your forwarded agent still ask for one each.
-- `ForwardAgent yes`: the host clones and fetches your repositories with your
-  agent. Containers never get it. forge's own commands turn it off, except
-  `forge team up` and `forge team sync`, which keep out of the shared
-  connection: OpenSSH forwards the agent through it only if the command that
-  opened it did.
+- `ServerAliveInterval`, `ServerAliveCountMax`: a shared connection that died (a
+  sleep, another network) is seen after 15 seconds, not 45: the reads of Herdr App
+  fail at once and the console says the list is old. The probes ride inside the
+  encrypted session and open nothing.
+- `ForwardAgent no`: the alias never hands your agent to the host, and the
+  shared connection is opened without it (OpenSSH gives a session through a
+  connection only the agent the connection was opened with: none). The commands
+  that need it, `forge team up` and `forge team sync`, ask for it themselves, on
+  a connection of their own. Containers never get it.
 
 The tools write their own files: Lima keeps the VM in `~/.lima/forge-local`
 (and its SSH key, which the inventory uses, in `~/.lima/_config`), and

@@ -109,7 +109,7 @@ export function createLayout(team: string, ownerRepo = "acme/widgets"): Layout {
 
 // Real exec, and attach run through exec (its output is captured), except ssh and gh: those are answered from `rules`
 // (first substring match wins) and recorded, like fakeContext.
-export function hybridContext(opts: { rules?: ExecRule[]; answers?: (number | string | null)[] } = {}): FakeContext {
+export function hybridContext(opts: { rules?: ExecRule[]; answers?: (number | string | boolean | null)[]; tty?: boolean; editor?: boolean } = {}): FakeContext {
   const ctx = fakeContext(opts);
   const real = createContext();
   const scripted = (argv: string[]) => argv[0] === "ssh" || argv[0] === "gh";

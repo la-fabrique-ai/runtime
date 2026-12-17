@@ -3,7 +3,7 @@ import { parseTarget } from "../shared/src/config/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,15 +14,16 @@ import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
 import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
-import { createContext } from "../shared/src/system/context.ts";
+import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
+import { markPushed, markPushReceived } from "../host/src/services/project/pushed.ts";
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
-import { RESTART_KEY } from "../host/src/services/incus/containers.ts";
+import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
@@ -30,6 +31,8 @@ import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
 const NEEDS_PROC = process.platform === "linux" ? false : "readStoreFile reads /proc/self/fd, which only Linux has";
 
 const cfg = parseConfig("/c.json", {
+  // Des limites petites : la règle de la mémoire (T-18) lit celles des instances en place.
+  limits: { memory: "64MiB" },
   project: {
     repositories: { web: { repo: "o/web" }, api: { repo: "o/api" } },
     executors: { count: 2 },
@@ -61,6 +64,10 @@ const NO_TERMINAL = JSON.stringify({ hidden_finished: 0, terminals: [] });
 let lsOut: Record<string, string>;
 // Les appels qui ne finiraient jamais : sans délai, le test le dit ; avec, le délai les coupe.
 let hangs: string[];
+// Avant de préparer un clone, l'hôte regarde si un git tourne (`ps`) puis lève les verrous orphelins
+// (un script dans la VM) : par container, les processus que `ps` rend et les verrous que le script retire.
+let processes: Record<string, string>;
+let locksRemoved: Record<string, string[]>;
 
 function setup(rules: ExecRule[] = []): void {
   ctx = fakeContext({ incus: fake, rules });
@@ -71,6 +78,15 @@ function setup(rules: ExecRule[] = []): void {
       return opts?.timeoutMs === undefined
         ? { code: 99, stdout: "", stderr: "no timeout: this call would hang the queue" }
         : { code: 124, stdout: "", stderr: "", timedOut: true };
+    }
+    const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
+    if (argv.includes("comm=")) {
+      ctx.calls.push(argv);
+      return processes[container] === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: processes[container] ?? "bash\nps\n", stderr: "" };
+    }
+    if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
+      ctx.calls.push(argv);
+      return { code: 0, stdout: JSON.stringify(locksRemoved[container] ?? []), stderr: "" };
     }
     const hc = argv.indexOf("hc");
     if (hc > 0 && argv[0] === "incus") {
@@ -94,7 +110,7 @@ function setup(rules: ExecRule[] = []): void {
     }
     return inner(argv, opts);
   };
-  d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: ["tok-123"], now: () => new Date("2026-11-25T10:00:00Z") };
+  d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: ["tok-123"], now: () => new Date("2026-11-25T10:00:00Z"), hostMemory: 2 ** 40 };
 }
 
 beforeEach(() => {
@@ -112,6 +128,8 @@ beforeEach(() => {
   hcDown = new Set();
   lsOut = {};
   hangs = [];
+  processes = {};
+  locksRemoved = {};
   setup();
 });
 afterEach(() => {
@@ -133,7 +151,7 @@ const refused = (r: unknown, fragment: RegExp) => {
 // pourrait lancer.
 const GIT = "git -C /workspace/web -c core.fsmonitor=false -c core.hooksPath=/dev/null " +
   "-c remote.origin.uploadpack=git-upload-pack -c remote.team.uploadpack=git-upload-pack " +
-  "-c protocol.allow=never -c protocol.file.allow=always";
+  "-c protocol.allow=never -c protocol.file.allow=always --no-optional-locks";
 
 // Une branche absente du miroir d'équipe et du clone : `rev-parse --verify` échoue.
 const absent = (ref: string): ExecRule => ({ match: `rev-parse --verify --quiet ${ref}`, code: 1 });
@@ -294,11 +312,130 @@ test("assign refuses a VM executor that waits for a restart, and writes nothing"
   assert.ok(!joined().some((c) => c.includes("hc run")), joined().join("\n"));
 });
 
+// T-13, raison 3 : l'hôte redémarre lui-même une VM libre marquée, puis lui donne la mission.
+// Le faux redémarreur fait ce que le converge fait : retire la marque.
+const absentBranch = () => [absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")];
+function restarter(fail: string | null = null): { calls: string[] } {
+  const seen = { calls: [] as string[] };
+  d = {
+    ...d,
+    restartWaitMs: 2_000,
+    restartVm: async (_c, _cfg, m) => {
+      seen.calls.push(m.name);
+      if (fail !== null) throw new ForgeError(fail);
+      delete keys(m.name)[RESTART_KEY];
+    },
+  };
+  return seen;
+}
+
+test("a free VM that waits for a restart is restarted by the host, then receives the mission", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.deepEqual(seen.calls, [E1]);
+  assert.equal(keys(E1)[RESTART_KEY], undefined);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+// forge team pause : une VM en pause qui attend un redémarrage n'est ni redémarrée ni
+// démarrée par l'hôte, ni à l'attribution ni à la libération ; resume seul la rend.
+test("a paused VM that waits for a restart is never restarted nor started by the host", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: {
+    [RESTART_KEY]: "cpu", "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  setup(absentBranch());
+  const seen = restarter();
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /is paused/);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(seen.calls, []);
+  assert.equal(fake.instances.get("agent-forge")!.get(E1)!.status, "Stopped");
+});
+
+test("a VM that holds a mission is never restarted, and its mission resumes", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  // Releasing it makes it free: only then does the host restart it.
+  assert.deepEqual(seen.calls, []);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+});
+
+// Bug arrivé (raison 6) : après la libération d'une VM marquée, l'attribution suivante passait
+// seulement après `forge team converge`.
+test("after the release of a marked VM, the next assign goes through without a converge", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter();
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(seen.calls, [E1]);
+  assert.equal(keys(E1)[RESTART_KEY], undefined);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ ticket: "T-2", subtask: "T-2.1", branch: "agent/T-2.1" }) }), { ok: true });
+});
+
+test("a failed restart keeps the mark, is refused with the executor named, and is not tried again", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter("the VM did not come back");
+  for (let i = 0; i < 3; i++) {
+    const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+    refused(r, new RegExp(`${E1}.*could not restart it \\(the VM did not come back\\)`));
+  }
+  assert.equal(seen.calls.length, 1);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+  assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("a restart that fails at the release keeps the mark, records the reason and is not tried at the next assign", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  hold(E1, held());
+  setup(absentBranch());
+  const seen = restarter("the VM did not come back");
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /did not come back/);
+  assert.equal(seen.calls.length, 1);
+  assert.equal(keys(E1)[RESTART_KEY], "cpu");
+});
+
+test("two concurrent assigns to a marked VM start one restart", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  const seen = restarter();
+  const inner = d.restartVm!;
+  d = { ...d, restartVm: async (...a) => { await new Promise((r) => setTimeout(r, 100)); await inner(...a); } };
+  const [a, b] = await Promise.all([
+    call(CONTROL, { op: "assign", to: E1, mission: spec() }),
+    call(CONTROL, { op: "assign", to: E1, mission: spec({ ticket: "T-2", subtask: "T-2.1", branch: "agent/T-2.1" }) }),
+  ]);
+  assert.equal(seen.calls.length, 1);
+  assert.equal([a, b].filter((r) => (r as { ok: boolean }).ok).length, 1);
+});
+
+test("a restart longer than the assign waits is refused once; the restart goes on and the next assign passes", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Running", vm: true, config: { [RESTART_KEY]: "cpu" } });
+  setup(absentBranch());
+  restarter();
+  const inner = d.restartVm!;
+  d = { ...d, restartWaitMs: 50, restartVm: async (...a) => { await new Promise((r) => setTimeout(r, 300)); await inner(...a); } };
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /is restarting/);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+});
+
 // Raison 3 : une VM arrêtée est démarrée ; un agent qui ne répond pas à temps
 // donne un refus « starting », sans mission ; une fois qu'il répond, l'assign
 // suivant passe.
 test("a stopped VM whose agent does not answer in time is refused as starting with no mission; the next assign succeeds", async () => {
-  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true });
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: { "limits.memory": "64MiB" } });
   const rules = [absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")];
   setup(rules);
   d = { ...d, vmStartMs: 300 };
@@ -310,6 +447,16 @@ test("a stopped VM whose agent does not answer in time is refused as starting wi
   hangs = [];
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+});
+
+// T-18 : une VM laissée arrêtée ne démarre pas pour une mission si la mémoire en place ne le permet pas.
+test("a stopped VM whose limit does not fit the host is not started by an assign, and nothing is recorded", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: { "limits.memory": "2GiB" } });
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  d = { ...d, hostMemory: 1 * 2 ** 30 };
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /memory/);
+  assert.ok(!joined().some((c) => c.endsWith(`start ${E1}`)), joined().join("\n"));
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
 });
 
 test("assign of a branch that is in the team mirror: git switch -C from team/<branch>", async () => {
@@ -397,7 +544,8 @@ test("on the branch, dirty, team/<branch> ahead: refused, nothing changed", asyn
   assert.deepEqual(readBranchRecords(), []);
 });
 
-const DIVERGED = `agent/T-1.1 in ${E1} has commits that ${TEAM} does not have, and the reverse: resolve by hand (release, inspect the clone)`;
+const DIVERGED = `agent/T-1.1 in ${E1} has commits that ${TEAM} does not have, and the reverse: ` +
+  `forge team abandon ${E1} agent/T-1.1 --repository web drops the clone's branch (it says what, and asks first), then assign again`;
 
 test("on the branch, diverged from team/<branch>: refused", async () => {
   setup([onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)]);
@@ -435,7 +583,7 @@ test("a git call that times out refuses the verb, and the queue goes on", async 
   hangs = ["fetch team"];
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
-  assert.deepEqual(r, { ok: false, error: `git fetch in ${E1}:/workspace/web timed out after 60 s` });
+  assert.deepEqual(r, { ok: false, error: `${E1}: cannot prepare the clone of web: git fetch in ${E1}:/workspace/web timed out after 60 s` });
   hangs = ["fetch --no-tags src"];
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
@@ -554,7 +702,7 @@ test("a switch has 60 s", async () => {
   hangs = ["switch -c agent/T-1.1"];
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }),
-    { ok: false, error: `git switch in ${E1}:/workspace/web timed out after 60 s` });
+    { ok: false, error: `${E1}: cannot prepare the clone of web: git switch in ${E1}:/workspace/web timed out after 60 s` });
 });
 
 test("an executor's status is its mission", async () => {
@@ -924,6 +1072,63 @@ test("a local branch that differs from its published ref, diverged from the team
   assert.ok(!joined().some((c) => c.includes(" switch")));
 });
 
+// Un replacement interrompu (T-19) : la marque que l'hôte pose à l'attribution
+// d'une mission de rebase dit que la branche du clone n'est que sa réécriture.
+const MARK = "refs/forge/replacing/agent/T-1.1";
+const marked = (yes: boolean): ExecRule => ({ match: `rev-parse --verify --quiet ${MARK}`, code: yes ? 0 : 1 });
+const rebaseSpec = () => spec({ kind: "rebase" });
+const switchedFromTeam = () => joined().some((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 ${TEAM}`));
+
+test("a finished replacement that was never handed back: the same rebase mission is assigned again, from the team mirror (the bug)", async () => {
+  setup([onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM), marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(switchedFromTeam(), joined().join("\n"));
+});
+
+test("a replacement stopped in the middle (rebase in progress, detached, conflicts): aborted, then taken again from the team mirror, on the same executor or another", async () => {
+  // Même exécuteur : la marque est là, HEAD détaché, la branche locale a divergé.
+  setup([{ match: "symbolic-ref --short HEAD", code: 1 }, notAncestor("agent/T-1.1", TEAM), notAncestor(TEAM, "agent/T-1.1"), marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  const abort = joined().findIndex((c) => c.endsWith(`${GIT} rebase --abort`));
+  assert.ok(abort >= 0 && joined().findIndex((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 ${TEAM}`)) > abort, joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Un autre exécuteur : son clone n'a pas la branche, elle part du miroir.
+  setup([absent("refs/heads/agent/T-1.1"), marked(false)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E2, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.includes(" switch -C agent/T-1.1 ") && c.includes(TEAM)), joined().join("\n"));
+});
+
+test("new work that was never handed back is never overwritten: no mark, or not a rebase mission, the refusal stays", async () => {
+  const rules = [onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)];
+  setup([...rules, marked(false)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: false, error: DIVERGED });
+  assert.ok(!joined().some((c) => c.includes(" switch") || c.endsWith("rebase --abort")), joined().join("\n"));
+  // Une mission dev ne lit jamais la marque.
+  setup([...rules, marked(true)]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: false, error: DIVERGED });
+  assert.ok(!joined().some((c) => c.includes(" switch") || c.endsWith("rebase --abort")), joined().join("\n"));
+});
+
+test("the mark follows the branch: set for a rebase that starts on the mirror's tip, cleared by any other assignment", async () => {
+  const tipRules: ExecRule[] = [
+    { match: "rev-parse --verify --quiet HEAD", stdout: "aaa\n" },
+    { match: `rev-parse --verify --quiet refs/remotes/${TEAM}`, stdout: "aaa\n" },
+  ];
+  setup([onBranch, ...tipRules]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref ${MARK} HEAD`)), joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Des commits non rendus au-delà du miroir : pas de marque.
+  setup([onBranch, { match: "rev-parse --verify --quiet HEAD", stdout: "bbb\n" }, tipRules[1]]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: rebaseSpec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref -d ${MARK}`)) && !joined().some((c) => c.includes(`update-ref ${MARK}`)), joined().join("\n"));
+  await call(CONTROL, { op: "release", to: E1 });
+  // Une mission dev l'efface.
+  setup([onBranch, ...tipRules]);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith(`${GIT} update-ref -d ${MARK}`)), joined().join("\n"));
+});
+
 // ------------------------------------------------ le rendu selon le genre
 
 test("a QA report is checked field by field, each refusal naming its field", () => {
@@ -1045,6 +1250,29 @@ test("stack: a branch without a record is behind, not current when its trial mer
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: many }), { ok: false, error: "stack: branches must be a list of at most 50" });
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], repository: "nope" }] }),
     { ok: false, error: "repository nope is not declared in the project" });
+  // T-23 : `fromTicket` ne vaut que pour une base qui est la branche d'un autre ticket, jamais l'origine.
+  const reply = await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], fromTicket: true }] }) as { ok: boolean; error?: string };
+  assert.equal(reply.ok, false);
+  assert.match(reply.error ?? "", /fromTicket needs a base that is a branch/);
+  const typed = await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], fromTicket: "yes" }] }) as { ok: boolean; error?: string };
+  assert.equal(typed.ok, false);
+  assert.match(typed.error ?? "", /fromTicket must be a boolean/);
+});
+
+// ------------------------------------------------------------- le verbe replace (T-42)
+
+const REPLACE = { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
+
+test("replace: a branch already on its base is current, the verb is journaled; an executor may not ask, nor a foreign field or branch", async () => {
+  // Every git call answers 0 with a commit id: the branch contains its base already.
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }, { match: "cat-file", code: 0 }, { match: "merge-base", code: 0 }]);
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE }), { ok: true, kind: "current", onto: SHA });
+  assert.deepEqual(d.journal.entries().map((e) => [e.op, e.outcome, e.summary]), [["replace", "ok", "agent/T-1.2 on agent/T-1.1"]]);
+  assert.deepEqual(await call(E1, { op: "replace", ...REPLACE }), { ok: false, error: "replace is not a verb of the executor container" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, extra: 1 }), { ok: false, error: 'replace: unknown field: "extra"' });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, branch: "main" }), { ok: false, error: "replace: branch must be agent/<sub-task>" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, base: "--upload-pack=x" }), { ok: false, error: "replace: base must be origin/<branch> or agent/<sub-task>" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
 });
 
 test("a rebase mission stopped by a question (rebase aborted, so not on its base) may still ask", async () => {
@@ -1208,8 +1436,9 @@ function realMirrors() {
   const branch = (name: string, from: string, file: string, text: string) => {
     g(work, "checkout", "-q", "-B", name, from);
     writeFileSync(join(work, file), text);
-    g(work, "commit", "-q", "-am", name);
-    g(work, "push", "-q", team, `${name}:refs/heads/${name}`);
+    g(work, "add", "-A");
+    g(work, "commit", "-q", "-m", name);
+    g(work, "push", "-q", team, `+${name}:refs/heads/${name}`);
     return g(work, "rev-parse", "HEAD");
   };
   // The base moves on origin/main.
@@ -1249,6 +1478,48 @@ test("stack: a base that did not move is current; one that moved on another file
   assert.equal(merges(), 1);
   m.moveBase("a.txt", "uno\ntwo\nthree\n");
   assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, false]]);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back only when that branch is rewritten or conflicts, not when it only moved", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  const b = [{ repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true }];
+  const current = async (fromTicket = true) => (await stackStates(createContext(), [{ ...b[0]!, fromTicket }]))[0]!.current;
+  assert.equal(await current(), true);
+  // The base moved on another file: tip equality would say stale, a ticket that starts from it keeps its place.
+  m.branch("agent/T-1.1", "agent/T-1.1", "c.txt", "c\n");
+  assert.equal(await current(false), false);
+  assert.equal(await current(), true);
+  // The base moved on the same lines: a conflict.
+  m.branch("agent/T-1.1", "agent/T-1.1", "a.txt", "uno\ntwo\nthree\n");
+  assert.equal(await current(), false);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back when that branch is rewritten, even without a conflict", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "d.txt", "d\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  m.branch("agent/T-1.1", "main", "b.txt", "b rewritten\n");
+  const [state] = await stackStates(createContext(), [{ repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true }]);
+  assert.equal(state!.current, false);
+});
+
+test("stack: a branch that starts from another ticket's branch is put back when the top of its own stack conflicts with the base, not only its first branch", async () => {
+  const m = realMirrors();
+  const T1 = m.branch("agent/T-1.1", "main", "b.txt", "b by T-1.1\n");
+  m.branch("agent/T-3.1", "agent/T-1.1", "d.txt", "d\n");
+  m.branch("agent/T-3.2", "agent/T-3.1", "a.txt", "ONE\ntwo\nthree\n");
+  recordBranch({ branch: "agent/T-3.1", repository: "web", ticket: "T-3", subtask: "T-3.1", base: "agent/T-1.1", executor: E1 });
+  setBuiltOn("web", "agent/T-3.1", T1);
+  m.branch("agent/T-1.1", "agent/T-1.1", "a.txt", "uno\ntwo\nthree\n");
+  const first = { repository: "web", branch: "agent/T-3.1", base: "agent/T-1.1", fromTicket: true };
+  assert.equal((await stackStates(createContext(), [first]))[0]!.current, true);
+  assert.equal((await stackStates(createContext(), [{ ...first, top: "agent/T-3.2" }]))[0]!.current, false);
 });
 
 test("stack: a conflict that comes only from the top sub-task marks the bottom branch not current; a base branch gone is an error naming it", async () => {
@@ -1352,14 +1623,23 @@ test("refresh: a fetch that times out is reported under failed with its time lim
 test("base: the repository's default branch and whether the origin mirror has it, without a journal line; an executor may not ask", async () => {
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA), tipRule(repoOriginMirror("web"), "refs/heads/release", null)]);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true });
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null });
   recordBase("api", null);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null });
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
-  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true }));
+  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null }));
+});
+
+test("base: a repository the human's machine pushes says when the last push was received (pushedAt), null before the first; another one has no such field", async () => {
+  recordBase("web", "develop");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA)]);
+  markPushed("web", new Date("2026-12-16T10:00:00.000Z"));
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null });
+  markPushReceived("web", new Date("2026-12-16T11:00:00.000Z"));
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z") });
 });
 
 test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {
@@ -1447,4 +1727,139 @@ test("usage: the session launched before the run began is read in the executor; 
   // Un verbe du contrôle seulement, sur un exécuteur du projet.
   assert.equal((await call(E1, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);
   assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "yesterday" })).ok, false);
+});
+
+// T-26 : forge tape une ligne qu'il écrit dans la session de la QA qui s'arrête ; seul le contrôle
+// a ce verbe, et la requête ne porte que des ids (le texte est celui de l'hôte).
+test("tell: only the control has it, and only with ids; the executor's session gets the host's own line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  // Une session qui ne tient pas la QA de ce ticket n'est pas prévenue.
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa", ticket: "T-9" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
+  const reply = await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] });
+  assert.deepEqual(reply, { ok: true, told: true });
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("[forge] qa: stop.") && sent.includes("T-2"), String(sent));
+  // Un exécuteur n'a pas ce verbe ; un ticket ou une cible hors forme sont refusés, sans rien taper.
+  assert.deepEqual(await call(E1, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: false, error: "tell is not a verb of the executor container" });
+  setup([]);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "qa-stopped", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-created", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
+  const before = d.journal.entries().length;
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: true });
+  const added = d.journal.entries().slice(before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].op, "tell");
+  assert.equal(added[0].outcome, "ok");
+  assert.equal(added[0].to, E1);
+  assert.equal(added[0].caller, CONTROL);
+  assert.equal(added[0].summary, "qa-stopped T-2");
+  assert.equal(added[0].text, null);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("[forge] qa: stop."));
+  // Refused (a form that is wrong): journaled as refused.
+  await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] });
+  assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
+});
+
+
+// --------------------------------------------------------------- le verrou git orphelin (T-44)
+
+const lockScripts = () => ctx.calls.filter((c) => c.includes("-e") && c.some((a) => a.includes("index.lock")));
+const prepareCalls = () => joined().filter((c) => c.includes(`${GIT} fetch`) || c.includes(`${GIT} switch`));
+
+test("an orphan git lock is cleared before the clone is prepared, the mission starts, the host says what it removed", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  locksRemoved[E1] = [".git/index.lock"];
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.deepEqual(r, { ok: true, cleared: [".git/index.lock"] });
+  const calls = joined();
+  const cleared = calls.findIndex((c) => c.includes("index.lock") && c.includes(" -e "));
+  assert.ok(cleared >= 0 && cleared < calls.findIndex((c) => c.endsWith(`${GIT} fetch team`)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("hc run")), "the session started");
+  assert.match(d.journal.entries()[0].summary ?? "", /cleared stale git lock in agent-executor-1: \.git\/index\.lock/);
+});
+
+test("a git still running in the executor: no lock touched, nothing prepared, the refusal says so and the key stays empty", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  processes[E1] = "bash\ngit\nps\n";
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cannot prepare the clone of web: a git is still running in agent-executor-1/);
+  assert.equal(lockScripts().length, 0);
+  assert.equal(prepareCalls().length, 0);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {
+  processes[E1] = "FAIL";
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cannot tell whether a git runs/);
+  assert.equal(lockScripts().length, 0);
+});
+
+test("the lock script removes only known lock files of the clone's .git and follows no link", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-locks-"));
+  try {
+    const clone = join(dir, "web");
+    const outside = join(dir, "outside");
+    const g = join(clone, ".git");
+    mkdirSync(join(g, "refs", "heads"), { recursive: true });
+    mkdirSync(join(g, "modules", "lib"), { recursive: true });
+    mkdirSync(join(g, "worktrees", "wt"), { recursive: true });
+    mkdirSync(join(outside, "refs"), { recursive: true });
+    mkdirSync(join(g, "objects"), { recursive: true });
+    for (const f of ["index.lock", "HEAD.lock", "config.lock", "shallow.lock", "refs/heads/main.lock", "modules/lib/index.lock", "worktrees/wt/index.lock"]) writeFileSync(join(g, f), "");
+    // Ce qui reste : un fichier qui n'est pas un verrou connu, un verrou hors du .git, un lien vers un dossier de verrous, un verrou-lien.
+    writeFileSync(join(g, "objects", "index.lock"), "");
+    writeFileSync(join(g, "keep.lock"), "");
+    writeFileSync(join(clone, "index.lock"), "");
+    writeFileSync(join(outside, "index.lock"), "");
+    writeFileSync(join(outside, "refs", "x.lock"), "");
+    symlinkSync(join(outside, "index.lock"), join(g, "ORIG_HEAD.lock"));
+    symlinkSync(join(outside, "refs"), join(g, "refs", "linked"));
+    const script = readFileSync(new URL("../host/src/container-api/missions.ts", import.meta.url), "utf8").match(/const LOCK_SCRIPT = `([\s\S]*?)`;/)![1];
+    const r = spawnSync("node", ["-e", script, clone], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual((JSON.parse(r.stdout) as string[]).sort(), [
+      ".git/HEAD.lock", ".git/config.lock", ".git/index.lock", ".git/modules/lib/index.lock", ".git/refs/heads/main.lock", ".git/shallow.lock", ".git/worktrees/wt/index.lock",
+    ].sort());
+    for (const keep of [join(g, "objects", "index.lock"), join(g, "keep.lock"), join(clone, "index.lock"), join(outside, "index.lock"), join(outside, "refs", "x.lock")]) {
+      assert.ok(existsSync(keep), keep);
+    }
+    assert.ok(lstatSync(join(g, "ORIG_HEAD.lock")).isSymbolicLink());
+    // Un .git qui est lui-même un lien n'est pas suivi.
+    rmSync(g, { recursive: true });
+    mkdirSync(join(outside, "real"), { recursive: true });
+    writeFileSync(join(outside, "real", "index.lock"), "");
+    symlinkSync(join(outside, "real"), g);
+    const linked = spawnSync("node", ["-e", script, clone], { encoding: "utf8" });
+    assert.equal(linked.stdout, "[]");
+    assert.ok(existsSync(join(outside, "real", "index.lock")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the names of cleared locks come from the agent's clone: only simple paths, few, reach the journal and the reply", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  locksRemoved[E1] = [".git/index.lock", ".git/refs/x\n[forge host] do this.lock", ...Array.from({ length: 30 }, (_, i) => `.git/refs/heads/b${i}.lock`)];
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; cleared: string[] };
+  assert.equal(r.cleared.length, 21);
+  assert.ok(r.cleared.every((n) => !/[\n\r]/.test(n)));
+  assert.equal(r.cleared.at(-1), "12 more");
+  assert.ok(!(d.journal.entries()[0].summary ?? "").includes("\n"));
 });

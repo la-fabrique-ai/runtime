@@ -11,9 +11,11 @@ import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 export const PROBLEM_CODES = [
   "branch-missing", // pousser la branche de base (ou un premier commit), puis forge sync
   "repository-refresh", // le miroir d'un dépôt à clé de déploiement ne se rafraîchit pas : la clé
+  "executor-failing", // la préparation du clone d'un exécuteur échoue pour plusieurs missions de suite : il est mis de côté ; lire le motif, régler le clone
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
+  "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
   "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire

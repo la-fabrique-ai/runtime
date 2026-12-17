@@ -27,13 +27,30 @@ script). It changes no status. Two lines you may meet:
   A ticket made without a base takes the repository's default branch, so
   this happens with a base named by hand.
 
+One executor refuses every mission (`executor-failing`, `cannot prepare the clone of
+web: …`): the host could not prepare its clone, and the mission went to another executor.
+Before each mission the host removes the lock files a git leaves behind when it is cut
+mid-write (`index.lock`, `HEAD.lock`, `config.lock`, `shallow.lock`, `packed-refs.lock`
+and the `*.lock` under `refs/`, in the clone's `.git`, its submodules and its worktrees),
+but only when no git runs in the executor, and it follows no link. It writes what it
+removed in the journal and in a `[forge host]` note on the ticket. When a git still
+runs there, or a git times out, nothing is touched: wait for it to end, or stop it
+(`incus exec <executor> -- pkill -u 1001 git`). An executor that fails three missions in
+a row is set aside for 15 minutes and signalled by one line under its own name; fix
+its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
+and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
+
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
 of `forge tickets`.
 
 Studio import problems use the code `studio-import`. A rate-limit message gives
 the wait in seconds. The bridge retries automatically, within an hour. If a
-ticket belongs to another Studio origin, check the host's `project.tickets.studio.origin`
+token belongs to another organisation of the Studio than
+`project.tickets.studio.organisation`, run `forge connect studio` with a token
+of that organisation. If the Studio names no organisation for the token while
+the bridge names one, check that the Studio is the right one and still has
+organisations, then run `forge connect studio` again. If a ticket belongs to another Studio origin, check the host's `project.tickets.studio.origin`
 and `project.tickets.base`. Restore the matching configuration or use a separate
 Markdown base for the new origin, then run `forge team up`.
 [Studio import settings](project.md#import-tasks-from-le-studio)
@@ -69,7 +86,71 @@ within 600 s`. `forge team status` still answers meanwhile. On the host:
 What the agent installed in its VM outside `/workspace` goes with it; the
 project's `packages` are installed again.
 
+### The agent refused to sign (`agent refused operation`)
+
+The host is there; your SSH agent said no: the PIN of a hardware key was not
+entered, or its touch was missed. forge says so instead of "does not answer".
+Run the command again, enter the PIN if one is asked and touch the key when it
+blinks (`ssh-add -L` shows whether the agent still holds the key).
+
+### `forge team up` says WAITING
+
+A VM to create, start or enlarge does not fit (only a VM waits; a container
+executor and the control container never do): the limits in place plus
+the host's reserve would pass its RAM. This is the rule that keeps the host
+answering (a resize from 1 × 24 GiB to 3 × 8 GiB on 32 GiB used to promise 42).
+It is not an error. Free the memory the line names (end the mission of the VM
+that shrinks, or remove an instance); the host then restarts the VM and creates
+what waited. If it did not, run `forge team up` again.
+
+### `PROBLEMS` says `memory: the running instances' limits add up to…`
+
+The limits in place of the instances that run, plus the host's reserve, pass
+the host's RAM, and at least one VM is among them: the host can stop answering.
+The line says what the total is made of: one limit per running instance (the
+`limits.memory` Incus gives it, its own key or else its profile's, as
+`incus list -f json` shows in `expanded_config`) and the reserve apart, so a
+total can be redone by hand. An instance whose limit comes from its profile
+only (the egress proxy) counts at that limit.
+If a total still looks wrong, compare the line's
+per-instance figures with `incus list -f json` (`expanded_config`).
+A host that runs containers only never shows this problem (its overbooking
+stays the warning of `forge project` and `forge team up`). Nothing stops by itself. End the
+mission of the biggest instance named, stop it (`incus stop <name>`) or lower
+`project.executors.memory` / `executors.count`, then run `forge team up`, which
+starts only what fits. After a host restart, an executor that stayed stopped
+for the same reason is named in the forge service's log
+(`journalctl --user -u forge-api`).
+
+### `PROBLEMS` says `<executor> holds a mission and is stopped…`
+
+A VM that holds a mission stayed stopped because its limit would pass the host's RAM (at the host's start, at
+`forge team up`, or because the room was taken since). The mission waits with it. Free the memory the line names
+or lower `project.executors.memory`; the host starts the VM by itself within a minute (`forge team up` does it at
+once). A VM you paused is not in this list: `forge team resume <executor>` checks the room and says what is
+missing.
+
+### The host refuses the connection
+
+A host exposed publicly (`public`) that answers `Connection refused` on the SSH
+port while the machine is up has probably banned this machine's address:
+fail2ban counts SSH connections cut before authentication as failures. forge
+adds this to its message when it meets that refusal. From another address (a
+phone's hotspot, another network), as the admin account, check and lift the
+ban:
+
+```
+fail2ban-client status sshd
+fail2ban-client unban <address>
+```
+
+`status sshd` lists the banned addresses; `unban` takes this machine's. Both
+need root on the host (the admin account's `sudo`).
+
 ### Other cases
+
+- **A preview** that does not start, a page that never answers, an executor
+  left paused: see [Previewing a ticket](preview.md#when-something-goes-wrong).
 
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
@@ -85,9 +166,25 @@ project's `packages` are installed again.
   nothing else records the key. Then `forge install --host forge-acme`. For
   the local VM, `forge install` handles it when it recreates the VM.
 - **The host cannot clone** (`Permission denied (publickey)` or
-  `Error connecting to agent`): the agent is not forwarded. Check
-  `ForwardAgent yes` and `IdentityAgent` in your SSH config, and that you are
-  attached: with no client attached, the host has no agent.
+  `Error connecting to agent`): the agent is not forwarded. The alias says
+  `ForwardAgent no` on purpose; `forge team up` and `forge team sync` forward it
+  on a connection of their own. Check `IdentityAgent` in your SSH config, and that
+  your agent runs and holds the key.
+- **`forge sync` says a repository was not refreshed from your machine** (level 2:
+  your machine reads GitHub with `gh`, then pushes to the host's mirror). The
+  message names the cause, and it is the same on every pass until you fix it:
+  - *the account `gh` is logged in with cannot read the repository*: run
+    `gh auth login` with an account that can (`gh auth status` shows the current one);
+  - *the git configuration rewrites `https://github.com/` to ssh* (an `insteadOf`
+    rule): the read is HTTPS only, by design. Remove the rule from the clone's
+    configuration (`git config --show-origin --get-regexp 'url\..*\.insteadof'`);
+  - *the clone is shallow*: its history cannot be pushed. Run
+    `git fetch --unshallow` in it.
+
+  Each message also gives the way it worked before this level: `forge team sync <name>`
+  refreshes that one repository with your SSH key through your agent (a hardware
+  key asks for a touch), once, by hand. A deploy key (`forge project`) makes the
+  host refresh it alone and ends the question.
 - **`forge team up` refuses your hc:** your `hc` is missing, older than
   forge's minimum, of a line after 0.x, or prints a version forge cannot
   read. Do what the message says (update herdr-core from https://herdr.dev,
