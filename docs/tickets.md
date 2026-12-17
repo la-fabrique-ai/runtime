@@ -491,12 +491,21 @@ case.
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
-  `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
-  mission (a ticket sent back after its QA, from `human-review` or
-  `pr-review`, says why in a `[forge rebase]` comment; one sent back from
-  `qa` gets none), the stack
-  above is rebased in cascade, the ticket goes through QA again and comes back
-  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
+  `human-review` or `pr-review` alike. No executor is needed for a branch
+  that replays without conflict: the host's program replays its own commits
+  one by one on the new base (same author, date and message, never signed,
+  nothing checked out), from the lowest branch up, and runs no test. Only the
+  first branch that does not replay as it is (a conflict, a commit that became
+  empty, a merge commit, a branch of more than 100 commits) is sent to an
+  agent, as a rebase mission, and the branches above it wait; once the agent
+  is done they are replayed by the program in the same way, or go to an agent
+  in their turn. The ticket then goes through QA again, always, and comes back
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
+  The ticket says what happened in an `orchestrator` comment on each
+  sub-task: `[forge replay]` for a branch replayed by the program (on what,
+  how many commits), `[forge rebase]` for one that went to an agent (why).
+  The QA runs the tests once, on the top of the stack; an agent that solved a
+  conflict only checks what it touched. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull

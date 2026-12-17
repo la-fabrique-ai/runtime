@@ -11,7 +11,7 @@ import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec } from "../../../../shared/src/container-api/missions.ts";
+import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -36,6 +36,8 @@ export type Cursor = { read(): CursorState; write(s: CursorState): void };
 
 export type TickReport = {
   completed: string[];
+  // Les branches replacées par le programme de l'hôte ce tour-ci, sans mission (T-42).
+  replaced: string[];
   assigned: { subtask: string; executor: string }[];
   recovered: string[];
   problems: Problem[];
@@ -298,7 +300,7 @@ async function retainedByWaits(
 }
 
 export async function tick(d: TickDeps): Promise<TickReport> {
-  const report: TickReport = { completed: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
+  const report: TickReport = { completed: [], replaced: [], assigned: [], recovered: [], problems: [], qa: [], closedRuns: [], lost: [] };
   try {
     await run(d, report);
   } catch (e) {
@@ -573,7 +575,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
-  await watchStacks(tickets, host, report, touched);
+  await watchStacks(tickets, host, report, touched, held);
 
   // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
   const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
@@ -596,8 +598,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const stale = states.findIndex((x) => !x.current);
     if (stale >= 0) {
       touched.add(q.ticket.id);
-      await sendBack(tickets, q, stale, report, null);
-      continue;
+      // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
+      // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
+      if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
     }
     const to = free.shift();
     if (to === undefined) continue;
@@ -1038,19 +1041,71 @@ async function launch(
   return true;
 }
 
-// Renvoie un ticket au rebase : la plus basse branche à rebaser `ready` avec la
-// raison `rebase`, puis le ticket en `dev`. La sous-tâche d'abord : un crash
-// avant le ticket le laisse avec une sous-tâche pas finie, que la photographie
-// remet en `dev`. `note` : le commentaire de l'orchestrateur, écrit une fois.
-async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string | null): Promise<void> {
+// Replace une pile périmée, de la branche `stale` vers le haut (T-42) : chaque
+// branche se rejoue sur sa base par le programme de l'hôte, sans mission ni
+// exécuteur, jusqu'à la première qui a besoin d'un agent (un conflit, un commit
+// devenu vide, une branche inhabituelle) : seule celle-là est renvoyée, et celles
+// au-dessus attendent qu'il ait fini (le ticket repasse `qa`, la cascade reprend).
+// Aucun test ne tourne ici : la QA les lance une fois, sur le sommet de la pile.
+// Une branche qu'un exécuteur tient n'est jamais replacée sous lui.
+// `all` : toute la pile est posée ; `agent` : une branche est renvoyée à un agent ;
+// `held`/`failed` : rien de plus ce tour-ci (un exécuteur la tient ; l'hôte n'a pas répondu).
+type Replaced = "all" | "agent" | "held" | "failed";
+
+async function replaceFrom(
+  tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>,
+): Promise<Replaced> {
+  for (let i = stale; i < q.stack.length; i++) {
+    const b = q.stack[i]!;
+    if (held.has(q.subtasks[i]!.id)) return "held";
+    let out: ReplaceOutcome;
+    try {
+      out = await host.replace(b);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${q.ticket.id}: replace ${b.branch}: ${e.message}`);
+      // Une réponse perdue : l'hôte a pu replacer ; le tour suivant relit la pile.
+      if (e instanceof HostTimeout) return "failed";
+      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
+      return "agent";
+    }
+    if (out.kind === "needs-agent") {
+      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.`);
+      return "agent";
+    }
+    if (out.kind === "replaced") {
+      await noteOnce(tickets, q, i, report,
+        `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.`);
+      report.replaced.push(b.branch);
+    }
+  }
+  return "all";
+}
+
+// Un commentaire de l'orchestrateur sur la sous-tâche `i` de la pile, écrit une
+// fois (sa première ligne fait foi). Un commentaire qui n'a pas pu s'écrire est un problème.
+async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: TickReport, note: string): Promise<boolean> {
+  try {
+    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+    if (comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) return true;
+    await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
+    return true;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: note on ${q.subtasks[i]!.id}: ${message(e)}`);
+    return false;
+  }
+}
+
+// Renvoie une branche d'un ticket au rebase par un agent : la sous-tâche
+// `stale` `ready` avec la raison `rebase`, puis le ticket en `dev`. La
+// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas
+// finie, que la photographie remet en `dev`. `note` : le commentaire de
+// l'orchestrateur (ce qui est vrai : pourquoi un agent), écrit une fois.
+async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string): Promise<void> {
   const s = q.subtasks[stale]!;
   try {
-    if (note !== null) {
-      const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-      if (!comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) {
-        await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: `${note}\n` });
-      }
-    }
+    if (!(await noteOnce(tickets, q, stale, report, note))) return;
     await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
     s.status = "ready";
     s.reason = "rebase";
@@ -1065,7 +1120,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
-async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>): Promise<void> {
+async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>): Promise<void> {
   let listed;
   try {
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
@@ -1100,8 +1155,15 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       const stale = states.findIndex((x) => !x.current);
       if (stale < 0) continue;
       touched.add(q.ticket.id);
-      const b = q.stack[stale]!;
-      await sendBack(tickets, q, stale, report, `[forge rebase] ${b.branch} conflicts with ${b.base}: rebased, then QA again.`);
+      // Tout replacé par le programme : la QA repasse toujours, le ticket y retourne.
+      if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
+      try {
+        await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
+        q.ticket.status = "qa";
+      } catch (e) {
+        if (!local(e)) throw e;
+        say(report, codeOf(e), `${q.ticket.id}: to qa: ${message(e)}`);
+      }
     }
   }
 }

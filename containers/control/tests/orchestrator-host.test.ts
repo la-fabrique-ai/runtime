@@ -169,6 +169,22 @@ test("events lit le done d'une QA avec son compte rendu ; un défaut mal typé o
   }
 });
 
+test("replace envoie la ligne du contrat et rend l'une des trois issues ; une forme inconnue est refusée", async () => {
+  const b = { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
+  const replaced = { kind: "replaced", onto: "a".repeat(40), oldTip: "b".repeat(40), tip: "c".repeat(40), commits: 2 };
+  for (const out of [replaced, { kind: "current", onto: "a".repeat(40) }, { kind: "needs-agent", reason: "conflict", detail: "x" }]) {
+    await withServer(JSON.stringify({ ok: true, ...out }), async (path, received) => {
+      assert.deepEqual(await socketHost(path).replace(b), out);
+      assert.equal(received[0], JSON.stringify({ op: "replace", ...b }));
+    });
+  }
+  for (const bad of [{ kind: "replaced", onto: "a" }, { kind: "other" }, { kind: "current", onto: "a", extra: 1 }]) {
+    await withServer(JSON.stringify({ ok: true, ...bad }), async (path) => {
+      await assert.rejects(socketHost(path).replace(b), (e) => e instanceof HostError && /replace/.test(e.message));
+    });
+  }
+});
+
 test("stack envoie la ligne du contrat et rend un état par branche ; un état de moins est refusé", async () => {
   const branches = [
     { repository: "web", branch: "agent/T-1.1", base: "origin/main" },

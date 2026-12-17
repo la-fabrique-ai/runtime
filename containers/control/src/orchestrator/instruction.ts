@@ -178,8 +178,9 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       fromOrigin ? "git fetch origin" : "git fetch team",
       rebase,
       "Solve a conflict as the sub-task's text and the mission files say. If they do not settle it, run git rebase --abort, " +
-        "then ask as in any mission. Run the project's checks, then: forge-team done --report-file <file> " +
-        "(what conflicted, how you solved it, what you ran).",
+        "then ask as in any mission. Check what you touched, not the whole suite: the types, and the tests of the files that conflicted " +
+        "(the QA runs the whole suite once, on the top of the stack). Then: forge-team done --report-file <file> " +
+        "(what conflicted, how you solved it, what you ran, what you leave to the QA).",
       "",
     ].join("\n");
   const parts: Parts = { text: subtask.text };
