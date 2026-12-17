@@ -77,8 +77,8 @@ export function replacementOf(ticketStatus: string, subtasks: readonly ReplaceSu
   const lastIsRebase = runs.length === 0 || lastRun?.kind === "rebase";
   const replaced = live.filter((s) => rebase(s) && s.status === "done");
   // Le dernier replacement : les sous-tâches dont un passage `rebase` est plus récent que tout autre genre de passage.
-  // La raison `rebase` d'un tour précédent traîne sur une sous-tâche finie : elle ne dit pas à quel tour. Sans `kind`
-  // et `startedAt` (un hôte d'avant), on ne sait pas les distinguer : toutes celles à raison `rebase`.
+  // La raison `rebase` d'un tour précédent traîne sur une sous-tâche finie : elle ne dit pas à quel tour. Sans aucun
+  // passage daté (un hôte d'avant), on ne sait pas les distinguer : toutes celles à raison `rebase`.
   const lastOther = runs.reduce<string | null>((m, r) => (r.kind !== "rebase" && (m === null || r.startedAt! > m) ? r.startedAt! : m), null);
   const lastRound = runs.length === 0 ? replaced : replaced.filter((s) => (s.runs ?? []).some((r) => r.kind === "rebase" && r.startedAt !== undefined && (lastOther === null || r.startedAt > lastOther)));
   const none: StackReplacement = { state: "none", current: null, done: [], next: [], waitsForExecutor: false };
