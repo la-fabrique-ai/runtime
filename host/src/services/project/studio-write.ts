@@ -23,6 +23,10 @@ const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null &
 export const studioTokenPath = (configPath: string) => join(dirname(configPath), "studio", "api-token");
 
 function parseRequest(text: string): StudioWrite {
+  // Un contrat, pas qu'un message : forge connect studio (workstation,
+  // connect-studio.ts) reconnaît un hôte qui refuse un champ à son début,
+  // « studio-write reads {origin ». Le garder en le reformulant
+  // (host/tests/project-write.test.ts le vérifie).
   const bad = new ForgeError("forge team studio-write reads {origin, backlog, epic, repository, token} (and organisation, optional) or {remove: true} as JSON on stdin");
   let v: unknown;
   try { v = JSON.parse(text); } catch { throw bad; }

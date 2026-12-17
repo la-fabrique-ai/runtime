@@ -122,6 +122,7 @@ test("a Studio from before organisations connects as before, with no organisatio
 
 test("an older host that refuses the organisation gets the bridge without it, and the human is told", async () => {
   const h = fakeHost();
+  // The exact refusal of a host from before organisations (released, so frozen).
   const older = { match: "'studio-write'", input: '"organisation"', code: 1,
     stderr: "forge team studio-write reads {origin, backlog, epic, repository, token} or {remove: true} as JSON on stdin\n" };
   const ctx = fakeContext({ rules: [older, ...h.rules], answers: ["https://studio.example", TOKEN, 1] });

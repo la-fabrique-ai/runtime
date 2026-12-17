@@ -150,7 +150,10 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
     await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, ...(organisation !== null && { organisation: organisation.slug }), token }));
   } catch (e) {
     // Un hôte d'avant les organisations refuse ce champ (son usage le dit) :
-    // le pont se branche sans lui, et l'hôte mis à jour le gardera.
+    // le pont se branche sans lui, et l'hôte mis à jour le gardera. Le
+    // fragment est le début du message de refus de l'hôte
+    // (host/src/services/project/studio-write.ts), un contrat : l'hôte n'a pas
+    // de verbe qui dise ce qu'il sait faire (hello ne donne que son commit).
     if (organisation === null || !(e instanceof ForgeError) || !e.message.includes("studio-write reads {origin")) throw e;
     await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, token }));
     ctx.err(`${host.name} runs an older forge: the bridge does not check the token's organisation. Run forge update, then forge connect studio again.`);
