@@ -66,7 +66,7 @@ export const ticketReadResult = z.looseObject({
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
   // T-52, absent d'un hôte d'avant : la proposition de ticket de suite de la QA, et ce que l'humain en a fait.
   followUp: z.looseObject({
-    comment: str, state: z.enum(["pending", "accepted", "refused"]), ticket: strOrNull, title: str, why: str,
+    comment: str, state: z.enum(["pending", "accepted", "refused", "withdrawn"]), ticket: strOrNull, title: str, why: str,
     priority: z.number().nullable(), addTo: strOrNull, points: z.array(z.looseObject({ file: str, text: str })),
   }).nullable().optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.

@@ -17,7 +17,7 @@
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { itemsOf, reviewsOf } from "./deposit.ts";
-import { followUpLines, type StoredFollowUp } from "./follow-up.ts";
+import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
 const PR_MARK = /^\[forge pr\] (\S+)$/;
@@ -187,6 +187,9 @@ export function assembleReview(a: {
   // La proposition de ticket de suite de la QA (T-52), avec ce que l'humain en a fait ; un bloc de plus, que
   // les agents n'écrivent pas : il porte les points mineurs que la QA ne retient pas.
   followUp?: StoredFollowUp | null;
+  // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
+  // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
+  dropped?: DroppedGroup[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -205,6 +208,11 @@ export function assembleReview(a: {
     ...a.notes.map((n) => `- ${indent(n)}`),
     ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
   ];
+  const droppedAll = droppedLines(a.dropped ?? []);
+  if (droppedAll.length > 0) {
+    attention.push("- The QA found minor points that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
+    for (const l of droppedAll) attention.push(`  - ${indent(l)}`);
+  }
   const done: string[] = [];
   const verified: string[] = [];
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
@@ -236,10 +244,13 @@ export function assembleReview(a: {
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
-    ...(a.followUp == null ? [] : [
+    // Une proposition que la QA a retirée n'est plus montrée comme en attente : elle n'a plus rien à décider.
+    ...(a.followUp == null || a.followUp.state === "withdrawn" ? [] : [
       "## Follow-up proposal",
       "",
-      "Written by the QA, not decided: nothing is created until the human accepts it. What the human decided is on the ticket (forge ticket, the console).",
+      a.followUp.state === "pending"
+        ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
+        : "Written by the QA; what you decided is in the line below.",
       "",
       ...followUpLines(a.followUp, false),
       "",

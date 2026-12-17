@@ -10291,9 +10291,9 @@ export default class Console extends View {
    * the two gestures. Accepting creates the ticket (it starts from this one); refusing creates nothing.
    */
   followUpCard(detail: MissionDetail, f: NonNullable<MissionDetail["followUp"]>, verbatim: (label: string, value: string) => NativeElement[]): NativeElement[] {
-    const where = f.addTo === null ? "un nouveau ticket, qui part de celui-ci" : `ajout des points à ${f.addTo}, pas encore commencé`;
-    const state = f.state === "pending" ? "à décider" : f.state === "refused" ? "refusée : rien n’a été créé" : `acceptée : ${f.ticket ?? ""}`;
-    const body = [`${f.title} (${state})`, `${where} · priorité ${f.priority === null ? "non conseillée" : f.priority} · ${f.why}`, ...f.points.map((p) => `- ${p.file} : ${p.text}`)].join("\n");
+    // Les lignes que le moteur a faites comme celles du rapport de revue (followUpLines) : un texte d'agent sur une ligne, le titre sans `#`.
+    const state = f.state === "pending" ? "à décider" : f.state === "refused" ? "refusée : rien n’a été créé" : f.state === "withdrawn" ? "retirée par la QA : rien n’a été créé" : `acceptée : ${f.ticket ?? ""}`;
+    const body = f.lines.join("\n");
     const busy = this.decidingFollowUp === f.comment;
     const button = (id: string, label: string, accept: boolean) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(10).border_1().border_color(accept ? "#4DD4AE" : "#262A33")
@@ -10301,7 +10301,7 @@ export default class Console extends View {
       return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => this.decideFollowUp(detail.issueKey, detail.host, f.comment, accept, cx));
     };
     return [
-      ...verbatim("PROPOSITION DE SUITE DE LA QA (écrite par l’agent : rien n’est créé sans votre accord)", body),
+      ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
       ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()
         .child(button("follow-up-accept", "Créer le ticket de suite", true)).child(button("follow-up-refuse", "Refuser", false))
         .when(this.followUpError !== "", (el) => el.child(div().max_w(420).text_size(13).text_color("#F1C25B").truncate().child(this.followUpError)))] : []),

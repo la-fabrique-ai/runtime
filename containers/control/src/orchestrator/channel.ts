@@ -1650,6 +1650,7 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   const by = label(req.by, "follow-up-accept");
   const f = await proposalOf(tickets, id, req, "follow-up-accept");
   if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
+  if (f.state === "withdrawn") throw new ChannelError(`${id}: the QA withdrew the proposal (its points are settled): nothing is created from it`, "refused");
   if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
   const gesture = `fu-${f.comment}`;
   const title = req.title === undefined ? titleLine(f.title) : req.title;
@@ -1695,7 +1696,7 @@ async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   label(req.by, "follow-up-refuse");
   const f = await proposalOf(tickets, id, req, "follow-up-refuse");
   if (f.state === "accepted") throw new ChannelError(`${id}: the proposal was accepted (${f.ticket}): cancel that ticket instead`, "refused");
-  if (f.state === "refused") return { ok: true, already: true, created: null, phase: null, wake: false };
+  if (f.state === "refused" || f.state === "withdrawn") return { ok: true, already: true, created: null, phase: null, wake: false };
   await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: refusedText(f.comment) });
   d.log(`follow-up-refuse ${id}`);
   return { ok: true, already: false, created: null, phase: null, wake: false };

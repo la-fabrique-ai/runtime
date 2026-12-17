@@ -7,9 +7,10 @@ import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
 import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
+import { TICKET_TITLE_MAX } from "../ticket/model.ts";
 
-// Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés : ce
-// dossier n'importe que node:* et zod.
+// Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
+// (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
 // Un exécuteur, une branche de sous-tâche et une pointe (le sha d'un objet git) : executor.branch et executor.abandon.
@@ -80,7 +81,7 @@ export const VERBS = {
   "executor.abandon": write(90_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch, tip: sha }),
     r.executorAbandonResult, [...BASE, "not-found", "stale", "refused"]),
   "ticket.new": write(30_000, z.strictObject({
-    title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
+    title: z.string().min(1).max(TICKET_TITLE_MAX), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),
   // Il rafraîchit les clones du Pilote (60 s aujourd'hui).
   "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
@@ -102,7 +103,7 @@ export const VERBS = {
   // T-52 : l'humain accepte (en la modifiant s'il veut) ou refuse la proposition de ticket de suite de la QA ;
   // `proposal` : le commentaire qu'il a vu (`stale` si une autre l'a remplacé). Seul ce geste crée le ticket.
   "ticket.follow-up-accept": write(30_000, z.strictObject({
-    id: ticketId, proposal: z.string().min(1), title: z.string().min(1).max(200).optional(), text: text.optional(), priority: z.number().int().min(0).max(4).optional(),
+    id: ticketId, proposal: z.string().min(1), title: z.string().min(1).max(TICKET_TITLE_MAX).optional(), text: text.optional(), priority: z.number().int().min(0).max(4).optional(),
   }), r.gestureResult, GESTURE),
   "ticket.follow-up-refuse": write(30_000, z.strictObject({ id: ticketId, proposal: z.string().min(1) }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),

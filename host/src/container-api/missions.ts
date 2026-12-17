@@ -620,7 +620,7 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
   if (v.followUp === null) out.followUp = null;
   else if (v.followUp !== undefined) {
     const f = v.followUp;
-    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object");
+    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object, or null to withdraw the earlier proposal");
     unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
     for (const k of ["title", "why"] as const) {
       const t = f[k];

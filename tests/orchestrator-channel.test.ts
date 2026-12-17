@@ -14,7 +14,7 @@ import { ConnectorError } from "../shared/src/ticket/model.ts";
 import { handleChannel, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { verdictText } from "../shared/src/ticket/verdicts.ts";
-import { followUpOf, proposedText } from "../shared/src/ticket/follow-up.ts";
+import { followUpOf, proposedText, withdrawnText } from "../shared/src/ticket/follow-up.ts";
 import { lastPreviewed } from "../shared/src/ticket/previewed.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
@@ -1457,6 +1457,16 @@ test("follow-up: a refusal creates nothing, and the refused proposal cannot be a
   assert.equal(((await human(d, { op: "follow-up-refuse", id: "T-1", proposal: id })) as { ok: boolean }).ok, true);
   assert.equal(await count(tickets), 1);
   refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /refused/);
+  assert.equal(await count(tickets), 1);
+});
+
+test("follow-up: a proposal the QA withdrew is not pending: it cannot be accepted, and nothing is created", async () => {
+  const { d, tickets } = await setup();
+  const id = await proposed(tickets);
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: withdrawnText(id) });
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "withdrawn");
+  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /withdrew/);
+  assert.equal(((await human(d, { op: "follow-up-refuse", id: "T-1", proposal: id })) as unknown as { already: boolean }).already, true);
   assert.equal(await count(tickets), 1);
 });
 

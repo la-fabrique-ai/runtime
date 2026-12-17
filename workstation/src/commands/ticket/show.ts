@@ -96,7 +96,7 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     ctx.out("");
     // Les lignes de la proposition, chaque texte d'agent sur une ligne (shared/src/ticket/follow-up.ts).
     const [head, where, ...points] = followUpLines(f, false);
-    ctx.out(`Follow-up proposed by the QA: ${p(head!)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse` : f.state === "refused" ? "refused, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
+    ctx.out(`Follow-up proposed by the QA: ${p(head!)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse` : f.state === "refused" ? "refused, nothing was created" : f.state === "withdrawn" ? "withdrawn by the QA, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
     ctx.out(`  ${p(where!)}`);
     for (const l of points) ctx.out(`  ${p(l)}`);
   }

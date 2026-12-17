@@ -343,7 +343,8 @@ review shows them in a block written by the agent, with **Créer le ticket de su
 first sends `ticket.follow-up-accept` (a ticket that starts from this one, or the points added to the
 not-yet-started ticket the proposal names), the second `ticket.follow-up-refuse` (nothing is created; the points
 stay in the review report). Nothing is created without the first. The gesture names the proposal the screen
-showed: one replaced since is refused and the console reads the ticket again.
+showed: one replaced since is refused and the console reads the ticket again. The block writes the title and the
+points as the review report does; a proposal the QA withdrew is shown as withdrawn, without the buttons.
 
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the

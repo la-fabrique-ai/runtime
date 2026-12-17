@@ -10,6 +10,11 @@
 //   le ticket créé, ou celui, pas commencé, auquel ses points ont été ajoutés.
 // - `[forge follow-up] refused <commentaire>` : l'humain l'a refusée ; rien n'est créé.
 //
+// - `[forge follow-up] withdrawn <commentaire>` : la QA suivante l'a retirée (`followUp: null` de son
+//   rapport : les points sont réglés) ; elle ne se montre plus en attente et ne s'accepte plus.
+// - `[forge follow-up] dropped <évènement>` : des points d'une QA écartés parce que leur fichier est dans
+//   une proposition déjà acceptée ou refusée ; un JSON dessous, la relecture de l'humain les liste.
+//
 // Seule la dernière proposition se décide : une QA refaite remplace celle d'avant.
 import { isCommentId, isTicketId, type Comment } from "./model.ts";
 import type { QaFollowUp } from "../container-api/missions.ts";
@@ -18,10 +23,16 @@ export const FOLLOW_UP_AUTHOR = "orchestrator";
 const PROPOSED = /^\[forge follow-up\] proposed (\S+)$/;
 const ACCEPTED = /^\[forge follow-up\] accepted (\S+) (\S+)$/;
 const REFUSED = /^\[forge follow-up\] refused (\S+)$/;
+const WITHDRAWN = /^\[forge follow-up\] withdrawn (\S+)$/;
+const DROPPED = /^\[forge follow-up\] dropped (\S+)$/;
 
 export const proposedText = (event: string, f: QaFollowUp): string => `[forge follow-up] proposed ${event}\n${JSON.stringify(f, null, 2)}`;
 export const acceptedText = (comment: string, ticket: string): string => `[forge follow-up] accepted ${comment} ${ticket}`;
 export const refusedText = (comment: string): string => `[forge follow-up] refused ${comment}`;
+export const withdrawnText = (comment: string): string => `[forge follow-up] withdrawn ${comment}`;
+// Un point écarté garde la proposition qui l'a écarté (son commentaire).
+export type DroppedPoint = { file: string; text: string; proposal: string };
+export const droppedText = (event: string, points: DroppedPoint[]): string => `[forge follow-up] dropped ${event}\n${JSON.stringify(points, null, 2)}`;
 
 // La forme relue : ce que le commentaire porte peut venir d'une base éditée à la main.
 function parse(body: string): QaFollowUp | null {
@@ -39,7 +50,7 @@ function parse(body: string): QaFollowUp | null {
   return { title: o.title, priority: o.priority, why: o.why, addTo: o.addTo, points: o.points.map((p) => ({ file: p.file, text: p.text })) };
 }
 
-export type FollowUpState = "pending" | "accepted" | "refused";
+export type FollowUpState = "pending" | "accepted" | "refused" | "withdrawn";
 export type StoredFollowUp = QaFollowUp & { comment: string; at: string; event: string; state: FollowUpState; ticket: string | null };
 
 // Toutes les propositions du ticket, dans l'ordre, chacune avec ce que l'humain en a fait.
@@ -67,6 +78,8 @@ export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
     }
     const r = REFUSED.exec(head);
     if (r && last !== null && r[1] === last.comment && last.state === "pending") last.state = "refused";
+    const w = WITHDRAWN.exec(head);
+    if (w && last !== null && w[1] === last.comment && last.state === "pending") last.state = "withdrawn";
   }
   return all;
 }
@@ -74,11 +87,43 @@ export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
 // La dernière proposition du ticket et ce que l'humain en a fait, ou null.
 export const followUpOf = (comments: Comment[]): StoredFollowUp | null => allFollowUps(comments).at(-1) ?? null;
 
-// Les fichiers déjà portés par une proposition que l'humain a décidée (acceptée ou refusée) : une
-// QA suivante qui reformule ces points ne les propose pas une seconde fois (un accord créerait un
-// second ticket, un refus ne revient pas). Le fichier est la clé : une reformulation change le texte.
-export function decidedFiles(comments: Comment[]): Set<string> {
-  return new Set(allFollowUps(comments).filter((f) => f.state !== "pending").flatMap((f) => f.points.map((p) => p.file)));
+// Les fichiers déjà portés par une proposition que l'humain a décidée (acceptée ou refusée), chacun avec
+// cette proposition : une QA suivante qui reformule ces points ne les propose pas une seconde fois (un
+// accord créerait un second ticket, un refus ne revient pas). Le fichier est la clé : une reformulation
+// change le texte. Une proposition retirée n'a rien décidé : ses fichiers peuvent revenir.
+export function decidedFiles(comments: Comment[]): Map<string, StoredFollowUp> {
+  const m = new Map<string, StoredFollowUp>();
+  for (const f of allFollowUps(comments)) if (f.state === "accepted" || f.state === "refused") for (const p of f.points) m.set(p.file, f);
+  return m;
+}
+
+// Les points écartés des QA du ticket, avec la proposition décidée qui les a écartés (ou null si elle
+// n'est plus lisible) : la relecture de l'humain les liste, aucun n'arrive à personne autrement.
+export type DroppedGroup = { event: string; points: { file: string; text: string; by: StoredFollowUp | null }[] };
+export function droppedPoints(comments: Comment[]): DroppedGroup[] {
+  const all = allFollowUps(comments);
+  const out: DroppedGroup[] = [];
+  for (const c of comments) {
+    if (c.author !== FOLLOW_UP_AUTHOR || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    const m = DROPPED.exec(lines[0] ?? "");
+    if (!m) continue;
+    let v: unknown;
+    try { v = JSON.parse(lines.slice(1).join("\n")); } catch { continue; }
+    if (!Array.isArray(v)) continue;
+    const points = v.filter((p): p is DroppedPoint => typeof p === "object" && p !== null && typeof p.file === "string" && typeof p.text === "string" && typeof p.proposal === "string")
+      .map((p) => ({ file: p.file, text: p.text, by: all.find((f) => f.comment === p.proposal) ?? null }));
+    if (points.length > 0) out.push({ event: m[1]!, points });
+  }
+  return out;
+}
+
+// Les points écartés, une ligne chacun (texte d'agent sur une ligne), avec ce qui les a écartés.
+export function droppedLines(groups: DroppedGroup[]): string[] {
+  return groups.flatMap((g) => g.points.map((p) => {
+    const by = p.by === null ? "an earlier proposal" : `the proposal "${titleLine(p.by.title)}" (${p.by.state === "accepted" ? `accepted: ${p.by.ticket}` : "refused"})`;
+    return `${oneLine(p.file)}: ${oneLine(p.text)} (QA event ${g.event}, not proposed again: its file is in ${by})`;
+  }));
 }
 
 // Le corps de la proposition tel que la dernière note le porte : une QA rejouée ou refaite
@@ -100,7 +145,7 @@ const pointLine = (p: { file: string; text: string }): string => `- ${oneLine(p.
 // Le texte lisible : pour le compte rendu de relecture et `forge ticket`. Un texte d'agent, cité.
 export function followUpLines(f: QaFollowUp & Pick<StoredFollowUp, "state" | "ticket">, withState = true): string[] {
   const where = f.addTo === null ? "a new ticket that starts from this one" : `add the points to ${f.addTo} (a ticket not yet started)`;
-  const state = f.state === "pending" ? "waiting for the human" : f.state === "refused" ? "refused: nothing was created" : `accepted: ${f.ticket}`;
+  const state = f.state === "pending" ? "waiting for the human" : f.state === "refused" ? "refused: nothing was created" : f.state === "withdrawn" ? "withdrawn by the QA: nothing was created" : `accepted: ${f.ticket}`;
   return [
     withState ? `${titleLine(f.title)} (${state})` : titleLine(f.title),
     `${where}; priority ${f.priority === null ? "not advised" : f.priority}; ${oneLine(f.why)}`,

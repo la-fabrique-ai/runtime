@@ -17,7 +17,7 @@ import { clearWaits, fileCursor, MAX_RELEASE_FAILURES, PREPARE_ASIDE_MS, PREPARE
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
-import { acceptedText, followUpLines, followUpOf, refusedText } from "../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, followUpLines, followUpOf, refusedText, withdrawnText } from "../../../shared/src/ticket/follow-up.ts";
 import { reviewOf } from "../../../shared/src/ticket/review.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -1100,7 +1100,7 @@ test("QA ko : un constat de la relecture de la pile, sans défaut lancé, crée 
 });
 
 // T-52 (règle 3) : la proposition de suite se garde dans le ticket, une fois, sans ticket créé ; un ko
-// qui crée des correctifs ne l'écrit pas (la QA repasse).
+// qui crée des correctifs la garde aussi (les points mineurs ne se perdent pas).
 const FOLLOW = { title: "Minor points", priority: 3, why: "one place", addTo: null, points: [{ file: "docs/a.md", text: "align" }] };
 test("QA ok avec une proposition de suite : gardée une fois, montrée au rapport de revue, aucun ticket créé", async () => {
   const { tickets, host, cursor } = await inQa();
@@ -1149,6 +1149,45 @@ test("une QA qui reformule des points après un refus ou un accord n'écrit pas 
     assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1, decision);
     assert.equal(followUpOf(comments)?.state, decision);
   }
+});
+
+// T-52 (règle 3) : un retrait explicite (`followUp: null`) écrit une note ; la proposition n'est plus en attente
+// et le rapport de revue ne la montre plus ; sans retrait (champ absent), elle reste.
+test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus en attente, absente du rapport de revue", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+  await turn({ tickets, host, cursor });
+  const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+  await backInQa(tickets, host);
+  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: null });
+  await turn({ tickets, host, cursor });
+  const { comments } = await tickets.listComments({ ticket: "T-2" });
+  assert.equal(followUpOf(comments)?.state, "withdrawn");
+  assert.equal(comments.filter((c) => c.text === withdrawnText(first.comment)).length, 1);
+  assert.ok(!reviewOf(comments)!.text.includes("## Follow-up proposal"));
+  // Rejouée, la QA ne réécrit pas le retrait.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge follow-up] withdrawn")).length, 1);
+});
+
+// T-52 (règle 3) : un point dont le fichier est dans une proposition déjà tranchée n'est pas reproposé,
+// mais il n'est pas perdu : la relecture de l'humain le liste, avec la proposition qui l'a écarté.
+test("un nouveau point dans le fichier d'une proposition acceptée : pas de seconde proposition, listé dans l'attention de l'humain", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+  await turn({ tickets, host, cursor });
+  const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: acceptedText(first.comment, "T-9") });
+  await backInQa(tickets, host);
+  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: { ...FOLLOW, title: "Later", points: [{ file: "docs/a.md", text: "a new minor point" }] } });
+  await turn({ tickets, host, cursor });
+  const { comments } = await tickets.listComments({ ticket: "T-2" });
+  assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
+  const report = reviewOf(comments)!.text;
+  const attention = report.slice(report.indexOf("## Needs your attention"), report.indexOf("## What was done"));
+  assert.ok(attention.includes("docs/a.md: a new minor point"), attention);
+  assert.ok(attention.includes("Minor points") && attention.includes("T-9"), attention);
 });
 
 test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne change rien", async () => {
