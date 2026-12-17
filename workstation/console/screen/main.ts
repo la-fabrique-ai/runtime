@@ -9401,8 +9401,10 @@ export default class Console extends View {
     const rebasing = rebaseHolder(this.hostLists.get(detail.host ?? "")?.team, key);
     const rebaseColumn = () => this.column("REBASE", "rebase-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(rebasing ? "Rebase en cours" : qa.state !== "none" || detail.delivery || detail.stage === "validate" ? "Rebase passé" : "Avant la QA"),
-      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Si la base a bougé, le runtime fait rebaser la pile par un exécuteur avant la QA."),
+      div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Si la base a bougé, le runtime replace la pile avant la QA : un programme rejoue les branches sans conflit, un exécuteur ne prend que celle qui en a un."),
       ...(rebasing ? [this.label("TENU PAR"), this.line(executorBadge(rebasing), rebasing, "un exécuteur du runtime")] : []),
+      ...((detail.replacements ?? []).length > 0 ? [this.label("REPLACEMENT"),
+        ...detail.replacements!.slice(-8).map((r) => this.line(r.by === "program" ? "⚙" : "E", r.line, `${r.subtask ?? "-"} · ${r.by === "program" ? "par le programme" : "par un exécuteur"}`))] : []),
       this.label("LES BRANCHES"),
       ...(implementations.some((ticket) => runOf(ticket)?.branch) ? implementations.filter((ticket) => runOf(ticket)?.branch).map((ticket) => this.line("⑂", runOf(ticket)!.branch, name(ticket)))
         : [this.line("○", "Aucune branche encore", "elles viennent avec les sous-tâches")]),

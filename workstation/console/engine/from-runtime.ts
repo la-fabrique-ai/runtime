@@ -8,6 +8,7 @@ import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
+import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
 
 const STATUS: Record<string, string> = {
@@ -257,7 +258,7 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   const control = team.find((m) => m.kind === "control" && m.present);
   const detail: MissionDetail = {
     issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
-    qaRuns: qaRunsOf(whole), problems: screenProblems(whole.problems),
+    qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (ticket.status === "pr-review") detail.delivery = "pr-review";

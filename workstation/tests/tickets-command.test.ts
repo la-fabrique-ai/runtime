@@ -86,6 +86,20 @@ test("forge ticket shows a title without its escape sequence; --spec prints the 
   assert.deepEqual(spec.out_lines, ["# Spec"]);
 });
 
+test("forge ticket says how its stack was put back on its base: by the program or by an agent", async () => {
+  const w = JSON.parse(WHOLE);
+  const note = (subtask: string, text: string) => ({ ...w.comments[0], author: "orchestrator", kind: "note", subtask, text });
+  const whole = line({ ...w, comments: [
+    note("T-3.1", "[forge replay] agent/T-3.1 replayed by the program on origin/main (1 commit, aa to bb), without an agent, then QA again.\n"),
+    note("T-3.2", "[forge rebase] agent/T-3.2 goes to an agent: x conflicts with y (conflict), on agent/T-3.1, then QA again.\n"),
+  ] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", whole)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /Replacement[^\n]*\n {2}T-3\.1 {2}by the program {2}agent\/T-3\.1 replayed by the program/);
+  assert.match(out, /T-3\.2 {2}by an agent {2}agent\/T-3\.2 goes to an agent/);
+});
+
 // #262 : ce qu'un adaptateur externe peut donner passe par le filtre.
 test("forge ticket filters a request's id and sub-task and a comment's kind", async () => {
   const w = JSON.parse(WHOLE);

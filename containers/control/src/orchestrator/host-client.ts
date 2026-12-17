@@ -311,9 +311,10 @@ function parseRefreshed(r: Obj): Refreshed {
 export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeoutMs?: number } = {}): HostApi {
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const assignTimeoutMs = opts.assignTimeoutMs ?? 120_000;
+  // `replace` attend comme `assign` : le rejeu de l'hôte a un budget de 60 s (replay.ts), plus que `timeoutMs`.
   // Valide la réponse ; toute erreur de forme devient une HostError nommant l'op.
   const run = async <T>(request: Obj, pick: (r: Obj) => T): Promise<T> => {
-    const reply = await call(path, request.op === "assign" ? assignTimeoutMs : timeoutMs, request);
+    const reply = await call(path, request.op === "assign" || request.op === "replace" ? assignTimeoutMs : timeoutMs, request);
     try {
       return pick(reply);
     } catch (e) {

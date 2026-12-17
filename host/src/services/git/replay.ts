@@ -27,7 +27,7 @@ const GIT_MS = 20_000;
 const FETCH_MS = 120_000;
 // Une branche plus longue, ou un rejeu plus long, va à un agent.
 export const REPLAY_MAX_COMMITS = 100;
-const REPLAY_BUDGET_MS = 5 * 60_000;
+const REPLAY_BUDGET_MS = 60_000;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const isSha = (s: string) => SHA.test(s) || SHA256.test(s);
@@ -81,6 +81,8 @@ function parseCommit(text: string): Commit | "encoding" | null {
     else if (line.startsWith("author ") && author === null) author = IDENT.exec(line.slice(7));
     else if (line.startsWith("committer ") && committer === null) committer = IDENT.exec(line.slice(10));
     else if (line.startsWith("encoding ")) return "encoding";
+    // Tout autre en-tête (gpgsig, mergetag, ligne de suite…) se perdrait au rejeu : un agent.
+    else if (!line.startsWith("author ") && !line.startsWith("committer ")) return null;
   }
   if (!isSha(tree) || author === null || committer === null || parents.some((p) => !isSha(p))) return null;
   return { tree, parents, author, committer, message };

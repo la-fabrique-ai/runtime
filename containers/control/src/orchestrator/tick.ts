@@ -1073,6 +1073,13 @@ async function replaceFrom(
       await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.`);
       return "agent";
     }
+    if (out.kind === "current") {
+      // Posée sur sa base alors que sa fiche disait le contraire (un replacement
+      // interrompu entre la réf et la fiche, que l'hôte vient de finir) : rien à
+      // rejouer, et le ticket le dit.
+      await noteOnce(tickets, q, i, report,
+        `[forge replay] ${b.branch} already stands on ${b.base} (${out.onto.slice(0, 12)}): nothing to replay, its record is updated, then QA again.`);
+    }
     if (out.kind === "replaced") {
       await noteOnce(tickets, q, i, report,
         `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.`);

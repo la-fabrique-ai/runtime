@@ -8,6 +8,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { replacementsOf } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
 
@@ -119,6 +120,13 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
       if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
       ctx.out("    answer it: open the ticket in forge");
     }
+  }
+  // What became of the stack when its base moved (T-42): replayed by the program, or sent to an agent.
+  const replacements = replacementsOf(reply.comments);
+  if (replacements.length > 0) {
+    ctx.out("");
+    ctx.out("Replacement (the stack put back on its base):");
+    for (const r of replacements) ctx.out(`  ${r.subtask ?? "-"}  ${r.by === "program" ? "by the program" : "by an agent"}  ${p(r.line)}`);
   }
   if (reply.comments.length > 0) {
     ctx.out("");
