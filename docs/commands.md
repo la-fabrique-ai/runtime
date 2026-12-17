@@ -106,6 +106,13 @@ forge team resume agent-executor-2
   mission, and the agent's conversation. The orchestrator sees it `paused`:
   not free, not lost, nothing to resume. `forge team converge` leaves it as
   it is.
+- The pause has an owner and a date: `forge team status` shows an executor
+  `paused by the human since …` or `by a preview`, and its mission; `forge tickets`
+  says on the line of a ticket that a sub-task waits behind it. The pause of the
+  human is never lifted by the host; the pause of a preview is, as soon as that
+  preview no longer exists (it was killed, the host restarted). An executor
+  whose session is gone (exited, lost, absent) is at rest: it pauses at once,
+  and when it resumes, the orchestrator starts its mission again.
 - `resume` starts it again. An agent paused in the middle of its mission
   goes on in its own conversation (`claude --resume`, the session id the
   host gave it), with a line saying it was paused. Codex and OpenCode

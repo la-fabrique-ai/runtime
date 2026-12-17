@@ -215,6 +215,13 @@ need root on the host (the admin account's `sudo`).
 - **A preview** that does not start, a page that never answers, an executor
   left paused: see [Previewing a ticket](preview.md#when-something-goes-wrong).
 
+- **An executor stays paused**: `forge team status` says who paused it and
+  since when. By a preview that no longer runs, the host resumes it by itself
+  within a minute; if it stays, the reason is on the host's service log (often
+  the memory: free some, it retries). By the human, it is yours:
+  `forge team resume agent-executor-<n>`. The ticket line of a mission that
+  waits behind it says so in `forge tickets`.
+
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
   (`incus --project agent-forge delete <container> --force`; the mirror and any

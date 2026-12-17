@@ -24,7 +24,7 @@ import { describeEnv, exportedVars, readPreviewEnv, writePreviewFiles } from "./
 import { humanClient } from "../../workstation-api/control.ts";
 import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
-import { humanPause, humanResume } from "../../container-api/pause.ts";
+import { humanPause, humanResume, resumeOrphanedPauses } from "../../container-api/pause.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { CONTROL, projectMembers, repoTeamMirror } from "./project.ts";
 import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
@@ -229,6 +229,8 @@ export type RunDeps = {
   // La pause d'un exécuteur, attendue jusqu'à son repos, et sa reprise (container-api/pause.ts) ; la reprise rend sa ligne.
   pause?: (name: string) => Promise<void>;
   resume?: (name: string) => Promise<string>;
+  // La relance des exécuteurs qu'un preview mort a laissés en pause, au début du run.
+  resumeOrphans?: () => Promise<unknown>;
   // La note du commit montré sur le ticket, dans son dépôt ; son code (0 : notée).
   record?: (ctx: Context, ticket: string, commit: string, repository: string) => Promise<number>;
   // Si un port du container accepte une connexion : les pages prêtes avant la note.
@@ -295,6 +297,10 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     if (target.unfinished.length > 0) ctx.err(`${target.ticket} is still moving: ${target.unfinished.join(", ")} not done`);
     // Un container resté allumé sans run (le verrou est à nous) : arrêté, sa mémoire revient avant le calcul.
     if (await stopPreview(ctx)) ctx.err("A preview container left running is stopped.");
+    // Les exécuteurs qu'un preview mort a laissés en pause (ce preview a le verrou : l'autre n'existe plus) sont relancés
+    // avant de chercher de la place : leur mémoire revient à la règle de l'hôte.
+    await (deps.resumeOrphans ?? (() => resumeOrphanedPauses(ctx, cfg, Journal.open(journalPath()))))().then(() => undefined, (e: unknown) =>
+      ctx.err(`WARNING: executors paused by an earlier preview were not resumed (${printableText((e as Error).message)}): forge team resume <executor>`));
     if (stopped || !(await makeRoom(ctx, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
     started = true;
     await preparePreview(ctx, cfg);
@@ -427,7 +433,7 @@ async function makeRoom(
 ): Promise<boolean> {
   const need = limitBytes(previewMemory(p), totalmem());
   const measure = deps.available ?? (() => availableBytes(ctx));
-  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name));
+  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid } }));
   const candidates = pauseOrder(runningExecutors(p, await listInstancesOrFail(ctx)));
   let available = await measure();
   while (need > available) {

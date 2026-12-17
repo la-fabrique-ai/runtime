@@ -250,12 +250,13 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `startsFrom` | `{ticket, branch}` or `null` | the ticket whose branch it starts from, and that branch (`agent/<last sub-task>`): a ticket that waits for one ticket of its repository, once that ticket has passed its QA ([starting from its branch](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)). It is not `retained` then. It is read at each answer from the sub-tasks of the waited ticket that are not merged: it is the branch the ticket is placed on, not a candidate, and it turns `null` once every pull request of the waited ticket is merged, when the ticket is placed on the default branch (a ticket already started stays built on those commits: `forge ship` signs only its own, whatever the way the other was merged). `null` otherwise, and for a ticket that waits for several tickets or for a ticket of another repository; absent from an older host, which keeps `retained` |
 | `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase` or `qa`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
+| `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused or about to be, and from an older host |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom` and `proofsLeft` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `proofsLeft` and `paused` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -645,6 +646,28 @@ preparation or `forge pilot`):
 and not kept), and never wake the Pilot: `already` is `true` for a ticket
 already cancelled, or when nothing was waiting; `ticket.retry` adds
 `cleared`, the number of waits forgotten.
+
+### An executor's pause (`paused`, T-30)
+
+`forge team status --json` gives each executor's `session`. `paused` means the host stopped the executor's instance
+(`forge team pause`, or a preview that needed its memory), or is waiting for its rest to do it. The member then also
+carries `pause`:
+
+```json
+{"name": "agent-executor-2", "session": "paused", "pause": {"state": "paused", "by": "human", "since": "2026-12-14T10:01:00.000Z"}}
+```
+
+- `state`: `paused` (the instance is stopped), or `pausing` (the mark is set, the executor gets no new mission, and the
+  pause waits for its rest).
+- `by`: `human` or `preview`. The mark an instance carries is its config key `user.forge.paused`
+  (`{"at", "session", "by"}`; `by` is `human` or `preview:<pid>`; the pause asked for and not yet done is
+  `user.forge.drain`, an ISO date for the human or `{"at", "by"}` for a preview). A mark without a readable owner is the human's.
+- The pause of the human is never lifted by the host: only `forge team resume`. The pause of a preview ends with the
+  preview: when its process no longer holds the preview's lock, the host resumes the executor on its own, at the start of
+  its service, when the next preview starts, and every minute. A session that is gone (exited, lost or absent) is at rest:
+  its pause is done at once, with no conversation to resume, and the orchestrator starts its mission again as for a lost session.
+- A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
+  and the screens.
 
 ### `forge team abandon` (`executor.branch`, `executor.abandon`)
 

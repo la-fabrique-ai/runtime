@@ -218,5 +218,8 @@ above).
   (above).
 - **`a preview already runs`**: stop the other one (Ctrl-C in its terminal,
   or close its Voir window); a lock left by a preview that died is taken over.
-- **An executor stays paused** after a preview that was killed:
-  `forge team status` shows it `paused`; `forge team resume agent-executor-<n>`.
+- **An executor stays paused** after a preview that was killed: the host
+  resumes it on its own within a minute (or when the next preview starts, or
+  when its service starts). `forge team status` shows each pause, its owner
+  and its date; one that says `by the human` is yours, and waits for
+  `forge team resume agent-executor-<n>`.

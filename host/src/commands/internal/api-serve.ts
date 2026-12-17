@@ -8,6 +8,7 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { listeners, serveApi, vmCallers } from "../../container-api/server.ts";
 import { configPath } from "../../services/config/paths.ts";
 import { projectMembers } from "../../services/project/project.ts";
+import { resumeOrphanedPauses } from "../../container-api/pause.ts";
 import { startAfterBoot } from "../../services/project/memory-state.ts";
 import { readSecret } from "../../container-api/secrets.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
@@ -91,6 +92,8 @@ export async function cmdApi(ctx: Context, sub: string | undefined): Promise<num
     (cfg.project?.executors.kind === "vm" ? ` and the VM channel (${vmCallers(deps).length} executor(s) with a secret)` : ""));
   // Après le démarrage de l'hôte, les exécuteurs arrêtés repartent tant que la mémoire tient (T-18.2).
   void startAfterBoot(ctx, cfg).catch((e) => ctx.err(`forge api: starting the executors after the host's start failed: ${e instanceof Error ? e.message : "internal error"}`));
+  // Les exécuteurs qu'un preview mort a laissés en pause (T-30) : relancés dès le démarrage du service, sans attendre le tour régulier.
+  void resumeOrphanedPauses(ctx, cfg, journal).catch((e) => ctx.err(`forge api: resuming the executors a dead preview left paused failed: ${e instanceof Error ? e.message : "internal error"}`));
   await serveApi(deps, stop.signal);
   return 0;
 }

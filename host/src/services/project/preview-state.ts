@@ -61,6 +61,13 @@ export function takePreviewLock(pid = process.pid, path = previewLockPath(), ali
   throw new ForgeError("the preview's lock could not be taken: nothing started");
 }
 
+/** The pid of the preview run that holds the lock and is alive; null when none does (no lock, or its run is gone). */
+export function previewLockHolder(path = previewLockPath(), alive: (pid: number) => boolean = processAlive): number | null {
+  let holder = NaN;
+  try { holder = Number(readFileSync(path, "utf8").trim()); } catch { return null; }
+  return Number.isInteger(holder) && holder > 1 && alive(holder) ? holder : null;
+}
+
 // Retiré seulement s'il est encore à ce processus.
 export function releasePreviewLock(pid = process.pid, path = previewLockPath()): void {
   try {

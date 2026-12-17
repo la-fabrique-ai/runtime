@@ -30,7 +30,7 @@ const CREATED_AFTER: Record<string, string> = {
 };
 
 /** What waits for the human comes first, in the order of docs/reading.md: held, then a question without an answer. */
-function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "dependsOn" | "pendingFixes" | "pendingWait" | "refusedFixes">>): string {
+function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "held" | "waiting" | "retained" | "dependsOn" | "pendingFixes" | "pendingWait" | "refusedFixes" | "paused">>): string {
   if (line.held) return "Retenu : le test a échoué";
   if (line.waiting) return "Attend votre réponse";
   // Ready but held back by the tickets it waits for: not a ticket that waits for an executor.
@@ -38,6 +38,8 @@ function statusOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLine, "h
   if (line.retained) return (line.dependsOn ?? []).every((x) => x.satisfied) ? "Retenu : le miroir du dépôt se met à jour" : "Retenu : attend d’autres tickets";
   // Une revue refusée reste visible jusqu'à ce qu'elle soit redéposée ou écartée (T-45).
   if (line.refusedFixes) return "Revue refusée : à redéposer ou à écarter";
+  // Une mission qui attend derrière la pause d'un exécuteur (T-30) : rien n'avance, et le ticket le dit.
+  if (line.paused?.length) return `Mission en pause : ${line.paused.map((x) => x.executor).join(", ")}`;
   // Les correctifs d'une revue déposés, pas encore créés (T-26).
   if (line.pendingFixes) return `Correctifs de la revue déposés, créés après ${CREATED_AFTER[line.pendingWait ?? ""] ?? "le premier moment sûr"}`;
   return STATUS[line.status] ?? line.status;
@@ -56,7 +58,7 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "proofsLeft">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "proofsLeft" | "paused">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
   return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
     // Who works on it and its sub-tasks, as forge says: absent from an older host.

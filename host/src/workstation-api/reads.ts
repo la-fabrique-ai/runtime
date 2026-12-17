@@ -37,7 +37,27 @@ import { readControl } from "./control.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
-import { pausedFor } from "../container-api/pause-marks.ts";
+import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
+import type { PauseLine, PauseState } from "../../../shared/src/workstation-api/results.ts";
+
+// La pause d'un exécuteur, faite ou demandée ; null sans marque.
+export function pauseOf(config: Record<string, string> | undefined): PauseState | null {
+  const done = readPaused(config?.[PAUSED_KEY]);
+  if (done !== null) return { state: "paused", by: done.by, since: done.at };
+  const asked = readDrain(config?.[DRAIN_KEY]);
+  return asked === null ? null : { state: "pausing", by: asked.by, since: asked.at };
+}
+
+// Les missions qui attendent derrière une pause, par ticket : sur sa ligne, le ticket dit que rien n'avance.
+export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLine[]> {
+  const by = new Map<string, PauseLine[]>();
+  for (const m of members) {
+    if (m.pause === undefined || m.mission === null) continue;
+    const line: PauseLine = { executor: m.name, subtask: m.mission.subtask, by: m.pause.by, since: m.pause.since };
+    by.set(m.mission.ticket, [...(by.get(m.mission.ticket) ?? []), line]);
+  }
+  return by;
+}
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
 
@@ -85,8 +105,11 @@ export async function memberStatuses(
     const vm = inst?.type === "virtual-machine";
     const waits = inst?.config[RESTART_KEY];
     if (vm) row.vm = true;
+    const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
+    if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
+    if (pause !== null) text = `${text}; ${pauseText(pause)}`;
     // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
     const failed = inst?.config[RESTART_FAILED_KEY];
     if (failed !== undefined) {
@@ -100,6 +123,12 @@ export async function memberStatuses(
   const rows: string[][] = reads.map((r) => r.line);
   if (warn !== null) for (const r of reads) for (const line of r.warnings) warn(line);
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };
+}
+
+export function pauseText(p: PauseState): string {
+  const who = p.by === "human" ? "the human" : "a preview";
+  return `${p.state === "paused" ? "paused" : "waits to be paused"} by ${who} since ${p.since}` +
+    (p.by === "human" ? `: forge team resume restarts it` : `: the host resumes it when the preview is gone`);
 }
 
 // `status` : celui de `forge team status --json --quick`.
@@ -120,9 +149,11 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
+  const pauses = pauseLines((await memberStatuses(ctx, p, null)).members);
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
-    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state) };
+    const paused = pauses.get(String(line.id));
+    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...problems] };

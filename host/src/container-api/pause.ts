@@ -27,7 +27,9 @@ import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import type { Journal } from "./journal.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { asHuman, INCUS_MS, MISSION_KEY, readHeld, readSessionMarks, requireHumanTarget, SESSIONS_KEY, STATUS_MS, VM_START_MS } from "./missions.ts";
-import { DRAIN_KEY, PAUSED_KEY, readPaused } from "./pause-marks.ts";
+import { DRAIN_KEY, drainValue, ownerText, PAUSED_KEY, readDrain, readPaused, type PauseOwner } from "./pause-marks.ts";
+import { previewLockHolder } from "../services/project/preview-state.ts";
+import { projectMembers } from "../services/project/project.ts";
 
 // Le regard sur l'exécuteur, toutes les quelques secondes.
 export const PAUSE_POLL_MS = 5_000;
@@ -38,13 +40,21 @@ export const RESUME_NOTICE =
   "Ta mission, ton clone et tes fichiers sont tels que tu les as laissés : reprends là où tu t'étais arrêté.";
 
 // `hostMemory` : la RAM de l'hôte contre laquelle la reprise est vérifiée ; les tests la fixent.
-export type PauseOptions = { pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number };
+// `by` : qui pose la pause (l'humain par défaut ; le preview qui l'a lancée, par son pid) ; `previewAlive` : si ce preview existe encore.
+export type PauseOptions = {
+  pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number;
+  by?: PauseOwner; previewAlive?: (pid: number) => boolean;
+};
+
+// Un preview existe tant que son verrou est tenu par son processus vivant.
+const previewExists = (pid: number, opts: PauseOptions): boolean => (opts.previewAlive ?? ((x: number) => previewLockHolder() === x))(pid);
 
 // Ce qu'un regard décide : l'exécuteur est en pause, ou on attend, pour cette raison.
 type Look = { paused: true; session: string | null } | { paused: false; waiting: string };
 
 export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journal, to: string, opts: PauseOptions = {}): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const owner: PauseOwner = opts.by ?? { by: "human" };
   await asHuman(journal, { op: "pause", to, task: null, summary: null, text: null }, async () => {
     requireHumanTarget(p, to);
     await withMissionLock(async () => {
@@ -52,12 +62,12 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
       if (readPaused(inst.config[PAUSED_KEY]) !== null) throw new ForgeError(`${to} is already paused: forge team resume ${to} resumes it`);
       if ((inst.config[DRAIN_KEY] ?? "") === "") {
         await mustSucceed("mark the pause", inTime(`marking the pause of ${to}`, INCUS_MS,
-          configSet(ctx, to, DRAIN_KEY, new Date().toISOString(), { timeoutMs: INCUS_MS })));
+          configSet(ctx, to, DRAIN_KEY, drainValue(new Date().toISOString(), owner), { timeoutMs: INCUS_MS })));
       }
     }, { target: to });
     let said = "";
     for (;;) {
-      const look = await withMissionLock(() => lookAndPause(ctx, to), { target: to });
+      const look = await withMissionLock(() => lookAndPause(ctx, to, owner), { target: to });
       if (look.paused) {
         ctx.out(look.session === null
           ? `Paused ${to}: its container is stopped, its memory is back to the host. forge team resume ${to} starts it again.`
@@ -74,8 +84,11 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
   });
 }
 
+// Les états d'une session que rien ne fait plus travailler.
+const DEAD_SESSION: ReadonlySet<string> = new Set(["exited", "lost", "none"]);
+
 // Un regard, sous le verrou : au repos, l'arrêt et la marque de pause ; sinon, ce qu'on attend.
-async function lookAndPause(ctx: Context, to: string): Promise<Look> {
+async function lookAndPause(ctx: Context, to: string, owner: PauseOwner): Promise<Look> {
   const inst = await instanceOf(ctx, to);
   // L'humain a annulé (forge team resume) pendant l'attente.
   if ((inst.config[DRAIN_KEY] ?? "") === "") throw new ForgeError(`the pause of ${to} was cancelled`);
@@ -83,15 +96,20 @@ async function lookAndPause(ctx: Context, to: string): Promise<Look> {
   if (held === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   // La conversation à reprendre : la dernière que l'hôte a lancée, si c'était Claude Code.
   const marks = readSessionMarks(inst.config[SESSIONS_KEY]);
-  const conversation = held === null ? null : (marks.at(-1)?.id ?? null);
+  let conversation = held === null ? null : (marks.at(-1)?.id ?? null);
+  let dead = false;
   if (inst.status === "Running" && held !== null) {
     if (conversation === null) return { paused: false, waiting: `${held.subtask} in progress, with a tool whose conversation forge cannot resume: it pauses when its mission ends` };
     const state = await sessionState(ctx, to, { timeoutMs: STATUS_MS });
-    if (state !== "idle") return { paused: false, waiting: `${held.subtask} in progress, its session ${state}` };
+    // Une session sortie, perdue ou absente est au repos : rien ne travaille, la pause se fait tout de suite. Il n'y a
+    // plus de conversation à reprendre : à la reprise, l'orchestrateur relance la mission comme pour une session perdue.
+    if (DEAD_SESSION.has(state)) dead = true;
+    else if (state !== "idle") return { paused: false, waiting: `${held.subtask} in progress, its session ${state}` };
   }
+  if (dead) conversation = null;
   if (inst.status !== "Stopped") await stop(ctx, to);
   await mustSucceed("record the pause", inTime(`recording the pause of ${to}`, INCUS_MS,
-    configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: new Date().toISOString(), session: conversation }), { timeoutMs: INCUS_MS })));
+    configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: new Date().toISOString(), session: conversation, by: ownerText(owner) }), { timeoutMs: INCUS_MS })));
   return { paused: true, session: conversation };
 }
 
@@ -161,4 +179,37 @@ async function instanceOf(ctx: Context, to: string): Promise<{ status: string; t
   const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to);
   if (inst === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
   return { status: inst.status, type: inst.type, config: inst.config ?? {} };
+}
+
+// Une pause qu'un preview a posée et qui n'a plus de preview : l'hôte relance l'exécuteur seul, au premier moment où
+// il le constate (le démarrage du service, un preview qui démarre, le tour régulier). La pause de l'humain ne se
+// relance jamais ici. Chaque exécuteur est décidé sous le verrou des missions, sur l'état relu. Rend les noms relancés.
+// Une reprise qui échoue (la mémoire manque) laisse la pause posée et se retente au tour suivant ; la première
+// erreur est relancée après les autres exécuteurs.
+export async function resumeOrphanedPauses(ctx: Context, cfg: ForgeConfig, journal: Journal, opts: PauseOptions = {}): Promise<string[]> {
+  if (cfg.project === null) return [];
+  const resumed: string[] = [];
+  let failure: unknown = null;
+  for (const m of projectMembers(cfg.project)) {
+    if (m.kind !== "executor") continue;
+    try {
+      const said = await withMissionLock(async () => {
+        const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === m.name);
+        if (inst === undefined) return null;
+        const mark = readPaused(inst.config?.[PAUSED_KEY]) ?? readDrain(inst.config?.[DRAIN_KEY]);
+        if (mark === null || mark.by !== "preview" || previewExists(mark.pid, opts)) return null;
+        const line = await resume(ctx, cfg, m.name, opts);
+        journal.append({ caller: "host", op: "resume", to: m.name, task: null, summary: null, text: `its preview (pid ${mark.pid}) is gone`, outcome: "ok", error: null }, new Date(), 0);
+        return line;
+      }, { target: m.name });
+      if (said !== null) {
+        resumed.push(m.name);
+        ctx.out(`${m.name}: its preview is gone, the host resumed it (${said})`);
+      }
+    } catch (e) {
+      failure ??= e;
+    }
+  }
+  if (failure !== null) throw failure;
+  return resumed;
 }

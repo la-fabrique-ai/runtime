@@ -52,7 +52,7 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
-import { FROM_HOST_ENV, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
+import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
@@ -1608,7 +1608,7 @@ async function release(ctx: Context, to: string): Promise<void> {
   if (paused !== null) {
     if (paused.session !== null) {
       await mustSucceed("forget the paused session", inTime(`forgetting the paused session of ${to}`, INCUS_MS,
-        configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: paused.at, session: null }), { timeoutMs: INCUS_MS })));
+        configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: paused.at, session: null, by: ownerText(paused) }), { timeoutMs: INCUS_MS })));
     }
     return;
   }
