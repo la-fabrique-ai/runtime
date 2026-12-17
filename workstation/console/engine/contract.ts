@@ -186,6 +186,11 @@ export interface LaunchStep { name: string; dir?: string; run: string }
 export interface LaunchService extends LaunchStep { url?: string; ports?: number[] }
 export interface LaunchList { setup: LaunchStep[]; services: LaunchService[] }
 
+/** A variable of a repository's preview: a name and its value, shown as typed (test values, kept on the host). */
+export interface PreviewVar { name: string; value: string }
+/** A repository's preview variables: files (a place in the repository, its variables) and the variables with no file, given to every step and service. */
+export interface PreviewEnv { files: { path: string; vars: PreviewVar[] }[]; vars: PreviewVar[] }
+
 export interface PlanTicket {
   /** Runtime sub-task ID. */
   id: string;
@@ -316,8 +321,8 @@ export interface MissionDetail extends Mission {
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
    * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
-   * run on this machine) only when the ticket's clone holds a web project. */
-  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[] };
+   * run on this machine) only when the ticket's repository has a launch list; `previewRepository` names that repository (absent: the ticket has none to run). */
+  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[]; previewRepository?: string };
   problems?: TicketProblem[];
   /** forge sync's reading of each sub-task's pull request on GitHub, while the ticket waits for the merge (pr-review). */
   pullRequests?: PullRequestState[];
@@ -427,6 +432,10 @@ export interface Payloads {
   "launch.read": OnHost & { repository?: string };
   /** Write a repository's launch list (launch.write), checked by the host's schema first; null removes it. */
   "launch.write": OnHost & { repository?: string; launch: LaunchList | null };
+  /** A repository's preview variables (preview-env.read): null when it has none; `ignored`, by file place, what git said at the last launch. */
+  "preview-env.read": OnHost & { repository: string };
+  /** Write a repository's preview variables (preview-env.write), checked by the host's schema first; null removes them. */
+  "preview-env.write": OnHost & { repository: string; env: PreviewEnv | null };
   /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
@@ -510,6 +519,9 @@ export interface Results {
   /** The list of a repository as the host keeps it after the read or the write (`repository`: whose it is). */
   "launch.read": { repository: string; launch: LaunchList | null };
   "launch.write": { repository: string; launch: LaunchList | null };
+  /** The variables as the host keeps them after the read or the write; `ignored[place]`: true git ignores it, false it does not (a warning), absent never checked. */
+  "preview-env.read": { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
+  "preview-env.write": { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };

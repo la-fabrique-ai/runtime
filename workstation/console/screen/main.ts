@@ -7,7 +7,7 @@ import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -151,10 +151,110 @@ export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error
   return { launch: { setup, services } };
 }
 
+/** A variable as the Paramètres page edits it: both fields a text, as typed. */
+export interface EnvRow { name: string; value: string }
+/** A repository's preview variables as the page edits them: files (a place in the repository), and the variables with no file. */
+export interface EnvForm { files: { path: string; vars: EnvRow[] }[]; vars: EnvRow[] }
+
+export function formOfEnv(env: PreviewEnv | null): EnvForm {
+  return { files: (env?.files ?? []).map((file) => ({ path: file.path, vars: file.vars.map((v) => ({ ...v })) })), vars: (env?.vars ?? []).map((v) => ({ ...v })) };
+}
+
+/**
+ * The lines of a pasted `.env`: `NAME=value`, a leading `export` dropped, a pair of quotes around a value dropped, a
+ * comment after a space and `#` on an unquoted value dropped. Nothing else is read into a value: a `$(…)` or a `$NAME` stays
+ * text. A line that is no variable (a name that is not one, several lines in one value) is counted, not guessed at.
+ */
+export function parseDotenv(text: string): { vars: EnvRow[]; skipped: number } {
+  const vars: EnvRow[] = [];
+  let skipped = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^export\s+/, "");
+    if (line === "" || line.startsWith("#")) continue;
+    const at = line.indexOf("=");
+    const name = at < 0 ? "" : line.slice(0, at).trim();
+    let value = at < 0 ? "" : line.slice(at + 1).trim();
+    const quoted = /^(["'])(.*)\1$/.exec(value);
+    if (quoted) value = quoted[2]!;
+    else value = value.replace(/\s+#.*$/, "");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /[\u0000-\u001f\u007f-\u009f]/.test(value)) { skipped++; continue; }
+    vars.push({ name, value });
+  }
+  return { vars, skipped };
+}
+
+/** The rows with pasted ones added: a name already there takes the pasted value in its place, a new one goes last; lines left empty are dropped. */
+export function mergeVars(rows: EnvRow[], pasted: EnvRow[]): EnvRow[] {
+  const out = rows.filter((row) => row.name.trim() !== "" || row.value !== "").map((row) => ({ ...row }));
+  for (const one of pasted) {
+    const at = out.findIndex((row) => row.name.trim() === one.name);
+    if (at >= 0) out[at] = { ...one }; else out.push({ ...one });
+  }
+  return out;
+}
+
+/**
+ * The variables the fields say, or what is missing, with where. A line left empty is dropped; nothing at all is no
+ * variables (null, which removes them). The host's schema (checked by the engine, then by the host) decides the rest:
+ * a place inside the repository, a name that is not forge's own, one line a value.
+ */
+export function envOfForm(form: EnvForm): { env: PreviewEnv | null } | { error: string } {
+  const lines = (rows: EnvRow[], where: string): { vars: EnvRow[] } | { error: string } => {
+    const vars: EnvRow[] = [];
+    for (const row of rows) {
+      const name = row.name.trim();
+      if (name === "" && row.value === "") continue;
+      if (name === "") return { error: `${where} : une valeur sans nom.` };
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { error: `${where} : « ${name} » n’est pas un nom de variable (lettres, chiffres et _, sans commencer par un chiffre).` };
+      if (vars.some((v) => v.name === name)) return { error: `${where} : « ${name} » est donnée deux fois.` };
+      vars.push({ name, value: row.value });
+    }
+    return { vars };
+  };
+  const files: NonNullable<PreviewEnv>["files"] = [];
+  for (const [index, file] of form.files.entries()) {
+    const path = file.path.trim();
+    const where = path ? `Fichier ${path}` : `Fichier ${index + 1}`;
+    const read = lines(file.vars, where);
+    if ("error" in read) return read;
+    if (path === "" && read.vars.length === 0) continue;
+    if (path === "") return { error: `${where} : il lui faut un emplacement dans le dépôt (apps/api/.env).` };
+    if (files.some((f) => f.path === path)) return { error: `${where} : cet emplacement est donné deux fois.` };
+    files.push({ path, vars: read.vars });
+  }
+  const free = lines(form.vars, "Variables sans fichier");
+  if ("error" in free) return free;
+  if (files.length === 0 && free.vars.length === 0) return { env: null };
+  return { env: { files, vars: free.vars } };
+}
+
+/** The places of files that git does not ignore, as the host saw them at the last launch: each is a warning (never a refusal). */
+export function unignoredPlaces(env: PreviewEnv | null, ignored: Record<string, boolean>): string[] {
+  return (env?.files ?? []).map((file) => file.path).filter((path) => ignored[path] === false);
+}
+
+/**
+ * What Voir says of a ticket's preview: `ready` (its repository has a list), `no-list` (it has a repository, and the
+ * host has no list for it, or none it could read: the settings say which), `none` (no repository to run).
+ */
+export function previewState(detail: Pick<MissionDetail, "deliveryCommands">): "ready" | "no-list" | "none" {
+  const commands = detail.deliveryCommands;
+  if (commands?.preview !== undefined) return "ready";
+  return commands?.previewRepository !== undefined ? "no-list" : "none";
+}
+
 /** A project's launch list on the Paramètres page, and the list being edited. */
 interface LaunchState { list: LaunchList | null; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+/** A repository's preview variables on the Paramètres page: as the host keeps them, what git said of each place, and the write under way. */
+interface EnvState { env: PreviewEnv | null; ignored: Record<string, boolean>; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface EnvRowInputs { name: InputState; value: InputState }
+interface EnvFileInputs { path: InputState; vars: EnvRowInputs[]; paste: TextareaState }
+/** The variables being edited: a block per file and one for the variables with no file, each with the box where a `.env` is pasted. */
+interface EnvEdit { host: string; repository: string; files: EnvFileInputs[]; vars: EnvRowInputs[]; paste: TextareaState; error: string }
+
 interface LaunchEdit {
   host: string;
+  repository: string;
   setup: Record<"name" | "dir" | "run", InputState>[];
   services: Record<"name" | "dir" | "run" | "url" | "ports", InputState>[];
   error: string;
@@ -3688,7 +3788,7 @@ export default class Console extends View {
 
   refresh(cx: Spawner) {
     if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
-    if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
+    if (this.page === "settings" && this.settingsTab === "preview") this.readPreview(this.settingsOn(), cx);
     if (this.page === "briefs") for (const host of this.hosts()) this.readBriefs(host, cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) this.readMirrors(host, cx);
@@ -3788,7 +3888,7 @@ export default class Console extends View {
       this.leavePilot();
       // The page on screen reads the launch list it needs once its host is known (Paramètres).
       const launchOf = this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
-      if (launchOf && !this.launchBy.get(launchOf)?.read) this.readLaunch(launchOf, cx);
+      if (launchOf && !this.previewRead(launchOf)) this.readPreview(launchOf, cx);
       if (this.page === "settings" && this.settingsTab === "models" && this.settingsOn() && !this.agentsBy.get(this.settingsOn()!)?.view) this.readAgents(this.settingsOn(), cx);
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
@@ -4978,6 +5078,7 @@ export default class Console extends View {
         this.settingsHost = undefined;
         this.agentsOpen = null;
         if (this.launchEdit && this.launchEdit.host !== command.host) this.launchEdit = null;
+        if (this.envEdit && this.envEdit.host !== command.host) this.envEdit = null;
       }
       // Back on a server: its page as it was left, the ticket included. A first visit keeps the page shown, except a
       // ticket, which belongs to the server left: its project's page.
@@ -7569,28 +7670,101 @@ export default class Console extends View {
     return out;
   }
 
-  // ---- the project's settings: the preview's launch list (launch.read, launch.write) -----------------------
-  /** Each host's launch list as last read (`read`: once read); `busy`: a write under way; `note`: what it said. */
+  // ---- the project's settings: the preview of each repository (launch.read, launch.write, preview-env.read, preview-env.write) -----
+  /** Each repository's launch list as last read, by host and repository (`read`: once read); `busy`: a write under way; `note`: what it said. */
   launchBy = new Map<string, LaunchState>();
   /** The list being edited, its fields made by the click that opened it (an input is never made while drawing). */
   launchEdit: LaunchEdit | null = null;
+  /** Each repository's preview variables as last read, same key. */
+  envBy = new Map<string, EnvState>();
+  /** The variables being edited. */
+  envEdit: EnvEdit | null = null;
+  /** The repository the Prévisualisation tab shows, by host; none chosen: the project's first. */
+  previewChoice = new Map<string, string>();
+  /** Why a host's repositories could not be read, by host. */
+  previewError = new Map<string, string>();
 
-  launchState(host: string): LaunchState {
-    let state = this.launchBy.get(host);
+  previewKey(host: string, repository: string): string {
+    return `${host}\n${repository}`;
+  }
+
+  /** The project's repositories as `host.size` read them; none until read. */
+  repositoriesOf(host: string): string[] | undefined {
+    return this.hostLists.get(host)?.size?.repositories.map((repository) => repository.name);
+  }
+
+  /** The repository the tab shows: the one chosen if the project still has it, else its first. */
+  previewRepository(host: string): string | undefined {
+    const names = this.repositoriesOf(host) ?? [];
+    const chosen = this.previewChoice.get(host);
+    return chosen !== undefined && names.includes(chosen) ? chosen : names[0];
+  }
+
+  launchState(host: string, repository: string): LaunchState {
+    const key = this.previewKey(host, repository);
+    let state = this.launchBy.get(key);
     if (!state) {
       state = { list: null, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
-      this.launchBy.set(host, state);
+      this.launchBy.set(key, state);
     }
     return state;
   }
 
-  readLaunch(host: string | undefined, cx: Spawner) {
+  envState(host: string, repository: string): EnvState {
+    const key = this.previewKey(host, repository);
+    let state = this.envBy.get(key);
+    if (!state) {
+      state = { env: null, ignored: {}, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
+      this.envBy.set(key, state);
+    }
+    return state;
+  }
+
+  /** Whether what the tab shows is read: the repositories, then the list and the variables of the one chosen. */
+  previewRead(host: string): boolean {
+    const repository = this.previewRepository(host);
+    return repository !== undefined && this.launchState(host, repository).read && this.envState(host, repository).read;
+  }
+
+  /** The tab's readings: the project's repositories first (host.size), then the list and the variables of the one shown. */
+  readPreview(host: string | undefined, cx: Spawner) {
     if (!host) return;
-    const state = this.launchState(host);
+    const repository = this.previewRepository(host);
+    if (repository !== undefined) {
+      this.readLaunch(host, repository, cx);
+      this.readEnv(host, repository, cx);
+      return;
+    }
+    const name = `preview-size:${host}`;
+    if (this.inflight.has(name)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const size = await call("host.size", { host });
+      this.inflight.delete(name);
+      if ("data" in size) {
+        this.listsOf(host).size = size.data;
+        this.previewError.delete(host);
+        this.readPreview(host, cx);
+      } else this.previewError.set(host, size.error.message);
+      cx.notify();
+    });
+  }
+
+  /** Chooses the repository the tab shows; what is being edited for another one goes with the choice. */
+  choosePreviewRepository(host: string, repository: string, cx: Spawner) {
+    this.previewChoice.set(host, repository);
+    if (this.launchEdit && this.launchEdit.repository !== repository) this.launchEdit = null;
+    if (this.envEdit && this.envEdit.repository !== repository) this.envEdit = null;
+    this.readPreview(host, cx);
+  }
+
+  readLaunch(host: string | undefined, repository: string, cx: Spawner) {
+    if (!host) return;
+    const state = this.launchState(host, repository);
     if (state.loading || state.busy) return;
     state.loading = true;
     cx.spawn(async (cx) => {
-      const reply = await call("launch.read", { host });
+      const reply = await call("launch.read", { host, repository });
       state.loading = false;
       if ("data" in reply) { state.list = reply.data.launch; state.read = true; state.error = ""; }
       else if (!state.read) state.error = reply.error.message;
@@ -7599,12 +7773,12 @@ export default class Console extends View {
   }
 
   /** The fields of the list shown, filled with it; made here, in the click's handler. */
-  editLaunch(host: string, list: LaunchList | null, cx: Context) {
+  editLaunch(host: string, repository: string, list: LaunchList | null, cx: Context) {
     const form = formOfLaunch(list);
-    this.launchEdit = { host, error: "", setup: [], services: [] };
+    this.launchEdit = { host, repository, error: "", setup: [], services: [] };
     for (const step of form.setup) this.addLaunchRow("setup", step);
     for (const service of form.services) this.addLaunchRow("services", service);
-    const state = this.launchState(host);
+    const state = this.launchState(host, repository);
     state.removing = false;
     state.note = "";
     cx.notify();
@@ -7620,31 +7794,247 @@ export default class Console extends View {
   }
 
   /** Write a list (null removes it): the engine checks it by the host's schema first, the host again. */
-  writeLaunch(host: string, launch: LaunchList | null, cx: Context) {
-    const state = this.launchState(host);
+  writeLaunch(host: string, repository: string, launch: LaunchList | null, cx: Context) {
+    const state = this.launchState(host, repository);
     if (state.busy) return;
     state.busy = true;
     state.note = "";
     state.warn = false;
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("launch.write", { host, launch });
+      const reply = await call("launch.write", { host, repository, launch });
       state.busy = false;
       state.removing = false;
+      const editing = this.launchEdit?.host === host && this.launchEdit.repository === repository;
       if ("data" in reply) {
         state.list = reply.data.launch;
         state.read = true;
-        if (this.launchEdit?.host === host) this.launchEdit = null;
-        if (reply.data.launch !== null) this.readLaunch(host, cx);
+        if (editing) this.launchEdit = null;
+        if (reply.data.launch !== null) this.readLaunch(host, repository, cx);
         state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
       } else if (gestureOutcome(reply) === "unknown") {
         state.warn = true;
         state.note = "Forge n’a pas confirmé l’écriture : la console relit la liste.";
-        this.readLaunch(host, cx);
-      } else if (this.launchEdit?.host === host && launch !== null) this.launchEdit.error = reply.error.message;
+        this.readLaunch(host, repository, cx);
+      } else if (editing && launch !== null) this.launchEdit!.error = reply.error.message;
       else { state.warn = true; state.note = reply.error.message; }
       cx.notify();
     });
+  }
+
+  // ---- the preview's variables of a repository ----
+  readEnv(host: string | undefined, repository: string, cx: Spawner) {
+    if (!host) return;
+    const state = this.envState(host, repository);
+    if (state.loading || state.busy) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      const reply = await call("preview-env.read", { host, repository });
+      state.loading = false;
+      if ("data" in reply) { state.env = reply.data.env; state.ignored = reply.data.ignored; state.read = true; state.error = ""; }
+      else if (!state.read) state.error = reply.error.message;
+      cx.notify();
+    });
+  }
+
+  envRow(row: Partial<EnvRow> = {}): EnvRowInputs {
+    return { name: InputState.new({ placeholder: "API_URL", value: row.name ?? "" }), value: InputState.new({ placeholder: "valeur", value: row.value ?? "" }) };
+  }
+
+  envFile(file: { path?: string; vars?: EnvRow[] } = {}): EnvFileInputs {
+    return { path: InputState.new({ placeholder: "apps/api/.env", value: file.path ?? "" }), vars: (file.vars ?? []).map((row) => this.envRow(row)), paste: TextareaState.new({ placeholder: "Collez ici le contenu d’un .env", rows: 3 }) };
+  }
+
+  /** The fields of the variables shown, filled with them; made here, in the click's handler. */
+  editEnv(host: string, repository: string, env: PreviewEnv | null, cx: Context) {
+    const form = formOfEnv(env);
+    this.envEdit = { host, repository, files: form.files.map((file) => this.envFile(file)), vars: form.vars.map((row) => this.envRow(row)), paste: TextareaState.new({ placeholder: "Collez ici le contenu d’un .env", rows: 3 }), error: "" };
+    const state = this.envState(host, repository);
+    state.removing = false;
+    state.note = "";
+    cx.notify();
+  }
+
+  /** What the fields say now. */
+  envFormOf(edit: EnvEdit): EnvForm {
+    const rows = (list: EnvRowInputs[]) => list.map((row) => ({ name: row.name.value(), value: row.value.value() }));
+    return { files: edit.files.map((file) => ({ path: file.path.value(), vars: rows(file.vars) })), vars: rows(edit.vars) };
+  }
+
+  /** A block of the draft: a file (by its place in the list) or the variables with no file (null). */
+  envBlock(file: number | null): { vars: EnvRowInputs[]; paste: TextareaState } | undefined {
+    const edit = this.envEdit;
+    return !edit ? undefined : file === null ? edit : edit.files[file];
+  }
+
+  addEnvVar(file: number | null) {
+    this.envBlock(file)?.vars.push(this.envRow());
+  }
+
+  removeEnvVar(file: number | null, index: number) {
+    this.envBlock(file)?.vars.splice(index, 1);
+  }
+
+  addEnvFile() {
+    this.envEdit?.files.push(this.envFile({ vars: [{ name: "", value: "" }] }));
+  }
+
+  removeEnvFile(index: number) {
+    this.envEdit?.files.splice(index, 1);
+  }
+
+  /** The pasted `.env` fills the block's lines at once: its names replace the ones already there, the others are added. */
+  pasteEnv(file: number | null) {
+    const edit = this.envEdit, block = this.envBlock(file);
+    if (!edit || !block) return;
+    const text = block.paste.value();
+    const { vars, skipped } = parseDotenv(text);
+    const rows = mergeVars(block.vars.map((row) => ({ name: row.name.value(), value: row.value.value() })), vars);
+    block.vars.splice(0, block.vars.length, ...rows.map((row) => this.envRow(row)));
+    block.paste.set_value("");
+    edit.error = skipped > 0 ? `${skipped === 1 ? "Une ligne" : `${skipped} lignes`} du collage ne sont pas des variables (NOM=valeur) : ${skipped === 1 ? "elle est laissée" : "elles sont laissées"} de côté.` : "";
+  }
+
+  /** Write the variables (null removes them): the engine checks them by the host's schema first, the host again. */
+  writeEnv(host: string, repository: string, env: PreviewEnv | null, cx: Context) {
+    const state = this.envState(host, repository);
+    if (state.busy) return;
+    state.busy = true;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("preview-env.write", { host, repository, env });
+      state.busy = false;
+      state.removing = false;
+      const editing = this.envEdit?.host === host && this.envEdit.repository === repository;
+      if ("data" in reply) {
+        state.env = reply.data.env;
+        state.ignored = reply.data.ignored;
+        state.read = true;
+        if (editing) this.envEdit = null;
+        state.note = reply.data.env === null ? "Variables supprimées." : "Variables enregistrées sur l’hôte : la prochaine prévisualisation les écrit dans sa copie du dépôt.";
+      } else if (gestureOutcome(reply) === "unknown") {
+        state.warn = true;
+        state.note = "Forge n’a pas confirmé l’écriture : la console relit les variables.";
+        this.readEnv(host, repository, cx);
+      } else if (editing && env !== null) this.envEdit!.error = reply.error.message;
+      else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  /** A labelled text field of a settings form, a fixed width or the rest of the line. */
+  settingsField(label: string, input: InputState, width?: number): NativeElement {
+    return v_flex().gap(3).min_w_0()
+      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
+      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
+      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
+  }
+
+  /** The × that takes a line off a settings form. */
+  settingsRemove(id: string, act: () => void, top = 18): NativeElement {
+    return h_flex().id(id).flex_none().mt(top).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
+      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
+      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+  }
+
+  /** What is said where the variables are typed and shown: test values only, written by agents' code to read. */
+  envWarning(): NativeElement {
+    return div().id("env-warning").px(12).py(8).rounded(8).bg("#2B2414").text_size(12.5).text_color("#F1C25B")
+      .child("Des valeurs de test seulement. Le code écrit par les agents tourne dans la prévisualisation et lit ces fichiers : jamais une clé de production ni un secret réel (forge ne peut pas le vérifier). Les valeurs s’affichent ici telles que l’hôte les garde.");
+  }
+
+  /** The variables of the repository: as the host keeps them, or the fields being edited. */
+  envCards(host: string, repository: string): NativeElement[] {
+    const state = this.envBy.get(this.previewKey(host, repository));
+    const out: NativeElement[] = [];
+    if (state?.note) out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
+    const card = v_flex().id("settings-env").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child(`Variables d’environnement · ${repository}`))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Des fichiers que l’hôte écrit dans la copie du dépôt de la prévisualisation, avant les étapes ; des variables sans fichier, données à toutes les étapes et à tous les services. Une valeur peut citer ${FORGE_PREVIEW_URL_4000} (le port du service), remplacée au lancement ; rien d’autre n’est interprété.")));
+    const edit = this.envEdit?.host === host && this.envEdit.repository === repository ? this.envEdit : null;
+    if (edit) out.push(card.children(this.envEditor(host, repository, edit)));
+    else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
+    else out.push(card.children(this.envShown(host, repository, state)));
+    return out;
+  }
+
+  /** The variables as the host keeps them, values shown, a place git does not ignore warned, and what can be done with them. */
+  envShown(host: string, repository: string, state: EnvState): NativeElement[] {
+    const idle = !state.busy;
+    const env = state.env;
+    const out: NativeElement[] = [this.envWarning()];
+    const empty = env === null || (env.files.length === 0 && env.vars.length === 0);
+    if (empty) {
+      out.push(div().text_size(13).text_color("#C0C6CF").child("Aucune variable pour ce dépôt."));
+      out.push(h_flex().child(this.settingsButton("env-write", "Ajouter des variables", idle ? (cx) => this.editEnv(host, repository, null, cx) : undefined, true)));
+      return out;
+    }
+    const line = (id: string, name: string, value: string) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(6).rounded(8).bg("#1B1F27")
+      .child(div().flex_none().w(220).truncate().font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#F4F6F8").child(name))
+      .child(div().flex_1().min_w_0().truncate().font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(value));
+    for (const [index, file] of env.files.entries()) {
+      out.push(div().pt(4).font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#9AA2AD").child(`FICHIER · ${file.path}`));
+      if (state.ignored[file.path] === false) {
+        out.push(div().id(`env-file-${index}-unignored`).px(12).py(8).rounded(8).bg("#2B2414").text_size(12.5).text_color("#F1C25B")
+          .child(`Git n’ignore pas cet emplacement : le fichier pourrait entrer dans ce que git suit. Ajoutez la ligne « ${file.path} » au .gitignore du dépôt, par un ticket (forge ne le fait pas). Chaque lancement le redit.`));
+      }
+      out.push(file.vars.length ? v_flex().gap(4).children(file.vars.map((v, at) => line(`env-file-${index}-var-${at}`, v.name, v.value))) : div().text_size(13).text_color("#9AA2AD").child("Aucune variable."));
+    }
+    if (env.vars.length > 0) {
+      out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SANS FICHIER · toutes les étapes et tous les services"));
+      out.push(v_flex().gap(4).children(env.vars.map((v, at) => line(`env-free-var-${at}`, v.name, v.value))));
+    }
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("env-edit", "Modifier", idle ? (cx) => this.editEnv(host, repository, env, cx) : undefined, true));
+    if (!state.removing) actions.child(this.settingsButton("env-remove", "Supprimer les variables", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
+    else {
+      actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer toutes les variables de ce dépôt ?"))
+        .child(this.settingsButton("env-remove-yes", "Supprimer", idle ? (cx) => this.writeEnv(host, repository, null, cx) : undefined))
+        .child(this.settingsButton("env-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
+    }
+    out.push(actions);
+    return out;
+  }
+
+  /** The lines of a block of variables: a name and a value each, its ×, the line to add and the box to paste a `.env` into. */
+  envBlockEditor(id: string, file: number | null, rows: EnvRowInputs[], paste: TextareaState): NativeElement {
+    return v_flex().gap(8)
+      .children(rows.map((row, index) => h_flex().id(`${id}-var-${index}`).w_full().gap(8).items_start()
+        .child(this.settingsField("Nom", row.name, 220)).child(this.settingsField("Valeur", row.value))
+        .child(this.settingsRemove(`${id}-var-${index}-remove`, () => this.removeEnvVar(file, index)))))
+      .child(h_flex().child(this.settingsButton(`${id}-add`, "+ Ajouter une variable", (cx) => { this.addEnvVar(file); cx.notify(); })))
+      .child(v_flex().gap(6).child(div().text_size(11.5).text_color("#9AA2AD").child("Ou collez le contenu d’un .env : ses lignes remplissent les variables ci-dessus (un nom déjà là prend la valeur collée)."))
+        .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Textarea.new(paste)))
+        .child(h_flex().child(this.settingsButton(`${id}-paste-go`, "Remplir les lignes", (cx) => { this.pasteEnv(file); cx.notify(); }))));
+  }
+
+  /** The fields of the variables: a block per file, one for the variables with no file, and what is missing said at the first fault. */
+  envEditor(host: string, repository: string, edit: EnvEdit): NativeElement[] {
+    const busy = this.envState(host, repository).busy;
+    const out: NativeElement[] = [this.envWarning()];
+    for (const [index, file] of edit.files.entries()) {
+      out.push(v_flex().id(`env-edit-file-${index}`).w_full().gap(8).p(10).rounded(8).bg("#1B1F27")
+        .child(h_flex().w_full().gap(8).items_start().child(this.settingsField("Fichier, dans le dépôt", file.path))
+          .child(this.settingsRemove(`env-edit-file-${index}-remove`, () => this.removeEnvFile(index))))
+        .child(this.envBlockEditor(`env-edit-file-${index}`, index, file.vars, file.paste)));
+    }
+    out.push(h_flex().child(this.settingsButton("env-add-file", "+ Ajouter un fichier", (cx) => { this.addEnvFile(); cx.notify(); })));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SANS FICHIER · toutes les étapes et tous les services du dépôt"));
+    out.push(v_flex().id("env-edit-free").w_full().gap(8).p(10).rounded(8).bg("#1B1F27").child(this.envBlockEditor("env-edit-free", null, edit.vars, edit.paste)));
+    out.push(div().text_size(12).text_color("#9AA2AD").child("L’emplacement d’un fichier est relatif à la racine du dépôt (apps/api/.env) : sans « .. », sans « .git ». Un fichier du dépôt au même emplacement est remplacé par celui-ci, et le terminal de la prévisualisation le dit. Le fichier doit être ignoré par git."));
+    if (edit.error) out.push(div().id("env-error").px(12).py(8).rounded(8).bg("#2B2414").text_size(13).text_color("#F1C25B").child(edit.error));
+    const save = (cx: Context) => {
+      const parsed = envOfForm(this.envFormOf(edit));
+      if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
+      edit.error = "";
+      this.writeEnv(host, repository, parsed.env, cx);
+    };
+    out.push(h_flex().gap(8).pt(4)
+      .child(this.settingsButton("env-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
+      .child(this.settingsButton("env-cancel", "Annuler", busy ? undefined : (cx) => { this.envEdit = null; cx.notify(); })));
+    return out;
   }
 
   settingsButton(id: string, label: string, act?: (cx: Context) => void, primary = false): NativeElement {
@@ -7691,31 +8081,49 @@ export default class Console extends View {
     return [header, ...picker, tabs, v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(content)];
   }
 
-  /** The Prévisualisation tab: the preview's launch list, which every machine of the team reads. */
+  /** The Prévisualisation tab: for a repository of the project, its launch list and its variables, which every machine of the team reads. */
   previewTab(host: string): NativeElement[] {
-    const state = this.launchBy.get(host);
     const out: NativeElement[] = [];
+    const repositories = this.repositoriesOf(host);
+    const repository = this.previewRepository(host);
+    if (repositories === undefined || repository === undefined) {
+      const said = this.previewError.get(host) || (repositories !== undefined ? "Le projet n’a aucun dépôt à prévisualiser." : "Chargement…");
+      return [v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+        .child(div().text_size(13).text_color(this.previewError.has(host) ? "#F1C25B" : "#9AA2AD").child(said))];
+    }
+    // A repository at a time: each has its own list and its own variables; a ticket runs the list of its repository.
+    if (repositories.length > 1) {
+      out.push(h_flex().id("preview-repositories").flex_wrap().gap(8).children(repositories.map((name) => {
+        const on = name === repository;
+        return h_flex().id(`preview-repo-${name}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+          .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
+          .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => { this.choosePreviewRepository(host, name, cx); cx.notify(); }))
+          .child(name);
+      })));
+    }
+    const state = this.launchBy.get(this.previewKey(host, repository));
     if (state?.note) {
       out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
     }
     const card = v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
       .child(v_flex().gap(2)
-        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Ce que lance la prévisualisation"))
-        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
-    const edit = this.launchEdit?.host === host ? this.launchEdit : null;
-    if (edit) out.push(card.children(this.launchEditor(host, edit)));
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child(`Ce que lance la prévisualisation · ${repository}`))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte pour un ticket de ce dépôt : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
+    const edit = this.launchEdit?.host === host && this.launchEdit.repository === repository ? this.launchEdit : null;
+    if (edit) out.push(card.children(this.launchEditor(host, repository, edit)));
     else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
-    else out.push(card.children(this.launchShown(host, state)));
+    else out.push(card.children(this.launchShown(host, repository, state)));
+    out.push(...this.envCards(host, repository));
     return out;
   }
 
   /** The list as the host keeps it, and what can be done with it. */
-  launchShown(host: string, state: LaunchState): NativeElement[] {
+  launchShown(host: string, repository: string, state: LaunchState): NativeElement[] {
     const idle = !state.busy;
     const list = state.list;
     if (list === null) {
-      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement : Voir reste grisé sur les tickets de ce projet."),
-        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, null, cx) : undefined, true))];
+      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement pour ce dépôt : Voir reste grisé sur ses tickets."),
+        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, repository, null, cx) : undefined, true))];
     }
     const row = (id: string, label: string, run: string, more: string[]) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(8).rounded(8).bg("#1B1F27")
       .child(div().flex_none().w(150).truncate().text_size(13).font_semibold().text_color("#F4F6F8").child(label))
@@ -7731,12 +8139,12 @@ export default class Console extends View {
       ...(service.dir ? [`dossier ${service.dir}`] : []), ...(service.url ? [service.url] : []), ...(service.ports?.length ? [`ports ${service.ports.join(", ")}`] : []),
       ...(!service.url && !service.ports?.length ? ["reste dans le container"] : []),
     ]))));
-    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, list, cx) : undefined, true));
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, repository, list, cx) : undefined, true));
     // Removing asks first: the click shows the question, Supprimer removes, Annuler leaves the list as it is.
     if (!state.removing) actions.child(this.settingsButton("launch-remove", "Supprimer la liste", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
     else {
       actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer la liste ? Voir sera grisé."))
-        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, null, cx) : undefined))
+        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, repository, null, cx) : undefined))
         .child(this.settingsButton("launch-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
     }
     out.push(actions);
@@ -7744,15 +8152,10 @@ export default class Console extends View {
   }
 
   /** The fields of the list: a line per step and per service, each with its own ×, and the lines to add. */
-  launchEditor(host: string, edit: LaunchEdit): NativeElement[] {
-    const busy = this.launchState(host).busy;
-    const field = (label: string, input: InputState, width?: number) => v_flex().gap(3).min_w_0()
-      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
-      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
-      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
-    const remove = (id: string, act: () => void) => h_flex().id(id).flex_none().mt(18).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
-      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
-      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+  launchEditor(host: string, repository: string, edit: LaunchEdit): NativeElement[] {
+    const busy = this.launchState(host, repository).busy;
+    const field = (label: string, input: InputState, width?: number) => this.settingsField(label, input, width);
+    const remove = (id: string, act: () => void) => this.settingsRemove(id, act);
     const out: NativeElement[] = [];
     out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION · l’une après l’autre, chacune jusqu’au bout"));
     out.push(v_flex().gap(8).children(edit.setup.map((step, index) => h_flex().id(`launch-edit-step-${index}`).w_full().gap(8).items_start()
@@ -7772,7 +8175,7 @@ export default class Console extends View {
       const parsed = launchOfForm({ setup: edit.setup.map(values), services: edit.services.map(values) });
       if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
       edit.error = "";
-      this.writeLaunch(host, parsed.launch, cx);
+      this.writeLaunch(host, repository, parsed.launch, cx);
     };
     out.push(h_flex().gap(8).pt(4)
       .child(this.settingsButton("launch-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
@@ -8946,6 +9349,25 @@ export default class Console extends View {
     });
   }
 
+  /**
+   * What stands under the delivery's buttons about Voir: what it does, or why it is greyed. A repository without a list
+   * leads to the page that writes it, on that repository.
+   */
+  previewNote(detail: MissionDetail): NativeElement[] {
+    const state = previewState(detail);
+    const line = (text: string) => div().id("preview-note").px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(text);
+    if (state === "ready") return [line("« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance.")];
+    if (state === "none") return [line("« Voir » est grisé : ce ticket n’a pas de dépôt à lancer.")];
+    const repository = detail.deliveryCommands!.previewRepository!;
+    const host = detail.host;
+    return [line(`« Voir » est grisé : le dépôt ${repository} n’a pas de liste de lancement que l’hôte puisse lire.`),
+      ...(host ? [h_flex().px(10).mt(6).child(this.settingsButton("preview-open-settings", `Écrire la liste de ${repository}`, (cx) => {
+        this.settingsTab = "preview";
+        this.previewChoice.set(host, repository);
+        this.navigate({ kind: "project", host, page: "settings" }, cx); // the project's own page: it shows that host's settings
+      }))] : [])];
+  }
+
   deliveryTitle(gesture: Gesture, detail: MissionDetail): string {
     return `${gesture === "fetch" ? "Relire" : gesture === "preview" ? "Voir" : "Livrer"} · ${detail.issueKey}${detail.host ? ` · ${detail.host}` : ""}`;
   }
@@ -9572,9 +9994,7 @@ export default class Console extends View {
             : detail.delivery === "pr-review" ? "Déjà livré : les PR attendent votre fusion sur GitHub."
             : "Livrer attend une page à jour : la console relit le ticket.")),
         // The commands the buttons run, to copy when they cannot.
-        div().px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(detail.deliveryCommands.preview
-          ? "« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
-          : "« Voir » est grisé : votre clone de ce dépôt n’est pas un projet web (ni index.html, ni framework web), rien à lancer."),
+        ...this.previewNote(detail),
         ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
           .flatMap((argv) => argv ? [shownCommand(argv)] : []).join("\n")),
       ] : []),

@@ -3,7 +3,7 @@
 // over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
 // may have taken effect, and the engine reads back before saying anything else.
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
-import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList } from "./contract.ts";
+import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, PreviewEnv } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
@@ -17,6 +17,7 @@ import { ownStamp, stampText } from "../../src/services/host/capability.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
+import { parsePreviewEnv } from "../../../shared/src/workstation-api/preview-env.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
@@ -475,4 +476,40 @@ export async function briefEntriesRead(forge: Forge, set: string, known?: { file
   const listed = await listBriefs(forge, set);
   const read = await briefTickets(forge);
   return { host: forge.host, set, ...entriesOf(set, listed.files, read.tickets, read.unread) };
+}
+
+// The variables' own words, for the screen: a refused set names its first fault, never its values.
+const envError = (error: unknown): unknown => {
+  const code = protocolCode(error), said = hostMessage(error);
+  if (code === "internal" && said) return new CommandError(`Les variables sont illisibles sur l’hôte : ${said}`);
+  if ((code === "usage" || code === "refused") && said) return new CommandError(`Forge a refusé les variables : ${said}`);
+  return error;
+};
+
+type PreviewEnvRead = { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
+
+/** What the host says of a repository's variables; another shape is an older forge. */
+function envOf(data: { env?: unknown; ignored?: unknown }, repository: string): PreviewEnvRead {
+  const ignored = data.ignored;
+  if (typeof ignored !== "object" || ignored === null || Array.isArray(ignored) || !Object.values(ignored).every((v) => typeof v === "boolean")) throw outdated();
+  if (data.env === null) return { repository, env: null, ignored: ignored as Record<string, boolean> };
+  const parsed = parsePreviewEnv(data.env);
+  if ("error" in parsed) throw outdated();
+  return { repository, env: parsed.env, ignored: ignored as Record<string, boolean> };
+}
+
+/** A repository's preview variables, as the host keeps them (null: none), with what git said of each place at the last launch. */
+export async function readPreviewEnv(forge: Forge, repository: string): Promise<PreviewEnvRead> {
+  try { return envOf((await call(forge.host, "preview-env.read", { repository })).data, repository); } catch (error) { throw envError(error); }
+}
+
+/** Write them (null removes them), checked here by the host's own schema first: what it would refuse never leaves this machine. */
+export async function writePreviewEnv(forge: Forge, repository: string, env: PreviewEnv | null): Promise<PreviewEnvRead> {
+  let checked: PreviewEnv | null = null;
+  if (env !== null) {
+    const parsed = parsePreviewEnv(env);
+    if ("error" in parsed) throw new CommandError(`Variables refusées : ${parsed.error}.`);
+    checked = parsed.env;
+  }
+  try { return envOf((await call(forge.host, "preview-env.write", { repository, env: checked })).data, repository); } catch (error) { throw envError(error); }
 }

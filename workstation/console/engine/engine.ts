@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -30,6 +30,10 @@ const settingsAlias = (value: unknown): value is string => typeof value === "str
 
 // Voir : le dépôt du ticket a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une
 // fois par minute, par hôte et par dépôt ; une erreur de lecture (un hôte d'avant, sans liste par dépôt) vaut non.
+const repositoryOf = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value)) throw new CommandError("Dépôt invalide.");
+  return value;
+};
 const launchSeen = new Map<string, { at: number; has: boolean }>();
 async function launchListed(forge: Forge, repository: string | null): Promise<boolean> {
   if (repository === null) return false;
@@ -132,10 +136,14 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
           ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
       }
       if (mission.delivery) {
+        // Voir runs the list of the ticket's repository: its name goes with the commands, so the screen says which list is missing.
+        const ticketRepositories = (read.ticket as { repositories?: unknown }).repositories;
+        const repository = previewRepository(Array.isArray(ticketRepositories) ? ticketRepositories as { name: string }[] : [], read.subtasks as { kind: string; repository: string; status: string }[]);
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
-          ...(await launchListed(forge, previewRepository(Array.isArray((read.ticket as { repositories?: unknown }).repositories) ? (read.ticket as { repositories: { name: string }[] }).repositories : [], read.subtasks as { kind: string; repository: string; status: string }[])) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
+          ...(repository !== null ? { previewRepository: repository } : {}),
+          ...(await launchListed(forge, repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };
       }
       return mission;
@@ -248,6 +256,13 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");
         const name = await launchRepository(forge, repository);
         return { data: { repository: name, launch: await writeLaunchList(forge, name, launch) } };
+      },
+      // A repository's preview variables: the screen always names the repository (nothing is guessed for values).
+      "preview-env.read": async ({ repository }) => ({ data: await readPreviewEnv(forge, repositoryOf(repository)) }),
+      "preview-env.write": async ({ repository, env }) => {
+        // Only an explicit null removes the variables: a payload without them never does.
+        if (env !== null && (typeof env !== "object" || Array.isArray(env))) throw new CommandError("Variables invalides.");
+        return { data: await writePreviewEnv(forge, repositoryOf(repository), env) };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
       "sync.run": async () => ({ data: await syncNow(forge) }),
