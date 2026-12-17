@@ -365,7 +365,7 @@ test("assign to a busy executor is refused by the host and journaled refused; re
   assert.deepEqual(journalLines().map((l) => [l.id, l.caller, l.op, l.outcome]), [[0, "human", "assign", "refused"], [0, "human", "release", "ok"]]);
 });
 
-test("converge: a running Pilot is left alone, and a change of its instructions is said; with none, it is started", async () => {
+test("converge: a Pilot whose instructions changed restarts at rest, is never cut mid-turn, and with none it is started", async () => {
   // The stale marker lives in the data dir: a dir of its own, never the developer's.
   const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
   const before = process.env.XDG_DATA_HOME;
@@ -374,13 +374,20 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
-  const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
-  // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
-  assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  const startsOf = (c: { calls: string[][] }) => c.calls.filter((x) => x.includes("agent-control") && x.join(" ").includes("-- hc run "));
+  // Working: the update waits (bounded), then says it did not cut; the wait stays readable.
+  const WORKING: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"working"}}' };
+  const mid = project(fake, [WORKING]).ctx;
+  assert.equal(await cmdTeam(mid, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.ok(mid.out_lines.some((l) => l.includes("will restart: its instructions changed")), mid.out_lines.join("\n"));
+  assert.ok(mid.out_lines.some((l) => l.includes("did not restart")), mid.out_lines.join("\n"));
   assert.equal(pilotInstructionsStale(), true);
-  assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
-
+  assert.equal(startsOf(mid).length, 0, "a turn in progress is never cut");
+  // At rest: the same converge starts it on a new session; nothing stale is left.
+  const idle = project(fake, [LIVE_IDLE]).ctx;
+  assert.equal(await cmdTeam(idle, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.equal(pilotInstructionsStale(), false);
+  assert.equal(startsOf(idle).length, 1);
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
   const exec = none.exec;
   none.exec = (argv, opts) => {

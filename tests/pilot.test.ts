@@ -7,8 +7,8 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
-import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restPilot, tellPilot } from "../host/src/services/sessions/pilot.ts";
-import { PILOT_MAX_AGE_MS, PILOT_QUIET_MS, pendingRestart, restDecision, setRestarting } from "../host/src/services/sessions/pilot-rest.ts";
+import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot } from "../host/src/services/sessions/pilot.ts";
+import { setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -860,50 +860,44 @@ test("a ticketless opening recognizes a live launcher whose agent status has not
   assert.ok(!ctx.calls.some(c => c.includes("kill") || c.includes("run") || c.includes("send")));
 }));
 
-// T-31 — la reprise du Pilote au repos (machine à états, règle 3).
-const DAY = 24 * 3600_000;
-const rest = { stale: true, ageMs: 0, state: "idle" as const, restedForMs: PILOT_QUIET_MS, busy: false };
+// T-31 — la reprise du Pilote au moment de `forge update` (machine à états, règle 3).
+const fast = { waitMs: 3, pollMs: 1 };
 
-test("the Pilot restarts only when due, at rest long enough, and nothing is being prepared or reviewed", () => {
-  assert.deepEqual(restDecision(rest), { due: "instructions", go: true });
-  assert.equal(restDecision({ ...rest, state: "working" }).go, false, "never in the middle of a turn");
-  assert.equal(restDecision({ ...rest, state: "blocked" }).go, false);
-  assert.equal(restDecision({ ...rest, busy: true }).go, false, "never in the middle of a preparation or a review");
-  assert.equal(restDecision({ ...rest, restedForMs: PILOT_QUIET_MS - 1 }).go, false, "a pause between two turns is not rest");
-  assert.deepEqual(restDecision({ ...rest, stale: false }), { due: null, go: false }, "a small session does not restart for nothing");
-  assert.deepEqual(restDecision({ ...rest, stale: false, ageMs: PILOT_MAX_AGE_MS + 1 }), { due: "size", go: true });
-});
+test("update: the Pilot restarts only when its instructions changed, and says so before and after", withProject(async () => {
+  const same = setup([state("idle")]);
+  assert.equal(await restartPilotForUpdate(same, fast), "current", "nothing changed: the Pilot is not touched");
+  assert.deepEqual(runs(same), []);
+  assert.deepEqual(same.out_lines, []);
 
-test("restPilot: a working or busy Pilot waits and says so; the same Pilot at rest restarts, once", withProject(async () => {
   markPilotInstructionsStale();
-  const working = setup([state("working")]);
-  assert.equal((await restPilot(working, false, 0)).outcome, "waiting");
-  assert.equal((await restPilot(working, false, 5 * DAY)).outcome, "waiting");
-  assert.deepEqual(runs(working), []);
-  assert.ok(pilotInstructionsStale());
-
-  const busy = setup([state("idle")]);
-  await restPilot(busy, true, 0);
-  assert.equal((await restPilot(busy, true, DAY)).outcome, "waiting");
-  assert.deepEqual(runs(busy), []);
-
   const ctx = setup([state("idle")]);
-  assert.equal((await restPilot(ctx, false, 1000)).outcome, "waiting", "first seen at rest");
-  assert.equal((await restPilot(ctx, false, 1000 + PILOT_QUIET_MS)).outcome, "restarted");
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
   assert.equal(runs(ctx).length, 1);
   assert.equal(pilotInstructionsStale(), false);
-  assert.equal(pendingRestart(), null);
-  assert.equal((await restPilot(ctx, false, 1000 + 2 * PILOT_QUIET_MS)).outcome, "none");
-  assert.equal(runs(ctx).length, 1);
+  assert.ok(ctx.out_lines.some((l) => l.includes("will restart: its instructions changed")), ctx.out_lines.join("\n"));
 }));
 
-test("restPilot: a session grown old (the terminal's age, the same for every tool) restarts at rest", withProject(async () => {
-  const old = (now: number): ExecRule => ({ match: "-- hc get agent", stdout: `{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"created_ms":${now - PILOT_MAX_AGE_MS - 1},"status":{"state":"idle"}}` });
-  const ctx = setup([old(10 * DAY)]);
-  assert.equal((await restPilot(ctx, false, 10 * DAY)).outcome, "waiting");
-  assert.equal(pendingRestart(), "size");
-  assert.equal((await restPilot(ctx, false, 10 * DAY + PILOT_QUIET_MS)).outcome, "restarted");
-  assert.equal(runs(ctx).length, 1);
+test("update: a turn in progress is awaited, never cut; past the bound the Pilot keeps its session and stays stale", withProject(async () => {
+  markPilotInstructionsStale();
+  const working = setup([state("working")]);
+  assert.equal(await restartPilotForUpdate(working, fast), "kept");
+  assert.deepEqual(runs(working), []);
+  assert.ok(!lines(working).some((l) => l.includes("-- hc kill ")), "no kill");
+  assert.ok(pilotInstructionsStale(), "the wait stays readable");
+
+  // The turn ends during the wait: the restart follows it.
+  const ends = setup([state("idle")]);
+  const inner = ends.exec;
+  let looks = 0;
+  ends.exec = (argv, opts) => {
+    // The first lookups (ensurePilot's, then the first look) still read the turn; then it is over.
+    if (argv.join(" ").includes("-- hc run ") === false && argv.join(" ").includes("-- hc get agent") && ++looks <= 3) {
+      return Promise.resolve({ code: 0, stdout: state("working").stdout as string, stderr: "" });
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await restartPilotForUpdate(ends, { waitMs: 10, pollMs: 1 }), "restarted");
+  assert.equal(runs(ends).length, 1);
 }));
 
 test("a line for the Pilot that arrives during the restart reaches the new session once", withProject(async () => {
@@ -916,11 +910,10 @@ test("a line for the Pilot that arrives during the restart reaches the new sessi
     if (argv.join(" ").includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] mid-restart"), "not told");
     return inner(argv, opts);
   };
-  await restPilot(ctx, false, 0);
-  assert.equal((await restPilot(ctx, false, PILOT_QUIET_MS)).outcome, "restarted");
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
   assert.equal(sends(ctx).length, 1);
   assert.ok(sends(ctx)[0].endsWith("[forge] mid-restart"), sends(ctx)[0]);
-  await restPilot(ctx, false, 2 * PILOT_QUIET_MS);
+  assert.equal(await restartPilotForUpdate(ctx, fast), "current");
   assert.equal(sends(ctx).length, 1, "never twice");
   setRestarting(false);
 }));
@@ -928,8 +921,7 @@ test("a line for the Pilot that arrives during the restart reaches the new sessi
 test("a line forge just typed delays the restart: the tool's idle state lags behind it", withProject(async () => {
   markPilotInstructionsStale();
   const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
-  await restPilot(ctx, false, 0); // at rest since 0: long enough
   await tellPilot(ctx, "[forge] hello");
-  assert.equal((await restPilot(ctx, false, Date.now())).outcome, "waiting", "the line was typed less than a minute ago");
+  assert.equal(await restartPilotForUpdate(ctx, fast), "kept", "the line was typed less than a minute ago");
   assert.deepEqual(runs(ctx), []);
 }));

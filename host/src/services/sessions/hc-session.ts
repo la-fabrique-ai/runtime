@@ -78,7 +78,7 @@ const execMaybeTimed = async (ctx: Context, argv: string[], timeoutMs: number | 
 
 export async function sessionInfo(
   ctx: Context, container: string, timeoutMs?: number,
-): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean; createdMs?: number }> {
+): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean }> {
   const r = await execMaybeTimed(ctx, hcArgv(container, ["get", SESSION]), timeoutMs);
   if (r.timedOut) return { state: "unknown", exitCode: null, timedOut: true };
   if (r.code !== 0) {
@@ -90,7 +90,7 @@ export async function sessionInfo(
     return { state: "unknown", exitCode: null };
   }
   try {
-    const t = JSON.parse(r.stdout) as { state?: unknown; exit_code?: unknown; argv?: unknown; address?: unknown; pid?: number; created_ms?: unknown; status?: { state?: unknown } | null };
+    const t = JSON.parse(r.stdout) as { state?: unknown; exit_code?: unknown; argv?: unknown; address?: unknown; pid?: number; status?: { state?: unknown } | null };
     if (t.state === "finished") return { state: "exited", exitCode: t.exit_code };
     if (t.state !== "live") return { state: "unknown", exitCode: null };
     // Sans programme lisible, rien ne prouve que c'est forge-agent.
@@ -100,9 +100,7 @@ export async function sessionInfo(
     const known = acceptsPilotInput(state) || state === "blocked";
     const pid = typeof t.pid === "number" && Number.isSafeInteger(t.pid) && t.pid > 0 ? t.pid : undefined;
     const address = typeof t.address === "string" && /^t[0-9a-z]{1,16}$/.test(t.address) ? t.address : undefined;
-    // L'instant où hc a lancé le terminal : l'âge de la session, lisible de la même façon pour tout outil.
-    const createdMs = typeof t.created_ms === "number" && Number.isFinite(t.created_ms) && t.created_ms > 0 ? t.created_ms : undefined;
-    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address, createdMs };
+    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address };
   } catch {
     return { state: "unknown", exitCode: null };
   }

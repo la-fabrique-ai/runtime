@@ -19,14 +19,16 @@ and writes the new bash completion itself, converge or not. When the checkout is
 host runs, it says both versions and asks before going back. A host whose
 install did not finish is refused, with the command that resumes it.
 
-When the Pilot's instructions changed, the command ends on a note that asks nothing: the host
-starts the Pilot on a new session by itself at its next pause, the first moment it has done
-nothing for a while, with no ticket in preparation and no review waiting for its fixes (never in
-the middle of an exchange). A message for the Pilot that is waiting at that moment is typed once
-into the new session. Until then `forge team status` says so. Any other cause that rewrites its
-instructions follows the same rule, and so does a session that has grown old (three days, the one
-measure that reads the same for Claude Code, Codex and OpenCode); forge never runs `/compact`.
-What the Pilot knows of a ticket is in the ticket, so nothing is lost.
+When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
+new session, so that it reads the new instructions: it says before, "The Pilot will restart: its
+instructions changed", and after, with the result. It asks nothing, and an update that changes nothing the
+Pilot reads does not touch it. It never cuts a turn: if the Pilot is answering or handling a message at that
+moment, the update waits for the end of the turn, a short and bounded time (two minutes); past that, it
+leaves the session as it is, says so, and the final block lists `forge pilot <ticket> --fresh`, the human's
+gesture, which gives it a new session. Until then `forge team status` says the Pilot keeps old
+instructions. A line forge wants to type to the Pilot during the restart is kept and typed once into the
+new session. Nothing else restarts the Pilot by itself: not its age, not its size, not a pause. What the
+Pilot knows of a ticket is in the ticket, so nothing is lost; forge never runs `/compact`.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the

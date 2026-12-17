@@ -78,9 +78,14 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
   }
   const rows = parseMembers(status.stdout);
   if (rows === null) throw new ForgeError(`forge team status on ${host.name} printed something unreadable`);
-  // Rien à demander : le Pilote repart seul, à sa prochaine pause.
   if (pilotIsStale(status.stdout)) {
-    ctx.out("NOTE: the Pilot's instructions changed: it starts a new session by itself at its next pause. Nothing to do.");
+    (todo ?? mine).push({
+      todo: "give the Pilot a new session",
+      command: `forge pilot <ticket> --fresh --host ${host.name}`,
+      why: ["its instructions changed, and its session keeps the old ones"],
+      cost: "ends the Pilot's current conversation",
+      canWait: true,
+    });
   }
   const recreated = before === null ? [] : rows.filter((r) => r.present === true && !before.has(r.name)).map((r) => r.name);
   const { added, removed, replaced, stale } = await syncMachines(ctx, host, rows.map((m) => m.name), recreated);

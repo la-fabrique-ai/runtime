@@ -132,11 +132,6 @@ class FakeHost implements HostApi {
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
   // Faux : la ligne n'est pas tapée (`told` faux) tant que `typed` est faux.
   typed = true;
-  rested: boolean[] = [];
-  async restPilot(busy: boolean): Promise<"none" | "waiting" | "restarted"> {
-    this.rested.push(busy);
-    return "none";
-  }
   async notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
     this.notices.push({ to, what, ticket, subtasks });
     return this.typed;
@@ -3359,15 +3354,4 @@ test("une note de replay après la clôture des vérifications : le ticket repas
   assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(c.host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
   assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
-});
-
-test("T-31: every turn tells the host whether a preparation is under way; the host alone decides the Pilot's restart", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-tick-"));
-  const tickets = openMarkdownBase(dir);
-  const host = new FakeHost(["a"]);
-  await turn({ tickets, host, cursor: memCursor() });
-  const t = await tickets.createTicket({ title: "t", description: "d", priority: 1, repositories: [{ name: "web", base: "main" }] });
-  await tickets.setTicketStatus({ id: t.id, status: "spec" });
-  await turn({ tickets, host, cursor: memCursor() });
-  assert.deepEqual(host.rested, [false, true]);
 });

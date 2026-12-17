@@ -22,7 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
-import { clearRestState, hasQueued, noteTold, toldRecently, pendingRestart, queueNotice, restDecision, restedFor, restarting, setPendingRestart, setRestarting, takeQueued, type RestReason } from "./pilot-rest.ts";
+import { noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
 
 export { PilotRefusal };
 
@@ -31,8 +31,6 @@ export { PilotRefusal };
 // bloc final (T-22). Une session lancée l'efface.
 const staleMarker = (): string => join(apiDataDir(), "pilot-instructions-stale");
 export const pilotInstructionsStale = (): boolean => existsSync(staleMarker());
-// Ce que la reprise attend, pour `forge team status` : les consignes changées, ou la session trop grosse.
-export const pilotRestartDue = (): RestReason | null => pilotInstructionsStale() ? "instructions" : pendingRestart();
 export function markPilotInstructionsStale(): void {
   mkdirSync(apiDataDir(), { recursive: true });
   writeFileSync(staleMarker(), "");
@@ -155,38 +153,46 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
   }
   await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile });
   rmSync(staleMarker(), { force: true });
-  clearRestState();
 }
 
-// La reprise au repos (T-31) : le Pilote repart sur une session neuve quand ses consignes ont changé
-// ou que sa session a trop grossi, au premier moment où l'hôte le lit au repos (`idle`, par ses hooks,
-// jamais sur ce qu'il affirme) depuis assez longtemps, et que l'orchestrateur ne dit ni préparation
-// ni revue en cours (`busy`). Jamais de question à l'humain. Les lignes que forge voulait lui taper
-// pendant le départ sont gardées, puis tapées une fois à la session neuve.
-export type RestOutcome = "none" | "waiting" | "restarted";
-export async function restPilot(ctx: Context, busy: boolean, now: number = Date.now()): Promise<{ outcome: RestOutcome; due: RestReason | null }> {
-  const info = await sessionInfo(ctx, CONTROL, 7_000);
-  const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now);
-  if (pilotSessionAbsent(info.state) || info.state === "unknown") return { outcome: "none", due: pendingRestart() };
-  if (resting && hasQueued()) await drainQueued(ctx);
-  const { due, go } = restDecision({
-    stale: pilotInstructionsStale(),
-    ageMs: info.createdMs === undefined ? undefined : now - info.createdMs,
-    state: resting ? info.state : "working", restedForMs: restedFor(resting, now), busy,
-  });
-  setPendingRestart(due);
-  if (due === null) return { outcome: "none", due };
-  if (!go) return { outcome: "waiting", due };
+// La reprise au moment de `forge update` (T-31) : le Pilote repart sur une session neuve quand ses
+// consignes ont changé, jamais au milieu d'un tour. C'est un regard à cet instant, fait par la mise à jour
+// (converge), pas une surveillance : elle attend la fin d'un tour en cours, un délai court et borné, puis
+// ne coupe pas et le dit. Hors d'ici et du geste de l'humain (`--fresh`), le Pilote ne repart jamais seul.
+// Les lignes que forge voulait lui taper pendant le départ sont gardées, puis tapées une fois à la session neuve.
+export const PILOT_UPDATE_WAIT_MS = 120_000;
+export const PILOT_UPDATE_POLL_MS = 5_000;
+export type UpdateOutcome = "started" | "restarted" | "kept" | "current";
+export async function restartPilotForUpdate(
+  ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number } = {},
+): Promise<UpdateOutcome> {
+  if ((await ensurePilot(ctx)) === "started") return "started";
+  if (!pilotInstructionsStale()) return "current";
+  const pollMs = opts.pollMs ?? PILOT_UPDATE_POLL_MS;
+  const now = opts.now ?? Date.now;
+  ctx.out("The Pilot will restart: its instructions changed.");
+  // Un nombre de regards, pas une horloge : chaque regard est un `hc get` borné, et le délai reste court.
+  for (let looks = Math.max(1, Math.ceil((opts.waitMs ?? PILOT_UPDATE_WAIT_MS) / pollMs)); looks > 0; looks--) {
+    const info = await sessionInfo(ctx, CONTROL, 7_000);
+    // Absent ou illisible : rien à couper, mais rien à relancer ici non plus.
+    if (pilotSessionAbsent(info.state)) return "kept";
+    // L'état `idle` d'hc vient du programme (ses hooks), pas du Pilote, et se met à jour un instant après
+    // une ligne tapée : une ligne toute récente ne laisse pas croire à un repos.
+    const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now());
+    if (resting && await restartAtRest(ctx, info)) return "restarted";
+    if (looks > 1) await (ctx.sleep ? ctx.sleep(pollMs) : new Promise<void>((r) => setTimeout(r, pollMs)));
+  }
+  return "kept";
+}
+
+async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessionInfo>>): Promise<boolean> {
   const restarted = await withPilotLock(async () => {
     // Le marqueur d'abord : une ligne qui arrive à partir de là est gardée. Puis un dernier regard :
     // une ligne tapée avant lui a mis le Pilote au travail, et le départ n'a pas lieu.
     setRestarting(true);
     try {
       const again = await sessionInfo(ctx, CONTROL, 7_000);
-      if ((again.state !== "idle" && again.state !== "done") || again.pid !== info.pid || again.address !== info.address) {
-        restedFor(false, now);
-        return false;
-      }
+      if ((again.state !== "idle" && again.state !== "done") || again.pid !== seen.pid || again.address !== seen.address) return false;
       await startFresh(ctx, false);
       return true;
     } finally {
@@ -196,9 +202,8 @@ export async function restPilot(ctx: Context, busy: boolean, now: number = Date.
     if (e instanceof PilotRefusal || e instanceof NoticeRefused) return false;
     throw e;
   });
-  if (!restarted) return { outcome: "waiting", due };
-  await drainQueued(ctx);
-  return { outcome: "restarted", due: null };
+  if (restarted) await drainQueued(ctx);
+  return restarted;
 }
 
 // Les lignes gardées pendant un départ : retirées du fichier avant d'être tapées (une fois), et
