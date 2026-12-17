@@ -906,13 +906,15 @@ test("tickets.list says, from the host's mirrors, whether each ticket's stack is
     setBuiltOn("web", `agent/${t}.1`, built);
   }
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(full) },
-    { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${TIP}\n` }]);
+    { match: "for-each-ref", stdout: `${TIP} refs/heads/main\n` }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!) as { tickets: Record<string, unknown>[] };
   assert.deepEqual(out.tickets.map((t) => [t.id, t.base, t.baseBranch, t.repository]), [
     ["T-5", "behind", "main", "o/web"], ["T-6", "current", "main", "o/web"], ["T-7", "rebasing", "main", "o/web"], ["T-8", null, "main", "o/web"],
   ]);
   assert.ok(out.tickets.every((t) => !("stack" in t) && !("rebasing" in t)));
+  // One git answers for every ticket of the list (a call made or not), not one `rev-parse` per ticket.
+  assert.equal(ctx.calls.filter((c) => c.includes("git") && c.some((a) => a.includes("--git-dir"))).length, 1);
 });
 
 // #240, lot 2 : le détail d'un ticket dit où en est sa pile face à sa base, comme la liste.

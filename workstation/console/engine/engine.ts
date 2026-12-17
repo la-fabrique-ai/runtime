@@ -15,6 +15,11 @@ import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-no
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
 
+/** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
+  mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
+  ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
+
 const TERMINAL = "Ce geste se fait dans le terminal de Pilot : le runtime n’a pas encore de commande pour lui.";
 const AGENTS = "Cette action n’est pas autorisée pour cet agent.";
 const NEWER = "Une version plus récente existe : rien n’est envoyé. Relisez-la.";
@@ -107,8 +112,8 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       if (!TICKET.test(key)) return;
       saveSnapshot(join(dir, key + ".json"), value);
     };
-    const show = async (key: string): Promise<MissionDetail> => {
-      const read = await ticket(forge, id(key));
+    // The mission of a ticket already read: `read` and `team` come from one `ticket.read` and one `status`, which start together.
+    const missionOf_ = async (key: string, read: Awaited<ReturnType<typeof ticket>>, team: Awaited<ReturnType<typeof members>> | undefined): Promise<MissionDetail> => {
       const notes = readSyncNotes(host)[key];
       const whole = withElsewhere({ ...read, status: read.ticket.status }, notes);
       const was = kept(key);
@@ -116,9 +121,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       if (!stage) throw new CommandError("Mission introuvable.");
       const seen = observe(was.seen ?? {}, whole.subtasks, new Date().toISOString());
       if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
-      const team = await members(forge).catch(() => undefined);
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (team === undefined) mission.team = "unavailable";
+      else mission.crew = crewOf(team);
       if (whole.ticket.status === "pr-review" && notes?.length) {
         mission.pullRequests = notes.map(({ subtask, state, url, mergedInto, base, openInto }) =>
           ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
@@ -131,6 +136,11 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         };
       }
       return mission;
+    };
+    const show = async (key: string): Promise<MissionDetail> => {
+      // The ticket and the team do not wait for each other; a team that fails is said by the mission, not thrown.
+      const [read, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
+      return missionOf_(key, read, team);
     };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
@@ -210,11 +220,13 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
-        const whole = await ticket(forge, id(key));
+        // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
+        const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
-        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
+        const mission = await missionOf_(key, whole, team).catch(() => undefined);
+        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
@@ -269,9 +281,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         return { data, problems: list.problems };
       },
       "missions.show": async ({ issueKey }) => ({ data: await show(issueKey) }),
-      "team.list": async () => ({ data: (await members(forge)).map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
-        mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
-        ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) })) }),
+      "team.list": async () => ({ data: crewOf(await members(forge)) }),
       "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.

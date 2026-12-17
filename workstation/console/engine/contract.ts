@@ -102,6 +102,8 @@ export interface HostSize {
 export interface IssueDetail extends IssueSummary {
   description: string;
   url: string;
+  /** The ticket's mission, built from the same reading when it has one: the screen then asks for no second `missions.show` to open it. */
+  mission?: MissionDetail;
 }
 
 export interface Mission extends OnHost {
@@ -315,6 +317,8 @@ export interface MissionDetail extends Mission {
   pullRequests?: PullRequestState[];
   /** The team status could not be read. Pilot's session and current executors are unknown. */
   team?: "unavailable";
+  /** The team read with the ticket (the same `status`): the page shows it without a second reading. */
+  crew?: TeamMember[];
   /** Find this named terminal on this machine in Herdr's terminals() and show its address. */
   pilotTerminal?: { machine: string; name: "agent" };
   /** The Pilot's questions of a ticket prepared on a screen (`preparation.questions`). */
