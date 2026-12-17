@@ -10,7 +10,7 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
-import { pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
+import { memberStatuses, pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
 import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
@@ -366,4 +366,21 @@ test("a second pause looking at an executor already paused rewrites nothing: the
   const again = await lookAndPause(ctx, E1, { by: "preview", pid: 4242 });
   assert.equal(again.paused, true);
   assert.equal(keys(E1)[PAUSED_KEY], first);
+});
+
+test("the ticket list reads pauses from the host marks: an executor whose session never answers delays nothing", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "human" });
+  const inner = ctx.exec;
+  // Toute entrée dans une instance se bloque : la lecture des marques ne doit en faire aucune.
+  ctx.exec = (argv, opts) => argv[0] === "incus" && argv.includes("exec") ? new Promise(() => {}) : inner(argv, opts);
+  const r = await Promise.race([
+    memberStatuses(ctx, p, null, undefined, { marks: true }),
+    new Promise<"late">((ok) => setTimeout(() => ok("late"), 2000)),
+  ]);
+  assert.notEqual(r, "late");
+  const { members } = r as Awaited<ReturnType<typeof memberStatuses>>;
+  assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+  assert.equal(members.find((m) => m.name === E2)!.session, "unknown");
 });

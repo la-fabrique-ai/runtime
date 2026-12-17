@@ -67,6 +67,10 @@ export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSI
 export async function memberStatuses(
   ctx: Context, p: ProjectConfig, warn: ((line: string) => void) | null,
   label: (m: ProjectMember, held: HeldMission | null | "unreadable") => string = () => "",
+  // `marks` : rien n'entre dans une instance, tout vient de la liste d'Incus et des marques de l'hôte (la pause,
+  // la mission tenue) ; la session et l'orchestrateur restent « inconnus ». La liste des tickets se rafraîchit sans
+  // dépendre d'un `incus exec` par membre.
+  opts: { marks?: boolean } = {},
 ): Promise<{ members: ProjectMemberStatus[]; rows: string[][]; controlUp: boolean }> {
   const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
   // Chaque membre se lit pour lui-même (session, orchestrateur, clones) : ils partent ensemble, et les avertissements
@@ -78,7 +82,7 @@ export async function memberStatuses(
     const held = m.kind === "executor" ? heldMission(inst) : null;
     if (held === "unreadable") warn2(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
     const paused = m.kind === "executor" && pausedFor(inst?.config, held !== null && held !== "unreadable", inst?.status === "Running");
-    const session = paused ? "paused" : inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
+    const session = paused ? "paused" : inst?.status !== "Running" ? "none" : opts.marks ? "unknown" : await sessionState(ctx, m.name);
     // L'agent attend à son écran (l'écran de confiance de Claude Code, une
     // question) : la mission n'avance plus sans l'humain.
     if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
@@ -98,7 +102,7 @@ export async function memberStatuses(
     const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
     let text = label(m, held);
     if (m.kind === "control") {
-      row.orchestrator = inst?.status === "Running" ? await orchestratorState(ctx, m.name) : "inactive";
+      row.orchestrator = inst?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, m.name);
       text = `orchestrator ${row.orchestrator}`;
     }
     // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.
@@ -150,7 +154,7 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
-  const pauses = await memberStatuses(ctx, p, null).then((r) => pauseLines(r.members), () => new Map<string, PauseLine[]>());
+  const pauses = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => pauseLines(r.members), () => new Map<string, PauseLine[]>());
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
