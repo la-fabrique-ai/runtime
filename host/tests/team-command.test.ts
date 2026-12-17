@@ -788,6 +788,32 @@ test("team briefs-remove removes a set and the Pilot's marks, keeps a finished t
   assert.ok(existsSync(join(store, "studio-specs", "story.md")));
 });
 
+// T-41, raison 4 et 1 : un brief se retire seul ; le refus d'un ticket en cours ne vaut que pour ce brief.
+test("team briefs-remove <set>/<brief> removes that brief only, raises its version, drops its Pilot marks; a ticket under way on another brief does not stop it", async () => {
+  const { writeLinks, writePilotMarks, readPilotMarks } = await import("../../shared/src/ticket/brief-links.ts");
+  const { readVersions } = await import("../src/services/briefs/versions.ts");
+  const store = join(home, ".local", "share", "agent-forge", "briefs");
+  mkdirSync(join(store, "shop", "d"), { recursive: true });
+  writeFileSync(join(store, "shop", "d", "x.md"), "x");
+  writeFileSync(join(store, "shop", "a.md"), "a");
+  writePilotMarks(store, "shop", { "d/x.md": "h", "a.md": "h2" });
+  writeLinks(store, "T-3", [{ path: "shop/a.md", hash: null }]);
+  const underWay: ExecRule = { match: "--json --full", stdout: JSON.stringify({ tickets: [TICKETS_FULL.tickets[0]], problems: [] }) };
+  // T-3 is under way on a.md: a.md stays, d goes.
+  await assert.rejects(cmdTeam(project(inControl(), [underWay]).ctx, ["briefs-remove", "shop/a.md"]), /under way come from shop\/a\.md: T-3/);
+  assert.ok(existsSync(join(store, "shop", "a.md")));
+  const { ctx } = project(inControl(), [underWay]);
+  assert.equal(await cmdTeam(ctx, ["briefs-remove", "shop/d"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { set: "shop", brief: "d", removed: true, tickets: [] });
+  assert.ok(!existsSync(join(store, "shop", "d")));
+  assert.ok(existsSync(join(store, "shop", "a.md")));
+  assert.deepEqual(readPilotMarks(store, "shop"), { "a.md": "h2" });
+  assert.equal(readVersions(store, "shop").d, 1);
+  // Not a brief: a path, a missing brief.
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", "shop/d/x.md"]), /is not a brief/);
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", "shop/nope.md"]), /no brief nope\.md in shop/);
+});
+
 test("tickets.list lists the tickets under way, as the channel reads them", async () => {
   const { ctx } = project(inControl(), [{ match: "--json --full", stdout: JSON.stringify(TICKETS_FULL) }]);
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);

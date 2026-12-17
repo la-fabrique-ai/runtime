@@ -58,7 +58,8 @@ export function standings(dir: string, here: string[], record: Record_ | null, t
     if (there === undefined) {
       // Not on the host: new here, or taken away there (a host with versions only; an older one tells nothing).
       if (mine.length === 0) continue;
-      out.push({ ...base, state: theirs !== null && seen !== null ? "removed-on-host" : "changed-here", differing: mine });
+      // A host that gives no versions (theirs null) tells nothing of its side: what is as recorded is as it was.
+      out.push({ ...base, state: localChanged || (theirs !== null && seen === null) ? "changed-here" : theirs !== null ? "removed-on-host" : "up-to-date", differing: mine });
       continue;
     }
     const theirPaths = Object.keys(there.files);

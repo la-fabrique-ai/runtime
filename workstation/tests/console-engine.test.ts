@@ -528,6 +528,21 @@ test("briefs.push still runs the console's forge, and reads the set back after a
   assert.equal((await r.action("briefs.push", { folder })).data.set, set);
 });
 
+// T-41: the host holds a version of a brief that this machine never saw: the deposit button says so, with the remedy.
+test("briefs.push says a refusal for a version not seen as brief_stale, naming the brief and forge briefs pull", async (t) => {
+  const r = runtime(t);
+  const folder = mkdtempSync(join(tmpdir(), "briefs-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  r.put("push-error", { message: "Error: brief_push_refused: forge-dev refused the push: Error: the deposit is refused: story.md is at version 4 on the host, you last saw 3: forge briefs pull first, then push again" });
+  const reply = await r.action("briefs.push", { folder, name: "notes" });
+  assert.equal(reply.error.code, "brief_stale");
+  assert.match(reply.error.message, /story\.md/);
+  assert.match(reply.error.message, /forge briefs pull/);
+  // Any other refusal stays the generic one.
+  r.put("push-error", { message: "Error: brief_push_refused: the folder is not a folder" });
+  assert.notEqual((await r.action("briefs.push", { folder, name: "notes" })).error.code, "brief_stale");
+});
+
 // The button runs the human's own `forge sync` (its agent forwarding is the command's, tested with it); the engine reads
 // which repositories no background pass refreshes from what the last pass wrote.
 test("sync.run runs forge sync for the host and names the repositories fetched with the agent; sync.mirrors reads the list a pass wrote", async (t) => {
