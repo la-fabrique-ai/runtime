@@ -130,6 +130,7 @@ async function pilotSession(ctx: Context, instructionsChanged: boolean): Promise
     const outcome = await restartPilotForUpdate(ctx);
     if (outcome === "started") ctx.out(`Started the Pilot's session in ${CONTROL}.`);
     else if (outcome === "restarted") ctx.out("The Pilot restarted on a new session: it reads its new instructions.");
+    else if (outcome === "gone") ctx.out("The Pilot's session is not running: the next one reads the new instructions.");
     else if (outcome === "kept") ctx.out("The Pilot did not restart: it was still working. It keeps its old instructions until you give it a new session (forge pilot --fresh).");
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;

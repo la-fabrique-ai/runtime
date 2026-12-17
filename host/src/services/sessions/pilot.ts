@@ -131,11 +131,14 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   if (!opts.fresh && await running(ctx, { budget, timeoutMs: 7_000, confirmRunning: opts.confirmRunning })) return "running";
   budget?.remaining();
-  return withPilotLock(async () => {
-    if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
+  const outcome = await withPilotLock(async () => {
+    if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running" as const;
     await startFresh(sessionCtx, !!opts.bypassPermissions);
-    return "started";
+    return "started" as const;
   }, budget === undefined);
+  // Les lignes gardées pendant un départ qui n'a pas fini (T-31) vont à la session qui vient de démarrer, une fois.
+  if (outcome === "started") await drainQueued(ctx);
+  return outcome;
 }
 
 // Le démarrage d'une session neuve, sous le verrou du Pilote.
@@ -162,7 +165,7 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
 // Les lignes que forge voulait lui taper pendant le départ sont gardées, puis tapées une fois à la session neuve.
 export const PILOT_UPDATE_WAIT_MS = 120_000;
 export const PILOT_UPDATE_POLL_MS = 5_000;
-export type UpdateOutcome = "started" | "restarted" | "kept" | "current";
+export type UpdateOutcome = "started" | "restarted" | "kept" | "gone" | "current";
 export async function restartPilotForUpdate(
   ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number } = {},
 ): Promise<UpdateOutcome> {
@@ -174,8 +177,8 @@ export async function restartPilotForUpdate(
   // Un nombre de regards, pas une horloge : chaque regard est un `hc get` borné, et le délai reste court.
   for (let looks = Math.max(1, Math.ceil((opts.waitMs ?? PILOT_UPDATE_WAIT_MS) / pollMs)); looks > 0; looks--) {
     const info = await sessionInfo(ctx, CONTROL, 7_000);
-    // Absent ou illisible : rien à couper, mais rien à relancer ici non plus.
-    if (pilotSessionAbsent(info.state)) return "kept";
+    // Absente ou illisible : rien à couper, mais rien à relancer ici non plus.
+    if (pilotSessionAbsent(info.state)) return "gone";
     // L'état `idle` d'hc vient du programme (ses hooks), pas du Pilote, et se met à jour un instant après
     // une ligne tapée : une ligne toute récente ne laisse pas croire à un repos.
     const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now());

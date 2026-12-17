@@ -43,7 +43,7 @@ verbs and their parameters are in [Reading from your machine](reading.md)).
 ## See the project, take a hand
 
 ```bash
-forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the tickets (--json for a program; it adds `pilotStale: true` when the Pilot's session runs on old instructions, which `forge update` and `forge team up` list as an action only when the Pilot was still working at the end of their short wait)
+forge team status          # each container: its mission (dev, rebase or qa), its session; the orchestrator's state; the tickets (--json for a program; it adds `pilotStale: true` when the Pilot's session runs on old instructions, see [Updating](updating.md))
 ```
 
 Under the table, `TICKETS` lists the tickets under way (from `spec` to

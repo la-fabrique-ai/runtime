@@ -1,7 +1,7 @@
 // Ce que l'hôte garde autour du départ du Pilote sur une session neuve (T-31) : les lignes que forge veut
 // lui taper pendant le départ, et le dernier instant où il en a tapé une. Seul le code décide ; rien ici
 // ne parle au Pilote. Les fichiers sont dans le dossier de données de l'API, à côté du marqueur des consignes.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { apiDataDir } from "../config/paths.ts";
 
@@ -53,7 +53,6 @@ export function takeQueued(): string[] {
   }
   return lines;
 }
-export const hasQueued = (): boolean => existsSync(file(PENDING));
 
 // Le dernier instant où forge a tapé une ligne au Pilote : l'état `idle` d'hc se met à jour par les
 // hooks de l'outil, un instant après la ligne ; un départ trop proche d'une ligne n'a pas lieu.
