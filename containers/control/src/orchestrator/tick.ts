@@ -43,7 +43,7 @@ export type TickReport = {
   assigned: { subtask: string; executor: string }[];
   recovered: string[];
   problems: Problem[];
-  // Les tickets retenus par un miroir que l'hôte rafraîchit seul, dans son délai (T-28.2) : une attente, pas un problème ; le texte dit laquelle.
+  // Les tickets retenus par leur miroir (T-28.2), et pourquoi : une attente que l'état du ticket dit ; elle est aussi un problème quand l'hôte ne la lève pas seul.
   mirrorWaits: { ticket: string; text: string }[];
   // Les QA de ce tour : lancées (`started`) ou rendues (`ok`, `ko`).
   qa: { ticket: string; verdict: "ok" | "ko" | "started" }[];
@@ -470,8 +470,9 @@ async function retainedByWaits(
       out.add(ticket.id);
       // Une retenue que l'hôte lève seul, dans le délai qu'il annonce, est une attente (le ticket est retenu,
       // l'état du ticket le dit) : pas un problème (T-28.2).
-      if (why.selfLifting !== null) report.mirrorWaits.push({ ticket: ticket.id, text: why.why });
-      else say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why.why}`);
+      // Toute retenue par le miroir se lit sur le ticket (retenu, et pourquoi) ; seule celle que l'hôte ne lève pas seul est un problème.
+      report.mirrorWaits.push({ ticket: ticket.id, text: why.why });
+      if (why.selfLifting === null) say(report, "notice", `${ticket.id}: not launched yet, the tickets it waits for are merged but ${why.why}`);
     }
   }
   return out;

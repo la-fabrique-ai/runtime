@@ -2025,7 +2025,7 @@ test("a hold the host lifts by itself is a wait, not a problem, until its delay 
   // Le délai annoncé est passé : c'est un problème, qui ne dit plus d'attendre l'hôte.
   clock = 1000 + 600_001;
   const late = await run();
-  assert.equal(late.mirrorWaits.length, 0);
+  assert.equal(late.mirrorWaits.length, 1); // toujours retenu, et maintenant un problème aussi
   const problem = late.problems.find((p) => p.ticket === "T-3");
   assert.match(problem?.text ?? "", /should have refreshed it within 10 minutes/);
   // Sans clé : seul le geste de l'humain lève la retenue, dit tout de suite.
@@ -2033,7 +2033,7 @@ test("a hold the host lifts by itself is a wait, not a problem, until its delay 
   host.refreshWithinMs = null;
   satisfied.clear();
   const manual = await run();
-  assert.equal(manual.mirrorWaits.length, 0);
+  assert.equal(manual.mirrorWaits.length, 1);
   assert.match(manual.problems.find((p) => p.ticket === "T-3")?.text ?? "", /run forge sync$/);
   // Le miroir a la fusion : il part.
   host.mirrorHolds = [MERGE];
