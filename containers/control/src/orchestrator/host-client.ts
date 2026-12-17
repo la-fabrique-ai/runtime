@@ -331,7 +331,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     assign: (to, mission) => run({ op: "assign", to, mission }, (r) => {
       if (r.cleared === undefined) return undefined;
       if (!Array.isArray(r.cleared) || !r.cleared.every(isStr)) throw new Error("cleared invalide");
-      return { cleared: r.cleared as string[] };
+      // Les noms viennent du clone d'un agent : seuls des chemins simples et courts, au plus vingt et un, passent.
+      return { cleared: (r.cleared as string[]).filter((n) => /^(?:\.git\/[A-Za-z0-9._@+\/-]{1,200}|\d{1,6} more)$/.test(n)).slice(0, 21) };
     }),
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),

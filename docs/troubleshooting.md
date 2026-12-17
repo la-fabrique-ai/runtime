@@ -38,7 +38,7 @@ runs there, or a git times out, nothing is touched: wait for it to end, or stop 
 (`incus exec <executor> -- pkill -u 1001 git`). An executor that fails three missions in
 a row is set aside for 15 minutes and signalled by one line under its own name; fix
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
-and it takes a trial mission when the delay passes.
+and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
 
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end

@@ -801,7 +801,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (aside(name)) {
       say(report, "executor-failing",
         `${name}: set aside, preparing its clone failed for ${f.count} missions in a row (${f.last}); it gets no mission until ` +
-        `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what), or forge team converge`);
+        `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what to do)`);
     } else if (failed.prepared.has(name)) {
       say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
     }

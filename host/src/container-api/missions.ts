@@ -866,7 +866,9 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     // (changements non commités, branche divergente) ou à la base reste le refus qu'il est,
     // car un autre exécuteur repartirait sans le travail que ce clone porte.
     if (!(e instanceof CloneFault)) throw e;
-    throw new ForgeError(`${to}: ${prepareFailed(m.repository, e.message.startsWith(`${to}: `) ? e.message.slice(to.length + 2) : e.message)}`);
+    // Les verrous déjà levés restent dits (au journal, par le refus) même si la suite échoue.
+    const lifted = cleared.length > 0 ? ` (before that, removed stale git lock${cleared.length === 1 ? "" : "s"}: ${boundedNames(cleared).join(", ")})` : "";
+    throw new ForgeError(`${to}: ${prepareFailed(m.repository, `${e.message.startsWith(`${to}: `) ? e.message.slice(to.length + 2) : e.message}${lifted}`)}`);
   }
   if (m.kind !== "qa") {
     // La fiche porte la sous-tâche dont la branche a le nom (pas l'id d'un correctif).
@@ -933,8 +935,19 @@ if (kind(clone) === "dir") gitDir(path.join(clone, ".git"), 0);
 process.stdout.write(JSON.stringify(removed));
 `;
 
+// Les noms que le script rend viennent du clone, donc de l'agent : seuls des chemins
+// simples (sans retour à la ligne ni caractère de contrôle) et en petit nombre vont au
+// journal et au ticket ; le reste n'est que compté.
+const SAFE_LOCK_NAME = /^\.git\/[A-Za-z0-9._@+\/-]{1,200}$/;
+const LOCK_NAMES_KEPT = 20;
+export function boundedNames(names: string[]): string[] {
+  const safe = names.filter((n) => SAFE_LOCK_NAME.test(n)).slice(0, LOCK_NAMES_KEPT);
+  const more = names.length - safe.length;
+  return more > 0 ? [...safe, `${more} more`] : safe;
+}
+
 // Avant de préparer un clone : aucun git ne tourne dans l'exécuteur (la session
-// précédente est finie), donc un verrou de git est orphelin et se retire. Un git
+// précédente est finie, et un `ps` le vérifie juste avant), donc un verrou de git est orphelin et se retire. Un git
 // qui tourne, ou une sonde sans réponse, ne retire rien : la préparation échoue
 // avec ce motif, et la mission va à un autre exécuteur.
 export async function clearStaleLocks(ctx: Context, to: string, repository: string): Promise<string[]> {
@@ -955,7 +968,7 @@ export async function clearStaleLocks(ctx: Context, to: string, repository: stri
   }
   try {
     const removed: unknown = JSON.parse(r.stdout);
-    if (Array.isArray(removed) && removed.every((x) => typeof x === "string")) return removed as string[];
+    if (Array.isArray(removed) && removed.every((x) => typeof x === "string")) return boundedNames(removed as string[]);
   } catch { /* illisible : ci-dessous */ }
   throw new CloneFault(`the git locks of ${dir} could not be cleared: the answer of ${to} was unreadable`);
 }
