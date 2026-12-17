@@ -103,6 +103,7 @@ for (const [name, rules] of [
   ["a certificate for another host (principal)", OTHER_HOST],
   ["a certificate that is not a host certificate", NOT_A_HOST_CERT],
   ["a valid certificate shown by a peer that does not hold its key", REPLAYED],
+  ["a valid certificate whose host drops the second connection", showing(undefined, { code: 255, stderr: "Connection closed by 203.0.113.10 port 22\n" })],
 ] as const) {
   test(`${name} is not taken for ours (rule 1)`, async () => {
     const ctx = fakeContext({ rules: attachRules(...rules, SCAN), answers: ["", "acme", false] });

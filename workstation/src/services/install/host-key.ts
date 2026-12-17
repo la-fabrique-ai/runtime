@@ -61,7 +61,8 @@ export function judgeCertificate(listing: string, wantFingerprint: string, addre
 // 2. ssh-keyscan does not check that the host holds the certified key (certificates are public: anyone can show
 //    one). So a certificate that holds is then offered to ssh itself, on a scratch known_hosts that holds the
 //    `@cert-authority` line and nothing else, no key offered: ssh's own refusal, "Host key verification failed",
-//    printed before the peer can send any text, turns it into "refused". Only that refusal is read, never a proof.
+//    printed before the peer can send any text, turns it into "refused"; it holds only when ssh got past the host key
+//    to authentication ("Permission denied (…)", exit 255). Anything else is "unreachable", never "holds".
 export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date(), certs?: ShownCerts): Promise<CertificateProbe> {
   const line = authorityLine(host, authority);
   if (line === null || !plainAddress(host.address)) return "refused";
@@ -96,7 +97,11 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
       "-o", "ConnectTimeout=10", "-p", String(host.port), "-l", host.user, host.address, "--", "true",
     ], { timeoutMs: 30_000 });
     if (r.timedOut) return "unreachable";
-    return /Host key verification failed/.test(r.stderr) ? "refused" : "holds";
+    // Positive evidence only: ssh got past the host key (it reached authentication and was turned down for want of a key)
+    // or it refused the host key itself. A dropped connection, a missing ssh, any other failure is neither.
+    // The peer sends no text before the host key is verified, so a replayed certificate cannot reach the first.
+    if (/Host key verification failed/.test(r.stderr)) return "refused";
+    return r.code === 255 && /Permission denied \(/.test(r.stderr) ? "holds" : "unreachable";
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
