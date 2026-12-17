@@ -88,6 +88,8 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
   let posted = false;
   let cut = false;
   let reported = false;
+  let taken = "";
+  let said = "";
   let wake: () => void = () => undefined;
   const woken = new Promise<void>((r) => { wake = r; });
   const detach = (opts.onSignal ?? waitSignals)(() => { cut = true; wake(); });
@@ -95,15 +97,38 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
     requireHumanTarget(p, to);
     await withMissionLock(async () => {
       const inst = await instanceOf(ctx, to);
-      if (readPaused(inst.config[PAUSED_KEY]) !== null) throw new AlreadyPausedError(`${to} is already paused: forge team resume ${to} resumes it`);
-      if ((inst.config[DRAIN_KEY] ?? "") === "") {
+      const done = readPaused(inst.config[PAUSED_KEY]);
+      if (done !== null) {
+        // Déjà en pause par un preview : la pause de l'humain la reprend (elle ne se lève plus à la fin du preview, et le dit).
+        if (owner.by === "human" && done.by === "preview") {
+          await mustSucceed("take over the pause", inTime(`taking over the pause of ${to}`, INCUS_MS,
+            configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: done.at, session: done.session, by: "human" }), { timeoutMs: INCUS_MS })));
+          taken = `${to} was paused by a preview: the pause is now yours, it stays after the preview ends. forge team resume ${to} resumes it.`;
+          return;
+        }
+        throw new AlreadyPausedError(`${to} is already paused: forge team resume ${to} resumes it`);
+      }
+      const marked = readDrain(inst.config[DRAIN_KEY]);
+      if (marked !== null && owner.by === "human" && marked.by === "preview") {
+        // Elle attend son repos pour un preview : la marque passe à l'humain, que la fin du preview ne lève pas.
+        await mustSucceed("take over the pause", inTime(`taking over the pause of ${to}`, INCUS_MS,
+          configSet(ctx, to, DRAIN_KEY, drainValue(marked.at, owner), { timeoutMs: INCUS_MS })));
+        said = `${to} waits to be paused for a preview: the pause is now yours, it stays after the preview ends. forge team resume ${to} cancels it.`;
+        ctx.out(said);
+      } else if ((inst.config[DRAIN_KEY] ?? "") === "") {
         await mustSucceed("mark the pause", inTime(`marking the pause of ${to}`, INCUS_MS,
           configSet(ctx, to, DRAIN_KEY, drainValue(new Date().toISOString(), owner), { timeoutMs: INCUS_MS })));
         posted = true;
         trace(journal, "pause", to, owner, "ok", "pause requested");
       }
     }, { target: to });
-    let said = "";
+    if (taken !== "") {
+      trace(journal, "pause", to, owner, "ok", "pause taken over from a preview");
+      ctx.out(taken);
+      return;
+    }
+    if (said !== "") trace(journal, "pause", to, owner, "ok", "pause taken over from a preview");
+    said = "";
     for (;;) {
       const look = await withMissionLock(() => lookAndPause(ctx, to, owner), { target: to });
       if (look.paused) {
@@ -230,6 +255,11 @@ async function resume(ctx: Context, cfg: ForgeConfig, to: string, opts: PauseOpt
   const paused = readPaused(inst.config[PAUSED_KEY]);
   const draining = (inst.config[DRAIN_KEY] ?? "") !== "";
   if (paused === null && !draining) throw new ForgeError(`${to} is not paused`);
+  // La fin d'un preview ne lève que ses propres marques : la pause que l'humain a reprise reste.
+  const mark = paused ?? readDrain(inst.config[DRAIN_KEY]);
+  if (opts.by?.by === "preview" && mark !== null && !(mark.by === "preview" && mark.pid === opts.by.pid)) {
+    return `${to} stays paused: the pause is the human's. forge team resume ${to} resumes it.`;
+  }
   const stopped = inst.status === "Stopped";
   if (paused === null && !stopped) {
     // Il attendait son repos : la pause est annulée, il n'a jamais été arrêté.

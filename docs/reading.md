@@ -667,7 +667,10 @@ carries `pause`:
   its service, when the next preview starts, and every minute (a preview counts as gone when no live process holds its lock; a pid reused by another process after a host reboot has another boot identity, so it is not the preview and the pause is lifted). A session that is gone (exited, lost or absent) is at rest:
   its pause is done at once, with no conversation to resume, and the orchestrator starts its mission again as for a lost session.
 - A pause too long: a `paused` executor whose `by` is `preview` for more than two hours is a line of the `problems`
-  of `status` and `tickets.list`, naming the mission that waits. Nothing resumes it by force.
+  of `status` and `tickets.list`, naming the mission that waits. Nothing resumes it by force. So is a `pausing` mark
+  (asked, executor not yet stopped: a Ctrl-C or a long wait left it) older than one hour, with its age.
+- A pause of the human asked while the executor is marked or paused by a preview takes the mark over (`by` becomes
+  `human`): the end of the preview no longer lifts it, and the command and the API journal say so.
 - Only `forge team resume` starts a paused executor (a pause is atomic: the marks go before the agent starts, and a
   failure leaves it stopped and marked or free without a mark). The read `executor.branch` of a paused executor is
   refused (`refused`), and a converge leaves it stopped.

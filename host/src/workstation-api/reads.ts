@@ -63,9 +63,20 @@ export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLin
 // est celle du constructeur (2 h) ; la pause n'est jamais levée de force, le problème dit les missions qui attendent.
 export const PREVIEW_PAUSE_LONG_MS = 2 * 3_600_000;
 
+// Une marque `pausing` qui dure : un Ctrl-C ou une longue attente l'a laissée, l'exécuteur ne reçoit plus de mission et rien ne la lève.
+export const PAUSING_LONG_MS = 3_600_000;
+
 export function pauseProblems(members: ProjectMemberStatus[], now: Date = new Date()): string[] {
   const lines: string[] = [];
   for (const m of members) {
+    if (m.pause?.state === "pausing") {
+      const waited = now.getTime() - Date.parse(m.pause.since);
+      if (!(waited > PAUSING_LONG_MS)) continue;
+      const holds = m.mission === null ? "it holds no mission" : `${m.mission.subtask} (${m.mission.ticket}) waits`;
+      lines.push(`${m.name} has been marked for a pause by ${m.pause.by === "human" ? "the human" : "a preview"} for ${Math.floor(waited / 3_600_000)} h ` +
+        `(since ${m.pause.since}) and is not paused: it gets no mission, ${holds}; forge team resume ${m.name} cancels the mark`);
+      continue;
+    }
     if (m.pause?.state !== "paused" || m.pause.by !== "preview") continue;
     const age = now.getTime() - Date.parse(m.pause.since);
     if (!(age > PREVIEW_PAUSE_LONG_MS)) continue;

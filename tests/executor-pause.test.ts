@@ -526,3 +526,35 @@ test("a preview's pause that lasts too long is a problem naming the mission that
   assert.match(line!, /T-1\.1/);
 
 });
+
+test("a human pause asked while the executor waits for a preview's pause stays after the preview ends", async () => {
+  busy();
+  sessions[E1] = "working";
+  keys(E1)[DRAIN_KEY] = JSON.stringify({ at: "2026-12-14T10:00:00.000Z", by: `preview:${PREVIEW.by === "preview" ? PREVIEW.pid : 0}` });
+  await humanPause(ctx, p, journal, E1, { sleep: async () => { sessions[E1] = "idle"; } });
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.by, "human");
+  assert.ok(journal.entries().some((e) => e.op === "pause" && e.caller === "human" && /taken over/.test(e.text ?? "")));
+  // La fin du preview ne la lève pas.
+  await humanResume(ctx, cfg, p, journal, E1, { by: PREVIEW });
+  assert.equal(instance(E1).status, "Stopped");
+  assert.notEqual(keys(E1)[PAUSED_KEY], undefined);
+});
+
+test("a human pause on an executor a preview already paused becomes the human's", async () => {
+  busy();
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: `preview:${PREVIEW.by === "preview" ? PREVIEW.pid : 0}` });
+  instance(E1).status = "Stopped";
+  await humanPause(ctx, p, journal, E1);
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.by, "human");
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { previewAlive: GONE }), []);
+});
+
+test("a pause mark that waits for long is a problem, with its age; a recent one is not", () => {
+  const row = (state: "pausing" | "paused") => ({
+    name: E1, kind: "executor", present: true, mission: HELD, session: "working", pause: { state, by: "human", since: "2026-12-14T10:00:00.000Z" },
+  }) as unknown as Parameters<typeof pauseProblems>[0][number];
+  assert.deepEqual(pauseProblems([row("pausing")], new Date("2026-12-14T10:30:00Z")), []);
+  const [line] = pauseProblems([row("pausing")], new Date("2026-12-14T13:00:00Z"));
+  assert.match(line!, /3 h.*T-1\.1/);
+  assert.deepEqual(pauseProblems([row("paused")], new Date("2026-12-14T13:00:00Z")), []);
+});
