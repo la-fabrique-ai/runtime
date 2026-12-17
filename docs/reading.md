@@ -871,13 +871,11 @@ should not ask more often than every few seconds.
 A call costs the same few steps each time: the SSH channel on the alias's shared connection, the shell of the host,
 the launcher (`shared/launcher.sh`: the Node check, the dependencies check), Node running `forge-host`, loading
 its modules, and, for a verb that asks the orchestrator, `incus exec` into the control container, then the
-reserved channel's client. Two things shorten it on the host, neither visible to a client:
+reserved channel's client. One thing shortens it on the host, not visible to a client:
 
 - the launcher keeps Node's compile cache for `forge-host` (`$XDG_CACHE_HOME/agent-forge/node-compile`, or
   `~/.cache/agent-forge/node-compile`, mode 0700, the user's own; a directory it cannot make costs only the cache),
-  and `forge-host` loads the code of a verb when that verb is asked (a `hello` loads no ticket code);
-- inside a session (below), the ids of `forge-orch` in the control container are read once a minute, not before each
-  request. An isolated request reads them each time, as before.
+  and `forge-host` loads the code of a verb when that verb is asked (a `hello` loads no ticket code).
 
 **A session** (`forge-host rpc --session`, optional: a host without it answers `Unknown option '--session'` and
 exits 1; a client without it never sends it). The console's engine keeps one SSH session per host and sends its

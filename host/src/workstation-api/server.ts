@@ -10,7 +10,6 @@ import type { ProjectConfig } from "../../../shared/src/config/project-config.ts
 import { failLine, okLine, PROTOCOL, REQUEST_MAX, requestSchema, RpcError } from "../../../shared/src/workstation-api/envelope.ts";
 import { isVerb, VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { HANDLERS, helloData } from "./handlers.ts";
-import { keepOrchIds } from "./control.ts";
 import { exitWhenWritten } from "../../../shared/src/system/exit.ts";
 
 // `deadline` : l'instant (Date.now()) après lequel le handler ne commence plus rien.
@@ -234,7 +233,6 @@ export async function serveSession(
 }
 
 export async function cmdRpcSession(ctx: Context): Promise<number> {
-  keepOrchIds();
   await serveSession(ctx, process.stdin, (line) => ctx.out(line), {
     handlers: HANDLERS,
     project: () => loadConfig(configPath()).project,

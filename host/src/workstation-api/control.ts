@@ -52,17 +52,7 @@ export async function readControl(ctx: Context, argv: string[], timeoutMs: numbe
   }
 }
 
-// Les ids de forge-orch dans le contrôle, lus une fois par session `forge-host rpc --session` (un appel seul vit
-// trop peu pour en profiter) et gardés ORCH_IDS_MS : le contrôle recréé a d'autres ids, un appel qui échoue
-// les oublie. Ce ne sont que des numéros : le canal réservé reste celui de forge-orch, vérifié par lui.
-const ORCH_IDS_MS = 60_000;
-let orchIds: { ids: string[]; at: number } | null = null;
-// Seule une session les garde : un appel seul les relit, comme avant.
-let keepIds = false;
-export const keepOrchIds = (): void => { keepIds = true; };
-
 async function readOrchIds(ctx: Context, timeoutMs: number): Promise<string[]> {
-  if (keepIds && orchIds !== null && Date.now() - orchIds.at < ORCH_IDS_MS) return orchIds.ids;
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
     const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
@@ -72,11 +62,8 @@ async function readOrchIds(ctx: Context, timeoutMs: number): Promise<string[]> {
     }
     ids.push(n);
   }
-  if (keepIds) orchIds = { ids, at: Date.now() };
   return ids;
 }
-
-export const forgetOrchIds = (): void => { orchIds = null; };
 
 // Le canal réservé, en forge-orch dans le contrôle, par human-client.ts (sa ligne de
 // requête sur stdin, jamais dans un argv). Rend la réponse sans `ok`. Lève
@@ -86,7 +73,6 @@ export async function humanCall(ctx: Context, req: Record<string, unknown>, time
   const ids = await readOrchIds(ctx, timeoutMs);
   const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
     "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
-  if (r.timedOut || (r.code !== 0 && r.code !== 1)) forgetOrchIds();
   if (r.timedOut) throw new RpcError("control-unreachable", `${CONTROL} did not answer in ${timeoutMs / 1000} s`);
   const said = printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`);
   if (r.code !== 0 && r.code !== 1) throw new RpcError("control-unreachable", said);
