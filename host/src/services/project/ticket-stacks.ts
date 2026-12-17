@@ -5,7 +5,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";import { prOwner } from "../../../../shared/src/ticket/review.ts";
 
-export type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; text: string };
+export type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; title?: string | null; text: string };
 
 export type ReplyTicket = {
   ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[]; dependsOn?: string[] };
@@ -30,7 +30,9 @@ export function ticketStacks(id: string, p: ProjectConfig, ticket: ReplyTicket["
       startsFrom: from, specDir: p.repositories[r.name]?.specDir ?? null,
       // `carries` : les sous-tâches que sa PR porte, elle-même et ses correctifs (spec T-24).
       subtasks: own.map((s) => ({
-        id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "", pr: s.pr,
+        id: s.id, branch: `agent/${s.id}`, text: s.text.split("\n", 1)[0] ?? "",
+        // Le titre de la sous-tâche, celui de la PR de secours ; la première ligne du texte quand il est nul.
+        title: s.title?.trim() ? s.title : (s.text.split("\n", 1)[0] ?? ""), pr: s.pr,
         carries: 1 + subtasks.filter((f) => f.kind === "fix" && f.status !== "cancelled" && prOwner(subtasks as unknown as Subtask[], f.id) === s.id).length,
       })),
     };

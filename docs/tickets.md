@@ -623,16 +623,15 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   says so apart (`this text closes #12`) before it asks. A pull request that is
   already open: if the proposal differs from its title and body on GitHub,
   forge shows both and asks before replacing the text there; keeping GitHub's
-  text is the other answer. Without a proposal (an older host, none written,
-  or a title that is only the name of a block such as `Tests`), a pull request
+  text is the other answer. Without a proposal (an older host, none written), a pull request
   that is about to be created gets the mechanical text, **shown whole and
   checked like a proposal**: you publish it, edit it or stop, and a stop
   signs and publishes nothing. An open pull request without a proposal keeps
   the text GitHub has;
 - opens one pull request per sub-task, or finds the one that exists: the
   bottom one against the ticket's base (`main`), each other against the
-  branch below. Without a proposal (the mechanical text you were shown), the title is the sub-task's first line when
-  the branch has several commits, and the body says `Ticket T-3, pull request 2
+  branch below. Without a proposal (the mechanical text you were shown), the title is the sub-task's title (its first line of text when the
+  host does not send the optional `title` field), and the body says `Ticket T-3, pull request 2
   of 2, carrying 1 sub-task.` (a pull request carries its sub-task and its
   fixes);
 - links the pull requests as a GitHub stack with the `gh-stack` extension

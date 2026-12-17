@@ -10,7 +10,7 @@ import type { LaptopHost } from "./state.ts";
 export type TicketStack = {
   id: string; title: string; status: string; repository: string; base: string;
   // `carries`: the sub-tasks its pull request carries (itself and its fixes); 1 from a host that does not say.
-  subtasks: { id: string; branch: string; text: string; pr: string | null; carries: number }[];
+  subtasks: { id: string; branch: string; text: string; title: string; pr: string | null; carries: number }[];
   // The title and body the team proposed for each sub-task's pull request (spec T-24); [] from a host or a
   // ticket without any: the mechanical text.
   proposals: { subtask: string; title: string; body: string }[];
@@ -82,7 +82,9 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
       // The branch becomes a git argument: agent/ and a task name, nothing else.
       if (!isStr(t.branch) || !t.branch.startsWith("agent/") || !isTaskName(t.branch.slice("agent/".length))) return bad();
       const carries = t.carries === undefined ? 1 : Number.isSafeInteger(t.carries) && (t.carries as number) >= 1 ? (t.carries as number) : bad();
-      return { id: t.id, branch: t.branch, text: t.text, pr: t.pr, carries };
+      // `title` is optional (a host without it): the first line of the text then.
+      const title = isStr(t.title) && t.title.trim() !== "" ? t.title : t.text.split("\n", 1)[0] ?? "";
+      return { id: t.id, branch: t.branch, text: t.text, title, pr: t.pr, carries };
     });
     return { repository: s.repository, base: s.base, startsFrom, specDir: s.specDir as string | null, subtasks, previewed };
   });

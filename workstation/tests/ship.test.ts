@@ -72,7 +72,7 @@ const ship = async (ctx: FakeContext, id = "T-1") => { await fetched(); return s
 const shipNow = (ctx: FakeContext, id = "T-1") => cmdShip(ctx, id, { cwd: layout.clone, sign: false });
 
 // The host's answer to `forge team ticket T-1`: T-1 in human-review, its stack in web.
-const sub = (n: number, text: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, pr: null });
+const sub = (n: number, text: string, title?: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, ...(title === undefined ? {} : { title }), pr: null });
 const ticket = (over: Record<string, unknown> = {}): ExecRule => {
   const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, previewed = null, ...rest } = over;
   return {
@@ -560,7 +560,7 @@ test("a no to the mechanical text publishes and signs nothing", async () => {
 });
 
 // Rules 1 and 4 (spec T-39): the mechanical text of a sub-task without proposal,
-// or whose proposal is only a block name, is shown and checked like any text.
+// is shown and checked like any text.
 test("a sub-task without proposal: the mechanical text is shown whole and asked about before anything is signed", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
@@ -582,19 +582,18 @@ test("a sub-task without proposal: the mechanical title is the sub-task's, the b
   assert.match(c[c.indexOf("--body") + 1], /^- add a\.txt\n\nTicket T-1/);
 });
 
-test("a proposal whose title is only a block name: the mechanical text is shown and asked about", async () => {
+// Rule 6 (T-49.6): the title field of the sub-task, not the first line of its text, is the fallback title.
+test("a sub-task without proposal: the title is the sub-task's title field when it differs from the text's first line", async () => {
   chain(["T-1.1", "a.txt"]);
-  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "Tests")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "Spec T-1 (/etc/forge/mission/spec.md): the API", "Serve the API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
   assert.equal(await ship(ctx), 0);
-  assert.equal(textQuestions(ctx).length, 1);
-  assert.ok(ctx.out_lines.some((l) => l.includes("add a.txt")));
   const c = created(ctx, "agent/T-1.1")!;
-  assert.doesNotMatch(c[c.indexOf("--title") + 1], /^Tests$/);
+  assert.equal(c[c.indexOf("--title") + 1], "Serve the API");
 });
 
 test("a no to a mechanical text without proposal publishes and signs nothing", async () => {
   chain(["T-1.1", "a.txt"]);
-  for (const prProposals of [[], [proposal("T-1.1", "Contracts")]]) {
+  for (const prProposals of [[]]) {
     const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals }), creates("main", "agent/T-1.1", url(1))], answers: [3] });
     await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
     assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && shippedSent(ctx) === null && signQuestions(ctx).length === 0);
