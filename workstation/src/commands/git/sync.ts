@@ -188,6 +188,9 @@ async function run(
     const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
     const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
+    // The merge commit of each merged pull request: what proves the host's mirror holds it, whether it
+    // was merged, squashed or rebased (T-28).
+    const commits: Record<string, string[]> = {};
     const lines: PrLine[] = (notes[t.id] = []);
     for (const s of live) {
       const branch = s.branch ?? `agent/${s.id}`;
@@ -205,6 +208,7 @@ async function run(
         else if (!pr.merged) note("closed", s.pr);
         else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
           merged.push(s.id);
+          if (pr.mergeCommits.length > 0) commits[s.id] = pr.mergeCommits;
           note("merged", pr.mergedUrl ?? s.pr);
         } else {
           say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
@@ -216,7 +220,7 @@ async function run(
       }
     }
     let done = false;
-    if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged);
+    if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged, commits);
     tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
     say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
@@ -236,8 +240,14 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 }
 
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
-async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[]): Promise<boolean> {
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(merged));
+// `commits`: their merge commits, which the host keeps for the orchestrator (T-28). A host from before
+// reads only the array of ids: it refuses the object, and the ids go alone.
+async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<boolean> {
+  const withCommits = Object.keys(commits).length > 0;
+  let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(withCommits ? { merged, commits } : merged));
+  if (withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
+    r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(merged));
+  }
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {

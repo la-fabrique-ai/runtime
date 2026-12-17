@@ -3,7 +3,7 @@
 // Satisfaite : le ticket attendu est `done` (ses pull requests fusionnées), rien d'autre.
 // Le tour de l'orchestrateur s'en sert avant de chercher les candidats.
 import { ConnectorError, stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
-import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import { commitsOf, mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import type { Connector } from "../tickets/connector.ts";
 import type { HostApi } from "./host-client.ts";
 
@@ -21,15 +21,54 @@ export function waitsOf(ticket: Ticket, byId: Map<string, Ticket>): Waits {
   return open.length > 0 ? { kind: "waiting", on: open } : { kind: "free" };
 }
 
-// Le miroir de chaque dépôt du ticket doit avoir été rafraîchi (fetch réussi) après
-// l'instant où l'orchestrateur a vu la dernière attente satisfaite : c'est ce qui
-// garantit que `origin/<base>` contient les pull requests fusionnées. Un hôte qui ne dit
-// pas l'instant de son dernier fetch ne le prouve pas : le ticket ne part pas.
-// Rend la raison de l'attente, ou null quand le miroir est à jour.
-export async function mirrorStale(ticket: Ticket, host: HostApi, since: number): Promise<string | null> {
+// Ce que forge sait de la fusion d'un ticket attendu (T-28), par dépôt : pour chaque sous-tâche
+// d'implémentation vivante du ticket attendu dans ce dépôt, les commits de fusion que `forge sync` a
+// notés (lus sur GitHub : le commit qui a atterri dans la base, quelle que soit la façon de fusionner
+// (fusion, squash, rebase)). Une sous-tâche sans commit noté (ticket livré par `forge merged`, par un
+// `forge sync` d'avant) rend le dépôt inconnu : la comparaison des heures y reste.
+export type MergeProof = Map<string, string[][]>;
+
+export async function mergeProofOf(tickets: Connector, ticket: Ticket): Promise<MergeProof> {
+  const byRepo = new Map<string, string[][]>();
+  const unknown = new Set<string>();
+  for (const id of ticket.dependsOn ?? []) {
+    try {
+      const subtasks = await tickets.listSubtasks({ ticket: id });
+      const comments = (await tickets.listComments({ ticket: id })).comments;
+      const merged = mergedOf(comments);
+      const commits = commitsOf(comments);
+      for (const s of subtasks) {
+        if (s.kind !== "implementation" || s.status === "cancelled") continue;
+        const oids = commits.get(s.id);
+        // Une sous-tâche pas fusionnée ne vient pas d'une attente satisfaite par `forge sync` : on ne sait pas.
+        if (!merged.has(s.id) || oids === undefined) unknown.add(s.repository);
+        else byRepo.set(s.repository, [...(byRepo.get(s.repository) ?? []), oids]);
+      }
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+      for (const r of ticket.repositories) unknown.add(r.name);
+    }
+  }
+  for (const r of unknown) byRepo.delete(r);
+  return byRepo;
+}
+
+// Un ticket part dès que le miroir de chaque dépôt contient ce qu'il attend (T-28). Quand forge sait
+// dire ce qui a été fusionné (`proof`) et que l'hôte dit ce que son miroir contient, c'est cela qui
+// décide, quelle que soit l'heure du dernier fetch. Sinon (fusion sans commit noté, hôte plus ancien),
+// le miroir doit avoir été rafraîchi (fetch réussi) après l'instant où l'orchestrateur a vu la dernière
+// attente satisfaite. Un hôte qui ne dit pas non plus l'instant de son dernier fetch ne le prouve pas :
+// le ticket ne part pas. Rend la raison de l'attente, ou null quand le miroir est à jour.
+export async function mirrorStale(ticket: Ticket, host: HostApi, since: number, proof: MergeProof = new Map()): Promise<string | null> {
   for (const r of ticket.repositories) {
-    const b = await host.base(r.name, r.base);
+    const subs = proof.get(r.name);
+    const b = await host.base(r.name, r.base, subs === undefined ? undefined : [...new Set(subs.flat())]);
     if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;
+    if (subs !== undefined && b.contains !== undefined) {
+      const held = new Set(b.contains);
+      if (subs.every((oids) => oids.some((o) => held.has(o)))) continue;
+      return `${r.name}: its mirror does not have the merged work of the tickets it waits for yet: run forge sync (or wait for the host to refresh it)`;
+    }
     // Un dépôt poussé par la machine de l'humain : la date du dernier envoi reçu tient lieu de fetch
     // (un envoi n'écrit pas FETCH_HEAD). Avant le premier envoi, il n'y a rien à attendre de l'hôte.
     if (b.pushedAt !== undefined) {

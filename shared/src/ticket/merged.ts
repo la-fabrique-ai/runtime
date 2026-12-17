@@ -17,4 +17,31 @@ export function mergedOf(comments: Comment[]): Set<string> {
   return out;
 }
 
-export const mergedText = (ids: string[]): string => `[forge pr] merged: ${ids.join(" ")}\n`;
+// Les commits de fusion que `forge sync` a lus sur GitHub (T-28) : ce qui prouve qu'une branche de base
+// contient la PR, fusion, squash ou rebase (le commit qui a atterri dans la base). Une ligne
+// `commit <sous-tâche> <oid>` après la première ; la première ligne ne change pas, un lecteur plus
+// ancien l'ignore. Rien de secret : un identifiant de commit d'un dépôt déjà public pour l'équipe.
+export const COMMIT_LINE = /^commit ([A-Za-z0-9.-]{1,40}) ([0-9a-f]{40})$/;
+export const COMMITS_MAX = 8; // par sous-tâche : une PR n'a qu'un commit de fusion ; la marge couvre les PR rouvertes
+
+export function commitsOf(comments: Comment[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const c of comments) {
+    if (c.author !== "orchestrator" || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    if (!MERGED_LINE.test(lines[0] ?? "")) continue;
+    for (const line of lines.slice(1)) {
+      const m = COMMIT_LINE.exec(line);
+      if (!m) continue;
+      const have = out.get(m[1]!) ?? [];
+      if (!have.includes(m[2]!) && have.length < COMMITS_MAX) out.set(m[1]!, [...have, m[2]!]);
+    }
+  }
+  return out;
+}
+
+export function mergedText(ids: string[], commits: Map<string, string[]> = new Map()): string {
+  const lines = [`[forge pr] merged: ${ids.join(" ")}`];
+  for (const [id, oids] of commits) for (const oid of oids) lines.push(`commit ${id} ${oid}`);
+  return `${lines.join("\n")}\n`;
+}

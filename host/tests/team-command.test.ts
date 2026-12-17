@@ -927,6 +927,15 @@ test("team pr-states sends the JSON list read on stdin through the reserved chan
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), { done: false });
 });
 
+test("team pr-states sends the merge commits of { merged, commits } too (T-28)", async () => {
+  const client: ExecRule = { match: "human-client.ts", stdout: '{"ok":true,"done":false}\n' };
+  const { ctx } = project(inControl(), [...ORCH_IDS, client]);
+  const oid = "c".repeat(40);
+  assert.equal(await cmdTeam(ctx, ["pr-states", "T-1"], { stdin: async () => JSON.stringify({ merged: ["T-1.1"], commits: { "T-1.1": [oid] } }) }), 0);
+  const i = ctx.calls.findIndex((c) => c.join(" ").includes("human-client.ts"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "pr-states", id: "T-1", merged: ["T-1.1"], commits: { "T-1.1": [oid] } });
+});
+
 // Conflits et rafraîchissement, tâche 5 : l'état de la base de chaque ticket, et ses dépôts pour forge sync.
 test("tickets.list says, from the host's mirrors, whether each ticket's stack is on its base's tip, behind it, or being rebased", async () => {
   const OLD = "1".repeat(40);

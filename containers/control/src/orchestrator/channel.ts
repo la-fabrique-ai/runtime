@@ -39,7 +39,7 @@ import { activeSubtask, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
-import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -106,7 +106,8 @@ const HUMAN_VERBS: VerbSet = {
   "depends-add": { need: ["id", "on"], may: ["by"] },
   "depends-remove": { need: ["id", "on"], may: ["by"] },
   answer: { need: ["id", "request", "text"] },
-  "pr-states": { need: ["id", "merged"] },
+  // `commits` (T-28) : le commit de fusion de chaque sous-tâche fusionnée, que lit l'orchestrateur pour savoir que le miroir a la fusion.
+  "pr-states": { need: ["id", "merged"], may: ["commits"] },
   // Le commit que l'humain a vu en aperçu, que forge ship compare (spec de l'aperçu, §6.3).
   previewed: { need: ["id", "commit", "repository"] },
   retry: { need: ["id"] },
@@ -888,7 +889,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
     case "pr-states":
-      return prStates(d, ticketId(req.id), req.merged);
+      return prStates(d, ticketId(req.id), req.merged, req.commits);
     case "answer": {
       // La réponse de l'humain depuis sa machine (request.answer). Une demande
       // absente ou déjà répondue est refusée ici, avec son code.
@@ -1090,7 +1091,7 @@ async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise
 // quand toutes les sous-tâches d'implémentation vivantes sont fusionnées, le
 // ticket est `done`.
 const PR_STATES_STATUSES = ["pr-review", "human-review", "qa", "dev"];
-async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+async function prStates(d: ChannelDeps, id: string, raw: unknown, rawCommits: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   if (!Array.isArray(raw) || raw.length > STACK_MAX || !raw.every((x) => typeof x === "string")) {
     throw new ChannelError(`pr-states: merged must be a list of at most ${STACK_MAX} sub-task ids`);
@@ -1105,11 +1106,31 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
       throw new ChannelError(`pr-states: ${/^[A-Za-z0-9.-]{1,40}$/.test(sid) ? sid : "something"} is not an implementation sub-task of ${id} with a pull request`);
     }
   }
+  // Les commits de fusion (T-28), facultatifs : un objet { sous-tâche fusionnée: [oid] }, vérifié avant d'écrire.
+  const commits = new Map<string, string[]>();
+  if (rawCommits !== undefined) {
+    if (typeof rawCommits !== "object" || rawCommits === null || Array.isArray(rawCommits)) throw new ChannelError("pr-states: commits must be an object of sub-task ids to merge commits");
+    for (const [sid, oids] of Object.entries(rawCommits as Record<string, unknown>)) {
+      if (!(raw as string[]).includes(sid)) throw new ChannelError("pr-states: commits are only taken for merged sub-tasks");
+      if (!Array.isArray(oids) || oids.length > COMMITS_MAX || !oids.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o))) {
+        throw new ChannelError("pr-states: a merge commit is 40 hexadecimal digits, at most " + COMMITS_MAX + " per sub-task");
+      }
+      if (oids.length > 0) commits.set(sid, [...new Set(oids as string[])]);
+    }
+  }
   const { comments } = await tickets.listComments({ ticket: id });
   const known = mergedOf(comments);
   const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
+  // Seuls les commits que le ticket ne garde pas encore sont écrits ; un ticket déjà noté fusionné les reçoit aussi.
+  const have = commitsOf(comments);
+  const newCommits = new Map<string, string[]>();
+  for (const [sid, oids] of commits) {
+    const missing = oids.filter((o) => !(have.get(sid) ?? []).includes(o)).slice(0, Math.max(0, COMMITS_MAX - (have.get(sid) ?? []).length));
+    if (missing.length > 0) newCommits.set(sid, missing);
+  }
   // Sur une seule sous-tâche, il en parle ; sur plusieurs, il parle du ticket (#240, lot 3).
-  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
+  const noted = fresh.length > 0 ? fresh : [...newCommits.keys()];
+  if (noted.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: noted.length === 1 ? noted[0]! : null, text: mergedText(noted, newCommits) });
   for (const x of fresh) known.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
