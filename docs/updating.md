@@ -18,11 +18,12 @@ after the team's own lines. The deployment restarts the host's API service
 and writes the new bash completion itself, converge or not. The deployment only goes forward: the host says which commit it runs, and when the checkout does not
 contain it (older, diverged, or a commit this clone never saw, even after a `git fetch`), `forge update`
 names that commit and deploys nothing. `forge update --force` goes on after a question that says it goes
-back or diverges; a no deploys nothing. It works the same from a second workstation that never deployed
-the host. When your clone is behind the host, `forge attach` and `forge sync` say so in their "To do next"
+back or diverges; a no deploys nothing. A second workstation that installed the host itself (never
+attached) updates it the same way, even if it never deployed it. When your clone is behind the host, `forge attach` and `forge sync` say so in their "To do next"
 block (`git pull`). Only a host that answers `hello` without a commit falls back on the commit this machine deployed; any
 other failure to learn it (a silent host, a refusal, a forge too old to know `hello`) is refused, and `forge update` deploys nothing unless you add `--force` and answer yes. A host attached with `forge attach`
-is refused in plain words: update it from the computer that installed it. A host whose
+cannot be updated from the attached workstation, which has no inventory and no admin account for it (Ansible does not run there):
+`forge update` refuses it in plain words, before any question or `--force`, and tells you to update it from the computer that installed it. A host whose
 install did not finish is refused, with the command that resumes it.
 
 When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
