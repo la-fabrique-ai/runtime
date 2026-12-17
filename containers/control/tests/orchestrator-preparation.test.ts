@@ -304,7 +304,7 @@ test("a developer's request answered as a gesture replies like every gesture: al
   assert.deepEqual([r.ok, r.already, r.phase, r.wake], [true, false, null, false]);
 });
 
-test("approve of a spec that weakens a required check writes the trace note before the spec", async () => {
+test("approve of a spec that weakens a required check writes the trace note", async () => {
   const { d, tickets } = await setup();
   await toSpecReview(d);
   await tickets.writeMission({ ticket: "T-1", file: "spec", text: "# Spec\n\n## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n" });
