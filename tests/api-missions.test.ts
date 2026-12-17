@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { clearStaleLocks, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { clearStaleLocks, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -75,6 +75,8 @@ let psQueue: Record<string, string[]>;
 let locksRemoved: Record<string, string[]>;
 
 function setup(rules: ExecRule[] = []): void {
+  // L'état gardé d'un clone vit dans le module : un test ne lit pas celui du précédent.
+  forgetCloneStates(E1); forgetCloneStates(E2);
   ctx = fakeContext({ incus: fake, rules });
   const inner = ctx.exec;
   ctx.exec = async (argv, opts) => {

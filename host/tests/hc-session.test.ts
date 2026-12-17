@@ -4,7 +4,7 @@ import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
 import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
-import { cloneStates } from "../src/container-api/missions.ts";
+import { cloneStates, forgetCloneStates } from "../src/container-api/missions.ts";
 import { parseConfig } from "../src/services/config/config.ts";
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -226,4 +226,41 @@ test("an executor that answers its status probes without end reads unreadable an
   const p = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/t" } } }).project!;
   assert.deepEqual(await cloneStates(ctx, "agent-executor-1", p), [{ repository: "web", state: "unreadable" }]);
   assert.equal(await sessionState(ctx, "agent-executor-1", { timeoutMs: 5_000 }), "unknown");
+});
+
+// Reason 3 (state machine of the kept clone state): a clean clone read a moment ago is served
+// again with its age, once for every caller; a fresh read (hand-in) and a forgotten executor
+// (assign, release) read the clone itself; a dirty clone is never kept.
+test("a clean clone state is served again with its age; fresh reads, forgetting and dirty clones read the clone", async () => {
+  const ctx = fakeContext();
+  let out = "";
+  let reads = 0;
+  ctx.exec = async (argv) => {
+    if (argv.includes("status")) reads++;
+    return { code: 0, stdout: out, stderr: "" };
+  };
+  const p = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/t" } } }).project!;
+  const X = "agent-executor-cache";
+  forgetCloneStates(X);
+  assert.deepEqual(await cloneStates(ctx, X, p), [{ repository: "web", state: "clean" }]);
+  const [second] = await cloneStates(ctx, X, p);
+  assert.equal(second!.state, "clean");
+  assert.equal(typeof second!.ageMs, "number");
+  assert.equal(reads, 1);
+  // A hand-in reads the real state, even when a clean one is kept, and sees the change.
+  out = " M a.ts\n";
+  assert.deepEqual(await cloneStates(ctx, X, p, undefined, { fresh: true }), [{ repository: "web", state: "dirty" }]);
+  assert.equal(reads, 2);
+  assert.deepEqual(await cloneStates(ctx, X, p), [{ repository: "web", state: "dirty" }]);
+  assert.equal(reads, 3);
+  // Forgotten (a mission starts or ends there): read again.
+  out = "";
+  await cloneStates(ctx, X, p);
+  forgetCloneStates(X);
+  await cloneStates(ctx, X, p);
+  assert.equal(reads, 5);
+  // Concurrent callers share one read.
+  forgetCloneStates(X);
+  await Promise.all([cloneStates(ctx, X, p), cloneStates(ctx, X, p), cloneStates(ctx, X, p)]);
+  assert.equal(reads, 6);
 });
