@@ -484,8 +484,15 @@ same way.
 
 The creation command, with its `Idempotency-Key`, is saved in the hidden
 `.studio-exports/` folder before it is sent. After a lost answer the same
-command goes again and the Studio returns the same task; the epic is not read
-until then, so the new task is never imported as another ticket. A definite
+command goes again and the Studio returns the same task. A creation that
+fails in a way that may pass (a network error, a 5xx such as a 500) keeps its
+command and waits before the next try: 20 seconds, doubled after each failure,
+up to one hour. `forge tickets` reports it, with the thing to check (for
+example the backlog's last item number in the Studio), and the rest of the
+import (tasks, sprints, ranks, publications) goes on while it waits; no new local ticket is exported until it is
+created or its command is removed. If the
+Studio had created the task before the failure, the same command still returns
+it later; adopting the item twice is refused and reported. A definite
 refusal (400, 403, 404, 413 or 422) creates nothing: the saved command goes
 and `forge tickets` reports it, with code `studio-import`, and the next pass
 tries again. A token without the write scope stops the exports of the pass at

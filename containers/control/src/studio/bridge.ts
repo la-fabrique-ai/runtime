@@ -1,5 +1,5 @@
 import { createStudioPublish } from "./publish.ts";
-import { exportToStudio } from "./export.ts";
+import { exportToStudio, type ExportBackoff } from "./export.ts";
 import { createBriefSync } from "./briefs.ts";
 import { createAgentRunReport, type AgentRunQueue } from "./agent-runs.ts";
 import { createJourneyReport, type JourneyStore } from "./journey.ts";
@@ -69,6 +69,7 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
   const { origin, epic, backlog, repository } = settings;
   const itemUrl = (key: string) => new URL("/api/v1/items/" + key, origin);
   let scan: Scan | null = null;
+  const backoff: ExportBackoff = new Map();
   return async (signal?: AbortSignal): Promise<ImportResult> => {
     let recovery: string[] = [];
     try {
@@ -85,13 +86,8 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
       // Les tickets locaux partent avant chaque lecture de l'epic : un item
       // tout juste créé y est déjà rattaché à son ticket.
       if (fresh) {
-        const exported = await exportToStudio(settings, db, token, send, signal);
+        const exported = await exportToStudio(settings, db, token, send, signal, backoff);
         scan.problems.push(...exported.problems);
-        if (exported.blocked) {
-          const problems = [...recovery, ...scan.problems];
-          scan = null;
-          return { problems, retryAfterMs: POLL_MS };
-        }
       }
       const read = (url: URL) => studioRequest(url, token, send, signal);
       // Le quota peut interrompre un détail ou la lecture de la page suivante.
