@@ -35,11 +35,10 @@ export async function cmdReview(ctx: Context, id: string | undefined, opts: { ho
   // T-23: a ticket that starts from another ticket's branch is reviewed from that branch's top (the team mirror,
   // fetched above), so the awaited ticket is not read twice.
   const branch = t.base.slice("origin/".length);
+  // The base is fetched first: whether the ticket stands on the awaited branch is decided against it.
+  await mustSucceed(`git fetch origin ${printable(branch)}`,
+    ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
   const from = await checkedStartsFrom(ctx, root, remote, host, team, t, "base");
-  if (from === null) {
-    await mustSucceed(`git fetch origin ${printable(branch)}`,
-      ctx.exec(["git", "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
-  }
   const base = from === null ? githubRef(branch) : agentRef(remote, from.branch.slice("agent/".length));
   const head = agentRef(remote, top.branch.slice("agent/".length));
   for (const ref of [base, head]) {

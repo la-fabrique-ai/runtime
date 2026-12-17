@@ -1,12 +1,13 @@
 // Where a ticket that waits for another really starts, checked in this clone (T-23). The control announces the
 // branch (`startsFrom`); this clone does not take it on trust: that branch must be the top of the awaited ticket's
-// stack as this clone reads it (its last sub-task in the repository), present in the team mirror, and an ancestor
-// of the ticket's own bottom branch (realStartsFrom). A read (fetch, review, stack) falls back to the repository's
+// stack as this clone reads it (its last sub-task in the repository), present in the team mirror, and the ticket
+// must stand on it: the common point of that branch and the ticket's bottom branch is not in the repository's
+// base (realStartsFrom, one rule for ship, fetch and review). A read (fetch, review, stack) falls back to the repository's
 // base and says so; a ship refuses when the branch is not the top or is absent (signing from the wrong limit would sign commits that
-// are not the ticket's); when the ticket does not stand on it (not an ancestor) it takes the base, as before, and says so.
+// are not the ticket's); when the ticket does not stand on it it takes the base, as before, and says so.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { agentRef, realStartsFrom, refExists } from "./ship-plan.ts";
+import { agentRef, githubRef, realStartsFrom, refExists } from "./ship-plan.ts";
 import { readTicket, type TicketStack } from "../host/stack.ts";
 import type { LaptopHost } from "../host/state.ts";
 
@@ -43,7 +44,11 @@ export async function checkedStartsFrom(
     ctx.err(`${t.id} starts from ${ticket}'s ${branch}, but ${bad}: read from ${t.base} instead.`);
     return null;
   }
-  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0]);
+  const baseRef = githubRef(t.base.slice("origin/".length));
+  if (mode === "refuse" && !(await refExists(ctx, root, baseRef))) {
+    throw new ForgeError(`${t.id} starts from ${ticket}'s ${branch}, but ${t.base} is not in your clone: run forge fetch ${t.id}: nothing shipped`);
+  }
+  const from = await realStartsFrom(ctx, root, remote, t.startsFrom, t.subtasks[0], baseRef);
   if (from === null) {
     ctx.err(`${t.id} does not stand on ${ticket}'s ${branch} in this clone: taken from ${t.base}.`);
     return null;

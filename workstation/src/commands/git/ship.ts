@@ -245,7 +245,7 @@ async function startingPoint(
   const pr = await prState(ctx, root, ownerRepo, branch);
   const merged = waited.status === "done" || (pr.merged && pr.open === undefined);
   if (!merged && pr.open === undefined && pr.closedUrl !== undefined) {
-    throw new ForgeError(`${ticket}'s pull request for ${branch} was closed without being merged (${printable(pr.closedUrl)}): ${t.id} stands on a branch that will not land; reopen it, or put ${t.id} back on ${t.base}, nothing shipped`);
+    throw new ForgeError(`${ticket}'s pull request for ${branch} was closed without being merged (${printable(pr.closedUrl)}): ${t.id} stands on a branch that will not land, and nothing in forge moves a started ticket off it (undepend is refused once a ticket is started); reopen the pull request, or cancel ${t.id} and create it again on ${t.base}, nothing shipped`);
   }
   // Said before anything is signed: the commits of the awaited ticket are never this ship's, however it was merged.
   ctx.out(`${t.id} starts from ${ticket}'s ${branch}${merged ? ", merged" : ""}: only ${t.id}'s own commits are signed and pushed, not ${ticket}'s.`);

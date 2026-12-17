@@ -423,7 +423,6 @@ test("forge review of a ticket that starts from another's branch reviews from th
     startsFrom: { ticket: "T-2", branch: "agent/T-2.1" }, subtasks: [{ id: "T-3.1", branch: "agent/T-3.1", text: "The API", pr: null }] }] })] });
   assert.equal(await cmdReview(ctx, "T-3", { cwd: layout.clone }), 0);
   assert.equal(readFileSync(seen, "utf8").trim(), `--range=refs/remotes/${C}/agent/T-2.1...refs/remotes/${C}/agent/T-3.1`);
-  assert.ok(!ctx.calls.some((c) => c.join(" ").includes("refs/remotes/origin/main")), "the base branch of the repository is not fetched");
 });
 
 // T-23.11, raison 1: a read does not take the announced branch on trust; it falls back to the base and says so.
