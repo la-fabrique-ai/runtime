@@ -478,7 +478,7 @@ before. A check that is not required stays a free line of the report and blocks
 nothing. The connector does not change: the spec and the reports are text the
 base already keeps.
 
-The orchestrator holds this, not a model's judgement. When a QA says ok but a
+The orchestrator holds this, not a model's judgement. It checks the form of a "faite" line and who wrote it, not that the command ran or that the commit is on the branch: the proof is the executor's own word, and you read the commands and results it lists. When a QA says ok but a
 `équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's last report for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
 and a request opens for you, `[forge checks] Required checks not done:` with the
 missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
