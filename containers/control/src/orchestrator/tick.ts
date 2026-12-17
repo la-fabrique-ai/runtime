@@ -25,7 +25,7 @@ import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
-import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
+import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
 // ticket ; rien ne la relit : la sous-tâche du commentaire est dans la base (#240, lot 3).
@@ -1186,7 +1186,7 @@ async function closeWithoutObject(
   // l'orchestrateur a ouverts et que seul l'humain tranche) sont répondues : sinon le ticket, compté en attente de
   // l'humain (`waiting`), ne recevrait ni QA ni mission. Rejoué, plus rien d'ouvert.
   for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => r.subtask === s.id && r.context === null && !isBriefChange(r))) {
-    await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} was returned as having no object: nothing is left to answer.\n`, by: author });
+    await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} was returned as having no object: nothing is left to answer.\n`, by: FORGE_ANSWERER });
   }
   await closeRuns(tickets, report, ticket, executor === null ? { subtask: s.id } : { executor, subtask: s.id }, "released");
   await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
@@ -1194,6 +1194,18 @@ async function closeWithoutObject(
   report.closedWithoutObject.push(s.id);
   if (executor !== null) await host.release(executor);
 }
+
+// Ce que l'annulation d'une sous-tâche écarterait avec elle : ses correctifs vivants et sa pull request.
+function carriedBy(subtasks: Subtask[], s: Subtask): string[] {
+  return [
+    ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => `fix ${x.id} (${x.status})`),
+    ...(s.pr !== null ? [`pull request ${s.pr}`] : []),
+  ];
+}
+
+const noObjectAsk = (s: Subtask, reason: string, carried: string[]): string =>
+  `${s.id} was returned as having no object, but it carries: ${carried.join(", ")}. Nothing was cancelled: cancelling it sets them aside.\n\n` +
+  `The agent's reason: ${reason.trim()}\n\nCancel ${s.id} yourself (with confirmation) or answer to send it back to an agent.\n`;
 
 // Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une
 // sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
@@ -1212,6 +1224,18 @@ async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, 
   }
   if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
     return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
+  }
+  // La garde de `onAsk` : un évènement journalisé par A avant sa libération n'annule pas la sous-tâche passée à B.
+  if (!holds && (await host.status()).some((e) => e.mission?.subtask === s.id)) return;
+  // Des correctifs vivants ou une pull request : `live()` les écarterait avec la sous-tâche, sans que l'humain
+  // les ait vus. Rien ne s'annule seul : la question est celle d'un `ask`, l'humain annule (`confirm`) ou répond.
+  const carried = carriedBy(subtasks, s);
+  if (carried.length > 0) {
+    await openOnce(tickets, { ticket: ev.ticket, recommended: null, text: noObjectAsk(s, ev.text, carried) }, s.id);
+    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
+    if (holds) await host.release(ev.executor);
+    if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
+    return;
   }
   await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null);
   if (finished(subtasks)) {
@@ -1420,7 +1444,7 @@ async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: Ti
 }
 
 // La demande d'un ask, sur `subtask`, sauf si elle est déjà ouverte (relu).
-async function openOnce(tickets: Connector, ev: AskEvent, subtask: string): Promise<void> {
+async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended">, subtask: string): Promise<void> {
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
@@ -1543,8 +1567,13 @@ async function launch(
     // Les fichiers de mission et les réponses déjà données, lus à chaque lancement.
     const files = missionFiles(await tickets.readMission({ ticket: c.ticket.id }));
     const briefs = briefsOf(store, c.ticket.id);
-    const requests = (await tickets.listRequests({ ticket: c.ticket.id })).filter((r) => r.subtask === s.id);
-    const answered = requests.filter((r) => r.answer !== null);
+    const all = await tickets.listRequests({ ticket: c.ticket.id });
+    const requests = all.filter((r) => r.subtask === s.id);
+    // La décision de l'humain sur un changement de brief que portait une sous-tâche annulée reste valable
+    // pour celles qui suivent : elle les atteint aussi (T-55).
+    const gone = new Set((await tickets.listSubtasks({ ticket: c.ticket.id })).filter((x) => x.status === "cancelled").map((x) => x.id));
+    const inherited = all.filter((r) => r.subtask !== s.id && gone.has(r.subtask ?? "") && isBriefChange(r) && r.answer !== null && !answeredByForge(r));
+    const answered = [...inherited, ...requests.filter((r) => r.answer !== null)];
     // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
     // branche porte le travail d'avant, la mission dev reprend. Un rebase
     // arrêté par une question a été abandonné : il repart de zéro.
@@ -1824,10 +1853,11 @@ async function launchQa(
     const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
     const briefs = briefsOf(store, q.ticket.id);
     // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
-    // Sauf celles d'une sous-tâche rendue sans objet : leur réponse est celle de forge, pas une décision de l'humain.
+    // Sauf la réponse de forge à la question d'une sous-tâche annulée (sans objet) : pas une décision de l'humain ;
+    // celle de l'humain (un changement de brief, par exemple) reste visible de la QA.
     const subtasks = await tickets.listSubtasks({ ticket: q.ticket.id });
     const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
-    const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !cancelled.has(r.subtask!));
+    const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !(cancelled.has(r.subtask!) && answeredByForge(r)));
     // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
     const noObject = noObjectsOf(comments);

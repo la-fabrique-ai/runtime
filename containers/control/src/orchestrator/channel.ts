@@ -36,7 +36,7 @@ import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
-import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
+import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
@@ -498,7 +498,7 @@ async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: str
     const head = q.text.split("\n", 1)[0] ?? "";
     const id = removed.find((x) => head === `[forge wait] cancelled ${x}`);
     if (id === undefined || q.subtask === null) continue;
-    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n` });
+    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n`, by: FORGE_ANSWERER });
   }
 }
 
@@ -917,6 +917,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
       const by = label(req.by, "answer");
+      if (by === FORGE_ANSWERER) throw new ChannelError(`answer: ${FORGE_ANSWERER} is the name forge answers under`);
       const asked = (await tickets.listRequests({ ticket: id })).find((r) => r.id === req.request);
       if (asked !== undefined && asked.subtask === null) return answerQuestion(d, id, asked, req, by);
       // Le canal tranche, pas la phrase de la base : un client lit le code.
@@ -1137,6 +1138,10 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   if (s.status !== "cancelled" && dependents.length > 0 && req.confirm !== true) {
     throw new ChannelError(`cancel-subtask: ${dependents.map((x) => x.id).join(", ")} ${dependents.length === 1 ? "is" : "are"} stacked on ${s.id}; ` +
       "send confirm once you have seen them: they go on without it", "refused");
+  }
+  // Une sous-tâche livrée a une pull request : l'annuler la sort de la pile sans la fermer (T-55).
+  if (s.status !== "cancelled" && s.pr !== null && req.confirm !== true) {
+    throw new ChannelError(`cancel-subtask: ${s.id} has a pull request (${s.pr}); send confirm once you have seen it: it leaves the stack`, "refused");
   }
   // Le dernier travail vivant du ticket : sans lui, rien ne le ferait avancer. Ce geste-là est `ticket.cancel`.
   // Ses correctifs sortent avec elle (`live`) : on compte ce qui reste une fois elle annulée.
