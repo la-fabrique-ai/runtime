@@ -94,7 +94,7 @@ test("--fresh hands the Pilot a new session, with --bypass-permissions when aske
   deps.pilot = async (_ctx, _host, fresh) => { asked.push(fresh); return 0; };
   assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux", fresh: true, bypassPermissions: true }), 0);
   assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux" }), 0);
-  assert.deepEqual(asked, [{ fresh: true, bypassPermissions: true }, { fresh: undefined, bypassPermissions: undefined }]);
+  assert.deepEqual(asked, [{ fresh: true, yes: undefined, bypassPermissions: true }, { fresh: undefined, yes: undefined, bypassPermissions: undefined }]);
 });
 
 test("the Studio is synced before the console: its briefs pulled when the host's briefs folder holds its set", async () => {

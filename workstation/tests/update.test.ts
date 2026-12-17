@@ -197,7 +197,7 @@ test("a Pilot left on old instructions is an action of the final block, with its
   const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", stdout: stale }, ...rules()] });
   assert.equal(await run(ctx), 0);
   const out = ctx.out_lines;
-  const hits = out.filter((l) => l.includes("forge pilot <ticket> --fresh --host forge-local"));
+  const hits = out.filter((l) => l.includes("forge pilot --fresh --host forge-local"));
   assert.equal(hits.length, 1, out.join("\n"));
   assert.ok(out.indexOf(hits[0]) > out.indexOf("To do next:"), out.join("\n"));
   assert.ok(!out.some((l) => l.startsWith("NOTE: the Pilot")));
