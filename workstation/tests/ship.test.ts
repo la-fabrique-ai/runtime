@@ -600,3 +600,150 @@ test("a mechanical text without proposal that mentions an account is refused, ne
   assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
 });
+
+// T-23: T-2 starts from the top of T-1's stack (agent/T-1.2). The host's answers for both tickets.
+const stacked = (waited: string): ExecRule[] => [
+  { match: "'forge-host' 'team' 'ticket' 'T-1'", stdout: JSON.stringify({
+    id: "T-1", title: "Paginate", status: waited, stacks: [{ repository: T, base: "origin/main", specDir: null, subtasks: [sub(1, "The API"), sub(2, "The list")] }],
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }) },
+  { match: "'forge-host' 'team' 'ticket' 'T-2'", stdout: JSON.stringify({
+    id: "T-2", title: "Sort", status: "human-review",
+    stacks: [{ repository: T, base: "origin/main", startsFrom: { ticket: "T-1", branch: "agent/T-1.2" }, specDir: null,
+      subtasks: [{ id: "T-2.1", branch: "agent/T-2.1", text: "The sort", pr: null }] }],
+    fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, prProposals: [proposal("T-2.1", "feat: sort")] }) },
+];
+
+test("a ticket that starts from another ticket's branch is not shipped before it: nothing is signed or pushed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  for (const waited of ["human-review", "qa"]) {
+    const ctx = teamContext({ rules: stacked(waited), answers: [1] });
+    await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /ship T-1 first/.test(e.message));
+    assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "create") && pushes(ctx).length === 0, JSON.stringify(ctx.calls));
+  }
+  assert.equal(onGithub("agent/T-2.1"), null);
+  assert.equal(onGithub("agent/T-1.2"), null);
+});
+
+test("a ticket that starts from a cancelled ticket says so, not 'ship it first'", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const ctx = teamContext({ rules: stacked("cancelled"), answers: [1] });
+  await assert.rejects(ship(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /cancelled/.test(e.message) && !/first/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});
+
+test("a ticket that starts from a shipped ticket whose pull request was closed without merge is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("pr-review"), prs("agent/T-1.2", [url(2), "CLOSED"])], answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /closed without being merged/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});
+
+test("once the ticket it starts from is shipped, its first pull request aims at that ticket's branch", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("pr-review"), creates("agent/T-1.2", "agent/T-2.1", url(3))], answers: [1, 1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  // Only the ticket's own commit is signed: T-1's are on GitHub already.
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "agent/T-1.2"));
+});
+
+// The real state (T-23.6): T-1 is done and squash-merged, none of its commits is patch-equivalent on main.
+// The control keeps answering the branch the ticket stands on, so only the ticket's own commit is signed.
+test("a ticket whose awaited ticket was squash-merged signs only its own commits", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--squash", "agent/T-1.2");
+  git(layout.container, "commit", "-q", "-m", "squash T-1");
+  git(layout.container, "push", "-q", "origin", "main");
+  const ctx = teamContext({ rules: [...stacked("done"), prs("agent/T-1.2", [url(2), "MERGED"]), creates("main", "agent/T-2.1", url(3))], answers: [1, 1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-list", "--count", "agent/T-2.1", "^main"), "1");
+  assert.ok(ctx.out_lines.some((l) => l.includes("T-2 starts from T-1's agent/T-1.2, merged: only T-2's own commits are signed")), ctx.out_lines.join("\n"));
+});
+
+// T-23.9, raison 4: the host's reading says T-2 starts from T-1's branch (T-1 is merged), but T-2 was replaced on
+// main after the merge and does not stand on it. The limit is the base: no commit of main is signed, and no
+// order is asked of T-1.
+test("a ticket not standing on the awaited ticket's branch signs only its own commits, whatever the host reads", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--squash", "agent/T-1.2");
+  git(layout.container, "commit", "-q", "-m", "squash T-1");
+  layout.commit(layout.container, "main", "later.txt");
+  git(layout.container, "push", "-q", "origin", "main");
+  git(layout.container, "branch", "agent/T-2.1", "main");
+  layout.commit(layout.container, "agent/T-2.1", "c.txt");
+  // Not shipped, not even "qa": the order of T-1 does not matter to a ticket that does not stand on it.
+  const ctx = teamContext({ rules: [...stacked("qa"), creates("main", "agent/T-2.1", url(3))], answers: [1, 1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(signQuestions(ctx).map(signed), [1]);
+  assert.equal(git(layout.github, "rev-list", "--count", "agent/T-2.1", "^main"), "1");
+  assert.ok(!ctx.out_lines.some((l) => l.includes("starts from")), ctx.out_lines.join("\n"));
+});
+
+test("once the ticket it starts from is done, its first pull request aims at the base branch", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  const ctx = teamContext({ rules: [...stacked("done"), prs("agent/T-1.2", [url(2), "MERGED"]), creates("main", "agent/T-2.1", url(3))], answers: [1, 1] });
+  assert.equal(await shipNow(ctx, "T-2"), 0);
+  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "main"));
+});
+
+test("a re-ship of a ticket that starts from another sees that ticket's branch was rewritten, and puts its commits back on it", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  const first = teamContext({ rules: [ticket({ prProposals: [proposal("T-1.1", "feat: api"), proposal("T-1.2", "feat: list")] }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1, 1, 1] });
+  assert.equal(await ship(first), 0);
+  const second = teamContext({ rules: [...stacked("pr-review"), creates("agent/T-1.2", "agent/T-2.1", url(3))], answers: [1, 1] });
+  assert.equal(await shipNow(second, "T-2"), 0);
+  // T-1's branch on GitHub is rewritten (a cascade): same patch, another commit.
+  git(layout.github, "config", "user.name", "Other");
+  git(layout.github, "config", "user.email", "other@example.com");
+  const tree = git(layout.github, "rev-parse", "agent/T-1.2^{tree}");
+  const rewritten = git(layout.github, "commit-tree", tree, "-p", git(layout.github, "rev-parse", "main"), "-m", "rewritten");
+  git(layout.github, "update-ref", "refs/heads/agent/T-1.2", rewritten);
+  git(layout.clone, "fetch", "-q", "origin", "+refs/heads/agent/T-1.2:refs/remotes/origin/agent/T-1.2");
+  const again = teamContext({ rules: [...stacked("pr-review"), prs("agent/T-2.1", [url(3), "OPEN"]), { match: "gh pr view", stdout: JSON.stringify({ title: "feat: sort", body: "Why and what." }) }], answers: [1, 1] });
+  assert.equal(await shipNow(again, "T-2"), 0);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), rewritten);
+});
+
+test("a ticket that starts from another says what to do when that ticket's branch is not in the clone's refs of origin", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  await fetched();
+  const ctx = teamContext({ rules: stacked("pr-review"), answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});
+
+// T-23.11, raison 1: the control announces the branch a ticket starts from; the clone checks it against the
+// awaited ticket's stack as it reads it, one case per way in. Nothing is signed or pushed.
+test("a ticket whose announced branch is not the top of the awaited ticket's stack is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  // The control announces agent/T-1.1, the middle of T-1's stack (T-1.2 is the top).
+  const rules = stacked("pr-review").map((r) => r.match.includes("'T-2'")
+    ? { ...r, stdout: r.stdout!.replace('"branch":"agent/T-1.2"', '"branch":"agent/T-1.1"') } : r);
+  const ctx = teamContext({ rules, answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /not the top of T-1's stack/.test(e.message));
+  assert.ok(!ran(ctx, "cherry-pick") && pushes(ctx).length === 0);
+});
+
+test("a ticket whose announced branch is absent from the clone is refused", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-2.1", "c.txt"]);
+  await fetched();
+  git(layout.clone, "update-ref", "-d", `refs/remotes/${C}/agent/T-1.2`);
+  const ctx = teamContext({ rules: stacked("pr-review"), answers: [1] });
+  await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
+  assert.equal(pushes(ctx).length, 0);
+});

@@ -2,7 +2,9 @@
 // attend d'autres tickets ne reçoit aucun exécuteur tant qu'une attente n'est pas satisfaite.
 // Satisfaite : le ticket attendu est `done` (ses pull requests fusionnées), rien d'autre.
 // Le tour de l'orchestrateur s'en sert avant de chercher les candidats.
-import { stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import type { Connector } from "../tickets/connector.ts";
 import type { HostApi } from "./host-client.ts";
 
 export type Waits =
@@ -53,13 +55,15 @@ export const PASSED_QA: readonly string[] = ["human-review", "pr-review", "done"
 
 export function startsFrom(
   ticket: Ticket, waited: { ticket: Ticket; subtasks: Subtask[]; merged: Set<string> } | null, begun: boolean,
+  // Lecture seule : compter aussi les sous-tâches fusionnées du ticket attendu (voir `stackedOn`).
+  keepMerged = false,
 ): string | null {
   const on = ticket.dependsOn ?? [];
   if (on.length !== 1 || waited === null || waited.ticket.id !== on[0]) return null;
   if (ticket.repositories.length !== 1 || waited.ticket.repositories.length !== 1) return null;
   const repository = ticket.repositories[0]!.name;
   if (waited.ticket.repositories[0]!.name !== repository) return null;
-  const top = stackOf(waited.subtasks, repository, waited.merged).at(-1);
+  const top = stackOf(waited.subtasks, repository, keepMerged ? new Set() : waited.merged).at(-1);
   if (top === undefined) return null;
   if (!begun && !PASSED_QA.includes(waited.ticket.status)) return null;
   return `agent/${top.id}`;
@@ -80,4 +84,26 @@ export function candidateBranch(
   if (waited.ticket.repositories[0]!.name !== repository) return null;
   const top = stackOf(waited.subtasks, repository).at(-1);
   return top === undefined ? null : `agent/${top.id}`;
+}
+
+// La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
+// attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
+// `keepMerged` (la lecture `ticket.read`, jamais le placement) : la pile du ticket attendu est
+// comptée entière, fusionnée ou non. Un ticket commencé reste posé sur cette branche du miroir, dont
+// ses commits descendent : `forge ship` n'en signe que ceux du ticket, quelle que soit la façon dont
+// le ticket attendu a été fusionné (fusion, squash, rebase).
+export async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean, keepMerged = false): Promise<string | null> {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1) return null;
+  try {
+    const waited = await tickets.getTicket({ id: on[0]! });
+    const started = begun || (await tickets.listRuns({ ticket: ticket.id })).length > 0;
+    if (waited.status === "cancelled" && !started) return null;
+    const subtasks = await tickets.listSubtasks({ ticket: waited.id });
+    const merged = mergedOf((await tickets.listComments({ ticket: waited.id })).comments);
+    return startsFrom(ticket, { ticket: waited, subtasks, merged }, started, keepMerged);
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return null;
+  }
 }

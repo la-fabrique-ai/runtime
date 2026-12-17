@@ -470,12 +470,21 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
   assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
     id: "T-1", title: "Paginate", status: "human-review",
-    stacks: [{ repository: "web", base: "origin/main", specDir: null, subtasks: [
+    stacks: [{ repository: "web", base: "origin/main", startsFrom: null, specDir: null, subtasks: [
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
     ], previewed: null }],
     fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
   });
+  // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
+  const from = { ticket: "T-0", branch: "agent/T-0.2" };
+  const reply = { ...TICKET_REPLY, ticket: { ...TICKET_REPLY.ticket, dependsOn: ["T-0"] }, startsFrom: from.branch };
+  const stacked = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]).ctx;
+  assert.equal(await cmdTeam(stacked, ["ticket", "T-1"]), 0);
+  assert.deepEqual(JSON.parse(stacked.out_lines.join("\n")).stacks[0].startsFrom, from);
   // Without its comments, the last QA is unreadable: a failure, never "no QA".
   const { comments: _c, ...noComments } = TICKET_REPLY;
   const blind = project(inControl(), [

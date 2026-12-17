@@ -3,6 +3,7 @@
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRemote } from "../../services/git/clone.ts";
 import { remoteExec } from "../../services/host/remote.ts";
+import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../../services/git/ship-plan.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { readTicket } from "../../services/host/stack.ts";
@@ -232,8 +233,10 @@ async function showTicket(
 ): Promise<number> {
   const t = await readTicket(ctx, host, id, repository);
   ctx.out(`${t.id}  ${printable(t.status)}  ${printable(t.title)}`);
-  const base = githubRef(t.base.slice("origin/".length));
-  let below: { ref: string; label: string } = { ref: base, label: t.base };
+  // T-23: a ticket that starts from another ticket's branch is read from that branch's top, not from the base.
+  const from = await checkedStartsFrom(ctx, root, remote, host, repository, t, "base");
+  const base = from === null ? githubRef(t.base.slice("origin/".length)) : agentRef(remote, from.branch.slice("agent/".length));
+  let below: { ref: string; label: string } = { ref: base, label: from === null ? t.base : `${from.branch} (${from.ticket})` };
   for (const s of t.subtasks) {
     const task = s.branch.slice("agent/".length);
     const head = agentRef(remote, task);

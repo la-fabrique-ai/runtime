@@ -219,3 +219,30 @@ export async function resolveRef(ctx: Context, root: string, ref: string): Promi
 // A short name for messages: refs/remotes/origin/main reads origin/main.
 export const shortRef = (ref: string): string =>
   /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0, 12) : ref.replace(/^refs\/remotes\//, "");
+
+// Where a ticket really starts (T-23). The host says which ticket's branch a ticket starts from once that
+// ticket's stack is merged too, whether the ticket stands on it or not (it began from the default branch because
+// the other was done, or was replaced on the base after the merge). The facts decide here, in this clone, by one
+// rule for ship, fetch and review: the ticket stands on the awaited branch when the common point of that branch and
+// the bottom branch of the ticket is not already reachable from the repository's base (`baseRef`, a full ref
+// name); otherwise the limit is the base (null), and none of the base's commits are the ticket's. A fix added
+// under the awaited ticket, or a merge, a squash or a rebase of it, leaves that common point where the ticket
+// left the awaited branch, which the base does not have; a ticket replaced on the base, or begun from it, has the
+// base's own history for common point. An awaited branch or a base missing from the clone is kept: the
+// caller's own check says what to fetch.
+export async function realStartsFrom<T extends { branch: string }>(
+  ctx: Context, root: string, remote: string, from: T | null, bottom: { branch: string } | undefined, baseRef: string,
+): Promise<T | null> {
+  if (from === null || bottom === undefined) return from;
+  const awaited = agentRef(remote, from.branch.slice("agent/".length));
+  const low = agentRef(remote, bottom.branch.slice("agent/".length));
+  for (const ref of [awaited, low, baseRef]) if (!(await refExists(ctx, root, ref))) return from;
+  const mb = await ctx.exec(["git", "merge-base", awaited, low], { cwd: root });
+  // No common point at all: the ticket does not stand on that branch.
+  if (mb.code === 1) return null;
+  if (mb.code !== 0) throw new ForgeError(`git merge-base failed (exit ${mb.code}): cannot tell whether ${from.branch} is under ${bottom.branch}`);
+  const r = await ctx.exec(["git", "merge-base", "--is-ancestor", mb.stdout.trim(), baseRef], { cwd: root });
+  if (r.code === 0) return null;
+  if (r.code === 1) return from;
+  throw new ForgeError(`git merge-base --is-ancestor failed (exit ${r.code}): cannot tell whether ${from.branch} is under ${bottom.branch}`);
+}

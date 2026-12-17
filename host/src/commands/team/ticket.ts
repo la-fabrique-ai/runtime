@@ -48,11 +48,11 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   if (typeof t === "number") return t;
   const m = await read(["forge-team", "mission", id, "--json"]);
   if (typeof m === "number") return m;
-  const { ticket, subtasks } = t as ReplyTicket;
+  const { ticket, subtasks, startsFrom = null } = t as ReplyTicket;
   const mission = m as { spec: string | null; answers: string | null };
   const comments = ticketComments(id, t);
   // Le dernier commit vu en aperçu de chaque pile, dans son dépôt (null : aucun).
-  const stacks = ticketStacks(id, p, ticket, subtasks).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository) }));
+  const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository) }));
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
