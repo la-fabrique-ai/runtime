@@ -52,15 +52,15 @@ const everything = () => {
 
 test("a brief's version goes up by one for each accepted push that changes it, and for nothing else", () => {
   assert.equal(deposit(store, "shop", archive({ "a.md": "1", "d/x.md": "x" })).entries["a.md"]!.version, 1);
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 1, d: 1 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 1, d: 1 });
   // The same content again: no change, no new number.
   assert.deepEqual(deposit(store, "shop", archive({ "a.md": "1" })).entries, { "a.md": { version: 1, outcome: "same" } });
   // Only the brief that changed goes up.
   deposit(store, "shop", archive({ "a.md": "2" }));
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 2, d: 1 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 2, d: 1 });
   // A file removed from a folder brief is a change of that brief.
   deposit(store, "shop", archive({ "d/y.md": "y" }));
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 2, d: 2 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 2, d: 2 });
   assert.deepEqual(everything(), { "a.md": "2", "d/y.md": "y" });
 });
 
@@ -74,7 +74,7 @@ test("a push of a version the host has moved past is refused naming the brief an
     /a\.md is at version 2 on the host, you last saw 1/.test(e.message) && /forge briefs pull first/.test(e.message));
   // Nothing of the push went in, not even the brief that was current (b.md).
   assert.deepEqual(everything(), before);
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 2, "b.md": 1 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 2, "b.md": 1 });
   assert.deepEqual(readdirSync(store).filter((n) => n.startsWith(".") && n !== ".forge"), []);
   assert.ok(!existsSync(join(store, ".forge", "changes")));
 });
@@ -98,7 +98,7 @@ test("a push never removes a brief the archive does not carry, nor one under a f
   deposit(store, "shop", archive({ "a.md": "a", "b.md": "b", "d/x.md": "x" }));
   pushEntries(store, "shop", archive({ "a.md": "a2" }), { "a.md": 1 });
   assert.deepEqual(everything(), { "a.md": "a2", "b.md": "b", "d/x.md": "x" });
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 2, "b.md": 1, d: 1 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 2, "b.md": 1, d: 1 });
 });
 
 test("two pushes of the same version at once let one through: the other is refused, and the brief is one of the two, whole", async () => {
@@ -124,11 +124,11 @@ test("two pushes of the same version at once let one through: the other is refus
 test("the Pilot's write and the Studio's sync raise the version of the brief they change", { skip: NEEDS_PROC }, () => {
   deposit(store, "shop", archive({ "a.md": "a", "d/x.md": "x" }));
   writeBriefOnHost(store, "shop", "d/pilot.md", "from the Pilot");
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 1, d: 2 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 1, d: 2 });
   writeBriefOnHost(store, "shop", "d/pilot.md", "from the Pilot");
   assert.equal(readVersions(store, "shop").d, 2, "the same text is no change");
   syncBriefOnHost(store, "shop", "a.md", "from the Studio", hashBrief(store, "shop/a.md"));
-  assert.deepEqual(readVersions(store, "shop"), { "a.md": 2, d: 2 });
+  assert.deepEqual({ ...readVersions(store, "shop") }, { "a.md": 2, d: 2 });
   // The machine that saw d at 1 is now refused: the Pilot changed it.
   assert.throws(() => pushEntries(store, "shop", archive({ "d/x.md": "mine" }), { d: 1 }), /d is at version 2 on the host, you last saw 1/);
 });
@@ -148,10 +148,20 @@ test("the versions seen that come with a push are checked: a name that is not in
     assert.throws(() => pushEntries(store, "shop", archive({ "a.md": "changed" }), bad as never), /the deposit is refused/);
   }
   for (const text of ['{"a/b":1}', '{"a.md":-1}', '{"a.md":"1"}', "[1]", "not json", undefined]) assert.throws(() => parseSeen(text), /versions seen/);
-  assert.deepEqual(parseSeen('{"a.md":3,"b.md":null}'), { "a.md": 3, "b.md": null });
+  assert.deepEqual({ ...parseSeen('{"a.md":3,"b.md":null}') }, { "a.md": 3, "b.md": null });
   assert.deepEqual(everything(), before);
 });
 
 test("a machine from before versions, which sends a whole set to briefs-receive, is refused", () => {
   assert.throws(() => briefsReceiveRefused(), /update forge/);
+});
+
+test("a brief named like an Object property is a brief like any other: its version is counted and the version file stays readable", () => {
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    const first = deposit(store, "shop", archive({ [`${name}.md`]: "1", [`${name}`]: "x" }));
+    assert.equal(first.entries[name]!.version, 1);
+    assert.equal(deposit(store, "shop", archive({ [name]: "y" })).entries[name]!.version, 2);
+  }
+  assert.equal(readVersions(store, "shop").constructor, 2);
+  assert.equal(listVersions(store, "shop")["__proto__"]!.version, 2);
 });

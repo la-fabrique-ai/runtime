@@ -39,7 +39,7 @@ export function parseSeen(text: string | undefined): Seen {
     !Object.entries(v).every(([k, n]) => k !== "" && !k.includes("/") && (n === null || (Number.isSafeInteger(n) && (n as number) >= 0)))) {
     throw new ForgeError("briefs-push takes the versions seen as a JSON object of brief names and whole numbers or null");
   }
-  return v as Seen;
+  return Object.assign(Object.create(null) as Seen, v);
 }
 
 // Un poste d'avant les versions envoie tout le jeu à `briefs-receive` : le remplacer d'un bloc écraserait les briefs

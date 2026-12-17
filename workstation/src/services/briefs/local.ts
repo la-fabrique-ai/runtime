@@ -36,14 +36,14 @@ export const briefOf = (path: string): string => path.split("/")[0]!;
  * never numbered. */
 export function seenVersion(record: Record_ | null, brief: string): number | null {
   if (record === null) return null;
-  if (record.versions?.[brief] !== undefined) return record.versions[brief]!;
+  if (record.versions !== undefined && Object.hasOwn(record.versions, brief)) return record.versions[brief]!;
   return record.versions === undefined && Object.keys(record.files).some((p) => briefOf(p) === brief) ? 0 : null;
 }
 
 /** The versions of a record, a record from before versions giving each brief it holds version 0 (see seenVersion). */
 export function versionsOf(record: Record_ | null): Record<string, number> {
-  if (record === null) return {};
-  return { ...(record.versions ?? Object.fromEntries([...new Set(Object.keys(record.files).map(briefOf))].map((n) => [n, 0]))) };
+  if (record === null) return Object.create(null) as Record<string, number>;
+  return Object.assign(Object.create(null) as Record<string, number>, record.versions ?? Object.fromEntries([...new Set(Object.keys(record.files).map(briefOf))].map((n) => [n, 0])));
 }
 
 /** The briefs of a folder that changed here since the record: a file added, changed or removed in them. A brief

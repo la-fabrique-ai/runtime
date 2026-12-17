@@ -18,7 +18,7 @@ export const entryOf = (path: string): string => path.split("/")[0]!;
 
 export function readVersions(store: string, set: string): Record<string, number> {
   const file = versionsPath(store, set);
-  if (!existsSync(file)) return {};
+  if (!existsSync(file)) return Object.create(null) as Record<string, number>;
   const damaged = () => new ForgeError(`the brief versions of ${set} (.forge/versions/${set}.json) are damaged`);
   let v: unknown;
   try {
@@ -31,7 +31,8 @@ export function readVersions(store: string, set: string): Record<string, number>
     !Object.entries(entries).every(([k, n]) => isBriefPath(k) && !k.includes("/") && Number.isSafeInteger(n) && (n as number) >= 0)) {
     throw damaged();
   }
-  return { ...(entries as Record<string, number>) };
+  // Sans prototype : un brief nommé `constructor` ou `__proto__` n'est qu'un nom.
+  return Object.assign(Object.create(null) as Record<string, number>, entries);
 }
 
 export function writeVersions(store: string, set: string, entries: Record<string, number>): void {
@@ -43,7 +44,7 @@ export function writeVersions(store: string, set: string, entries: Record<string
 /** Monte de un le numéro de ces briefs ; rend les nouveaux. À appeler sous le verrou. */
 export function bumpVersions(store: string, set: string, names: readonly string[]): Record<string, number> {
   const all = readVersions(store, set);
-  const bumped: Record<string, number> = {};
+  const bumped: Record<string, number> = Object.create(null);
   for (const n of names) {
     all[n] = (all[n] ?? 0) + 1;
     bumped[n] = all[n]!;

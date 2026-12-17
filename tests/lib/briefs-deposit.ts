@@ -13,7 +13,7 @@ export function deposit(store: string, set: string, tar: string, seen: Seen = {}
     unpackArchive(tar, join(tmp, "s", set));
     const names = [...new Set(listSet(join(tmp, "s"), set).map((f) => f.path.split("/")[0]!))];
     const host = listVersions(store, set);
-    const given: Seen = Object.fromEntries(names.map((n) => [n, n in seen ? seen[n]! : host[n]?.version ?? null]));
+    const given: Seen = Object.fromEntries(names.map((n) => [n, Object.hasOwn(seen, n) ? seen[n]! : host[n]?.version ?? null]));
     return pushEntries(store, set, tar, given);
   } finally {
     rmSync(tmp, { recursive: true, force: true });

@@ -82,7 +82,7 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
     const names = [...new Set(after.map((f) => entryOf(f.path)))].sort();
     if (names.length === 0) throw refuse("the archive holds no brief");
     for (const n of names) {
-      if (!(n in seen)) throw refuse(`no version seen was given for ${n}: update forge on your machine`);
+      if (!Object.hasOwn(seen, n)) throw refuse(`no version seen was given for ${n}: update forge on your machine`);
     }
     for (const n of Object.keys(seen)) if (!names.includes(n)) throw refuse(`a version seen was given for ${n}, which is not in the archive`);
     return withBriefsLock(store, () => {
@@ -149,10 +149,10 @@ export function listVersions(store: string, set: string): Record<string, { versi
   if (!isSetFolder(store, set)) return {};
   return withBriefsLock(store, () => {
     const versions = readVersions(store, set);
-    const out: Record<string, { version: number; files: Record<string, string> }> = {};
+    const out: Record<string, { version: number; files: Record<string, string> }> = Object.create(null);
     for (const f of listSet(store, set)) {
       const n = entryOf(f.path);
-      (out[n] ??= { version: versions[n] ?? 0, files: {} }).files[f.path] = f.hash;
+      (out[n] ??= { version: versions[n] ?? 0, files: Object.create(null) }).files[f.path] = f.hash;
     }
     return out;
   });
