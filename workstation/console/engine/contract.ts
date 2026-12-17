@@ -293,7 +293,7 @@ export interface MissionDetail extends Mission {
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */
-  replacements?: { subtask: string | null; by: "program" | "agent"; line: string }[];
+  replacements?: import("../../../shared/src/ticket/replacement.ts").Replacement[];
   delivery?: "human-review" | "held" | "pr-review";
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
