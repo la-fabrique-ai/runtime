@@ -1143,7 +1143,7 @@ test("followUp: null retire la proposition qui attend l'humain, pas une proposit
     host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: null });
     await turn({ tickets, host, cursor });
     const { comments } = await tickets.listComments({ ticket: "T-2" });
-    assert.equal(followUpOf(comments)?.state, decided ? "refused" : undefined, String(decided));
+    assert.equal(followUpOf(comments)?.state, decided ? "refused" : "withdrawn", String(decided));
   }
 });
 
