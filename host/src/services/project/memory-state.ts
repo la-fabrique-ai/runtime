@@ -11,18 +11,27 @@ import { listInstances, listInstancesOrFail, type Instance } from "../incus/incu
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { projectMembers } from "./project.ts";
 import { readRaw } from "./write.ts";
-import { bootDecision, bootLeftLine, hostReserveBytes, memoryInputs, overbooking, overbookingLine, planMemory, waitingLines } from "./team-memory.ts";
+import { bootDecision, bootLeftLine, fitsInPlace, hostReserveBytes, missionVmStoppedLine, memoryInputs, overbooking, overbookingLine, planMemory, waitingLines } from "./team-memory.ts";
 
 // Une VM qui tient une mission garde sa limite en place (la clé que missions.ts écrit).
 const holdsMission = (i: Instance) => (i.config["user.forge.mission"] ?? "").trim() !== "";
 
-// Les problèmes de mémoire de l'état d'aujourd'hui : [] quand tout tient, sans
+// Les problèmes de mémoire de l'état d'aujourd'hui (un dépassement, une VM avec mission restée arrêtée) : [] quand tout tient, sans
 // projet, ou quand Incus ne répond pas (une lecture muette n'est pas un dépassement).
 export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number = totalmem()): Promise<string[]> {
   if (cfg.project === null) return [];
-  const { entries, outside } = memoryInputs(cfg, projectMembers(cfg.project), await listInstances(ctx), ram, holdsMission);
-  const o = overbooking(entries, outside, ram, await hostReserveBytes(ctx));
-  return o === null ? [] : [overbookingLine(o)];
+  const { entries, outside, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), await listInstances(ctx), ram, holdsMission);
+  const reserve = await hostReserveBytes(ctx);
+  const o = overbooking(entries, outside, ram, reserve);
+  const problems = o === null ? [] : [overbookingLine(o)];
+  // Une VM qui tient une mission, arrêtée et qui ne tient pas : elle se voit ici, pas seulement au journal (T-37).
+  // Une VM en pause n'en est pas une : elle attend `forge team resume`.
+  for (const e of entries) {
+    if (!e.vm || !e.exists || e.running || !e.held || e.paused === true) continue;
+    const f = fitsInPlace(entries, outsideBytes, ram, reserve, e.name, e.inPlace);
+    if (!f.fits) problems.push(missionVmStoppedLine(e.name, f));
+  }
+  return problems;
 }
 
 // Les mêmes, pour ce qui n'a pas la config en main (l'état de l'hôte, la liste des tickets).

@@ -272,6 +272,15 @@ export function bootDecision(entries: MemoryEntry[], outsideBytes: number, ramBy
     : { start: false, needBytes: e.inPlace, missingBytes: promised + e.inPlace - roomBytes };
 }
 
+// Une VM qui tient une mission et reste arrêtée faute de place (au démarrage de l'hôte, à la convergence, ou
+// parce que la place a été reprise depuis) : un problème de l'hôte, que l'humain voit dans `forge team status`
+// et dans les problèmes de `tickets.list`. L'hôte réessaie seul (restarts.ts) : la ligne le dit.
+export function missionVmStoppedLine(name: string, f: Extract<MemoryFit, { fits: false }>): string {
+  return `${name} holds a mission and is stopped: its start needs ${gib(f.needBytes)} and ${gib(f.missingBytes)} of memory are missing ` +
+    `(the limits in place plus the host's reserve would pass the host's RAM). The host starts it by itself once memory is free; ` +
+    `free memory, or lower the executors' memory, then run forge team converge.`;
+}
+
 export function bootLeftLine(name: string, d: Extract<BootDecision, { needBytes: number }>): string {
   return `${name} was left stopped at the host's start: its ${gib(d.needBytes)} would pass the host by ${gib(d.missingBytes)} ` +
     `(the limits in place plus the host's reserve). The control container is never the one left stopped. ` +

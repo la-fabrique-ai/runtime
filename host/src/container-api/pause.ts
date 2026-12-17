@@ -16,12 +16,14 @@
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
+import type { ForgeConfig } from "../services/config/config.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { configSet, configUnset, instanceCall, listInstancesOrFail, SERVICE_STOP_MS, waitAgent } from "../services/incus/incus.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { sessionState, startSession } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { requireAgentCredential } from "../services/project/provision-parts.ts";
+import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import type { Journal } from "./journal.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { asHuman, INCUS_MS, MISSION_KEY, readHeld, readSessionMarks, requireHumanTarget, SESSIONS_KEY, STATUS_MS, VM_START_MS } from "./missions.ts";
@@ -35,7 +37,8 @@ export const RESUME_NOTICE =
   "Forge t'a mis en pause (ton container était arrêté pour rendre sa mémoire à l'hôte) et te reprend maintenant. " +
   "Ta mission, ton clone et tes fichiers sont tels que tu les as laissés : reprends là où tu t'étais arrêté.";
 
-export type PauseOptions = { pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number };
+// `hostMemory` : la RAM de l'hôte contre laquelle la reprise est vérifiée ; les tests la fixent.
+export type PauseOptions = { pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number };
 
 // Ce qu'un regard décide : l'exécuteur est en pause, ou on attend, pour cette raison.
 type Look = { paused: true; session: string | null } | { paused: false; waiting: string };
@@ -99,16 +102,16 @@ async function stop(ctx: Context, to: string): Promise<void> {
   await mustSucceed(`stop ${to}`, instanceCall(ctx, to, ["stop", to, "--force"], { timeoutMs: SERVICE_STOP_MS }));
 }
 
-export async function humanResume(ctx: Context, p: ProjectConfig, journal: Journal, to: string, opts: PauseOptions = {}): Promise<string> {
+export async function humanResume(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, journal: Journal, to: string, opts: PauseOptions = {}): Promise<string> {
   let said = "";
   await asHuman(journal, { op: "resume", to, task: null, summary: null, text: null }, async () => {
     requireHumanTarget(p, to);
-    said = await withMissionLock(() => resume(ctx, to, opts), { target: to });
+    said = await withMissionLock(() => resume(ctx, cfg, to, opts), { target: to });
   });
   return said;
 }
 
-async function resume(ctx: Context, to: string, opts: PauseOptions): Promise<string> {
+async function resume(ctx: Context, cfg: ForgeConfig, to: string, opts: PauseOptions): Promise<string> {
   const inst = await instanceOf(ctx, to);
   const paused = readPaused(inst.config[PAUSED_KEY]);
   const draining = (inst.config[DRAIN_KEY] ?? "") !== "";
@@ -117,6 +120,12 @@ async function resume(ctx: Context, to: string, opts: PauseOptions): Promise<str
     // Il attendait son repos : la pause est annulée, il n'a jamais été arrêté.
     await unmark(ctx, to, DRAIN_KEY);
     return `Cancelled the pause of ${to}: it gets missions again.`;
+  }
+  // Par la règle de la mémoire (T-18, T-37) : une VM en pause a rendu sa place, la reprise la retrouve ou dit
+  // qu'elle manque, et ne démarre rien. La pause reste posée ; la reprise se relance quand la place est libre.
+  if (inst.type === "virtual-machine") {
+    const fit = await vmFit(ctx, cfg, await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS }), to, (e) => e.inPlace, opts.hostMemory);
+    if (!fit.fits) throw new ForgeError(`${to} stays paused: ${missingMessage(to, "resume", fit)}: free memory, then forge team resume ${to} again`);
   }
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   if (inst.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: opts.vmStartMs ?? VM_START_MS, delayMs: 2000 });

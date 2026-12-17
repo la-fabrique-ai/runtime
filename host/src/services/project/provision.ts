@@ -577,7 +577,9 @@ async function pausedNow(ctx: Context, name: string): Promise<boolean> {
 
 // `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
 // que l'hôte installera au redémarrage de la VM libre) ; une VM libre l'ignore.
-async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = [], holdMemory = false): Promise<boolean> {
+// `holdStart` : une VM occupée, arrêtée, que la règle de la mémoire ne laisse pas démarrer (T-37) : ses réglages
+// sont posés et marqués, elle reste arrêtée ; l'hôte la démarre dès que la place est libre (restarts.ts).
+async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name: string, busy: boolean, extra: string[] = [], holdMemory = false, holdStart = false): Promise<boolean> {
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   if (found === undefined) throw new ForgeError(`${name} is gone: run forge team converge again`);
   const cpu = vmCpuKey(cfg, p);
@@ -586,7 +588,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     const waits = [...pending, ...extra];
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${waits.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
-    if (!(await pausedNow(ctx, name))) await startVm(ctx, name);
+    if (!holdStart && !(await pausedNow(ctx, name))) await startVm(ctx, name);
     return !pending.includes("shares");
   }
   if (pending.length > 0) {
@@ -608,7 +610,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
   }
   // En pause (forge team pause, peut-être pendant ce redémarrage) : ses réglages sont posés, elle reste
   // arrêtée ; forge team resume la démarre.
-  if (await pausedNow(ctx, name)) return true;
+  if (holdStart || await pausedNow(ctx, name)) return true;
   await startVm(ctx, name);
   // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
   if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
@@ -673,8 +675,13 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   if (busy) {
     const wait = (scope.install && p.executors.packages.length > 0) || packagesPending(p, found) ? ["packages"] : [];
     if (scope.restart) {
-      await convergeVm(ctx, cfg, p, m.name, true, wait);
-      return vmPending(p, found, vmCpuKey(cfg, p)).length === 0 && wait.length === 0;
+      // Une VM qui tient une mission et qui est arrêtée ne démarre pas si la place manque (T-37) : seule la
+      // mémoire en place compte, comme à l'attribution. Une VM en pause ne démarre jamais ici.
+      const stopped = found.status === "Stopped" && !pauseMarked(found.config);
+      const fit = stopped ? await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => e.inPlace) : { fits: true as const };
+      if (!fit.fits) ctx.out(`WAITING: ${missingMessage(m.name, "start", fit)}: it stays stopped; the host starts it once memory is free.`);
+      await convergeVm(ctx, cfg, p, m.name, true, wait, false, !fit.fits);
+      return fit.fits && vmPending(p, found, vmCpuKey(cfg, p)).length === 0 && wait.length === 0;
     }
     if (wait.length === 0) return true;
     // Rien à redémarrer maintenant : seulement l'attente des paquets, avec ce qui attendait déjà.

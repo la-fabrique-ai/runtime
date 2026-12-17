@@ -158,7 +158,7 @@ test("resume starts the executor and its agent goes on in its own conversation; 
   instance(E1).status = "Stopped";
   keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
   keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION });
-  await humanResume(ctx, p, journal, E1);
+  await humanResume(ctx, cfg, p, journal, E1);
   assert.equal(instance(E1).status, "Running");
   const run = ctx.calls.find((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run")!;
   assert.deepEqual(run.slice(run.indexOf("--resume"), run.indexOf("--resume") + 2), ["--resume", CONVERSATION]);
@@ -171,7 +171,7 @@ test("resume starts the executor and its agent goes on in its own conversation; 
 test("resume of a pause still waiting cancels it: nothing was stopped, and the wait ends", async () => {
   busy();
   sessions[E1] = "working";
-  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: () => humanResume(ctx, p, journal, E1).then(() => {}) }), /was cancelled/);
+  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: () => humanResume(ctx, cfg, p, journal, E1).then(() => {}) }), /was cancelled/);
   assert.equal(stops(E1), 0);
   assert.equal(keys(E1)[DRAIN_KEY], undefined);
   assert.equal(await sessionOf(E1), "working");
@@ -192,4 +192,34 @@ test("a release of a paused executor clears its mission and the conversation to 
 test("a paused conversation id that is not a UUID never becomes an argument of claude", () => {
   assert.equal(readPaused(JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: "--dangerously-skip-permissions" }))?.session, null);
   assert.equal(readPaused("not json")?.session, null);
+});
+
+// T-37, point 1 (règle 3 et 4, le geste qui démarre) : la reprise d'une VM passe par la règle de la mémoire.
+// Un VM d'exécuteur de 8 GiB, le contrôle de 2, l'autre exécuteur qui tourne : 18 GiB en place.
+const vmCfg = parseConfig("/c.json", {
+  limits: { memory: "2GiB" },
+  project: { repositories: { web: { repo: "o/web" } }, executors: { kind: "vm", count: 2, memory: "8GiB" }, control: { memory: "2GiB" }, tickets: { base: "~/tickets" } },
+});
+const GIB = 2 ** 30;
+function pausedVm(): void {
+  for (const name of [E1, E2]) instance(name).vm = true;
+  keys(CONTROL)["limits.memory"] = "2GiB";
+  for (const name of [E1, E2]) keys(name)["limits.memory"] = "8GiB";
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION });
+}
+
+test("resume of a paused VM does not start it when its place was taken: it stays paused, with the figures", async () => {
+  pausedVm();
+  await assert.rejects(humanResume(ctx, vmCfg, vmCfg.project!, journal, E1, { hostMemory: 17 * GIB }), /stays paused.*missing/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+  assert.notEqual(keys(E1)[PAUSED_KEY], undefined);
+  assert.notEqual(keys(E1)[DRAIN_KEY], undefined);
+  // La place revenue, la même reprise passe.
+  await humanResume(ctx, vmCfg, vmCfg.project!, journal, E1, { hostMemory: 64 * GIB, vmStartMs: 1 });
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
 });

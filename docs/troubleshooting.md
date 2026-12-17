@@ -118,6 +118,14 @@ starts only what fits. After a host restart, an executor that stayed stopped
 for the same reason is named in the forge service's log
 (`journalctl --user -u forge-api`).
 
+### `PROBLEMS` says `<executor> holds a mission and is stopped…`
+
+A VM that holds a mission stayed stopped because its limit would pass the host's RAM (at the host's start, at
+`forge team up`, or because the room was taken since). The mission waits with it. Free the memory the line names
+or lower `project.executors.memory`; the host starts the VM by itself within a minute (`forge team up` does it at
+once). A VM you paused is not in this list: `forge team resume <executor>` checks the room and says what is
+missing.
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH
