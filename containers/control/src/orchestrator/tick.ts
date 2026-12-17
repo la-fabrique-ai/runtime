@@ -1142,21 +1142,21 @@ async function watchUnreturned(
         say(report, "host-error", `${where}: the line to hand in was not typed: ${e.message}`);
       }
       // Dès la relance faite, l'humain le sait : la mission est muette, elle sera retirée.
-      if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, m.subtask, where, ex.name));
+      if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
     // Le retrait refusé ou resté sans réponse MAX_RELEASE_FAILURES fois de suite : la mission reste tenue,
     // forge ne le retente plus (la copie du travail n'aboutit pas : une main doit le lire), et le dit.
     if (u.failures >= MAX_RELEASE_FAILURES) {
       report.problems.push({
-        ticket: m.ticket, subtask: m.subtask, code: "agent-silent", retryAt: null,
+        ticket: m.ticket, subtask: qa ? null : m.subtask, code: "agent-silent", retryAt: null,
         text: `${where}: releasing the mission failed ${u.failures} times in a row (the copy of its commits was refused or too slow); ` +
           `forge no longer tries: read the screen with hc read ${ex.name}/agent, then open ${m.ticket} in forge and choose Retry what is stuck`,
       });
       continue;
     }
     if (t - Math.max(u.nudgedAt, u.since) < UNRETURNED_AFTER_MS) {
-      report.problems.push(silentWaiting(m.ticket, m.subtask, where, ex.name));
+      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
     // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
@@ -1176,7 +1176,7 @@ async function watchUnreturned(
       // Un essai raté, refusé ou resté sans réponse (l'hôte a pu l'appliquer) : compté, jamais sans fin.
       u.failures += 1;
       say(report, codeOf(e), `${where}: ${message(e)}`);
-      report.problems.push(silentWaiting(m.ticket, m.subtask, where, ex.name));
+      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
     ex.mission = null;
@@ -1185,7 +1185,7 @@ async function watchUnreturned(
     u.since = null;
     u.nudgedAt = null;
     holding.delete(key);
-    const p = setAside(first, m.ticket, m.subtask, label, ex.name, facts, since);
+    const p = setAside(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since);
     report.problems.push(p);
     if (!first) {
       refusals.set(key, Number.POSITIVE_INFINITY);
@@ -1197,6 +1197,12 @@ async function watchUnreturned(
     ...picture.flatMap((p) => p.subtasks.filter((x) => x.status !== "done").map((x) => x.id)),
     ...picture.filter((p) => p.ticket.status === "qa").map((p) => `${p.ticket.id} qa`),
   ]);
+  // Ce qui tourne encore sans exécuteur : seul un retrait raté dont la mission a disparu, la sous-tâche
+  // toujours `in-dev` (ou le ticket en `qa`), a été appliqué par l'hôte ; un rendu, un ask ou une annulation n'en est pas un.
+  const running = new Set([
+    ...picture.flatMap((p) => p.subtasks.filter((x) => x.status === "in-dev").map((x) => x.id)),
+    ...picture.filter((p) => p.ticket.status === "qa").map((p) => `${p.ticket.id} qa`),
+  ]);
   for (const [id, u] of unreturned) {
     if (!open.has(id)) {
       unreturned.delete(id);
@@ -1204,6 +1210,7 @@ async function watchUnreturned(
     }
     if (holding.has(id)) continue;
     // Plus tenue après un retrait qui a échoué : l'hôte l'avait appliqué (un délai dépassé), le retrait compte.
+    if (u.failures > 0 && !running.has(id)) u.failures = 0;
     if (u.failures > 0) {
       u.handovers += 1;
       u.failures = 0;
@@ -1223,7 +1230,7 @@ async function watchUnreturned(
   }
 }
 
-const silentWaiting = (ticket: string, subtask: string, where: string, executor: string): Problem => ({
+const silentWaiting = (ticket: string, subtask: string | null, where: string, executor: string): Problem => ({
   ticket, subtask, code: "agent-silent", retryAt: null,
   text: `${where}: its turn ended without handing in the mission and forge's reminder got no answer yet; if nothing changes it is released (read the screen with hc read ${executor}/agent)`,
 });
