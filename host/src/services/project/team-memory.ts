@@ -6,6 +6,7 @@ import { totalmem } from "node:os";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import type { Instance } from "../incus/incus.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { projectMembers, type ProjectMember } from "./project.ts";
 
 // The slices Ansible protects with MemoryMin (role forge_memory_watchdog): sshd
@@ -25,14 +26,21 @@ export function limitBytes(limit: string, ramBytes: number): number {
 }
 
 // What the Ansible role keeps for the host: the sum of the slices' MemoryMin.
-// `infinity`, an unreadable value or a missing systemctl count for nothing:
-// the warning then compares against the whole RAM, which is the safe side.
+// The reserve is a barrier of the memory rule (T-18): a slice whose value cannot
+// be read (`infinity`, no systemctl, an error) counts for the role's default
+// (forge_memory_watchdog_reserve_*), never for zero, which would let the rule
+// hand the host's own memory to the VMs.
+export const RESERVE_FALLBACK_BYTES: Record<(typeof RESERVED_SLICES)[number], number> = {
+  "system.slice": 384 * 2 ** 20,
+  "user.slice": 256 * 2 ** 20,
+};
+
 export async function hostReserveBytes(ctx: Context): Promise<number> {
   let total = 0;
   for (const slice of RESERVED_SLICES) {
     const r = await ctx.exec(["systemctl", "show", "-p", "MemoryMin", "--value", slice]);
     const value = r.stdout.trim();
-    if (r.code === 0 && /^[0-9]+$/.test(value)) total += Number(value);
+    total += r.code === 0 && /^[0-9]+$/.test(value) ? Number(value) : RESERVE_FALLBACK_BYTES[slice];
   }
   return total;
 }
@@ -88,6 +96,10 @@ export type MemoryEntry = {
   held: boolean;
   // Une VM (existante, ou à créer dans un projet d'exécuteurs VM). Seule une VM attend.
   vm: boolean;
+  // Arrêtée et marquée en pause : un seul choix partout (T-37). Elle ne compte pas (arrêtée, elle rend
+  // sa mémoire) et la règle ne la démarre jamais : seule `forge team resume` le fait, et par `fitsInPlace`,
+  // qui lui retrouve sa place ou dit qu'elle manque. Ni `WAITING`, ni démarrage de l'hôte.
+  paused?: boolean;
 };
 
 export type MemoryDecision =
@@ -118,6 +130,9 @@ export function inPlaceBytes(cfg: ForgeConfig, i: Pick<Instance, "config" | "exp
   return limitBytes(i.expandedConfig["limits.memory"] || i.config["limits.memory"] || cfg.limits.memory, ramBytes);
 }
 
+// L'ordre des décisions : le contrôle, une VM arrêtée qui tient une mission, le reste (tri stable).
+const queueRank = (e: MemoryEntry) => (e.kind === "control" ? 0 : e.exists && !e.running && e.held ? 1 : 2);
+
 // `outsideBytes` : les instances qui tournent hors de la config (un exécuteur en trop).
 export function planMemory(entries: MemoryEntry[], outsideBytes: number, ramBytes: number, reserveBytes: number): MemoryPlan {
   const roomBytes = Math.max(0, ramBytes - reserveBytes);
@@ -128,10 +143,13 @@ export function planMemory(entries: MemoryEntry[], outsideBytes: number, ramByte
   for (const e of entries) {
     if (e.exists && e.running && after(e) < e.inPlace) promised -= e.inPlace - after(e);
   }
-  // 2. Le contrôle d'abord (il n'attend jamais), puis le reste dans l'ordre de la config.
-  const queue = [...entries.filter((e) => e.kind === "control"), ...entries.filter((e) => e.kind !== "control")];
+  // 2. Le contrôle d'abord (il n'attend jamais), puis une VM arrêtée qui tient une mission (elle reprend sa
+  // place avant qu'une création ne la prenne), puis le reste dans l'ordre de la config.
+  const queue = [...entries].sort((a, b) => queueRank(a) - queueRank(b));
   for (const e of queue) {
     const shrinks = e.exists && e.running && after(e) < e.inPlace;
+    // Une VM en pause n'est pas démarrée par la règle : rien à attendre, rien à réserver.
+    if (e.paused === true && e.exists && !e.running) { decisions.set(e.name, { wait: false, shrinks }); continue; }
     let what: "create" | "start" | "grow" | null = null;
     let need = 0;
     if (!e.exists) { what = "create"; need = e.target; }
@@ -147,7 +165,7 @@ export function planMemory(entries: MemoryEntry[], outsideBytes: number, ramByte
       decisions.set(e.name, { wait: true, what, needBytes: need, missingBytes: promised + need - roomBytes });
     }
   }
-  const rank = (e: MemoryEntry) => (e.exists && e.running && after(e) < e.inPlace ? 0 : e.kind === "control" ? 1 : 2);
+  const rank = (e: MemoryEntry) => (e.exists && e.running && after(e) < e.inPlace ? 0 : 1 + queueRank(e));
   const order = entries.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i).map((x) => x.e.name);
   return { roomBytes, promisedBytes: promised, decisions, order };
 }
@@ -188,6 +206,7 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
       target: memberLimitBytes(cfg, m.kind === "executor" ? "executor" : "control", ramBytes),
       vm: m.kind === "executor" && (i === undefined ? cfg.project?.executors.kind === "vm" : i.type === "virtual-machine"),
       held: i !== undefined && i.type === "virtual-machine" && m.kind === "executor" && busy(i),
+      paused: i !== undefined && i.status === "Stopped" && m.kind === "executor" && pauseMarked(i.config),
     };
   });
   const outside = instances.filter((i) => !declared.has(i.name) && i.status !== "Stopped")
@@ -232,7 +251,7 @@ export function overbookingLine(o: Overbooking): string {
     `or lower project.executors.memory or executors.count; then run forge team converge, which starts only what fits.`;
 }
 
-export type BootDecision = { start: true } | { start: false; needBytes: number; missingBytes: number };
+export type BootDecision = { start: true } | { start: false; paused: true } | { start: false; paused?: undefined; needBytes: number; missingBytes: number };
 
 // Au démarrage de l'hôte, Incus ne relance que le contrôle (boot.autostart) ; les
 // exécuteurs arrêtés repartent un à un, par le service de l'API, tant que la
@@ -244,6 +263,8 @@ export function bootDecision(entries: MemoryEntry[], outsideBytes: number, ramBy
   const e = entries.find((x) => x.name === name);
   // Seule une VM reste arrêtée : un container (Incus le relance seul) repart comme avant.
   if (e === undefined || !e.exists || e.running || !e.vm) return { start: true };
+  // Une VM en pause ne repart pas avec l'hôte : `forge team resume`, par la règle (fitsInPlace).
+  if (e.paused === true) return { start: false, paused: true };
   const roomBytes = Math.max(0, ramBytes - reserveBytes);
   const promised = outsideBytes + entries.reduce((s, x) => s + (x.kind === "control" && x.exists && !x.running ? x.inPlace
     : x.exists && x.running ? x.inPlace : 0), 0);
@@ -251,7 +272,7 @@ export function bootDecision(entries: MemoryEntry[], outsideBytes: number, ramBy
     : { start: false, needBytes: e.inPlace, missingBytes: promised + e.inPlace - roomBytes };
 }
 
-export function bootLeftLine(name: string, d: Extract<BootDecision, { start: false }>): string {
+export function bootLeftLine(name: string, d: Extract<BootDecision, { needBytes: number }>): string {
   return `${name} was left stopped at the host's start: its ${gib(d.needBytes)} would pass the host by ${gib(d.missingBytes)} ` +
     `(the limits in place plus the host's reserve). The control container is never the one left stopped. ` +
     `Free memory, or lower the executors' memory, then run forge team converge.`;
