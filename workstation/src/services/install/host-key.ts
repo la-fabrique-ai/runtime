@@ -1,14 +1,15 @@
 // How forge attach comes to trust a host's key (T-40.2), in the order the spec gives:
-//   1. a host certificate: the host's key is signed by the human's own login key, and forge's known_hosts
-//      says that key is the authority for this address. OpenSSH does the verifying; forge only asks it,
-//      with no key offered and nothing pinned, whether it would accept the host.
+//   1. a host certificate: the host's key is signed by the human's own login key (the authority). forge reads
+//      the certificate the host shows (`ssh-keyscan -c`, then `ssh-keygen -L`) and decides on the certificate
+//      itself: the signing authority's fingerprint is the human's key's, the type is host, the address is a
+//      principal, the dates hold now. No decision rests on a line of ssh's log or on text the peer sends.
 //   2. the fingerprint, as the last resort: forge shows it, says how to read it on the first workstation
 //      (`forge hosts --fingerprint <name>`), and pins the key after a yes. A no writes nothing.
-// A third choice, a signature forge verifies (`verifyHostKeySignature`, host-cert.ts), waits for a place on
-// the host where a workstation deposits it: nothing deposits one yet, so attach has nothing to read.
+// A third choice, a signature forge verifies (`verifyHostKeySignature`, host-cert.ts), is wired by the pinning
+// side (T-40.1); attach reads no signature from the host.
 //
-// Everything here is read-only on this machine until the caller pins: the probe works on a scratch
-// known_hosts, never on forge's own.
+// This file is critical (host key, trust). Everything here is read-only on this machine until the caller
+// pins: the probe works on a scratch known_hosts, never on forge's own.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,84 +18,85 @@ import { authorityLine, plainAddress, writePrivate } from "./host-cert.ts";
 import { knownHostsPath, type LaptopHost } from "../host/state.ts";
 
 const KEY_TYPE = "ssh-ed25519";
+const CERT_TYPE = "ssh-ed25519-cert-v01@openssh.com";
 
 // The host's name in a known_hosts line: its address, or `[address]:port`.
 export const hostPattern = (host: { address: string; port: number }): string =>
   host.port === 22 ? host.address : `[${host.address}]:${host.port}`;
 
-// "expired": the host shows a certificate this authority signed, whose time is over (a refusal of its own, never a
-// reason to ask for the fingerprint).
+// "expired": the host shows a certificate this authority signed for this address, whose time is over (a refusal of
+// its own, never a reason to ask for the fingerprint).
 export type CertificateProbe = "holds" | "expired" | "refused" | "unreachable";
 
-// Would OpenSSH accept this host on the strength of a certificate signed by `authority`? Asked on a
-// scratch known_hosts that holds the `@cert-authority` line and nothing else (no pinned key: a host
-// without a valid certificate is refused, not accepted). No key is offered (PreferredAuthentications=none),
-// so the agent is never touched.
-//
-// What decides is never text the peer can write. ssh's own debug log goes to a file of ours (-E): ssh
-// writes there, and the peer's pre-auth banner and error text go to stderr, which is not read. The proof is the one line ssh
-// logs when the host key check passes on a certificate, `Host '<address>' is known and matches the
-// ED25519-CERT host certificate.`: it holds nothing the peer sends, ssh logs it during the key exchange (before the peer is asked
-// anything that could carry text into the log), and the only known_hosts line it can match is our authority.
-export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date(), certs?: ShownCerts): Promise<CertificateProbe> {
-  const line = authorityLine(host, authority);
-  if (line === null) return "refused";
-  const dir = mkdtempSync(join(tmpdir(), "forge-probe-"));
-  try {
-    const known = join(dir, "known_hosts");
-    const log = join(dir, "ssh.log");
-    writeFileSync(known, `${line}\n`, { mode: 0o600 });
-    const r = await ctx.exec([
-      "ssh", "-v", "-E", log, "-F", "/dev/null", "-o", `UserKnownHostsFile=${known}`, "-o", "GlobalKnownHostsFile=/dev/null",
-      "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none",
-      "-o", "ConnectTimeout=10", "-p", String(host.port), "-l", host.user, host.address, "--", "true",
-    ], { timeoutMs: 30_000 });
-    if (r.timedOut) return "unreachable";
-    const text = existsSync(log) ? readFileSync(log, "utf8") : "";
-    const proof = `debug1: Host '${hostPattern(host)}' is known and matches the ED25519-CERT host certificate.`;
-    // ssh ends its log lines with CR LF. The proof counts after the line that names the certificate ssh
-    // was shown, and as a whole line: a substring of something else the log keeps is not it.
-    const lines = text.split(/\r?\n/);
-    const shown = lines.findIndex((l) => l.startsWith("debug1: Server host certificate: "));
-    if (shown !== -1 && lines.indexOf(proof, shown + 1) !== -1) return "holds";
-    // Refused: ssh got as far as the host key and turned it down. Only the log says so, as well.
-    if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) {
-      return (await signedAndOver(ctx, host, authority, now, certs)) ? "expired" : "refused";
-    }
-    return "unreachable";
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// Does the host show a certificate that `authority` signed and whose time is over? ssh-keyscan -c reads the
-// certificate before any authentication; only ssh-keygen -L reads it (it checks the CA's signature while parsing, so
-// a "Signing CA" that is ours was signed by our key), and the peer's text decides nothing else.
 // The certificates the host shows, read once for all the keys asked: a public host's fail2ban counts connections.
 type ShownCerts = { lines?: string[] };
 
-async function signedAndOver(ctx: Context, host: LaptopHost, authority: string, now: Date, shown: ShownCerts = {}): Promise<boolean> {
-  if (!plainAddress(host.address)) return false;
+type Verdict = "holds" | "expired" | "no";
+
+// What ssh-keygen -L says of one certificate, judged against the authority, the address and now.
+// ssh-keygen prints the Key ID unescaped, so the peer may put lines of its own in it. The fields that matter
+// are read where the peer's text cannot be: Type and Signing CA come before Key ID (the first match is ssh's own),
+// Valid and Principals after it (the last match is ssh's own), and the CA's signature is checked by ssh-keygen
+// while parsing: a certificate of another authority is refused at the Signing CA, whatever else it carries.
+export function judgeCertificate(listing: string, wantFingerprint: string, address: string, now: Date): Verdict {
+  const type = /^\s*Type: \S+ (\S+) certificate\s*$/m.exec(listing)?.[1];
+  const ca = /^\s*Signing CA: \S+ (SHA256:\S+)/m.exec(listing)?.[1];
+  if (type !== "host" || ca !== wantFingerprint) return "no";
+  // Everything the peer can write sits between "Key ID:" and "Serial:": read after the last Serial line.
+  const serial = [...listing.matchAll(/^\s*Serial: /gm)].pop();
+  const afterId = serial === undefined ? "" : listing.slice(serial.index);
+  const principals = /^\s*Principals:\s*\n((?:\s{9,}\S[^\n]*\n)+)/m.exec(afterId)?.[1] ?? "";
+  if (!principals.split("\n").some((l) => l.trim() === address)) return "no";
+  const valid = [...afterId.matchAll(/^\s*Valid: (forever|from (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) to (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d))\s*$/gm)].pop();
+  if (valid === undefined) return "no";
+  if (valid[1] === "forever") return "holds";
+  // ssh-keygen prints local time.
+  if (Date.parse(valid[2]) > now.getTime()) return "no";
+  return Date.parse(valid[3]) < now.getTime() ? "expired" : "holds";
+}
+
+// Would OpenSSH accept this host on the strength of a certificate signed by `authority`?
+// 1. ssh-keyscan -c reads the certificate the host shows before any authentication; ssh-keygen -L reads it, and
+//    judgeCertificate decides.
+// 2. ssh-keyscan does not check that the host holds the certified key (certificates are public: anyone can show
+//    one). So a certificate that holds is then offered to ssh itself, on a scratch known_hosts that holds the
+//    `@cert-authority` line and nothing else, no key offered: ssh's own refusal, "Host key verification failed",
+//    printed before the peer can send any text, turns it into "refused". Only that refusal is read, never a proof.
+export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date(), certs?: ShownCerts): Promise<CertificateProbe> {
+  const line = authorityLine(host, authority);
+  if (line === null || !plainAddress(host.address)) return "refused";
   const want = await fingerprintOf(ctx, authority);
-  if (want === null) return false;
+  if (want === null) return "refused";
+  const shown = certs ?? {};
   if (shown.lines === undefined) {
     const scan = await ctx.exec(["ssh-keyscan", "-c", "-t", "ed25519", "-T", "10", "-p", String(host.port), host.address], { timeoutMs: 30_000 });
     shown.lines = scan.stdout.split("\n");
   }
+  let verdict: Verdict = "no";
   const dir = mkdtempSync(join(tmpdir(), "forge-cert-"));
   try {
     for (const l of shown.lines) {
       const [, type, blob] = l.trim().split(/\s+/);
-      if (type !== "ssh-ed25519-cert-v01@openssh.com" || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
+      if (type !== CERT_TYPE || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
       const file = join(dir, "cert.pub");
       writeFileSync(file, `${type} ${blob}\n`);
       const r = await ctx.exec(["ssh-keygen", "-L", "-f", file]);
-      const ca = /^\s*Signing CA: \S+ (SHA256:\S+)/m.exec(r.stdout)?.[1];
-      const end = /^\s*Valid: from \S+ to (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\s*$/m.exec(r.stdout)?.[1];
-      // ssh-keygen prints local time.
-      if (r.code === 0 && ca === want.split(/\s/)[0] && end !== undefined && Date.parse(end) < now.getTime()) return true;
+      if (r.code !== 0) continue;
+      const v = judgeCertificate(r.stdout, want, host.address, now);
+      if (v === "holds") { verdict = "holds"; break; }
+      if (v === "expired") verdict = "expired";
     }
-    return false;
+    if (verdict === "no") return shown.lines.some((l) => l.trim() !== "") ? "refused" : "unreachable";
+    if (verdict === "expired") return "expired";
+    const known = join(dir, "known_hosts");
+    writeFileSync(known, `${line}\n`, { mode: 0o600 });
+    const r = await ctx.exec([
+      "ssh", "-F", "/dev/null", "-o", `UserKnownHostsFile=${known}`, "-o", "GlobalKnownHostsFile=/dev/null",
+      "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none",
+      "-o", "ConnectTimeout=10", "-p", String(host.port), "-l", host.user, host.address, "--", "true",
+    ], { timeoutMs: 30_000 });
+    if (r.timedOut) return "unreachable";
+    return /Host key verification failed/.test(r.stderr) ? "refused" : "holds";
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -410,11 +410,13 @@ installs over it after a yes.
 `forge attach` needs the same SSH key as the first computer (in your agent): it asks the forge
 user and the name the host has on this computer, then trusts the host's key in this order:
 
-1. **A certificate** your key signed (see above): OpenSSH checks it, forge asks nothing.
+1. **A certificate** your key signed (see above): forge reads the certificate the host shows and
+   checks the signing authority (your key), the host type, the address as principal and the dates;
+   OpenSSH then checks the host holds it. forge asks nothing, and no decision rests on a line of
+   ssh's log.
 2. **The fingerprint**, when there is no certificate: forge shows it, and `forge hosts --fingerprint
    <name>` on the first computer shows the one it pinned. A yes pins the key; a no writes nothing.
 
-A signature that forge would verify instead is not wired yet: nothing deposits one on the host.
 If the host refuses your key, `attach` says so and undoes what it wrote: adding a second key to a
 host does not exist yet. `attach` then reads the project, asks where your clone of each repository
 is (or "not here"), writes the brief set's text files into a folder you choose (never over a file
