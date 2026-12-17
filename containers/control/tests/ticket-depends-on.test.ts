@@ -247,3 +247,20 @@ test("the reads say which ticket a ticket starts from once that ticket passed it
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   assert.deepEqual(await read(), [false, { ticket: "T-1", branch: "agent/T-1.1" }]);
 });
+
+// T-28.8 (règle 3) : `tickets` et `ticket` disent la même chose d'une retenue par le miroir : le dernier tour
+// peut dater d'avant le lancement ; un ticket commencé, ou qui n'est plus `dev`, n'est plus retenu.
+test("a mirror wait of the last turn holds only a ticket in dev not begun, in tickets as in ticket", async () => {
+  const { d, tickets } = await setup(2);
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 1, kind: "implementation", title: "s", text: "s" });
+  const dd = { ...d, mirrorWaits: () => new Map([["T-2", "its mirror is late"]]) } as ChannelDeps;
+  const read = async () => {
+    const [one] = (await pilot(dd, { op: "tickets", status: ["dev"] })).tickets as { retained: boolean; mirrorWait: string | null }[];
+    const t = await pilot(dd, { op: "ticket", id: "T-2" });
+    return [[one!.retained, one!.mirrorWait], [t.retained, t.mirrorWait]];
+  };
+  assert.deepEqual(await read(), [[true, "its mirror is late"], [true, "its mirror is late"]]);
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
+  assert.deepEqual(await read(), [[false, null], [false, null]]);
+});

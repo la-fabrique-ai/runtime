@@ -711,7 +711,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         fromOf.set(t.id, await candidateOf(tickets, t));
         placedOf.set(t.id, (await stackedOn(tickets, t, begun)) !== null);
       }));
-      const mirrorWaitOf = (id: string): string | null => (d.mirrorWaits?.().get(id) ?? null);
+      // T-28.8 : la même garde que `ticket` : `dev` et non commencé ; le dernier tour peut dater d'avant le lancement.
+      const beganOf = (t: { id: string }, i: number): boolean => more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0;
+      const mirrorWaitOf = (t: { id: string; status: string }, i: number): string | null =>
+        t.status === "dev" && !beganOf(t, i) ? (d.mirrorWaits?.().get(t.id) ?? null) : null;
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
@@ -737,9 +740,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
             dependsOn: waitLines(t, byId),
             // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
-            retained: !placedOf.get(t.id) && (isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0) || mirrorWaitOf(t.id) !== null),
+            retained: !placedOf.get(t.id) && (isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0) || mirrorWaitOf(t, i) !== null),
             // T-28.2 : retenu par son miroir, que l'hôte rafraîchit seul (une attente) ; null sinon.
-            mirrorWait: mirrorWaitOf(t.id),
+            mirrorWait: mirrorWaitOf(t, i),
             startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,

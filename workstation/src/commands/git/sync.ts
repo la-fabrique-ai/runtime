@@ -156,7 +156,9 @@ async function run(
       // Read with gh here, pushed to the host's mirror: no agent forwarded, so a watch does it too.
       const error = await pushRepository(ctx, host, r, clones.get(r.name)!);
       repositories.push({ name: r.name, refreshed: error === null, by: "machine", error });
-      say(error === null ? `${r.name}: refreshed by this machine (gh)` : `${r.name}: not refreshed: ${error}`);
+      say(error === null
+        ? `${r.name}: refreshed by this machine (gh)${heldNote(r.name, "it starts at the orchestrator's next turn")}`
+        : `${r.name}: not refreshed: ${error}${heldNote(r.name, "it stays until the repository is refreshed")}`);
       continue;
     }
     // Level 3. A note that this machine pushes it no longer holds: the host reads it again by itself.
