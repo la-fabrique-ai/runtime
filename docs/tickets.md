@@ -76,6 +76,12 @@ rotations and item renames. A local ticket sent to the Studio gets the same
 four fields once its task is created; until then, its creation command waits
 in the hidden `.studio-exports/<sha256-of-origin>/<ticket>.json`.
 
+Renaming a backlog in Le Studio rewrites the keys but not the UUIDs. Runtime
+does not follow the rename by itself and never adopts a task for a similar key:
+it keeps what it could not send, says so in a problem, and resumes once the human
+has fixed the backlog in the configuration (see
+[a backlog renamed in Le Studio](project.md#a-backlog-renamed-in-le-studio)).
+
 The hidden `.studio-imports/<sha256-of-origin>/<uuid>.md` receipt records the
 allocated forge ticket ID and its initial document. Keep it with the ticket
 base when copying or restoring a host. After an interrupted import, forge

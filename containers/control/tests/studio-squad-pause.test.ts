@@ -42,7 +42,18 @@ test("a failed read keeps the known pause; a Studio without squad is never pause
   f.setReply(json(503, {}));
   assert.match((await f.read()).problems[0]!, /Studio squad/);
   assert.equal(f.pause.paused(), true);
-  f.setReply(json(404, {}));
+});
+
+// A bug that happened: a 404 (a renamed backlog) was read as "no squad" and lifted the pause.
+test("a 404 never lifts the pause: the known state is kept and a problem says what to do", async (t) => {
+  const f = fixture(t);
+  f.setReply(squad({ at: "2026-12-09T10:00:00.000Z", by: null }));
   await f.read();
-  assert.equal(f.pause.paused(), false);
+  f.setReply(json(404, {}));
+  const pass = await f.read();
+  assert.equal(f.pause.paused(), true);
+  assert.match(pass.problems[0]!, /forge connect studio/);
+  f.setReply(squad(null));
+  assert.deepEqual((await f.read()).problems, []);
+  assert.equal(f.pause.paused(), false, "a reply that says so lifts it");
 });

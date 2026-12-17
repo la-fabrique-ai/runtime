@@ -172,6 +172,21 @@ test("report: a server error keeps the ticket's events in order; a refusal drops
   assert.equal(h.store.read("T-12").pending.length, 5, "still captured");
 });
 
+test("report: a 404 (renamed backlog) drops nothing and the events go once the config is right", async (t) => {
+  const f = fixture(t);
+  f.setReply(json(404, {}));
+  const pass = await f.report();
+  assert.match(pass.problems[0]!, /forge connect studio/);
+  assert.equal(f.store.read("T-12").pending.length, 3, "kept, in order");
+  assert.equal(f.requests.length, 1);
+  // The retry wait is the only thing between the kept events and the Studio: it passes by itself.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 3_600_000 });
+  f.setReply(json(201, { event: { id: "e" }, replayed: false }));
+  assert.deepEqual((await f.report()).problems, []);
+  assert.deepEqual(f.store.read("T-12").pending, []);
+  assert.equal(f.requests.length, 4);
+});
+
 // ---------------------------------------------------------------- V5: what happens inside a step
 
 const run = (over: Partial<Run> = {}): Run => ({
