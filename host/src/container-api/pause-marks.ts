@@ -21,6 +21,9 @@ export const PAUSED_KEY = "user.forge.paused";
 export type PauseOwner = { by: "human" } | { by: "preview"; pid: number };
 export type Paused = { at: string; session: string | null } & PauseOwner;
 
+// Une date relue est toujours un ISO canonique : jamais un texte libre qu'une marque éditée à la main ferait passer dans une ligne d'état.
+const isoOf = (v: unknown): string => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : new Date(0).toISOString());
+
 export const ownerText = (o: PauseOwner): string => (o.by === "human" ? "human" : `preview:${o.pid}`);
 
 export function readOwner(value: unknown): PauseOwner {
@@ -34,10 +37,10 @@ export function readDrain(value: string | undefined): ({ at: string } & PauseOwn
   if (value.startsWith("{")) {
     try {
       const v = JSON.parse(value) as { at?: unknown; by?: unknown };
-      return { at: typeof v.at === "string" && Number.isFinite(Date.parse(v.at)) ? v.at : new Date(0).toISOString(), ...readOwner(v.by) };
+      return { at: isoOf(v.at), ...readOwner(v.by) };
     } catch { /* abîmée : celle de l'humain */ }
   }
-  return { at: Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString(), by: "human" };
+  return { at: isoOf(value), by: "human" };
 }
 
 export function drainValue(at: string, owner: PauseOwner): string {
@@ -52,7 +55,7 @@ export function readPaused(value: string | undefined): Paused | null {
   if (value === undefined || value === "") return null;
   try {
     const v = JSON.parse(value) as { at?: unknown; session?: unknown; by?: unknown };
-    const at = typeof v.at === "string" && Number.isFinite(Date.parse(v.at)) ? v.at : new Date(0).toISOString();
+    const at = isoOf(v.at);
     const session = typeof v.session === "string" && UUID.test(v.session) ? v.session : null;
     return { at, session, ...readOwner(v.by) };
   } catch {

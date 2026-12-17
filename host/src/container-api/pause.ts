@@ -88,10 +88,14 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
 const DEAD_SESSION: ReadonlySet<string> = new Set(["exited", "lost", "none"]);
 
 // Un regard, sous le verrou : au repos, l'arrêt et la marque de pause ; sinon, ce qu'on attend.
-async function lookAndPause(ctx: Context, to: string, owner: PauseOwner): Promise<Look> {
+async function lookAndPause(ctx: Context, to: string, asked: PauseOwner): Promise<Look> {
   const inst = await instanceOf(ctx, to);
   // L'humain a annulé (forge team resume) pendant l'attente.
   if ((inst.config[DRAIN_KEY] ?? "") === "") throw new ForgeError(`the pause of ${to} was cancelled`);
+  let owner = asked;
+  // Le propriétaire est celui de la marque déjà posée : une pause demandée par l'humain ne passe jamais à un preview.
+  const marked = readDrain(inst.config[DRAIN_KEY]);
+  if (marked !== null) owner = marked.by === "human" ? { by: "human" } : { by: "preview", pid: marked.pid };
   const held = readHeld(inst.config[MISSION_KEY]);
   if (held === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   // La conversation à reprendre : la dernière que l'hôte a lancée, si c'était Claude Code.

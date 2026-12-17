@@ -52,7 +52,7 @@ export function pauseOf(config: Record<string, string> | undefined): PauseState 
 export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLine[]> {
   const by = new Map<string, PauseLine[]>();
   for (const m of members) {
-    if (m.pause === undefined || m.mission === null) continue;
+    if (m.pause?.state !== "paused" || m.mission === null) continue;
     const line: PauseLine = { executor: m.name, subtask: m.mission.subtask, by: m.pause.by, since: m.pause.since };
     by.set(m.mission.ticket, [...(by.get(m.mission.ticket) ?? []), line]);
   }
@@ -149,7 +149,8 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
-  const pauses = pauseLines((await memberStatuses(ctx, p, null)).members);
+  // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
+  const pauses = await memberStatuses(ctx, p, null).then((r) => pauseLines(r.members), () => new Map<string, PauseLine[]>());
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));

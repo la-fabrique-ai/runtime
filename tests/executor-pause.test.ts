@@ -9,6 +9,7 @@ import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
+import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
 import { pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
@@ -321,4 +322,24 @@ test("a pause is seen: who, since when, and the ticket whose mission waits behin
   ] as Parameters<typeof pauseLines>[0];
   // Seule une mission tenue attend derrière la pause : l'exécuteur libre n'arrête aucun ticket.
   assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+});
+
+test("the regular tick of the service resumes what a dead preview left paused, and leaves the human's", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "preview:4242" });
+  instance(E2).status = "Stopped";
+  keys(E2)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: null, by: "human" });
+  await retryWaitingExecutors({ ctx, cfg, journal, previewAlive: GONE });
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(instance(E2).status, "Stopped");
+});
+
+test("a pause the human asked for keeps its owner when a preview looks at the executor", async () => {
+  busy();
+  sessions[E1] = "idle";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  await humanPause(ctx, p, journal, E1, { by: PREVIEW, sleep: async () => assert.fail("idle") });
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.by, "human");
 });
