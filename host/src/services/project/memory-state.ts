@@ -124,8 +124,8 @@ export async function startAfterBoot(ctx: Context, cfg: ForgeConfig, opts: { upt
       if (!d.start) {
         if (d.paused) continue;
         // Laissée arrêtée par la règle avec une mission : marquée, le minuteur la réessaie (T-37). Arrêtée à la main, jamais.
-        if (holdsMission(mine)) await markMemoryStopped(ctx, m.name);
         ctx.err(`forge api: ${bootLeftLine(m.name, d)}`);
+        if (holdsMission(mine)) await markMemoryStopped(ctx, m.name);
         continue;
       }
       ctx.out(`forge api: starting ${m.name} after the host's start`);
