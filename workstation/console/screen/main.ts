@@ -2929,7 +2929,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2969,7 +2969,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2990,7 +2990,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -3172,6 +3172,10 @@ export default class Console extends View {
   closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
+  /** T-48: the human cancels a sub-task under way: which one, its reason typed, then a yes (ticket.cancel-subtask). */
+  cancelSub: { key: string; host: string | undefined; phase: "pick" | "reason" | "sending"; subtask?: string } | null = null;
+  cancelSubError = "";
+  cancelSubReason: InputState | null = null;
   /** What a ticket waits for (T-12): the ticket whose list of tickets to wait for is open, and why the last change failed. */
   waitsMenu: { key: string; host: string | undefined } | null = null;
   waitsError = "";
@@ -3413,6 +3417,8 @@ export default class Console extends View {
     }
     this.changeText = InputState.new({ placeholder: "Ce qui doit changer…" });
     this.watch("change", this.changeText);
+    this.cancelSubReason = InputState.new({ placeholder: "Pourquoi cette sous-tâche n’a plus lieu d’être…" });
+    this.cancelSubReason.on("change", (_event, cx) => cx.notify()); // Oui, annuler follows the text
     // Pilot answers in its own time, and the missions move on by themselves: the window reads both again
     // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
     cx.timer.every(3000, (cx) => {
@@ -4077,6 +4083,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.cancelSub = null;
+    this.cancelSubError = "";
     this.prioritizing = null;
     this.priorityError = "";
     this.detail = null;
@@ -9688,6 +9696,7 @@ export default class Console extends View {
     const live = this.provisionalAt === null ? issue : null;
     const header = title ? this.header("issues", title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
       h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
+      .when(this.cancelSubtaskControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.cancelSubtaskControl(key, this.requestedHost, live)!))
       .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
       .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
       : this.header("issues", this.projectName(this.requestedHost), h_flex().child("La demande"));
@@ -9738,6 +9747,88 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /** The sub-tasks the human can still cancel on this page (ready or under way), each with the ones stacked on it. */
+  cancellable(key: string): { id: string; status: string; stacked: string[] }[] {
+    const detail = this.detail;
+    if (!detail || detail.issueKey !== key || !detail.plan) return [];
+    const all = detail.plan.tickets;
+    return all.filter((t) => t.status === "ready" || t.status === "in-dev").map((t) => {
+      const stacked = new Set<string>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const x of all) {
+          if (!stacked.has(x.id) && (x.fixes === t.id || stacked.has(x.fixes ?? "") || x.after.some((a) => a === t.id || stacked.has(a)))) { stacked.add(x.id); grew = true; }
+        }
+      }
+      return { id: t.id, status: t.status ?? "ready", stacked: [...stacked] };
+    });
+  }
+
+  /**
+   * Cancel a sub-task (T-48), beside Close: pick it, say why, then a yes. Those stacked on it are named before the yes and
+   * confirmed with it; its executor is released and the ticket goes on (ticket.cancel-subtask, the human's gesture).
+   */
+  cancelSubtaskControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || closedIssue(issue)) return undefined;
+    const options = this.cancellable(key);
+    const mine = this.cancelSub && this.cancelSub.key === key && (host === undefined || this.cancelSub.host === host) ? this.cancelSub : null;
+    if (options.length === 0 && !mine) return undefined;
+    const button = (id: string, label: string, warn: boolean, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(32).px(12).items_center().rounded(9).border_1()
+        .border_color(warn ? "#6B5218" : "#262A33").bg(warn ? "#54461F" : "#20242D").text_size(13).font_semibold()
+        .text_color(warn ? "#F1C25B" : "#C0C6CF").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    const error = this.cancelSubError !== "" ? [div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.cancelSubError)] : [];
+    if (mine?.phase === "sending") return h_flex().flex_none().child(button("subtask-cancel", "Annulation…", false));
+    if (mine?.phase === "reason" && mine.subtask !== undefined) {
+      const one = options.find((o) => o.id === mine.subtask);
+      const reason = this.cancelSubReason?.value().trim() ?? "";
+      const stacked = one?.stacked ?? [];
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().w(260).child(this.cancelSubReason ? Input.new(this.cancelSubReason) : div()))
+        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}`))
+        .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, stacked.length > 0, cx)))
+        .child(button("subtask-cancel-keep", "Non", false, (cx) => { this.cancelSub = null; cx.notify(); }));
+    }
+    if (mine?.phase === "pick") {
+      return h_flex().flex_none().items_center().gap(6)
+        .children(options.map((o) => button(`subtask-cancel-${o.id}`, `${o.id} · ${o.status === "in-dev" ? "en cours" : "prête"}`, false, (cx) => {
+          this.cancelSub = { key, host: mine.host, phase: "reason", subtask: o.id }; this.cancelSubReason?.set_value(""); cx.notify();
+        })))
+        .child(button("subtask-cancel-close", "Fermer", false, (cx) => { this.cancelSub = null; cx.notify(); }));
+    }
+    return h_flex().flex_none().items_center().gap(10).children(error)
+      .child(button("subtask-cancel", "Annuler une sous-tâche", false, (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify();
+        this.cancelSub = { key, host: project, phase: "pick" }; this.cancelSubError = ""; cx.notify();
+      }));
+  }
+
+  /** The confirmed cancellation of a sub-task: ticket.cancel-subtask, then the ticket read again, whatever the answer. */
+  cancelSubtask(key: string, host: string | undefined, reason: string, stacked: boolean, cx: Context) {
+    const asked = this.cancelSub;
+    if (this.page !== "request" || this.requested !== key || asked?.key !== key || asked.phase !== "reason" || asked.subtask === undefined) return void cx.notify();
+    const target = asked.host;
+    if (this.ticketProject() !== target) { this.cancelSub = null; return void cx.notify(); }
+    const subtask = asked.subtask;
+    this.cancelSub = { key, host: target, phase: "sending", subtask };
+    this.cancelSubError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.cancelSubtask", { issueKey: key, subtask, reason, ...(stacked ? { confirm: true as const } : {}), ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return;
+      this.cancelSub = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.cancelSubError = "Forge n’a pas confirmé l’annulation : la console relit le ticket.";
+      else if ("error" in reply) this.cancelSubError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
   }
 
   /**

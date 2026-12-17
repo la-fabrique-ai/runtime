@@ -324,6 +324,13 @@ the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the
 ticket again.
 
+**Cancel a sub-task.** **Annuler une sous-tâche**, beside **Close** while the ticket is in development,
+lists its sub-tasks that are ready or under way; choose one, type why, and **Oui, annuler** sends
+`ticket.cancel-subtask` to the host (as **Cancel sub-task** in the loop of `forge` does, which also asks a reason and a yes).
+The reason is written on the ticket, the executor that holds the sub-task is released, and the ticket goes on. The sub-tasks
+stacked on it are named before the yes and are confirmed with it; they continue without it. A sub-task already done is not
+cancelled.
+
 **The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket. A sub-task an agent returned as without object (`forge-team no-object`) is a line of "needs your attention" with the agent's reason, a fix you asked for first; the console shows nothing else for it, the sub-task being `cancelled`.
 
 **Review before shipping.** In Validation, choose **Relire** to open a
