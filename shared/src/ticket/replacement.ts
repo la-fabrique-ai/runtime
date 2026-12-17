@@ -71,7 +71,9 @@ export function replacementOf(ticketStatus: string, subtasks: readonly ReplaceSu
   const none: StackReplacement = { state: "none", current: null, done: [], next: [], waitsForExecutor: false };
   if (current === undefined) {
     // Une sous-tâche replacée, pas encore revérifiée : le ticket est en dev ou en QA, la QA repasse sur toute la pile.
-    const recheck = replaced.length > 0 && (ticketStatus === "dev" || ticketStatus === "qa");
+    // Une sous-tâche de correctif encore à faire (la QA a trouvé un défaut après) n'est pas un replacement à revérifier :
+    // la raison `rebase` reste sur une sous-tâche finie, seule la pile entière finie le dit.
+    const recheck = replaced.length > 0 && live.every((s) => s.status === "done") && (ticketStatus === "dev" || ticketStatus === "qa");
     for (const s of live) {
       if (recheck && rebase(s) && s.status === "done") waits.set(s.id, "recheck");
       else if (s.status === "ready" && !rebase(s) && (s.runs ?? []).length === 0) waits.set(s.id, "never-started");

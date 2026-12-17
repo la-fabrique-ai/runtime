@@ -31,3 +31,9 @@ test("a sub-task never taken by an executor is not started; one handed back afte
   assert.equal(replacement.state, "none");
   assert.equal(replacementLine(replacement), null);
 });
+
+test("a fix still to do after a replacement is not a replacement to recheck", () => {
+  const { waits, replacement } = replacementOf("dev", [sub("T-1.1", 1, "done", { reason: "rebase" }), sub("T-1.2", 1, "ready", { kind: "fix", runs: [] })]);
+  assert.equal(replacement.state, "none");
+  assert.equal(waits.has("T-1.1"), false);
+});
