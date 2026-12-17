@@ -161,7 +161,11 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   limit in place, in the sum a VM is checked against. `forge team up` prints `WAITING: <instance>…` with
   the memory that is missing. A stopped VM that holds a mission is placed before a VM to create. A paused VM
   never waits and is never started by this rule (nor at the host's start): it counts for nothing while
-  stopped, and its resume is the one that needs its room. If the host's reserve cannot be read, the
+  stopped, and its resume is the one that needs its room: `forge team resume` (and the
+  resume at the end of a preview) checks the same rule, and when the room is gone it says so, starts
+  nothing and leaves the pause in place; run it again once memory is free. A change of a setting
+  (`forge project`, `forge team apply restart`) on a stopped VM that holds a mission is checked the same way:
+  the VM is marked and stays stopped until it fits. If the host's reserve cannot be read, the
   Ansible role's default (640 MiB) counts, never zero. Once the shrinking VM is free and restarted, the
   host creates what waited; if it cannot (no SSH agent for the mirrors, say),
   run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
@@ -177,8 +181,9 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   long as the same rule holds (VM executors only: a container executor restarts with
   Incus as before), counting the control container even if it is not
   back yet. What does not fit stays stopped, and the service says which and by
-  how much on its log (`journalctl --user -u forge-api`); `forge team up` starts
-  it once there is room. The control container is never the one left stopped (it now restarts with the
+  how much on its log (`journalctl --user -u forge-api`), and, for one that holds a mission, in
+  `forge team status` and in the problems of `tickets.list`; the host marks it (an instance key, so the mark survives a restart of the host) and starts it by itself, within a minute,
+  once there is room (and before it creates a VM that waits), and `forge team up` does too. Only a marked VM is retried: a VM that holds a mission and that you stopped by hand is never started by the host, and shows in the same problems as a mission held by a stopped VM. The mark goes when the VM starts. The control container is never the one left stopped (it now restarts with the
   host even if you had stopped it). This
   runs only in the first 15 minutes after the host's start: a service restarted
   later (by `forge team up`) does not turn back on an executor you stopped. An

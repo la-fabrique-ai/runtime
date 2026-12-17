@@ -17,15 +17,19 @@
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import { configSet, listInstancesOrFail } from "../services/incus/incus.ts";
-import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
+import { configSet, configUnset, listInstancesOrFail } from "../services/incus/incus.ts";
+import { MEMORY_STOPPED_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import type { ProjectMember } from "../services/project/project.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { pauseMarked } from "./pause-marks.ts";
 import { createWaitingExecutors } from "../services/project/provision.ts";
+import { projectMembers } from "../services/project/project.ts";
+import { vmFit } from "../services/project/team-memory.ts";
+import { ensureRunning } from "../services/incus/session.ts";
+import { waitAgent } from "../services/incus/incus.ts";
 // Lu à l'appel seulement : missions.ts importe ce fichier.
-import { MISSION_KEY } from "./missions.ts";
+import { MISSION_KEY, VM_START_MS } from "./missions.ts";
 
 // Dans les 120 s de l'orchestrateur, avec de la marge pour le reste de l'assign.
 export const RESTART_WAIT_MS = 90_000;
@@ -115,14 +119,58 @@ export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs
 export const WAITING_RETRY_MS = 60_000;
 let lastRetryFailure = "";
 
-export async function retryWaitingExecutors(d: { ctx: Context; cfg: ForgeConfig }): Promise<void> {
+type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number };
+
+// Une VM qui tient une mission et que la règle a laissée arrêtée faute de place (T-37, MEMORY_STOPPED_KEY) : le même minuteur la démarre dès
+// que la règle de la mémoire le permet, avant toute création (elle reprend sa place d'abord). Chaque VM est
+// décidée sous le verrou des missions, sur l'état relu : une pause (forge team pause), une libération ou
+// une mission écrite entre-temps l'emportent. Une VM en pause n'est jamais démarrée ici : forge team resume.
+export async function startMissionVms(d: RetryDeps): Promise<void> {
+  const { ctx, cfg } = d;
+  if (cfg.project === null) return;
+  let failure: unknown = null;
+  for (const m of projectMembers(cfg.project)) {
+    if (m.kind !== "executor") continue;
+    try {
+      await withMissionLock(async () => {
+        const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
+        const t = instances.find((i) => i.name === m.name);
+        if (t === undefined || t.type !== "virtual-machine") return;
+        // Une marque restée sur une VM qui tourne (démarrée par un autre chemin) : retirée.
+        if (t.status !== "Stopped") {
+          if (t.config[MEMORY_STOPPED_KEY] !== undefined) await configUnset(ctx, m.name, MEMORY_STOPPED_KEY, { timeoutMs: INCUS_MS });
+          return;
+        }
+        // Seule une VM que la règle de la mémoire a laissée arrêtée est réessayée : une VM arrêtée à la main reste arrêtée.
+        if (t.config[MEMORY_STOPPED_KEY] === undefined) return;
+        // Une mission libérée entre-temps : la marque n'a plus d'objet, elle est retirée (le prochain démarrage la retirerait aussi).
+        if ((t.config[MISSION_KEY] ?? "").trim() === "") { await configUnset(ctx, m.name, MEMORY_STOPPED_KEY, { timeoutMs: INCUS_MS }); return; }
+        if (pauseMarked(t.config)) return;
+        if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.inPlace, d.hostMemory)).fits) return;
+        // Le verrou reste tenu jusqu'à l'agent (comme `assign`) : une pause ou une mission ne s'écrit pas à mi-démarrage.
+        await ensureRunning(ctx, m.name, { timeoutMs: INCUS_MS });
+        const wait = d.vmStartMs ?? VM_START_MS;
+        await waitAgent(ctx, m.name, { timeoutMs: wait, delayMs: Math.min(2000, wait / 4) });
+      }, { target: m.name });
+    } catch (e) {
+      failure ??= e;
+    }
+  }
+  if (failure !== null) throw failure;
+}
+
+export async function retryWaitingExecutors(d: RetryDeps): Promise<void> {
   try {
-    await createWaitingExecutors(d.ctx, d.cfg);
+    // Ce qui tient une mission d'abord, puis ce qui attend d'être créé ; l'un qui échoue n'empêche pas l'autre.
+    let first: unknown = null;
+    await startMissionVms(d).catch((e) => { first = e; });
+    await createWaitingExecutors(d.ctx, d.cfg, { ramBytes: d.hostMemory });
+    if (first !== null) throw first;
     lastRetryFailure = "";
   } catch (e) {
     // Un échec durable (l'agent SSH absent) se dit une fois, pas à chaque tour.
     const why = printableText(e instanceof ForgeError ? e.message : "internal error").slice(0, REASON_MAX);
-    if (why !== lastRetryFailure) d.ctx.err(`WARNING: creating the executors that wait for memory failed (${why}): run forge team converge`);
+    if (why !== lastRetryFailure) d.ctx.err(`WARNING: starting or creating the executors that wait for memory failed (${why}): run forge team converge`);
     lastRetryFailure = why;
   }
 }

@@ -341,3 +341,28 @@ test("a container executor and the control never get the place marker", async ()
   assert.equal(await cmdTeam(ctx, ["converge"]), 0);
   assert.deepEqual(placeWrites(ctx), []);
 });
+
+// T-37, point 6 (règle 3 et 4) : forge project / apply restart sur une VM qui tient une mission et qui est
+// arrêtée ne la démarre pas si la place manque ; elle est marquée, et l'hôte la démarre quand la place revient.
+test("apply restart on a stopped VM holding a mission starts it only when its limit fits", async () => {
+  vmProject({ memory: "4GiB" });
+  // 100000 GiB : plus que n'importe quel hôte de test.
+  const huge = vmHost();
+  existingVm(huge, { "user.forge.mission": JSON.stringify(HELD), "limits.memory": "100000GiB" });
+  huge.instances.get("agent-forge")!.get(EXEC)!.status = "Stopped";
+  const ctx = fakeContext({ incus: huge, rules: RULES });
+  assert.equal(await cmdTeam(ctx, ["apply", "restart"], { kvm: KVM }), 0);
+  const vm = huge.instances.get("agent-forge")!.get(EXEC)!;
+  assert.equal(vm.status, "Stopped");
+  assert.ok(!flat(ctx).some((c) => c.includes(`start ${EXEC}`)), flat(ctx).join("\n"));
+  assert.ok((vm.config[RESTART_KEY] ?? "").includes("memory"), JSON.stringify(vm.config));
+  assert.ok(ctx.out_lines.join("\n").includes("WAITING"), ctx.out_lines.join("\n"));
+  assert.ok(ctx.out_lines.join("\n").includes('"waiting":1'), ctx.out_lines.join("\n"));
+
+  const small = vmHost();
+  existingVm(small, { "user.forge.mission": JSON.stringify(HELD) });
+  small.instances.get("agent-forge")!.get(EXEC)!.status = "Stopped";
+  const ctx2 = fakeContext({ incus: small, rules: RULES });
+  assert.equal(await cmdTeam(ctx2, ["apply", "restart"], { kvm: KVM }), 0);
+  assert.ok(flat(ctx2).some((c) => c.includes(`start ${EXEC}`)), flat(ctx2).join("\n"));
+});

@@ -311,7 +311,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
       // Le container s'arrête avec tout ce qui tourne dedans, quelle que soit la fin, avant les reprises.
       await stopPreviewInstance(ctx).catch(() => undefined);
     }
-    const resume = deps.resume ?? ((name: string) => humanResume(ctx, p, Journal.open(journalPath()), name));
+    const resume = deps.resume ?? ((name: string) => humanResume(ctx, cfg, p, Journal.open(journalPath()), name));
     for (const { name, pausing } of paused) {
       let said: string | null = null, failed = "";
       // Une pause interrompue avant d'avoir posé sa marque : on la laisse la poser, puis on l'annule.
