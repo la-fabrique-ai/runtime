@@ -82,6 +82,12 @@ hands out.
 
 The pull request texts are not a command of yours: the QA of the ticket deposits them with `forge-team done --pr-texts-file` ([executors](executors.md)), and `forge ship` shows each one before anything is published.
 
+**Deploy the host and the kit together.** `forge update` does both in one run: it deploys the host's `forge`, then `forge team up` pushes the kit (`forge-team`, the `qa` skill, the instructions) into the containers. Nothing falls back at `done` when only one side is new, and only an `ok` QA is affected (a `ko` carries no text and passes on either side):
+
+- host new, kit older (an executor not yet converged, or a QA session started before the update): the QA's `ok` has no text and `forge-team done` is refused by the host (`qa.prs: an ok report carries the pull request text…`), naming a `--pr-texts-file` the older `forge-team` does not know. The QA cannot pass until `forge team up` brings the kit; nothing is written to the ticket.
+- kit new, host older: the host refuses the `ok` (`unknown field "prs"`); `forge update` fixes it.
+- a ticket whose QA passed before the update, or an adapter that drops the notes, has no text: `forge ship` uses the mechanical text (the sub-task's title, its commits' subjects) and never refuses for it.
+
 To give an executor's memory back to the host without losing anything,
 **pause** it:
 
