@@ -1206,7 +1206,8 @@ const changeCount = (stdout: string) => stdout.split("\n").filter((l) => l.trim(
 // absent d'une lecture fraîche), à tous les appelants de l'hôte : le tour de l'orchestrateur,
 // ses gestes d'événements et `forge team status` ne lancent qu'un `git status` par clone et
 // par fenêtre. Seul « propre » se garde (un clone sale ou illisible se relit), et une
-// lecture déjà en cours se partage. `fresh` lit toujours l'état réel : un rendu
+// lecture déjà en cours se partage (son appelant attend donc au plus ce que la lecture
+// attend : tous lisent avec STATUS_MS, le délai du poste). `fresh` lit toujours l'état réel : un rendu
 // (`done`, `ask`) ne s'appuie jamais sur une valeur gardée ; la préparation et la libération
 // ne passent pas par ici et lisent le clone elles-mêmes. Une mission qui commence ou finit
 // sur l'exécuteur (`forgetCloneStates`) vide ce qui est gardé.
@@ -1863,7 +1864,6 @@ async function handBack(
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }
-  forgetCloneStates(caller.name);
   for (const c of await cloneStates(ctx, caller.name, requireProject(d), STATUS_MS, { fresh: true })) {
     if (c.state === "dirty") {
       // Une QA ne commite rien : elle ne peut que les défaire.

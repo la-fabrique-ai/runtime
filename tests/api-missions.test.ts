@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { clearStaleLocks, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -746,6 +746,23 @@ test("done with tracked changes in any of the executor's clones, or a clone that
     assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
   }
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
+});
+
+// Règle 3 : un état gardé « propre » n'est jamais lu par un rendu ni après une libération.
+test("a kept clean clone state is not what done reads, and a release forgets it", async () => {
+  hold(E1, held());
+  setup([{ match: `${GIT} status --porcelain --untracked-files=no`, stdout: " M package-lock.json\n" },
+    { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  const clean = fakeContext();
+  clean.exec = async () => ({ code: 0, stdout: "", stderr: "" });
+  await cloneStates(clean, E1, cfg.project!);
+  refused(await call(E1, { op: "done" }), /uncommitted changes/);
+  // Kept clean again, then the release: the next read goes to the clone.
+  await cloneStates(clean, E1, cfg.project!);
+  assert.equal(await call(CONTROL, { op: "release", to: E1 }).then((r) => r.ok), true);
+  const before = joined().filter((c) => c.includes("status --porcelain")).length;
+  await cloneStates(ctx, E1, cfg.project!);
+  assert.ok(joined().filter((c) => c.includes("status --porcelain")).length > before);
 });
 
 test("done without a mission is refused", async () => {
