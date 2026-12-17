@@ -1024,8 +1024,10 @@ async function watchUnreturned(
     if (u.nudgedAt === null) {
       if (t - u.since < UNRETURNED_GRACE_MS) continue;
       try {
-        await host.notify(ex.name, "unreturned", m.ticket);
-        u.nudgedAt = t;
+        // Une ligne non tapée n'est pas une relance : on réessaie au tour suivant, et la mission
+        // n'est jamais retirée « sans réponse » sans qu'une relance ait été faite.
+        if (await host.notify(ex.name, "unreturned", m.ticket)) u.nudgedAt = t;
+        else say(report, "host-error", `${where}: the line to hand in was not typed (the session was not ready); trying again next turn`);
       } catch (e) {
         if (!(e instanceof HostError)) throw e;
         say(report, "host-error", `${where}: the line to hand in was not typed: ${e.message}`);

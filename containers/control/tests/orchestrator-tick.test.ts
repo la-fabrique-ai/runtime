@@ -124,9 +124,11 @@ class FakeHost implements HostApi {
   }
   // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
+  // Faux : la ligne n'est pas tapée (`told` faux) tant que `typed` est faux.
+  typed = true;
   async notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
     this.notices.push({ to, what, ticket, subtasks });
-    return true;
+    return this.typed;
   }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
@@ -2760,6 +2762,38 @@ test("T-48: a turn ended without handing in is nudged once, then the mission is 
   assert.ok(clearWaits(refusals, why, "T-2", new Map(), unreturned) >= 1);
   await go();
   assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 3);
+});
+
+test("T-48: a line that was not typed is no nudge: tried again next turn, the mission is never released without one", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  host.typed = false;
+  t += 1_000;
+  await go();
+  // Bien au-delà du délai de retrait : sans relance faite, la mission reste tenue.
+  for (let i = 0; i < 3; i++) {
+    t += UNRETURNED_GRACE_MS + UNRETURNED_AFTER_MS;
+    const r = await go();
+    assert.deepEqual(r.problems.filter((p) => p.code === "agent-silent"), []);
+    assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  }
+  assert.equal(host.notices.length, 3, "tried again each turn");
+  assert.equal(unreturned.get("T-2.1")?.nudgedAt, null);
+  // Une fois tapée, la relance compte, et le retrait suit après le délai.
+  host.typed = true;
+  t += 1_000;
+  await go();
+  assert.equal(host.notices.length, 4);
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  t += UNRETURNED_AFTER_MS;
+  const r = await go();
+  assert.ok(r.problems.some((p) => p.code === "agent-silent"));
 });
 
 test("T-48: an agent that works after the nudge, or that hands in, is left alone; its next finished turn is not nudged again", async () => {
