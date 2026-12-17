@@ -23,7 +23,7 @@ const items = (send: typeof fetch, token = "tok") => studioRequest(new URL("/api
 
 test("a token of another organisation is refused before any request of a bridge, and says how to reconnect", async () => {
   const { send, seen } = studio(ME("autre"));
-  const guarded = organisationGuard({ ...SETTINGS, organisation: "la-fabrique" }, send);
+  const guarded = organisationGuard({ ...SETTINGS, organisation: "acme" }, send);
   await assert.rejects(items(guarded), (e: Error) => e instanceof StudioError && /autre/.test(e.message) && /forge connect studio/.test(e.message));
   // The verdict is kept for this token: /me is not read again, and nothing else left.
   await assert.rejects(items(guarded), StudioError);
@@ -31,8 +31,8 @@ test("a token of another organisation is refused before any request of a bridge,
 });
 
 test("a token of the configured organisation goes through, /me read once per token", async () => {
-  const { send, seen } = studio(ME("la-fabrique"));
-  const guarded = organisationGuard({ ...SETTINGS, organisation: "la-fabrique" }, send);
+  const { send, seen } = studio(ME("acme"));
+  const guarded = organisationGuard({ ...SETTINGS, organisation: "acme" }, send);
   await items(guarded);
   await items(guarded);
   await items(guarded, "other-token");
@@ -41,7 +41,7 @@ test("a token of the configured organisation goes through, /me read once per tok
 
 test("a Studio from before organisations gives none: the token is taken, as before", async () => {
   const { send, seen } = studio({ user: { name: "Alice" }, token: { scope: "write" } });
-  await items(organisationGuard({ ...SETTINGS, organisation: "la-fabrique" }, send));
+  await items(organisationGuard({ ...SETTINGS, organisation: "acme" }, send));
   assert.deepEqual(seen, ["/api/v1/me", "/api/v1/items"]);
 });
 

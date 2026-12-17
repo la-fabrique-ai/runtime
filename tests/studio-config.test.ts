@@ -14,18 +14,18 @@ test("the optional Studio bridge names one HTTPS origin, backlog, epic and proje
 });
 
 test("the Studio bridge may name the organisation its token belongs to, by slug", () => {
-  assert.deepEqual(parse({ ...settings, organisation: "la-fabrique" }).studio, { ...settings, organisation: "la-fabrique" });
-  for (const organisation of ["La Fabrique", "la_fabrique", "-la", "", 7, null]) {
+  assert.deepEqual(parse({ ...settings, organisation: "acme" }).studio, { ...settings, organisation: "acme" });
+  for (const organisation of ["Acme Corp", "acme_corp", "-la", "", 7, null]) {
     assert.throws(() => parse({ ...settings, organisation }), /project\.tickets\.studio\.organisation/);
   }
 });
 
 test("the token's organisation is read from GET /me, absent on a Studio from before organisations", async () => {
   const { studioOrganisation } = await import("../shared/src/ticket/studio-source.ts");
-  assert.deepEqual(studioOrganisation({ organisation: { id: "x", slug: "la-fabrique", name: "La Fabrique" } }), { slug: "la-fabrique", name: "La Fabrique" });
+  assert.deepEqual(studioOrganisation({ organisation: { id: "x", slug: "acme", name: "Acme Corp" } }), { slug: "acme", name: "Acme Corp" });
   assert.equal(studioOrganisation({ user: { name: "Alice" } }), null);
   assert.equal(studioOrganisation({ organisation: null }), null);
-  for (const organisation of ["la-fabrique", { name: "La Fabrique" }, { slug: "../x" }, []]) {
+  for (const organisation of ["acme", { name: "Acme Corp" }, { slug: "../x" }, []]) {
     assert.throws(() => studioOrganisation({ organisation }), /organisation/);
   }
 });
