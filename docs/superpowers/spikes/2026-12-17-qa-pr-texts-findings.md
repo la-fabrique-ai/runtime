@@ -4,9 +4,9 @@ No code changed. Every reference is `path:line` on `main` at 7fd8d554.
 
 ## Where the proposal is written today, by whom
 - **Author: the developer.** The agent instructions require a `## Pull request` section in every dev report, title on the first line, then a blank line, then the body (`containers/common/agent-instructions.md:24`, `containers/executor/executor-prompt.md:16`). A fix updates the proposal of the PR it fixes; a rebase writes none.
-- **Parsing:** `proposalsIn` / `parseProposal` (`shared/src/ticket/review.ts:51-77`). An executor report is read only for its own sub-task; a QA report may name other sub-tasks (`## Pull request <id>`), `review.ts:65-77`.
+- **Parsing:** `proposalsIn` / `parseProposal` (`shared/src/ticket/review.ts:54-78`). An executor report is read only for its own sub-task; a QA report may name other sub-tasks (`## Pull request <id>`), `review.ts:66-78`.
 - **Storage:** the orchestrator (never the agent) stores each as a note `[forge pr] <sub-task>` (`review.ts:20,91`; `containers/control/src/orchestrator/tick.ts:972-979`, `writeProposals`). Called at a dev `done` (`tick.ts:1006`, not for a rebase) and at a QA `done` (`tick.ts:1067`, whatever the verdict, for sections the QA wrote).
-- **Owner:** `prOwner` maps a fix to the sub-task it fixes (`review.ts:80-88`); `proposalsToWrite` skips a text identical to the stored one (`review.ts:111-123`). Only `implementation` sub-tasks get one.
+- **Owner:** `prOwner` maps a fix to the sub-task it fixes (`review.ts:81-89`); `proposalsToWrite` skips a text identical to the stored one (`review.ts:111-123`). Only `implementation` sub-tasks get one.
 - **Why the last fix wins (the brief's complaint):** `proposalsOf` keeps, per sub-task, the last note (`review.ts:95-107`), and each fix's developer rewrites the section from his own work.
 
 ## What the reads return (`prProposals`)
@@ -22,10 +22,10 @@ No code changed. Every reference is `path:line` on `main` at 7fd8d554.
 
 ## The `forge ship` checks stay whole
 This change touches none of them; the text still comes from an agent and leaves under the human's name.
-- **T-24, safe text:** `cleanPrText` (control and invisible characters, `workstation/src/services/git/pr-text.ts:42-47`); `prTextProblems`: bounds 200 / 20 000 (`pr-text.ts:10-11,99-113`), account mentions, disguised characters, references to other repositories, secret shapes (`pr-text.ts:110-125`); a title that is only a block name is dropped (`pr-text.ts:93-95`, `ship.ts:204-208`). Closing keywords are shown apart (`pr-text.ts:140-153`, `ship-texts.ts:62-65`).
-- **T-24, nothing unseen:** every new PR and every open PR whose text differs goes through `confirmTexts` before anything is signed (`ship.ts:129-132`, `ship-texts.ts:34-75`); a text with a problem cannot be published as is (`ship-texts.ts:60-68`); no answer means nothing shipped (`ship-texts.ts:81`).
-- **T-39, mechanical text shown and checked:** `mechanicalPrText` (`workstation/src/services/git/pr.ts:152-165`) goes through the same loop (`ship-texts.ts:44-72`).
-- Gaps, for later sub-tasks: today's fallback takes a several-commit title from the sub-task text (`pr.ts:141-148`, `withAbout`, `step.subtask.text`) — the spec wants the sub-task *title* and the commit subjects (sub-task 3). Nothing here is relaxed.
+- **T-24, safe text:** `cleanPrText` (control and invisible characters, `workstation/src/services/git/pr-text.ts:41-46`); `prTextProblems`: bounds 200 / 20 000 (`pr-text.ts:10-11,99-113`), account mentions, disguised characters, references to other repositories, secret shapes (`pr-text.ts:95-113`); a title that is only a block name is dropped (`pr-text.ts:88-90`, `ship.ts:204-208`). Closing keywords are shown apart (`pr-text.ts:124-134`, `ship-texts.ts:52`).
+- **T-24, nothing unseen:** every new PR and every open PR whose text differs goes through `confirmTexts` before anything is signed (`ship.ts:129-132`, `ship-texts.ts:34-74`); a text with a problem cannot be published as is (`ship-texts.ts:56-66`); no answer means nothing shipped (`ship-texts.ts:71`).
+- **T-39, mechanical text shown and checked:** `mechanicalPrText` (`workstation/src/services/git/pr.ts:152-165`) goes through the same loop (`ship-texts.ts:40-72`).
+- Gaps, for later sub-tasks: today's fallback takes a several-commit title from the sub-task text (`pr.ts:139-150`, `withAbout`, `step.subtask.text`) — the spec wants the sub-task *title* and the commit subjects (sub-task 3). Nothing here is relaxed.
 
 ## Cost for the QA of a long stack, and a bound
 - Extra work: one diff `<base>...<branch>` read per sub-task to ship plus the reports, and one text each. The QA already fetches `team` and walks each sub-task's commits (`containers/common/skills/qa/SKILL.md:32`), so the diffs are read anyway; the extra is writing N texts, each capped at 20 000 characters by `forge ship`.
