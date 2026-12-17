@@ -26,6 +26,19 @@ const REPORT_MARK = /^\[forge report\] (\S+)$/;
 const NO_OBJECT_MARK = /^\[forge no-object\] (\S+)$/;
 export const noObjectText = (subtask: string, reason: string): string => `[forge no-object] ${subtask}\n\n${reason}`;
 
+// T-48 : une sous-tâche annulée par l'humain (ticket.cancel-subtask), avec sa raison. Même forme.
+const CANCELLED_MARK = /^\[forge cancelled\] (\S+)$/;
+export const cancelledText = (subtask: string, reason: string): string => `[forge cancelled] ${subtask}\n\n${reason}`;
+export function cancelledReasonOf(comments: Comment[], subtask: string): string | null {
+  let last: string | null = null;
+  for (const c of comments) {
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer") continue;
+    const lines = c.text.split("\n");
+    if (CANCELLED_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = lines.slice(1).join("\n").trim();
+  }
+  return last;
+}
+
 // Les sous-tâches rendues sans objet, avec la raison de l'agent (la dernière de chacune).
 export function noObjectsOf(comments: Comment[]): { subtask: string; reason: string }[] {
   const by = new Map<string, string>();

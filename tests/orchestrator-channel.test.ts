@@ -1129,3 +1129,60 @@ test("previewed notes the commit on the ticket for forge ship, in its repository
   refusal(await human(d, { op: "previewed", id: "T-1", commit: B, repository: "../web" }), "refused", /repository name/);
   assert.equal(await seen(), A);
 });
+
+// T-48.4 : l'humain annule une sous-tâche en cours (ticket.cancel-subtask). Règles 3 et 1 du dépôt.
+async function underway(): Promise<{ d: ChannelDeps; tickets: Connector; released: string[] }> {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", title: "A sub-task", text: "s2" });
+  const released: string[] = [];
+  d.host = { ...hostSeeing([], [{ name: "exec-1", subtask: "T-1.1" }]), release: async (to: string) => void released.push(to) } as unknown as HostApi;
+  return { d, tickets, released };
+}
+
+test("cancel-subtask: a sub-task under way is closed with its reason, its executor released; a stack above it needs confirm", async () => {
+  const { d, tickets, released } = await underway();
+  const req = { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Its target is gone.", by: "console" };
+  // T-1.2 is stacked on it: refused, nothing written, nobody released.
+  refusal(await human(d, req), "refused", /T-1\.2 is stacked on T-1\.1/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.deepEqual(released, []);
+  const r = await human(d, { ...req, confirm: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(released, ["exec-1"]);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "cancelled");
+  const { comments } = await tickets.listComments({ ticket: "T-1" });
+  assert.equal(comments.filter((c) => c.text.startsWith("[forge cancelled] T-1.1")).length, 1);
+  assert.match(comments.find((c) => c.text.startsWith("[forge cancelled] T-1.1"))!.text, /Its target is gone\./);
+  // The ticket goes on: still in dev, the other sub-task alive.
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+  // Replayed: nothing more is written, the executor is released again only if it still holds it.
+  const again = await human(d, { ...req, confirm: true });
+  assert.equal((again as { already: boolean }).already, true);
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled]")).length, 1);
+});
+
+test("cancel-subtask: the last sub-task left to do cancelled sends the ticket to qa; a done sub-task, another ticket's sub-task and a ticket not in dev are refused", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "done" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.2", reason: "x" }), "phase", /is done/);
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-2.1", reason: "x" }), "not-found", /not a sub-task of T-1/);
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Nothing to do.", confirm: true })).ok, true);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "phase", /is qa/);
+});
+
+test("cancel-subtask: a host that does not answer writes nothing", async () => {
+  const { d, tickets } = await underway();
+  d.host = null;
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true }), "refused", /host does not answer/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.some((c) => c.text.startsWith("[forge cancelled]")), false);
+});
+
+test("cancel-subtask is a reserved verb: the Pilot's channel does not take it", async () => {
+  const { d } = await underway();
+  const r = await ask(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true });
+  assert.equal(r.ok, false);
+});
