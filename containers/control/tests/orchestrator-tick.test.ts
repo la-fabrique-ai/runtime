@@ -12,7 +12,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
@@ -2900,20 +2900,91 @@ test("trois préparations de suite en échec : a est mis de côté et signalé, 
   assert.equal(prep.has("a"), false);
 });
 
-// T-58.2 : un refus « sans doute une lecture de forge » ne met jamais l'exécuteur de côté, tant de fois soit-il répété ;
-// la mission reste donnée à un autre tour, et un vrai git qui traîne se compte toujours.
-test("un refus qui peut être une lecture de forge n'est pas compté : a reste essayé bien après trois refus", async () => {
+// T-58.2 / T-58.7 : un refus « sans doute une lecture de forge » est un échec de préparation sans le compte :
+// la mission va à l'exécuteur suivant dans le même tour, aucune entrée dans `refusals`, aucun `retryAt`, rien de côté.
+const READ_REFUSAL = (to: string) => new HostError(`${to}: cannot prepare the clone of web: ${PROBABLY_A_READ}: a git (git) started less than 10 s ago keeps running in ${to}`);
+
+test("règle 3 : une sous-tâche refusée en lecture par a passe à b dans le même tour ; une seule Map refusals gardée, aucun délai posé", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.failAssign = (_m, to) => (to === "a" ? READ_REFUSAL("a") : null);
+  const prep = new Map();
+  const refusals = new Map<string, number>();
+  const r = await turn({ tickets, host, cursor: memCursor(), prep, refusals });
+  assert.deepEqual(r.assigned, [{ subtask: "T-2.1", executor: "b" }]);
+  assert.equal(refusals.size, 0);
+  assert.equal(r.problems.some((p) => p.retryAt !== null), false);
+  assert.equal(await status(tickets, "T-2.1"), "in-dev");
+});
+
+test("règle 3 : deux exécuteurs refusés en lecture : aucun délai, la sous-tâche est reprise au tour suivant, sans compte", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  let busy = true;
+  host.failAssign = (_m, to) => (busy ? READ_REFUSAL(to) : null);
+  const prep = new Map();
+  const refusals = new Map<string, number>();
+  const cursor = memCursor();
+  const r1 = await turn({ tickets, host, cursor, prep, refusals });
+  assert.deepEqual(r1.assigned, []);
+  assert.equal(refusals.size, 0);
+  assert.equal(r1.problems.some((p) => p.retryAt !== null), false);
+  assert.equal(await status(tickets, "T-2.1"), "ready");
+  busy = false;
+  const r2 = await turn({ tickets, host, cursor, prep, refusals });
+  assert.ok(r2.assigned.some((x) => x.subtask === "T-2.1"));
+  assert.equal(prep.has("a"), false);
+});
+
+test("règle 3, la QA : refusée en lecture par a, elle part sur b dans le même tour, sans délai dans refusals", async () => {
+  const { tickets, cursor } = await finished("qa");
+  const host = new FakeHost(["a", "b"]);
+  host.failAssign = (m, to) => (m.kind === "qa" && to === "a" ? READ_REFUSAL("a") : null);
+  const refusals = new Map<string, number>();
+  const r = await turn({ tickets, host, cursor, prep: new Map(), refusals });
+  assert.equal(host.assigned.at(-1)?.to, "b");
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+  assert.equal(refusals.size, 0);
+  assert.equal(r.problems.some((p) => p.retryAt !== null), false);
+});
+
+test("règle 3, la QA : refusée en lecture par tous, aucun délai, reprise au tour suivant", async () => {
+  const { tickets, cursor } = await finished("qa");
+  const host = new FakeHost(["a"]);
+  let busy = true;
+  host.failAssign = (m, to) => (busy && m.kind === "qa" ? READ_REFUSAL(to) : null);
+  const refusals = new Map<string, number>();
+  const prep = new Map();
+  await turn({ tickets, host, cursor, prep, refusals });
+  assert.equal(refusals.size, 0);
+  busy = false;
+  await turn({ tickets, host, cursor, prep, refusals });
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+});
+
+test("règle 3 : des refus de lecture de suite sur un même exécuteur : jamais mis de côté, une ligne dès READ_REFUSALS_REPORTED, effacée par une réussite", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);
-  host.failAssign = () => new HostError(`a: cannot prepare the clone of web: ${PROBABLY_A_READ}: a git (git) started less than 10 s ago keeps running in a`);
+  let busy = true;
+  host.failAssign = () => (busy ? READ_REFUSAL("a") : null);
   const prep = new Map();
   const cursor = memCursor();
-  for (let i = 0; i < PREPARE_FAILURES_ASIDE + 2; i++) {
+  const lines = async () => {
     host.calls = [];
     const r = await turn({ tickets, host, cursor, prep, refusals: new Map() });
-    assert.equal(host.calls.filter((c) => c.startsWith("assign a")).length, 1, `tour ${i + 1}`);
-    assert.equal(r.problems.some((p) => p.code === "executor-failing"), false);
+    assert.equal(host.calls.filter((c) => c.startsWith("assign a")).length, 1, "a est toujours essayé");
+    return r.problems.filter((p) => p.code === "executor-failing");
+  };
+  for (let i = 1; i < READ_REFUSALS_REPORTED; i++) assert.equal((await lines()).length, 0, `refus ${i}`);
+  for (let i = 0; i < 3; i++) {
+    const l = await lines();
+    assert.equal(l.length, 1);
+    assert.match(l[0]!.text, /^a: \d+ preparations in a row were cut by a young git/);
+    assert.doesNotMatch(l[0]!.text, /^a: set aside/);
   }
+  assert.equal(prep.get("a").until, null);
+  busy = false;
+  await lines();
   assert.equal(prep.has("a"), false);
 });
 

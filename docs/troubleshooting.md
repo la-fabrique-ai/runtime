@@ -48,14 +48,17 @@ and the `*.lock` under `refs/`, in the clone's `.git`, its submodules and its wo
 but only when no git runs in the executor, and it follows no link. It writes what it
 removed in the journal and in a `[forge host]` note on the ticket. Forge itself runs short
 `git status` reads in an executor (the console, `forge team status`, the orchestrator), so
-the host looks again, for up to 10 seconds, before it concludes that a git runs. A git that
+the host looks again, for about 2 seconds (4 looks, 0.5 s apart; never more than 3 seconds of waiting plus the look in progress, which is cut after 8 seconds), before it concludes that a git runs. This wait happens while the host serves one command at a time, so it is kept short. A git that
 is still there and is older than 10 seconds is not a read by forge (a read is cut after 8
 seconds): the refusal says `a git is still running … for more than 10 s`, nothing is touched,
 and it counts against the executor: wait for it to end, or stop it
 (`incus exec <executor> -- pkill -u 1001 git`). A young git that is still there at the last look
-is refused as `probably a read by forge`: nothing is touched, the mission goes to another
-executor, and this does not count against the executor; the next turn tries again, so do not stop
-any git for it. A git that times out, or a lock the host cannot clear, counts as before. An executor that fails three missions in
+is refused as `probably a read by forge`: nothing is touched, the mission goes to the next free
+executor in the same turn, no delay is put on the sub-task, and this does not count against the
+executor; the next turn tries again, so do not stop any git for it. If the same executor is cut
+this way 3 times in a row, one `executor-failing` line says so (still nothing is set aside, and it
+goes away at its next successful preparation): look at what runs there
+(`incus exec <executor> -- ps -u 1001 -o etimes,args`). A git that times out, or a lock the host cannot clear, counts as before. An executor that fails three missions in
 a row is set aside for 15 minutes and signalled by one line under its own name; fix
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
 and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).

@@ -143,13 +143,19 @@ const LOST: readonly string[] = ["exited", "lost"];
 // l'autre, ce compte (en mémoire, comme `refusals` : un redémarrage l'oublie).
 export const PREPARE_FAILURES_ASIDE = 3;
 export const PREPARE_ASIDE_MS = 15 * 60_000;
-export type PrepareFault = { count: number; last: string; until: number | null };
+// `reads` : les refus « sans doute une lecture de forge » de suite sur cet exécuteur ; ils ne comptent
+// pas dans `count` et ne mettent rien de côté, mais passé READ_REFUSALS_REPORTED une ligne le dit.
+export const READ_REFUSALS_REPORTED = 3;
+export type PrepareFault = { count: number; last: string; until: number | null; reads?: number };
 
 // Les sous-tâches dont l'assign a échoué ce tour-ci (leur id, et la marque d'un
 // exécuteur resté sans réponse), et ce que les préparations de clone ont dit.
 class Failed extends Set<string> {
   // Les exécuteurs dont une préparation a échoué ce tour-ci, avec le motif.
   readonly prepared = new Map<string, string>();
+  // Les exécuteurs dont un refus de lecture a coupé la préparation ce tour-ci : la mission va au suivant,
+  // sans refus de la sous-tâche ni problème écrit (le refus n'est ni compté, ni daté).
+  readonly readRefused = new Set<string>();
   private readonly prep: Map<string, PrepareFault>;
   private readonly clock: () => number;
   constructor(prep: Map<string, PrepareFault>, clock: () => number) {
@@ -160,10 +166,17 @@ class Failed extends Set<string> {
   fault(to: string, reason: string): void {
     const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
     f.count += 1;
+    f.reads = 0;
     f.last = reason;
     if (f.count >= PREPARE_FAILURES_ASIDE) f.until = this.clock() + PREPARE_ASIDE_MS;
     this.prep.set(to, f);
     this.prepared.set(to, reason);
+  }
+  readRefusal(to: string): void {
+    const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
+    f.reads = (f.reads ?? 0) + 1;
+    this.prep.set(to, f);
+    this.readRefused.add(to);
   }
   succeeded(to: string): void {
     this.prep.delete(to);
@@ -919,7 +932,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         report.qa.push({ ticket: q.ticket.id, verdict: "started" });
         break;
       }
-      if (failed.prepared.has(to)) continue;
+      if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
       refused(key, to, !failed.has(unansweredBy(to)));
       break;
     }
@@ -948,7 +961,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         break;
       }
       // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
-      if (failed.prepared.has(to)) continue;
+      if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
       // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
       if (failed.has(id)) {
         refused(id, to, !failed.has(unansweredBy(to)));
@@ -971,6 +984,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what to do)`);
     } else if (failed.prepared.has(name)) {
       say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
+    } else if ((f.reads ?? 0) >= READ_REFUSALS_REPORTED) {
+      // Une suite sans fin de git jeunes : jamais comptée, jamais de côté, mais dite.
+      say(report, "executor-failing",
+        `${name}: ${f.reads} preparations in a row were cut by a young git that may be a read by forge, so no mission started there; nothing is set aside, ` +
+        `the next turn looks again: if it lasts, look at what runs in ${name} (incus exec ${name} -- ps -u 1001 -o etimes,args)`);
     }
   }
 
@@ -1598,7 +1616,7 @@ async function launch(
   } catch (e) {
     failed.add(s.id);
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isReadRefusal(e.message)) failed.add(unansweredBy(to)); // sans doute une lecture de forge : ni compté, ni signalé, ce tour-ci seulement hors du choix
+    if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // sans doute une lecture de forge : comme un échec de préparation sans le compte, la mission va au suivant
     else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
     else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     if (stillHeld) return false;
@@ -1844,7 +1862,7 @@ async function launchQa(
     cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isReadRefusal(e.message)) failed.add(unansweredBy(to)); // voir l'assign d'une sous-tâche
+    if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // voir l'assign d'une sous-tâche
     else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
     else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;

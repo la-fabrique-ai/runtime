@@ -2009,6 +2009,24 @@ test("a young git still there at the last look: refused as probably a read, noth
   assert.equal(psCalls(), 1);
 });
 
+// T-58.7 : le garde tourne sous exclusive() et sous le verrou de mission : sa borne en temps coupe avant
+// la borne en regards quand les `ps` sont lents, et le message ne dit pas « seen N times » alors.
+test("the guard's wait is bounded in time: slow looks cut it before the number of looks, and the refusal says so", async () => {
+  setup();
+  processes[E1] = "    1 git\n";
+  let clock = 0;
+  const realNow = Date.now;
+  Date.now = () => (clock += 1_000); // each look costs one second of the guard's time
+  try {
+    await assert.rejects(clearStaleLocks(ctx, E1, "web", { looks: 100, everyMs: 1 }),
+      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && !/seen \d+ times/.test(e.message));
+  } finally {
+    Date.now = realNow;
+  }
+  assert.ok(psCalls() < 5, `looked ${psCalls()} times`);
+  assert.equal(lockScripts().length, 0);
+});
+
 test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {
   processes[E1] = "FAIL";
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };

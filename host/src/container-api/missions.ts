@@ -1068,14 +1068,20 @@ export function boundedNames(names: string[]): string[] {
 // une lecture, ou le git d'un agent : rien n'est retiré tant qu'il tourne, mais le garde
 // regarde de nouveau, `looks` fois à `everyMs`, et ne conclut qu'à un instant sans git.
 // Toujours un git jeune au bout : refus « sans doute une lecture de forge », qui ne met
-// pas l'exécuteur de côté. L'attente est bornée (looks × everyMs) ; un verrou n'est jamais
-// retiré sous un git vu.
-export const GUARD_LOOK = { looks: 10, everyMs: 1_000 };
+// pas l'exécuteur de côté. Le garde tourne sous `exclusive()` et sous le verrou de mission : tout
+// `done`, `ask`, `release` et `replace` des autres exécuteurs attend pendant qu'il regarde. L'attente est
+// donc courte et bornée dans le temps : au plus `looks` regards espacés de `everyMs`, et jamais plus de
+// looks × everyMs × 1,5 de pause plus le dernier `ps` en cours (STATUS_MS) : 2 s de regards et 3 s de
+// borne en temps avec GUARD_LOOK, 11 s au pire (un `ps` qui n'ose pas répondre), contre 10 à 23 s avant.
+// Un git jeune encore là au bout est un refus qui ne coûte rien à l'exécuteur : mieux vaut le dire vite
+// que bloquer les autres. Un verrou n'est jamais retiré sous un git vu.
+export const GUARD_LOOK = { looks: 4, everyMs: 500 };
 export async function clearStaleLocks(
   ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number } = GUARD_LOOK,
 ): Promise<string[]> {
   // Un `ps` lent ne rallonge pas l'attente : passé ce délai, le regard en cours est le dernier.
-  const until = Date.now() + look.looks * look.everyMs * 1.5;
+  const started = Date.now();
+  const until = started + look.looks * look.everyMs * 1.5;
   for (let i = 0; ; i++) {
     const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "etimes=", "-o", "comm="], { timeoutMs: STATUS_MS });
     if (ps.timedOut || ps.code !== 0) {
@@ -1091,9 +1097,13 @@ export async function clearStaleLocks(
       throw new CloneFault(`a git is still running in ${to} (${names}) and has been for more than ${READ_GIT_MAX_S} s, longer than a read by forge lasts: nothing is touched; ` +
         `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
     }
-    if (i + 1 >= look.looks || Date.now() >= until) {
+    const byTime = i + 1 < look.looks && Date.now() >= until;
+    if (i + 1 >= look.looks || byTime) {
+      const seen = byTime
+        ? `still there after ${Math.round((Date.now() - started) / 1000)} s, the time the guard may wait`
+        : `seen ${look.looks} times in ${Math.round(look.looks * look.everyMs / 1000)} s`;
       throw new CloneFault(`${PROBABLY_A_READ}: a git (${names}) started less than ${READ_GIT_MAX_S} s ago keeps running in ${to}, ` +
-        `seen ${look.looks} times in ${Math.round(look.looks * look.everyMs / 1000)} s: nothing is touched, the next try looks again`);
+        `${seen}: nothing is touched, the next try looks again`);
     }
     await new Promise((res) => setTimeout(res, look.everyMs));
   }
