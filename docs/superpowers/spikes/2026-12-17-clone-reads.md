@@ -31,6 +31,10 @@ Oui, par construction : le tour de l'orchestrateur lit `status` d'un exécuteur 
 
 Ni orchestrateur, ni Incus, ni exécuteur libre dans cette VM : la cadence et la collision se lisent dans le code, la durée du `git status` se mesure sur un clone de ce dépôt, pas sur l'hôte chargé du brief.
 
+## `ps -o etimes=` dans un exécuteur (doute sur lxcfs, levé)
+
+Le doute : lxcfs, qui présente `/proc` du container, pourrait fausser l'âge d'un processus que `ps -o etimes=` lit, donc le garde qui compte sur cet âge. Vérifié par l'humain sur l'hôte réel, en lecture seule, dans un exécuteur en VM et dans un container : `ps -o etimes=` rend le bon âge (un `sleep 2` est lu à 2 s). Le doute n'est plus ouvert : l'âge lu par `ps` se fie.
+
 ## Conclusion
 
 La cause du brief tient (le garde prend le `git status` de forge pour un git, rien ne l'en distingue ni ne l'exclut) ; seul l'appelant « console » est faux. Pas de `forge-team ask`.
