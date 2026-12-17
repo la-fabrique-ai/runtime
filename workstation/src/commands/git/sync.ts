@@ -1,12 +1,13 @@
 // `forge sync`, on the human's machine (conflicts and sync spec, §5.4): one
 // pass that refreshes what the host cannot refresh by itself, then tells it
 // which pull requests are merged.
-//   1. each repository without a deploy key: `forge team sync <name>` on the
-//      host, the agent forwarded in a connection of its own (the one with a
-//      key, the host refreshes alone). Only a pass the human asks for does it
-//      (`forge sync`, the console's button): `--watch` never forwards the
-//      agent, so nothing runs in the background with the personal key. It
-//      says which repositories it leaves, why, and the remedy (a deploy key);
+//   1. each repository, by level: with a deploy key the host refreshes it alone
+//      (level 1); else with gh logged in and a known working clone, this machine
+//      reads GitHub with gh and pushes the result to the host's mirror (level 2,
+//      `forge team receive`: no agent, so `--watch` does it too); else
+//      `forge team sync <name>` with the agent forwarded in a connection of its own
+//      (level 3, only a pass the human asks for: `--watch` never forwards the
+//      agent). It says which repositories it leaves, why, and the remedy;
 //   2. the tickets in `pr-review`, and the state of each of their pull
 //      requests, read with gh (no key of the human's reaches the host);
 //   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
@@ -21,6 +22,7 @@ import { retryDelayMs } from "../../services/host/backoff.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { chooseLevel, endPushed, knownClone, pushRepository, type DeclaredRepository } from "../../services/git/mirror-push.ts";
 import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
@@ -31,17 +33,17 @@ export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop
 // itself (this pass neither does nor checks it), and for a repository a watch
 // leaves to the human's own `forge sync` (`by` "manual"). `tickets` : null when the pull
 // requests could not be read, `ticketsError` saying why.
-type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "manual"; error: string | null };
+type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "machine" | "manual"; error: string | null };
 type TicketPass = { id: string; merged: number; total: number; done: boolean };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 const p = (s: string) => printableText(s);
 // Why a watch leaves a repository without a deploy key, and what to do (the console says the same).
-export const MANUAL_WHY = "no deploy key, so only your SSH agent can fetch it, and nothing in the background uses that";
+export const MANUAL_WHY = "no deploy key, and no gh login with a known clone to refresh it from your machine, so only your SSH agent can fetch it, and nothing in the background uses that";
 export const MANUAL_REMEDY = "give it a deploy key (forge project) so the host refreshes it itself, or run forge sync";
 
 // The repositories the host declares, kept for the console (which names those a watch leaves).
-function writeMirrors(host: string, declared: { name: string; deployKey: boolean }[], say: (l: string) => void): void {
+function writeMirrors(host: string, declared: { name: string; deployKey: boolean; pushed?: boolean }[], say: (l: string) => void): void {
   try {
     writeSyncMirrors(host, declared);
   } catch (e) {
@@ -132,13 +134,34 @@ async function run(
 ): Promise<Pass> {
   const at = new Date().toISOString();
   const repositories: RepoLine[] = [];
+  const clones = new Map<string, string | null>();
   const declared = refresh ? await readRepositories(ctx, host) : [];
-  if (refresh) writeMirrors(host.name, declared, say);
+  const gh = await ghReady(ctx);
+  const levels = new Map<string, number>();
   for (const r of declared) {
-    if (r.deployKey) {
+    const clone = r.deployKey || gh !== null ? null : await knownClone(ctx, host, r);
+    levels.set(r.name, chooseLevel(r, { ghReady: gh === null, clone: clone !== null, cloud: host.kind === "cloud" }));
+    clones.set(r.name, clone);
+  }
+  if (refresh) writeMirrors(host.name, declared.map((r) => ({ name: r.name, deployKey: r.deployKey, pushed: levels.get(r.name) === 2 })), say);
+  for (const r of declared) {
+    const level = levels.get(r.name);
+    if (level === 1) {
       repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
       say(`${r.name}: refreshed by the host (deploy key)`);
       continue;
+    }
+    if (level === 2) {
+      // Read with gh here, pushed to the host's mirror: no agent forwarded, so a watch does it too.
+      const error = await pushRepository(ctx, host, r, clones.get(r.name)!);
+      repositories.push({ name: r.name, refreshed: error === null, by: "machine", error });
+      say(error === null ? `${r.name}: refreshed by this machine (gh)` : `${r.name}: not refreshed: ${error}`);
+      continue;
+    }
+    // Level 3. A note that this machine pushes it no longer holds: the host reads it again by itself.
+    if (r.pushed === true) {
+      const ended = await endPushed(ctx, host, r.name);
+      if (ended !== null) say(`${r.name}: ${ended}`);
     }
     if (watch) {
       repositories.push({ name: r.name, refreshed: null, by: "manual", error: MANUAL_WHY });
@@ -152,7 +175,6 @@ async function run(
     if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
   const tickets: TicketPass[] = [];
-  const gh = await ghReady(ctx);
   if (gh !== null) {
     say(`pull requests not read: ${gh}`);
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
@@ -213,7 +235,7 @@ async function run(
 
 // What the host declares (`forge team repositories`); a host that does not
 // answer is Unreachable.
-async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name: string; deployKey: boolean }[]> {
+async function readRepositories(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {
   const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
   if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
@@ -229,10 +251,10 @@ async function readRepositories(ctx: Context, host: LaptopHost): Promise<{ name:
     throw new VersionMismatch(`${host.name} answers version ${version} of a list of repositories, not 1: update forge on this machine or on ${host.name}`, 1, version);
   }
   if (version !== 1 || !Array.isArray(list) ||
-    !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.deployKey === "boolean")) {
+    !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.repo === "string" && typeof x.deployKey === "boolean")) {
     throw new ForgeError(`${host.name} answered something that is not a list of repositories: update forge on this machine or on ${host.name}`);
   }
-  return list as { name: string; deployKey: boolean }[];
+  return list as DeclaredRepository[];
 }
 
 // null when refreshed; the reason otherwise. A cloud host never gets the agent.
