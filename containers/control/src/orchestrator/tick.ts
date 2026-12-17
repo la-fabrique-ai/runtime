@@ -1040,6 +1040,11 @@ async function closeWithoutObject(
   if (last === undefined || last.reason !== reason.trim()) {
     await tickets.addComment({ ticket, author, kind: "note", subtask: s.id, text: noObjectText(s.id, reason.trim()) });
   }
+  // Ses demandes ouvertes (la question qui l'a peut-être précédée) sont répondues : sinon le ticket,
+  // compté en attente de l'humain (`waiting`), ne recevrait ni QA ni mission. Rejoué, plus rien d'ouvert.
+  for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => r.subtask === s.id)) {
+    await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} was returned as having no object: nothing is left to answer.\n`, by: author });
+  }
   await closeRuns(tickets, report, ticket, executor === null ? { subtask: s.id } : { executor, subtask: s.id }, "released");
   await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
   s.status = "cancelled";
