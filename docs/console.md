@@ -112,6 +112,25 @@ every turn of three seconds; and the alias `forge` writes (`ServerAliveInterval 
 `ServerAliveCountMax 3`) makes a dead shared connection fail in fifteen seconds
 instead of forty-five.
 
+**What it reads, and when.** One list per host (`tickets.list`, one git command on
+the host for every ticket) answers the menu, the counters and the missions. It is
+read every six seconds while the console page is in front, every fifteen while
+Pilot or a browser is in front (the menu goes on), and at once when the page
+comes back in front. A ticket's page, and Suivi's team, are read every six
+seconds and only while they are on screen: a ticket behind Pilot, or Suivi once
+left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
+`status` for the team, started together, whose answer also feeds the page's
+team): no second reading of the mission follows. After a gesture, the reading it
+concerns starts at once. Briefs reads the folders and their tickets at each
+visit, and the files and texts of a folder only the first time (a folder
+deposited from here reads its own).
+
+A ticket already opened shows its last reading at once, with a line saying how old
+it is and that the console is reading it again; a ticket never read shows its title,
+from the list, while it is read. While that line is there, Close, the priority and what the
+ticket waits for are not offered: a gesture starts from a state read, never from
+the one kept.
+
 A sub-task that waits for its ticket to be replaced on its base is not shown as
 work to do: its card says what it waits for (never started, to be replaced,
 waiting for an executor, being replaced, to be rechecked by the QA), and the

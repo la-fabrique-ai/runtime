@@ -350,6 +350,10 @@ export function oldLine(old: { since: number; failed: boolean }, now: number): s
  * host down) every `RETRY_TICKS`: nothing is relaunched at each turn into the void.
  */
 export const RETRY_TICKS = 5;
+/** The turns (3 s) between two readings of what the page in front shows, and of the lists, in front or hidden behind Pilot. */
+export const MISSION_TICKS = 2;
+export const LIST_TICKS = 2;
+export const LIST_HIDDEN_TICKS = 5;
 export function readsThisTick(ticks: number, up: boolean | undefined): boolean {
   return up !== false || ticks % RETRY_TICKS === 0;
 }
@@ -907,6 +911,13 @@ export function sinceLine(at: string, now: number): string {
 }
 
 /** Since when, short, as a line of the side menu says it: minutes, hours, then days. */
+/** How long ago a reading was made, in words ("12 s", "3 min"). */
+export function ageText(at: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  return seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`;
+}
+
 export function shortSince(at: string, now: number): string {
   const minutes = Math.floor((now - Date.parse(at)) / 60_000);
   if (!Number.isFinite(minutes)) return "";
@@ -3330,6 +3341,9 @@ export default class Console extends View {
   /** The fields whose text this copy took back from the store and the operator has not touched since. */
   untouched: Partial<Record<Field, true>> = {};
 
+  /** Whether the console page was in front at the last turn: coming back to it reads what it shows at once. */
+  wasFront = true;
+
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
@@ -3405,20 +3419,32 @@ export default class Console extends View {
       this.openPilotAtStart(cx);
       this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden (Pilot's page is set right there too)
       if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
-      this.follow(cx);
-      this.ticks++;
-      // The missions at each tick; the issues and the projects less often, a host that failed at each tick.
-      // A host or an inventory that fails is tried again every RETRY_TICKS, not at each turn.
-      if (this.ticks % 10 === 0 || (this.projectsError && this.ticks % RETRY_TICKS === 0)) this.loadProjects(cx);
-      this.relist(cx, this.ticks);
-      for (const host of this.hosts()) if (this.ticks % 5 === 0) this.readIssues(host, cx);
-      this.tellNow(); // a list that grew old since the last reading is told as such, though no page was drawn
-      // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
-      if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); }
-      else if (this.page === "request") this.readTeam(this.requestedHost, cx); // the Plan's header names every executor
-      if (this.ticks % 5 === 0) for (const host of this.hosts()) this.readMirrors(host, cx);
+      this.readTurn(cx);
     });
     this.refresh(cx);
+  }
+
+  /** The readings of one turn (3 s): only what is due, and only for the page in front (docs/console.md, « Ce que la console relit »). */
+  readTurn(cx: Spawner) {
+    this.ticks++;
+    // What is on screen is read, and what is not is not: a ticket behind Pilot's page, Suivi once left, read nothing.
+    // The side menu alone keeps reading the lists, more slowly. A page back in front is read at once.
+    const front = tabOf(shared("console.tab")) === "console";
+    const back = front && !this.wasFront;
+    this.wasFront = front;
+    const due = (every: number) => this.ticks % every === 0;
+    if (front && (back || due(MISSION_TICKS))) this.follow(cx);
+    // A host or an inventory that fails is tried again every RETRY_TICKS, not at each turn.
+    if (due(10) || (this.projectsError && due(RETRY_TICKS))) this.loadProjects(cx);
+    // One list per host answers the menu, the counters and the missions: one `tickets.list` on the host.
+    if (back || due(front ? LIST_TICKS : LIST_HIDDEN_TICKS)) this.relist(cx, this.ticks);
+    this.tellNow(); // a list that grew old since the last reading is told as such, though no page was drawn
+    // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
+    if (front && (back || due(MISSION_TICKS))) {
+      if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); }
+      // A ticket's page takes the team from its own reading (`crew`): one `status` per turn.
+    }
+    if (front && due(10)) for (const host of this.hosts()) this.readMirrors(host, cx);
   }
 
   /** Each keystroke in a field: its text is bound to what the field shows now, and kept (`typed`); then drawn again. */
@@ -3665,7 +3691,7 @@ export default class Console extends View {
     if (this.page === "issues") this.readLaunch(this.hostOnScreen(), cx); // Prévisualiser is offered once the project has a launch list
     if (this.page === "briefs") for (const host of this.hosts()) this.readBriefs(host, cx);
     this.loadProjects(cx);
-    for (const host of this.hosts()) { this.readIssues(host, cx); this.readMirrors(host, cx); }
+    for (const host of this.hosts()) this.readMirrors(host, cx);
     this.relist(cx);
   }
 
@@ -3767,7 +3793,6 @@ export default class Console extends View {
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
-        for (const host of this.hosts()) this.readIssues(host, cx);
         this.relist(cx);
       }
       this.tellNow();
@@ -3793,59 +3818,50 @@ export default class Console extends View {
     this.tellNow();
   }
 
+  /**
+   * One reading of a host's list (`issues.list`: one `tickets.list` on the host) gives the issues and, from them, the
+   * missions, the menu and the counters: the same list is never read twice for two uses.
+   */
   readIssues(host: string | undefined, cx: Spawner) {
     const name = `issues:${host ?? ""}`;
     if (this.inflight.has(name)) return;
     this.inflight.add(name);
+    const asked = ++this.clock;
     cx.spawn(async (cx) => {
       const reply = await call("issues.list", host ? { host } : {});
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
       ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
-      lists.issuesError = "error" in reply ? reply.error.message : "";
+      const error = "error" in reply ? reply.error.message : "";
+      lists.issuesError = error;
+      lists.missionsError = error;
       if ("data" in reply) {
         lists.issues = reply.data.map((issue) => ({ ...issue, host: issue.host ?? host }));
         lists.issuesProblems = reply.problems ?? [];
-      }
-      this.rebuild();
-      cx.notify();
-    });
-  }
-
-  /** Reads the missions of every host again, each on its own. */
-  relist(cx: Spawner, ticks?: number) {
-    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) this.readMissions(host, cx);
-  }
-
-  readMissions(host: string | undefined, cx: Spawner) {
-    const name = `missions:${host ?? ""}`;
-    if (this.inflight.has(name)) return;
-    this.inflight.add(name);
-    const asked = ++this.clock;
-    cx.spawn(async (cx) => {
-      const reply = await call("missions.list", host ? { host } : {});
-      this.inflight.delete(name);
-      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
-      const lists = this.listsOf(host);
-      ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
-      lists.missionsError = "error" in reply ? reply.error.message : "";
-      if ("data" in reply) lists.missionsAt = Date.now();
-      // A mission whose stage was given by a later answer keeps it: this list was read before.
-      if ("data" in reply) {
+        lists.missionsAt = Date.now();
         lists.missionsProblems = reply.problems ?? [];
-        lists.missions = reply.data.map((one) => {
-          const mission = { ...one, host: one.host ?? host };
+        // A mission whose stage was given by a later answer keeps it: this list was read before.
+        lists.missions = lists.issues.flatMap((issue) => {
+          if (!issue.missionStage) return [];
+          const { key, title, missionStage, waits, waitingSince, working, subtasks, problems, phase } = issue;
+          const mission: Mission = { issueKey: key, title, stage: missionStage, host: issue.host, phase,
+            ...(waits ? { waits } : {}), ...(waitingSince ? { waitingSince } : {}), ...(working ? { working } : {}), ...(subtasks ? { subtasks } : {}), ...(problems?.length ? { problems } : {}) };
           const id = ticketId(mission.host, mission.issueKey);
           const known = this.mission(mission.issueKey, mission.host);
-          if (known && asked < (this.stamps.get(id) ?? 0)) return { ...mission, stage: known.stage };
+          if (known && asked < (this.stamps.get(id) ?? 0)) return [{ ...mission, stage: known.stage }];
           this.stamps.set(id, asked);
-          return mission;
+          return [mission];
         });
       }
       this.rebuild();
       cx.notify();
     });
+  }
+
+  /** Reads every host's list again, each on its own (a host that failed is tried again every RETRY_TICKS). */
+  relist(cx: Spawner, ticks?: number) {
+    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) this.readIssues(host, cx);
   }
 
   /** Reads a host's team (its Pilot and its executors) for the Suivi page. */
@@ -4083,9 +4099,25 @@ export default class Console extends View {
     this.requestFor = undefined;
     this.fieldFrom = {};
     this.adopted.clear();
+    // The page shows what is known at once, marked as such, and is read once: the last reading of this ticket, if any.
+    const known = this.lastRead.get(ticketId(host, key));
+    this.provisionalAt = known?.at ?? null;
+    if (known) { this.issue = known.issue ?? null; this.detail = known.detail ?? null; }
     cx.notify();
-    this.follow(cx);
     this.readIssue(turn, key, host, cx);
+  }
+
+  /** The last reading of each ticket opened (its issue, its mission and when), shown at once on the next opening: never without saying so (`provisionalAt`). */
+  lastRead = new Map<string, { issue?: IssueDetail; detail?: MissionDetail; at: number }>();
+  /** When the reading the page on screen shows was made, while the page waits for a new one; null once it is current. */
+  provisionalAt: number | null = null;
+
+  remember(host: string | undefined, key: string, part: { issue?: IssueDetail; detail?: MissionDetail }) {
+    const id = ticketId(host, key);
+    const before = this.lastRead.get(id);
+    this.lastRead.delete(id);
+    this.lastRead.set(id, { ...before, ...part, at: Date.now() });
+    if (this.lastRead.size > 20) this.lastRead.delete(this.lastRead.keys().next().value!);
   }
 
   /**
@@ -4096,6 +4128,7 @@ export default class Console extends View {
   readIssue(turn: number, key: string, host: string | undefined, cx: Spawner) {
     const channel = issueChannel(host, key);
     const seq = readTicket(channel);
+    const sends = this.sends;
     cx.spawn(async (cx) => {
       const reply = await call("issues.show", { key, ...(host ? { host } : {}) });
       if (turn !== this.opens) return; // the operator opened a page again meanwhile
@@ -4103,9 +4136,25 @@ export default class Console extends View {
         if (!this.issue && !this.issueError) this.readIssue(turn, key, host, cx);
         return void cx.notify();
       }
-      if ("data" in reply) { this.issue = reply.data; this.ticketProject(); }
-      else this.issueError = reply.error.message;
-      this.follow(cx); // a mission that already left the list is known from its issue's stage
+      let applied = false;
+      if ("data" in reply) {
+        const { mission, ...issue } = reply.data;
+        this.issue = issue;
+        this.issueError = "";
+        this.provisionalAt = null;
+        this.remember(host, key, { issue });
+        this.ticketProject();
+        // The same reading carries the mission: one `ticket.read` opens the page. A gesture on its way, or an engine
+        // that gave none, leaves it to the reading of the mission (`follow`).
+        if (mission && sends === this.sends && !this.busy()) {
+          this.staged(mission, ++this.clock);
+          this.detailError = "";
+          this.read(mission);
+          this.remember(host, key, { detail: mission });
+          applied = true;
+        }
+      } else this.issueError = reply.error.message;
+      if (!applied) this.follow(cx); // a mission that already left the list is known from its issue's stage
       cx.notify();
     });
   }
@@ -4141,7 +4190,7 @@ export default class Console extends View {
       const moved = "data" in reply && this.staged(reply.data, asked);
       if (!moved && error === this.detailError && ("error" in reply || JSON.stringify(reply.data) === JSON.stringify(this.detail))) return;
       this.detailError = error;
-      if ("data" in reply) this.read(reply.data);
+      if ("data" in reply) { this.read(reply.data); this.provisionalAt = null; this.remember(host, key, { detail: reply.data }); }
       cx.notify();
     });
   }
@@ -4214,6 +4263,7 @@ export default class Console extends View {
       }
     }
     this.detail = detail;
+    if (detail.crew) this.listsOf(detail.host).team = detail.crew; // the team came with the ticket: no second `status`
     this.ticketProject(); // the first project named is kept as soon as a reading is accepted, whatever tab draws next
   }
 
@@ -7014,7 +7064,9 @@ export default class Console extends View {
       lists.briefSetsError = "error" in sets ? sets.error.message : "";
       if ("data" in sets) {
         lists.briefSets = sets.data.sets;
-        for (const one of sets.data.sets) this.readBriefFiles(host ?? "", one.set, cx, again);
+        // A visit reads the list of folders and their tickets again; the files and texts already read are not (a folder
+        // deposited from here reads its own files), only those of a folder not seen yet.
+        for (const one of sets.data.sets) this.readBriefFiles(host ?? "", one.set, cx);
       }
       cx.notify();
       const tickets = await call("briefs.tickets", of);
@@ -9628,12 +9680,16 @@ export default class Console extends View {
     const title = issue?.title ?? mission?.title;
     // The page on screen: the one chosen, else the stage the mission has reached.
     const tab: Tab = this.tab || defaultTab(stage, this.reached(created), this.detail && isOnScreen(this.detail, key, this.requestedHost) ? this.detail : null);
+    // A reading older than the page's opening is shown as such, and no gesture starts from it (Close, priority, what it waits for).
+    const live = this.provisionalAt === null ? issue : null;
     const header = title ? this.header("issues", title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
-      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, issue)!))
-      .when(this.priorityControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, issue)!))
-      .when(this.closeControl(key, this.requestedHost, issue) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, issue)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
+      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
+      .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
+      .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
       : this.header("issues", this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
+    const waiting = this.provisionalAt === null ? [] : [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112").text_size(13.5).text_color("#F1C25B")
+      .child(`${this.issueError || this.detailError ? `Relecture impossible : ${this.issueError || this.detailError} · ` : ""}État lu il y a ${ageText(this.provisionalAt, Date.now())} : la console relit le ticket.`)];
     if (created && tab !== "request") {
       // The questions and the spec are local: they never wait for the tracker.
       const detail = this.detail;
@@ -9641,14 +9697,14 @@ export default class Console extends View {
       const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
         .text_size(13.5).text_color("#F1C25B").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
           : "Votre réponse est enregistrée, mais le reste de la page date d’avant elle : la console relit le ticket.")] : [];
-      return [header, this.steps(true, tab), ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
+      return [header, this.steps(true, tab), ...waiting, ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
         // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
         : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
         : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
         : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail)];
     }
     if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F1C25B" : "#9AA2AD")];
-    return [header, this.steps(created), this.requestBody(issue, created)];
+    return [header, ...waiting, this.steps(created), this.requestBody(issue, created)];
   }
 
   /**

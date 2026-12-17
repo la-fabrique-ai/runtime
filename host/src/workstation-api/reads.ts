@@ -5,6 +5,7 @@
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
+import { HOST_GIT_CWD } from "../services/git/mirror.ts";
 import { branchRecord } from "../services/git/branch-records.ts";
 import { briefsDir, isSetFolder, isSetName, readStoreFile } from "../services/briefs/store.ts";
 import { listSet } from "../../../shared/src/workstation-api/briefs-archive.ts";
@@ -35,6 +36,7 @@ import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/re
 import { readControl } from "./control.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
+const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
 import { pausedFor } from "../container-api/pause-marks.ts";
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
@@ -47,18 +49,20 @@ export async function memberStatuses(
   label: (m: ProjectMember, held: HeldMission | null | "unreadable") => string = () => "",
 ): Promise<{ members: ProjectMemberStatus[]; rows: string[][]; controlUp: boolean }> {
   const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
-  const members: ProjectMemberStatus[] = [];
-  const rows: string[][] = [];
-  for (const m of projectMembers(p)) {
+  // Chaque membre se lit pour lui-même (session, orchestrateur, clones) : ils partent ensemble, et les avertissements
+  // se rendent dans l'ordre des membres.
+  const reads = await Promise.all(projectMembers(p).map(async (m) => {
+    const warnings: string[] = [];
+    const warn2 = (line: string) => { warnings.push(line); };
     const inst = instances.get(m.name);
     const held = m.kind === "executor" ? heldMission(inst) : null;
-    if (held === "unreadable") warn?.(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
+    if (held === "unreadable") warn2(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
     const paused = m.kind === "executor" && pausedFor(inst?.config, held !== null && held !== "unreadable", inst?.status === "Running");
     const session = paused ? "paused" : inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
     // L'agent attend à son écran (l'écran de confiance de Claude Code, une
     // question) : la mission n'avance plus sans l'humain.
     if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
-      warn?.(`WARNING: ${m.name} holds ${held.subtask} but its agent is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
+      warn2(`WARNING: ${m.name} holds ${held.subtask} but its agent is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
     }
     // Un exécuteur libre dont un clone a des changements suivis refuserait
     // toute mission : l'API le dit `unknown` à l'orchestrateur, qui ne lui en
@@ -66,7 +70,7 @@ export async function memberStatuses(
     if (warn !== null && m.kind === "executor" && held === null && inst?.status === "Running") {
       for (const c of await cloneStates(ctx, m.name, p)) {
         if (c.state === "clean") continue;
-        warn(c.state === "dirty"
+        warn2(c.state === "dirty"
           ? `WARNING: ${m.name} is free but /workspace/${c.repository} has uncommitted changes: it gets no mission until they are committed or discarded.`
           : `WARNING: ${m.name} is free but git status in /workspace/${c.repository} failed or did not answer: it gets no mission until it does.`);
       }
@@ -82,17 +86,19 @@ export async function memberStatuses(
     const waits = inst?.config[RESTART_KEY];
     if (vm) row.vm = true;
     if (waits !== undefined) row.restart = waits;
-    members.push(row);
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
     const failed = inst?.config[RESTART_FAILED_KEY];
     if (failed !== undefined) {
       text = `${text}; its restart failed`;
-      warn?.(`WARNING: ${m.name} waits for a restart and the host could not do it (${printableText(failed)}): it gets no mission until ` +
+      warn2(`WARNING: ${m.name} waits for a restart and the host could not do it (${printableText(failed)}): it gets no mission until ` +
         `that is fixed and forge team converge restarts it.`);
     }
-    rows.push([m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text]);
-  }
+    return { row, warnings, line: [m.name, vm ? `${m.kind} (vm)` : m.kind, inst?.status ?? "Missing", session, text] };
+  }));
+  const members: ProjectMemberStatus[] = reads.map((r) => r.row);
+  const rows: string[][] = reads.map((r) => r.line);
+  if (warn !== null) for (const r of reads) for (const line of r.warnings) warn(line);
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };
 }
 
@@ -108,10 +114,16 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
   const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
   const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: string[] };
-  const lines = [];
-  for (const { stack, rebasing, ...line } of tickets) {
-    lines.push({ ...line, ...(await baseState(ctx, p, stack, rebasing === true)) });
-  }
+  // Une seule commande git par miroir répond pour tous les tickets, au lieu d'un `git rev-parse` par ticket.
+  const wanted = tickets.map(({ stack, rebasing }) => baseWanted(p, stack, rebasing === true));
+  const asked = new Map<string, Set<string>>();
+  for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
+  const tips = new Map<string, Map<string, string>>();
+  await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
+  const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
+    const w = wanted[i]!;
+    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state) };
+  });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...problems] };
 }
@@ -121,23 +133,45 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
 // d'origine : `current` s'il y est posé, `behind` sinon ; null sans branche
 // posée (ni fiche ni `builtOn`) ou sans pile. `repository` : le owner/repo,
 // pour forge sync.
-export async function baseState(
-  ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean,
-): Promise<{ base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null }> {
+type BaseState = { base: "current" | "behind" | "rebasing" | null; baseBranch: string | null; repository: string | null };
+// Ce que l'état de la base d'un ticket demande : sa réponse toute faite, ou la pointe d'une réf d'un miroir à lire
+// (`tip`) et comment conclure une fois lue (`settle`).
+export function baseWanted(p: ProjectConfig, stack: unknown, rebasing: boolean):
+  { state: BaseState; tip?: undefined; settle?: undefined } | { tip: { mirror: string; ref: string }; settle: (tip: string | null) => BaseState; state?: undefined } {
   const s = stack as { repository?: unknown; branch?: unknown; base?: unknown } | null | undefined;
   if (typeof s !== "object" || s === null || typeof s.repository !== "string" || typeof s.branch !== "string" || typeof s.base !== "string" ||
     !Object.hasOwn(p.repositories, s.repository)) {
-    return { base: null, baseBranch: null, repository: null };
+    return { state: { base: null, baseBranch: null, repository: null } };
   }
   const repository = p.repositories[s.repository]!.repo;
   const plain = s.base.startsWith("stack:") ? null : s.base;
-  if (plain === null) return { base: null, baseBranch: null, repository };
-  if (rebasing) return { base: "rebasing", baseBranch: plain, repository };
+  if (plain === null) return { state: { base: null, baseBranch: null, repository } };
+  if (rebasing) return { state: { base: "rebasing", baseBranch: plain, repository } };
   const builtOn = branchRecord(s.repository, s.branch)?.builtOn ?? null;
-  if (builtOn === null) return { base: null, baseBranch: plain, repository };
-  const tip = await mirrorTip(ctx, repoOriginMirror(s.repository), `refs/heads/${plain}`);
-  if (tip === null) return { base: null, baseBranch: plain, repository };
-  return { base: tip === builtOn ? "current" : "behind", baseBranch: plain, repository };
+  if (builtOn === null) return { state: { base: null, baseBranch: plain, repository } };
+  return {
+    tip: { mirror: repoOriginMirror(s.repository), ref: `refs/heads/${plain}` },
+    settle: (tip) => tip === null ? { base: null, baseBranch: plain, repository } : { base: tip === builtOn ? "current" : "behind", baseBranch: plain, repository },
+  };
+}
+
+export async function baseState(ctx: Context, p: ProjectConfig, stack: unknown, rebasing: boolean): Promise<BaseState> {
+  const w = baseWanted(p, stack, rebasing);
+  return w.tip ? w.settle(await mirrorTip(ctx, w.tip.mirror, w.tip.ref)) : w.state;
+}
+
+// Les pointes de plusieurs réfs d'un même miroir, par un seul git (`for-each-ref`) : une réf absente n'y est pas.
+export async function mirrorTips(ctx: Context, mirror: string, refs: string[]): Promise<Map<string, string>> {
+  const r = await ctx.exec(["git", `--git-dir=${mirror}`, "for-each-ref", "--format=%(objectname) %(refname)", ...refs],
+    { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
+  if (r.timedOut) throw new ForgeError(`git for-each-ref in ${mirror} timed out after ${GIT_MS / 1000} s`);
+  const tips = new Map<string, string>();
+  if (r.code !== 0) return tips;
+  for (const line of r.stdout.split("\n")) {
+    const [sha, ref] = line.trim().split(" ");
+    if (sha && ref) tips.set(ref, sha);
+  }
+  return tips;
 }
 
 // Les commentaires de la réponse de `forge-team ticket` : sans eux, le dernier
@@ -155,8 +189,11 @@ export function ticketComments(id: string, t: unknown): Comment[] {
 // de mission.
 export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<"ticket.read">) {
   const id = params.id;
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
-  const m = await readControl(ctx, ["forge-team", "mission", id, "--json"]);
+  // Les deux lectures du contrôle ne s'ordonnent pas : elles partent ensemble.
+  const [t, m] = await Promise.all([
+    readControl(ctx, ["forge-team", "ticket", id, "--json"]),
+    readControl(ctx, ["forge-team", "mission", id, "--json"]),
+  ]);
   const reply = t as {
     ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
     problems?: { text: string; retryAt: string | null }[];

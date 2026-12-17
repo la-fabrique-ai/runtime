@@ -1336,7 +1336,7 @@ test("journey (8b): a host without forge rpc reaches the side menu as a forge to
   h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }, { host: "b", name: "B", reachable: true }] } : outdated;
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   page.tell();
   const nav = h.view({ part: "nav" });
@@ -1345,24 +1345,24 @@ test("journey (8b): a host without forge rpc reaches the side menu as a forge to
   assert.doesNotMatch(textIn(h.draw(nav)), /missions illisibles · a/);
 });
 
-const oneMission = { issueKey: "T-1", host: "a", title: "Un", stage: "prepare" };
+const oneMission = { key: "T-1", host: "a", title: "Un", status: "spec", missionStage: "prepare" };
 
 test("journey (8c): a list read while the page is hidden reaches the side menu without any redraw of the page", async () => {
   const h = harness();
   const page = h.view({ part: "page" });
   const nav = h.view({ part: "nav" });
   let missions: unknown = { data: [] };
-  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? missions : failed;
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "issues.list" ? missions : failed;
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
   // No `render` of the page from here on: Pilot is in front. The reading alone tells the menu.
   missions = { data: [oneMission] };
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   nav.adopt();
   assert.deepEqual(nav.missions.map((one: { issueKey: string }) => one.issueKey), ["T-1"]);
-  missions = { data: [{ ...oneMission, stage: "develop" }] };
-  h.act(page, () => page.readMissions("a", h.cx));
+  missions = { data: [{ ...oneMission, missionStage: "develop" }] };
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   nav.adopt();
   assert.equal(nav.missions[0].stage, "develop");
@@ -1373,15 +1373,15 @@ test("journey (8d): a list that could not be read again keeps its rows and the s
   const page = h.view({ part: "page" });
   const nav = h.view({ part: "nav" });
   let missions: unknown = { data: [oneMission] };
-  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? missions : failed;
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "issues.list" ? missions : failed;
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   nav.adopt();
   assert.equal(nav.oldBy.size, 0); // a fresh list says nothing
   missions = { error: { code: "failed", message: "délai dépassé" } };
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   nav.adopt();
   assert.equal(nav.missions.length, 1); // the rows stay
@@ -1389,7 +1389,7 @@ test("journey (8d): a list that could not be read again keeps its rows and the s
   assert.equal(typeof nav.oldBy.get("a")?.since, "number");
   // The reading that comes back clears it.
   missions = { data: [oneMission] };
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   nav.adopt();
   assert.equal(nav.oldBy.size, 0);
@@ -1399,10 +1399,10 @@ test("a list too old is told as old by the page's tick, whatever drew", async ()
   const h = harness();
   const page = h.view({ part: "page" });
   const nav = h.view({ part: "nav" });
-  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? { data: [oneMission] } : failed;
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "issues.list" ? { data: [oneMission] } : failed;
   h.act(page, () => page.loadProjects(h.cx));
   await flush();
-  h.act(page, () => page.readMissions("a", h.cx));
+  h.act(page, () => page.readIssues("a", h.cx));
   await flush();
   page.hostLists.get("a").missionsAt = Date.now() - LIST_OLD_AFTER - 1000;
   page.tellNow();
@@ -6121,4 +6121,66 @@ test("Briefs: the entries are computed from the files and tickets the page alrea
   held.shift()!({ data: { host: "forge-a", set: "docs", entries: [], gone: [] } });
   await flush();
   assert.equal(seen["briefs.entries"]!.length, 2);
+});
+
+// ---- T-38.5: fewer readings, nothing read for a page that is not on screen (rule 3) ----------------------------------
+
+const mission729 = { issueKey: "T-1", host: "a", title: "Un", stage: "develop", crew: [] };
+const issue1 = { key: "T-1", host: "a", title: "Un", status: "todo", description: "", missionStage: "develop" };
+const known = { data: [{ host: "a", name: "A", reachable: true }] };
+
+async function opened() {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  h.state.engine = (action) => action === "projects.list" ? known : action === "issues.show" ? { data: { ...issue1, mission: mission729 } } : failed;
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  return { h, page };
+}
+
+test("opening a ticket reads it once: one issues.show carries the mission, no missions.show follows", async () => {
+  const { h, page } = await opened();
+  h.calls.length = 0;
+  h.act(page, () => page.open("T-1", h.cx, "a"));
+  await flush();
+  assert.equal(h.calls.filter((call) => call.action === "issues.show").length, 1);
+  assert.equal(h.calls.filter((call) => call.action === "missions.show").length, 0);
+  assert.equal(page.detail?.stage, "develop");
+  assert.equal(page.provisionalAt, null);
+});
+
+test("a ticket opened again shows its last reading at once, marked as old, and starts from the reading alone", async () => {
+  const { h, page } = await opened();
+  h.act(page, () => page.open("T-1", h.cx, "a"));
+  await flush();
+  const slow = deferred();
+  h.state.engine = (action) => action === "issues.show" ? slow.promise : failed;
+  h.act(page, () => page.open("T-1", h.cx, "a"));
+  assert.equal(page.issue?.key, "T-1"); // not an empty page
+  assert.equal(typeof page.provisionalAt, "number");
+  assert.equal(page.detail?.stage, "develop");
+  slow.resolve({ data: { ...issue1, title: "Deux", mission: { ...mission729, title: "Deux" } } });
+  await flush();
+  assert.equal(page.provisionalAt, null);
+  assert.equal(page.issue?.title, "Deux");
+});
+
+test("a page that is not in front reads nothing of its own; the menu's list alone goes on, slowly; back in front, it is read at once", async () => {
+  const { h, page } = await opened();
+  h.act(page, () => page.open("T-1", h.cx, "a"));
+  await flush();
+  h.state.engine = (action) => action === "projects.list" ? known : action === "issues.list" ? { data: [issue1] } : action === "missions.show" ? { data: mission729 } : { data: [] };
+  h.store.set("console.tab", "pilot");
+  h.calls.length = 0;
+  for (let turn = 0; turn < 4; turn++) { h.act(page, () => page.readTurn(h.cx)); await flush(); }
+  const asked = (action: string) => h.calls.filter((call) => call.action === action).length;
+  assert.equal(asked("missions.show"), 0);
+  assert.equal(asked("team.list"), 0);
+  assert.equal(asked("missions.list"), 0);
+  h.store.set("console.tab", "console");
+  h.calls.length = 0;
+  h.act(page, () => page.readTurn(h.cx));
+  await flush();
+  assert.equal(asked("missions.show"), 1);
+  assert.equal(asked("issues.list"), 1);
 });
