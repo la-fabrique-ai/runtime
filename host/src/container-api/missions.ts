@@ -620,6 +620,10 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
     const out = await run(d, caller, req);
     if (out.quiet) return out.reply(0);
     // `done` a écrit sa ligne lui-même, dans la file d'`exclusive()`.
+    if (out.skipped !== undefined) {
+      const id = d.journal.append(entryFields(caller, req, "refused", out.skipped), d.now()).id;
+      return out.reply(id);
+    }
     const id = out.entry?.id ?? d.journal.append({ ...entryFields(caller, req, "ok", null), ...(out.note !== undefined && { summary: out.note }) }, d.now()).id;
     return out.reply(id);
   } catch (e) {
@@ -685,7 +689,8 @@ export const returnedNotice = (ticket: string): string =>
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
-type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string };
+// `skipped` : le geste n'a rien fait (un `tell` qui n'a rien tapé) ; le journal le dit `refused`, avec cette raison.
+type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string; skipped?: string };
 
 const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
 const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
@@ -737,6 +742,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "tell": {
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
+      let why = "";
       try {
         if (req.what === "fixes-created" || req.what === "returned") {
           notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
@@ -755,9 +761,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
+        why = e.message;
       }
-      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
-      return { reply: () => ({ ok: true, told }) };
+      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session. Une ligne
+      // qui n'a rien tapé n'est pas `ok` au journal : `refused`, avec la raison ; la réponse reste ok.
+      return { reply: () => ({ ok: true, told }), ...(told ? {} : { skipped: why }) };
     }
     case "usage": {
       requireExecutor(req.executor);
