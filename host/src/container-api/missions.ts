@@ -542,8 +542,8 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
 // Les textes de pull request d'une QA réussie (T-49) : un titre d'une ligne et
 // une description par sous-tâche de ce ticket, une fois chacune, dans les bornes
 // de `forge ship` ; l'hôte ne juge ni la langue ni le contenu. Un ko n'en porte
-// aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, l'hôte
-// ne le sait pas : l'orchestrateur, qui tient la pile, le vérifie à la réception.
+// aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, `handBack` le
+// vérifie au done contre la pile de la mission (`ships`) ; l'orchestrateur le revérifie à la réception.
 const PR_TITLE_MAX = 200;
 const PR_BODY_MAX = 20_000;
 const PR_TEXTS_MAX = 50;
