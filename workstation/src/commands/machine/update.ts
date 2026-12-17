@@ -83,6 +83,10 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
   const checkout = opts.checkout ?? repoRoot();
   const now = (opts.now ?? (() => new Date()))();
   const host = await selectHost(ctx, opts.host);
+  // Un hôte rattaché n'a ni inventaire ni compte d'admin sur ce poste : Ansible n'y tourne pas.
+  if (host.attached) {
+    throw new ForgeError(`${host.name} was installed from another computer and attached here: update it from the computer that installed it (forge update there)`);
+  }
   // Avant tout appel : un hôte à moitié installé se reprend par forge install.
   if (!stepsFor(host.kind).every((s) => host.done.includes(s))) {
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
@@ -101,8 +105,21 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
 
 async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
   // What the host runs: what it says (a second machine never deployed it), else what this machine deployed.
-  const old = await hostForgeCommit(ctx, host);
+  const asked = await hostForgeCommit(ctx, host);
   const head = await checkoutHead(ctx, checkout);
+  // L'hôte n'a pas dit son commit : sans lui, rien ne prouve qu'on avance. Refus, sauf --force après un oui.
+  if (asked.kind === "failed") {
+    ctx.out(`${host.name} did not say which commit it runs: ${asked.why}`);
+    if (!force) {
+      ctx.out(`Nothing was deployed on ${host.name}: fix that, then forge update --host ${host.name}. To deploy this checkout anyway: forge update --host ${host.name} --force.`);
+      return 1;
+    }
+    if ((await ctx.prompt.confirm(`Deploy ${short(head || undefined)} on ${host.name} without knowing what it runs?`)) !== true) {
+      ctx.out(`Nothing was deployed on ${host.name}.`);
+      return 1;
+    }
+  }
+  const old = asked.kind === "known" ? asked.commit : undefined;
   // forge update goes forward: a checkout that does not contain what the host runs (older, divergent, or a
   // commit this clone never saw even after a fetch) is refused, and --force goes on after a yes.
   if (head && old && head !== old) {

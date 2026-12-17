@@ -14,11 +14,16 @@ export const short = (sha: string | undefined): string => (sha ? sha.slice(0, 7)
 // l'hôte (en retard) ; diverged: ni l'un ni l'autre ; unknown: ce clone n'a pas ce commit, même après un fetch.
 export type Relation = "descendant" | "behind" | "diverged" | "unknown";
 
-// Le commit que l'hôte fait tourner : ce qu'il dit, sinon ce que ce poste a déployé. undefined : inconnu.
-export async function hostForgeCommit(ctx: Context, host: LaptopHost): Promise<string | undefined> {
+// Le commit que l'hôte fait tourner. L'hôte répond avec un commit : c'est lui. Il répond sans commit (une forge
+// plus ancienne que `hello`) : le dernier que ce poste y a déployé, ou undefined. Tout autre échec (hôte muet,
+// refus, forge trop ancienne pour `hello`) est `failed` : on ne se rabat pas sur un commit que ce poste a peut-être
+// gardé d'avant, l'hôte a pu changer depuis.
+export type HostCommit = { kind: "known"; commit: string | undefined } | { kind: "failed"; why: string };
+
+export async function hostForgeCommit(ctx: Context, host: LaptopHost): Promise<HostCommit> {
   const a = await callHost(ctx, host, "hello", {});
-  if (a.ok && a.data.commit) return a.data.commit;
-  return host.deployed;
+  if (!a.ok) return { kind: "failed", why: a.error.message };
+  return { kind: "known", commit: a.data.commit || host.deployed };
 }
 
 export async function relation(ctx: Context, checkout: string, head: string, theirs: string): Promise<Relation> {
@@ -42,7 +47,8 @@ export async function behindAction(ctx: Context, host: LaptopHost, checkout = re
   try {
     const r = await ctx.exec(["git", "-C", checkout, "rev-parse", "HEAD"]);
     const head = r.code === 0 ? r.stdout.trim() : "";
-    const theirs = head ? await hostForgeCommit(ctx, host) : undefined;
+    const asked = head ? await hostForgeCommit(ctx, host) : undefined;
+    const theirs = asked?.kind === "known" ? asked.commit : undefined;
     if (!head || !theirs || head === theirs) return null;
     const rel = await relation(ctx, checkout, head, theirs);
     if (rel !== "behind" && rel !== "unknown") return null;

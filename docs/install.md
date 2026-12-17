@@ -423,7 +423,8 @@ host does not exist yet. `attach` then reads the project, asks where your clone 
 is (or "not here"), writes the brief set's text files into a folder you choose (never over a file
 that exists) and, on macOS, offers the console. Nothing runs on the host but reads of the protocol.
 `forge detach <name>` takes it all off this computer, after a yes, and leaves the host alone.
-A host attached this way is updated from the computer that installed it.
+A host attached this way is updated from the computer that installed it: `forge update` here refuses it, and says so
+(see [updating](updating.md)).
 
 ## Remote host
 

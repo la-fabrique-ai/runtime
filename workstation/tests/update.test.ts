@@ -38,7 +38,10 @@ function host(o: Partial<LaptopHost> = {}): LaptopHost {
 }
 
 const ROWS = JSON.stringify({ members: [{ name: "agent-control", present: true }] });
+// Un hôte qui répond à hello sans commit (une forge plus ancienne) : le poste se rabat sur ce qu'il a déployé.
+const HELLO_NO_COMMIT: ExecRule = { match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: null, verbs: [] } })}\n` };
 const rules = (head = NEW, ancestor = 1): ExecRule[] => [
+  HELLO_NO_COMMIT,
   { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${head}\n` },
   { match: `merge-base --is-ancestor ${OLD} ${head}`, code: ancestor === 0 ? 1 : 0 },
   { match: `merge-base --is-ancestor ${head} ${OLD}`, code: ancestor },
@@ -158,6 +161,7 @@ test("a host that stops answering after the converge exits 2", async () => {
   host();
   let status = 0;
   const ctx = fakeContext({ rules: [
+    HELLO_NO_COMMIT,
     { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${NEW}\n` },
     { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 0 },
     { match: "hc --version", stdout: `hc ${HC_MIN_VERSION}\n` },
@@ -280,4 +284,27 @@ test("a clone behind the host is an action of the block, and a clone ahead of it
   assert.match((await behindAction(behind, h, CHECKOUT))?.why?.[0] ?? "", /newer than this clone/);
   const ahead = fakeContext({ rules: [hello, { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${OLD}\n` }, { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 0 }] });
   assert.equal(await behindAction(ahead, h, CHECKOUT), null);
+});
+
+test("a host that does not answer hello is not guessed from what this machine deployed: refused, --force after a yes", async () => {
+  host({ deployed: OLD });
+  const silent: ExecRule = { match: "'forge-host' 'rpc'", code: 255, stderr: "ssh: connect timed out" };
+  const refused = fakeContext({ rules: [silent, ...rules(NEW).slice(1)] });
+  assert.equal(await run(refused), 1);
+  assert.deepEqual(refused.attachCalls, []);
+
+  const no = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [false] });
+  assert.equal(await cmdUpdate(no, { checkout: CHECKOUT, now: () => NOW, force: true }), 1);
+  assert.deepEqual(no.attachCalls, []);
+
+  const yes = fakeContext({ rules: [silent, ...rules(NEW).slice(1)], answers: [true] });
+  assert.equal(await cmdUpdate(yes, { checkout: CHECKOUT, now: () => NOW, force: true }), 0);
+  assert.ok(attached(yes).some((c) => c.startsWith("ansible-playbook")));
+});
+
+test("an attached host is refused in plain words, before any call", async () => {
+  host({ attached: true, done: ["vm", "ssh", "identity", "claude", "setup", "image"] });
+  const ctx = fakeContext({ rules: rules() });
+  await assert.rejects(run(ctx), /installed from another computer/);
+  assert.deepEqual(ctx.attachCalls, []);
 });

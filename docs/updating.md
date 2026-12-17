@@ -20,7 +20,9 @@ contain it (older, diverged, or a commit this clone never saw, even after a `git
 names that commit and deploys nothing. `forge update --force` goes on after a question that says it goes
 back or diverges; a no deploys nothing. It works the same from a second workstation that never deployed
 the host. When your clone is behind the host, `forge attach` and `forge sync` say so in their "To do next"
-block (`git pull`). A host whose
+block (`git pull`). Only a host that answers `hello` without a commit falls back on the commit this machine deployed; any
+other failure to learn it (a silent host, a refusal, a forge too old to know `hello`) is refused, and `forge update` deploys nothing unless you add `--force` and answer yes. A host attached with `forge attach`
+is refused in plain words: update it from the computer that installed it. A host whose
 install did not finish is refused, with the command that resumes it.
 
 When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
