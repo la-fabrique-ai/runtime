@@ -109,7 +109,7 @@ export function certificateServes(
 // ssh-keygen's -V time, in UTC: YYYYMMDDHHMMSSZ.
 const stamp = (d: Date): string => `${d.toISOString().slice(0, 19).replace(/[-:T]/g, "")}Z`;
 
-function writePrivate(path: string, text: string): void {
+export function writePrivate(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.forge-tmp`;
   writeFileSync(tmp, text, { mode: 0o600 });
@@ -184,11 +184,18 @@ const marker = (name: string): string => `forge-host-authority:${name}`;
 // current address and authority; every other line stays exactly as it is, the host's plain
 // key included (a certificate that expires leaves the pin working). The patterns name this
 // host only: `@cert-authority *` would let the authority vouch for any machine.
+// The `@cert-authority` line for this host: its address (and `[address]:port`) only, the authority's public key,
+// forge's marker. Null for an address that is no plain host name.
+export function authorityLine(host: LaptopHost, authority: string): string | null {
+  if (!plainAddress(host.address)) return null;
+  const patterns = [host.address, ...(host.port === 22 ? [] : [`[${host.address}]:${host.port}`])];
+  return `@cert-authority ${patterns.join(",")} ${authority} ${marker(host.name)}`;
+}
+
 export function trustAuthority(host: LaptopHost): "written" | "unchanged" | "no key" {
   const authority = authorityKey(host);
-  if (authority === null || !plainAddress(host.address)) return "no key";
-  const patterns = [host.address, ...(host.port === 22 ? [] : [`[${host.address}]:${host.port}`])];
-  const line = `@cert-authority ${patterns.join(",")} ${authority} ${marker(host.name)}`;
+  const line = authority === null ? null : authorityLine(host, authority);
+  if (line === null) return "no key";
   const path = knownHostsPath();
   const current = existsSync(path) ? readFileSync(path, "utf8") : "";
   const kept = current.split("\n").filter((l) => l !== "" && !(l.startsWith("@cert-authority ") && l.endsWith(` ${marker(host.name)}`)));

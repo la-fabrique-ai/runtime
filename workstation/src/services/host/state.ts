@@ -61,6 +61,9 @@ export type LaptopHost = {
   // The repositories of the host's project, by their name, as forge project
   // last read or wrote them: forge hosts says them without connecting (#240).
   project?: { repositories: string[] };
+  // Attached by forge attach (T-40.2): this machine reaches a host that another machine installed. It holds no
+  // inventory and no admin account, so forge install and forge update, which play Ansible as the admin, are not for it.
+  attached?: boolean;
   done: InstallStep[];
 };
 
@@ -116,6 +119,7 @@ function isHost(h: unknown): h is LaptopHost {
     (o.vmSupport === undefined || typeof o.vmSupport === "boolean") &&
     (o.sshPersist === undefined || (typeof o.sshPersist === "string" && PERSIST.test(o.sshPersist))) &&
     (o.relayAddress === undefined || typeof o.relayAddress === "string") &&
+    (o.attached === undefined || typeof o.attached === "boolean") &&
     (o.deployed === undefined || typeof o.deployed === "string") &&
     (o.deployedInventory === undefined || typeof o.deployedInventory === "string") &&
     (o.playbookAt === undefined || typeof o.playbookAt === "string") &&

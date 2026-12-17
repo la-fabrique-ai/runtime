@@ -1,0 +1,135 @@
+// forge attach, forge detach and forge install's recognition of a forge (T-40.2). Règle 1 (la clé d'hôte ne
+// s'épingle pas à l'aveugle), règle 4 (un non n'écrit rien, un non ne retire rien, install sur une forge ne change
+// rien), et un appel fait ou non : attach n'envoie à l'hôte aucun verbe d'écriture.
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cmdAttach } from "../src/commands/machine/attach.ts";
+import { cmdDetach } from "../src/commands/machine/detach.ts";
+import { cmdInstall } from "../src/commands/machine/install.ts";
+import { hostDir, knownHostsPath, loadHosts } from "../src/services/host/state.ts";
+import { VERBS, type VerbName } from "../../shared/src/workstation-api/verbs.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
+import { requests, rpcAnswers, rpcFails, RPC } from "../../tests/lib/fake-rpc.ts";
+
+const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME", "SSH_AUTH_SOCK"];
+const saved: Record<string, string | undefined> = {};
+let home: string;
+beforeEach(() => {
+  for (const k of ENV) { saved[k] = process.env[k]; delete process.env[k]; }
+  home = mkdtempSync(join(tmpdir(), "forge-attach-"));
+  process.env.FORGE_HOME = home;
+});
+afterEach(() => {
+  for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  rmSync(home, { recursive: true, force: true });
+});
+
+const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFakeFakeFakeFakeFakeFakeFakeFake login";
+const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherOtherOtherOtherOtherOtherOtherOther";
+const ADDRESS = "203.0.113.10";
+const AGENT: ExecRule = { match: "ssh-add -L", stdout: `${KEY}\n` };
+// What OpenSSH says about the host key: accepted on the certificate (then no key to offer), or refused.
+const CERTIFIED: ExecRule = { match: "PreferredAuthentications=none", code: 255, stderr: "forge@203.0.113.10: Permission denied (publickey).\n" };
+const UNCERTIFIED: ExecRule = { match: "PreferredAuthentications=none", code: 255, stderr: "No ED25519 host key is known for 203.0.113.10 and you have requested strict checking.\nHost key verification failed.\n" };
+const SCAN: ExecRule = { match: "ssh-keyscan", stdout: `${ADDRESS} ${HOST_KEY}\n` };
+const FINGERPRINT: ExecRule = { match: "ssh-keygen -l -f", stdout: "256 SHA256:abcdefghijklmnop (ED25519)\n" };
+const HELLO = rpcAnswers("hello", { protocol: 1, commit: null, verbs: [] });
+const PROJECT = rpcAnswers("project.read", {
+  project: { repositories: { app: { repo: "acme/app", deployKey: false, base: "main" } }, executors: { count: 1, memory: null }, control: { memory: null } },
+  vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: { app: "main" }, read: { app: true }, studio: null,
+});
+const NO_BRIEFS = rpcAnswers("briefs.list", { sets: [] });
+
+// Questions in order: forge user (default), name, the Include line (yes), the clone of app (not here).
+const ANSWERS = ["", "acme", 1, ""];
+const attachRules = (...more: ExecRule[]): ExecRule[] => [AGENT, ...more, HELLO, PROJECT, NO_BRIEFS];
+const verbsSent = (ctx: FakeContext): string[] => requests(ctx).map((r) => r.verb);
+const written = (): boolean => loadHosts().length > 0 || existsSync(hostDir("forge-acme")) || existsSync(knownHostsPath());
+
+test("attach on a certified host sends only reads of the protocol, and runs nothing on the host", async () => {
+  const ctx = fakeContext({ rules: attachRules(CERTIFIED), answers: ANSWERS });
+  assert.equal(await cmdAttach(ctx, ADDRESS, { platform: "linux" }), 0);
+  const sent = verbsSent(ctx);
+  assert.deepEqual(sent, ["hello", "project.read", "briefs.list"]);
+  for (const v of sent) assert.equal(VERBS[v as VerbName].kind, "read", v);
+  // Everything that reached the host went through `forge-host rpc`: no playbook, no setup, no other command.
+  const toHost = ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("forge-acme") && c.includes(" -- "));
+  assert.ok(toHost.length > 0 && toHost.every((c) => c.includes(RPC)), toHost.join("\n"));
+  assert.ok(!ctx.calls.some((c) => c[0] === "ansible-playbook" || c.join(" ").includes("setup")));
+  const [h] = loadHosts();
+  assert.equal(h.name, "forge-acme");
+  assert.equal(h.attached, true);
+  // The host's key is trusted through the authority line, for this address only; no key was pinned.
+  const known = readFileSync(knownHostsPath(), "utf8");
+  assert.match(known, new RegExp(`^@cert-authority ${ADDRESS} ${KEY.split(" ").slice(0, 2).join(" ")} `, "m"));
+  assert.ok(!known.includes(HOST_KEY));
+});
+
+test("an uncertified host: the fingerprint is shown, a no writes nothing, a yes pins the key", async () => {
+  const no = fakeContext({ rules: attachRules(UNCERTIFIED, SCAN, FINGERPRINT), answers: ["", "acme", false] });
+  assert.equal(await cmdAttach(no, ADDRESS, { platform: "linux" }), 1);
+  assert.match(no.out_lines.join("\n"), /SHA256:abcdefghijklmnop/);
+  assert.match(no.out_lines.join("\n"), /forge hosts --fingerprint/);
+  assert.equal(written(), false);
+  assert.deepEqual(verbsSent(no), []);
+
+  const yes = fakeContext({ rules: attachRules(UNCERTIFIED, SCAN, FINGERPRINT), answers: ["", "acme", true, 1, ""] });
+  assert.equal(await cmdAttach(yes, ADDRESS, { platform: "linux" }), 0);
+  assert.equal(readFileSync(knownHostsPath(), "utf8"), `${ADDRESS} ${HOST_KEY}\n`);
+});
+
+test("no answer to the fingerprint question writes nothing", async () => {
+  const ctx = fakeContext({ rules: attachRules(UNCERTIFIED, SCAN, FINGERPRINT), answers: ["", "acme"], tty: true });
+  // The third answer is missing: confirm gets none.
+  await assert.rejects(cmdAttach(ctx, ADDRESS, { platform: "linux" }), /nothing was written/);
+  assert.equal(written(), false);
+});
+
+test("a host that refuses the key is undone, and attach says a second key does not exist yet", async () => {
+  const ctx = fakeContext({ rules: [AGENT, CERTIFIED, rpcFails("hello", 255, "forge@203.0.113.10: Permission denied (publickey).")], answers: ["", "acme", 1] });
+  await assert.rejects(cmdAttach(ctx, ADDRESS, { platform: "linux" }), /second key.*does not exist yet/s);
+  assert.deepEqual(loadHosts(), []);
+  assert.equal(existsSync(hostDir("forge-acme")), false);
+});
+
+test("a Lima address is not attachable", async () => {
+  const ctx = fakeContext({ rules: [AGENT] });
+  await assert.rejects(cmdAttach(ctx, "127.0.0.1", { platform: "linux" }), /Lima VM/);
+  assert.equal(ctx.calls.length, 0);
+});
+
+test("detach: a no removes nothing, a yes removes what this machine kept and sends the host nothing", async () => {
+  const ctx = fakeContext({ rules: attachRules(CERTIFIED), answers: ANSWERS });
+  await cmdAttach(ctx, ADDRESS, { platform: "linux" });
+
+  const no = fakeContext({ answers: [false] });
+  assert.equal(await cmdDetach(no, "forge-acme"), 1);
+  assert.equal(loadHosts().length, 1);
+  assert.ok(existsSync(hostDir("forge-acme")));
+  assert.match(readFileSync(knownHostsPath(), "utf8"), /@cert-authority/);
+
+  const yes = fakeContext({ answers: [true] });
+  assert.equal(await cmdDetach(yes, "forge-acme"), 0);
+  assert.deepEqual(loadHosts(), []);
+  assert.equal(existsSync(hostDir("forge-acme")), false);
+  assert.ok(!readFileSync(knownHostsPath(), "utf8").includes("@cert-authority"));
+  assert.deepEqual(requests(yes), []);
+});
+
+test("install on an address that is already a forge stops before any question or change, and points to attach", async () => {
+  const ctx = fakeContext({ rules: [AGENT, CERTIFIED], answers: [] });
+  await assert.rejects(cmdInstall(ctx, { remote: ADDRESS }), /forge attach 203\.0\.113\.10/);
+  assert.equal(ctx.err_lines.filter((l) => /> $|\]> /.test(l)).length, 0, ctx.err_lines.join("\n"));
+  assert.ok(!ctx.calls.some((c) => c[0] === "ansible-playbook" || c[0] === "ansible-galaxy"));
+  assert.equal(written(), false);
+});
+
+test("--reinstall asks first: a no leaves the host as it is", async () => {
+  const ctx = fakeContext({ rules: [AGENT, CERTIFIED], answers: [false] });
+  await assert.rejects(cmdInstall(ctx, { remote: ADDRESS, reinstall: true }), /left as it is/);
+  assert.ok(!ctx.calls.some((c) => c[0] === "ansible-playbook" || c[0] === "ansible-galaxy"));
+  assert.equal(written(), false);
+});

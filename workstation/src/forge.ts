@@ -11,6 +11,8 @@ import { cmdCompletion } from "./commands/completion.ts";
 import { cmdCloud } from "./commands/machine/cloud.ts";
 import { cmdInstall } from "./commands/machine/install.ts";
 import { cmdUpdate } from "./commands/machine/update.ts";
+import { cmdAttach } from "./commands/machine/attach.ts";
+import { cmdDetach } from "./commands/machine/detach.ts";
 import { cmdRemove } from "./commands/machine/remove.ts";
 import { cmdDestroy } from "./commands/machine/destroy.ts";
 import { isTicketId } from "../../shared/src/ticket/model.ts";
@@ -66,7 +68,7 @@ const FROM_HERE: Record<string, string> = {
 };
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; reinstall?: boolean; fingerprint?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   // forge init.
   agent?: string;
   // forge call.
@@ -107,6 +109,8 @@ async function dispatch(
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
+    case "attach": return cmdAttach(ctx, a);
+    case "detach": return cmdDetach(ctx, a);
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
     case "destroy": return cmdDestroy(ctx, { force });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
@@ -158,7 +162,7 @@ async function dispatch(
     }
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
     case "connection": return cmdConnection(ctx, positionals.slice(1), { host: laptop.host });
-    case "hosts": return cmdHosts(ctx, { json: relay.json });
+    case "hosts": return cmdHosts(ctx, { json: relay.json, fingerprint: laptop.fingerprint, name: a });
     case "help": {
       // forge help [all|host|internal] : l'aide courte, toutes les commandes de la machine, ou une autre liste.
       if (a !== undefined && a !== "all" && a !== "host" && a !== "internal") {
@@ -218,7 +222,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
-      "ask-again": { type: "boolean" }, yes: { type: "boolean" },
+      "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
       agent: { type: "string" },
       by: { type: "string" }, proposal: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
@@ -292,7 +296,10 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values["ssh-persist"] !== undefined && cmd !== "install") {
     throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
   }
+  if (values.reinstall && cmd !== "install") throw new ForgeError("--reinstall only goes with install: forge install --remote <address> --reinstall");
+  if (values.fingerprint && cmd !== "hosts") throw new ForgeError("--fingerprint only goes with hosts: forge hosts --fingerprint <name>");
   const laptop = {
+    reinstall: values.reinstall === true, fingerprint: values.fingerprint === true,
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
     by: values.by, paramsFile: values["params-file"], proposal: values.proposal,
