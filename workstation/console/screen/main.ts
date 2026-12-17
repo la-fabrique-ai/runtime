@@ -6,7 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
-import type { Action, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -401,12 +401,47 @@ export function ticketsOfBrief(set: string, tickets: readonly BriefTicket[]): Br
 }
 
 export type BriefState = "none" | "open" | "done";
+const BRIEF_STATE: Record<BriefState, string> = { none: "Sans ticket", open: "Tickets en cours", done: "Tout est terminé" };
 
 /** Where a folder stands, from its tickets alone: none yet, some under way, or all done (or cancelled). */
 export function briefState(set: string, tickets: readonly BriefTicket[]): BriefState {
   const mine = ticketsOfBrief(set, tickets);
   if (!mine.length) return "none";
   return mine.every((ticket) => ticket.status === "done" || ticket.status === "cancelled") ? "done" : "open";
+}
+
+/** What the engine said of one set's entries (`briefs.entries`), or why it could not. */
+export type EntriesRead = { entries?: BriefEntryView[]; gone?: { key: string; entry: string }[]; error?: string };
+
+/** One line of the list: an entry of a set, or the set as a whole (`entry` null: as before the entries, one card per set). */
+export type BriefRow = { set: BriefFolder; entry: BriefEntryView | null; state: BriefState; alone?: boolean };
+
+/** The name a card falls back on and shows under its title: the set's when it has one entry only (as a set whole), else the entry's. */
+export function briefCardName(row: BriefRow): string {
+  const { set, entry } = row;
+  if (!entry || row.alone) return set.set;
+  return entry.kind === "folder" ? `${entry.name}/` : entry.name;
+}
+
+/**
+ * The rows of one set. Its entries when they were read and the host could say each one's state; otherwise the set whole,
+ * its state from its tickets as before (a host older than the entries, a set whose files did not read, or an empty one).
+ */
+export function briefRows(set: BriefFolder, read: EntriesRead | undefined, tickets: readonly BriefTicket[]): BriefRow[] {
+  const entries = read?.entries;
+  if (entries && entries.length > 0 && entries.every((entry) => entry.state !== null)) return entries.map((entry) => ({ set, entry, state: entry.state!, alone: entries.length === 1 }));
+  return [{ set, entry: null, state: briefState(set.set, tickets) }];
+}
+
+/** The count of a filter over the rows: the entries; "À rapatrier" is read by set (forge counts the Pilot's files per set). */
+export function briefCount(rows: readonly BriefRow[], filter: BriefState | "pull" | "all"): number {
+  if (filter === "all") return rows.length;
+  if (filter === "pull") return new Set(rows.filter((row) => row.set.pilot > 0).map((row) => row.set.set)).size;
+  return rows.filter((row) => row.state === filter).length;
+}
+
+export function briefFits(row: BriefRow, filter: BriefState | "pull" | "all"): boolean {
+  return filter === "all" || (filter === "pull" ? row.set.pilot > 0 : row.state === filter);
 }
 
 export function sizeText(size: string): string {
@@ -2833,7 +2868,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   // A gesture on the preparation may start a stopped Pilot, as an answer does, then reads the ticket back.
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
-  if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets") return pick + MISSION_READ + MARGIN; // 90 s
+  if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
   if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
@@ -6889,8 +6924,10 @@ export default class Console extends View {
 
   // ---- Briefs: the documents every development starts from, by project ------------------------------------------
   /** The folder open on the Briefs page, and the file read there (its main document until another is chosen). */
-  briefOpen: { host: string; set: string; path?: string } | null = null;
+  briefOpen: { host: string; set: string; entry?: string; path?: string } | null = null;
   briefFiles = new Map<string, { files?: BriefFile[]; error?: string }>();
+  /** Each set's entries (`briefs.entries`): absent while unread; an error leaves the set shown whole. */
+  briefEntriesBy = new Map<string, EntriesRead>();
   briefTexts = new Map<string, { text?: string | null; bytes?: number; error?: string }>();
   briefFilter: "all" | BriefState | "pull" = "all";
   briefProject: string | null = null;
@@ -6919,7 +6956,9 @@ export default class Console extends View {
       if (!still()) return;
       lists.briefTicketsError = "error" in tickets ? tickets.error.message : "";
       if ("data" in tickets) { lists.briefTickets = tickets.data.tickets; lists.briefUnread = tickets.data.unread; }
+      else lists.briefTickets = undefined; // a failed reading leaves no older list to build the entries on
       cx.notify();
+      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx, again);
     });
   }
 
@@ -6929,14 +6968,45 @@ export default class Console extends View {
     if (this.inflight.has(name) || (!again && this.briefFiles.has(key))) return;
     this.inflight.add(name);
     cx.spawn(async (cx) => {
-      const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
-      this.inflight.delete(name);
-      this.briefFiles.set(key, "data" in reply ? { files: reply.data.files } : { error: reply.error.message });
-      const main = "data" in reply ? mainDocument(reply.data.files) : undefined;
-      if (main !== undefined) this.readBriefText(host, `${set}/${main}`, cx, again);
-      cx.notify();
+      try {
+        const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
+        this.briefFiles.set(key, "data" in reply ? { files: reply.data.files } : { error: reply.error.message });
+        if (!("data" in reply)) this.briefEntriesBy.delete(key);
+        cx.notify();
+      } finally { this.inflight.delete(name); }
+      await this.readBriefEntries(host, set, cx, again);
     });
   }
+
+  /**
+   * A set's entries, by forge's one rule, from the files and the tickets the screen already holds: the engine reads nothing
+   * more on the host. It waits for both (the tickets' reading calls it again when it ends); a set of a single entry is
+   * titled by its text as before, a longer one by its names. The mark stays until the call has answered, so two readings
+   * of the same set never cross.
+   */
+  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">, again = false) {
+    const key = `${host}\n${set}`, name = `brief-entries:${key}`;
+    const lists = this.hostLists.get(host);
+    const read = this.briefFiles.get(key);
+    if (!read) return;
+    if (!lists?.briefTickets && !lists?.briefTicketsError) return; // the tickets are still being read
+    if (this.inflight.has(name)) return void this.entriesAgain.add(name); // what it reads may be older than what came since: once more after
+    this.inflight.add(name);
+    try {
+      let main: string | null | undefined;
+      if (read.files && lists?.briefTickets) {
+        const entries = await call("briefs.entries", { ...(host ? { host } : {}), set, files: read.files, tickets: lists.briefTickets, unread: lists.briefUnread ?? 0 });
+        this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
+        main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : mainDocument(read.files) ?? null;
+      } else main = read.files ? mainDocument(read.files) ?? null : null; // the tickets did not read: the set whole
+      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
+      cx.notify();
+    } finally { this.inflight.delete(name); }
+    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx, again);
+  }
+
+  /** The entries' readings asked for again while one was under way. */
+  entriesAgain = new Set<string>();
 
   /** One brief file's text (`null` when forge does not give it: an image, a PDF, a large file). */
   readBriefText(host: string, path: string, cx: Spawner, again = false) {
@@ -6952,10 +7022,10 @@ export default class Console extends View {
   }
 
   /** A folder's title on the list and at the top of its page: its main document's first heading, else its name. */
-  briefHeading(host: string, set: string): string {
-    const main = mainDocument(this.briefFiles.get(`${host}\n${set}`)?.files ?? []);
+  briefHeading(host: string, set: string, entry?: BriefEntryView | null, alone = false): string {
+    const main = entry ? entry.main ?? undefined : mainDocument(this.briefFiles.get(`${host}\n${set}`)?.files ?? []);
     const text = main === undefined ? undefined : this.briefTexts.get(`${host}\n${set}/${main}`)?.text;
-    return (text ? briefTitle(text) : undefined) ?? set;
+    return (text ? briefTitle(text) : undefined) ?? (entry && !alone ? entry.name : set);
   }
 
   /** A ticket's line under a brief: its key, its title and where it stands; a click opens its page. */
@@ -6989,15 +7059,19 @@ export default class Console extends View {
     if (this.briefOpen && this.serverNow() !== null && this.serverNow() === this.briefOpen.host) return this.briefPage(this.briefOpen);
     const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
     const shown = forges.filter((project) => this.briefProject === null || this.briefProject === project.host);
-    const all = forges.flatMap((project) => (this.hostLists.get(project.host)?.briefSets ?? []).map((set) => ({ project, set })));
-    const state = (one: { project: Project; set: BriefFolder }) => briefState(one.set.set, this.hostLists.get(one.project.host)?.briefTickets ?? []);
-    const fits = (one: { project: Project; set: BriefFolder }) => this.briefFilter === "all" || (this.briefFilter === "pull" ? one.set.pilot > 0 : state(one) === this.briefFilter);
-    const count = (filter: BriefState | "pull") => all.filter((one) => (filter === "pull" ? one.set.pilot > 0 : state(one) === filter)).length;
-    const head = this.header("brief", "Briefs", h_flex().child(pageLine("", [`${forges.length} projet${forges.length > 1 ? "s" : ""}`, all.length ? `${all.length} dossier${all.length > 1 ? "s" : ""} de briefs` : "aucun dossier de briefs"])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
+    // The rows of a project: the entries of each of its sets (the set whole where its entries are not known).
+    const rowsOf = (project: Project) => {
+      const lists = this.hostLists.get(project.host);
+      return (lists?.briefSets ?? []).map((set) => ({ set, rows: briefRows(set, this.briefEntriesBy.get(`${project.host}\n${set.set}`), lists?.briefTickets ?? []) }));
+    };
+    const all = forges.flatMap((project) => rowsOf(project).flatMap((one) => one.rows));
+    const count = (filter: BriefState | "pull") => briefCount(all, filter);
+    const entriesText = (n: number) => `${n} brief${n > 1 ? "s" : ""}`;
+    const head = this.header("brief", "Briefs", h_flex().child(pageLine("", [`${forges.length} projet${forges.length > 1 ? "s" : ""}`, all.length ? entriesText(all.length) : "aucun brief"])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
     const filters = h_flex().id("briefs-filters").flex_none().w_full().flex_wrap().items_center().gap(8)
       .when(forges.length > 1, (el) => el
         .child(this.briefChip("briefs-project-all", "Tous les projets", this.briefProject === null, () => { this.briefProject = null; }))
-        .children(forges.map((project, index) => this.briefChip(`briefs-project-${index}`, `${project.name || project.host} · ${this.hostLists.get(project.host)?.briefSets?.length ?? 0}`, this.briefProject === project.host, () => { this.briefProject = project.host; })))
+        .children(forges.map((project, index) => this.briefChip(`briefs-project-${index}`, `${project.name || project.host} · ${rowsOf(project).reduce((n, one) => n + one.rows.length, 0)}`, this.briefProject === project.host, () => { this.briefProject = project.host; })))
         .child(div().flex_none().w(1).h(22).mx(4).bg("#262A33")))
       .child(this.briefChip("briefs-all", `Tous · ${all.length}`, this.briefFilter === "all", () => { this.briefFilter = "all"; }))
       .child(this.briefChip("briefs-none", `Sans ticket · ${count("none")}`, this.briefFilter === "none", () => { this.briefFilter = "none"; }))
@@ -7007,9 +7081,24 @@ export default class Console extends View {
     const groups = shown.map((project) => {
       const lists = this.hostLists.get(project.host);
       const index = this.servers().findIndex((one) => one.host === project.host);
-      const sets = (lists?.briefSets ?? []).filter((set) => fits({ project, set }));
+      const own = rowsOf(project);
+      const total = own.reduce((n, one) => n + one.rows.length, 0);
       const said = lists?.briefSetsError ? `Briefs illisibles : ${lists.briefSetsError}` : !lists?.briefSets ? "Chargement…"
-        : lists.briefSets.length === 0 ? "aucun dossier de briefs" : `${lists.briefSets.length} dossier${lists.briefSets.length > 1 ? "s" : ""} de briefs`;
+        : total === 0 ? "aucun brief" : entriesText(total);
+      // A set of several entries is a heading over them; a set of one is its card alone, as before.
+      const sets = own.map((one, setAt) => {
+        const rows = one.rows.filter((row) => briefFits(row, this.briefFilter));
+        const gone = this.briefEntriesBy.get(`${project.host}\n${one.set.set}`)?.gone ?? [];
+        const several = one.rows.length > 1;
+        if (rows.length === 0) return null;
+        return v_flex().id(`briefs-set-${index}-${setAt}`).flex_none().w_full().gap(10)
+          .when(several, (el) => el.child(h_flex().flex_none().items_center().gap(8)
+            .child(div().flex_none().font_family("JetBrains Mono").text_size(13).font_semibold().text_color("#F4F6F8").child(one.set.set))
+            .child(div().min_w_0().truncate().text_size(12.5).text_color("#9AA2AD").child(pageLine("", [entriesText(one.rows.length), `modifié le ${briefDay(one.set.modified)}`])))
+            .when(one.set.pilot > 0, (row) => row.child(div().flex_none().text_size(12.5).text_color("#F1C25B").child(`${one.set.pilot} fichier${one.set.pilot > 1 ? "s" : ""} écrit${one.set.pilot > 1 ? "s" : ""} par le Pilote, à rapatrier`)))))
+          .children(gone.map((g, at) => div().id(`briefs-gone-${index}-${setAt}-${at}`).text_size(12.5).text_color("#F1C25B").child(`${g.key} cite « ${g.entry} », qui n’est plus dans ${one.set.set} (renommé ou retiré).`)))
+          .children(rows.map((row, at) => this.briefCard(`briefs-card-${index}-${setAt}-${at}`, project.host, row)));
+      });
       return v_flex().id(`briefs-group-${index}`).flex_none().w_full().gap(10)
         .child(h_flex().flex_none().items_center().gap(8)
           .child(this.projectTile(project.name, index, 22, this.hostUp(project)))
@@ -7017,32 +7106,38 @@ export default class Console extends View {
           .child(div().min_w_0().truncate().text_size(13).text_color(lists?.briefSetsError ? "#F1C25B" : "#9AA2AD").child(pageLine(project.host, [said]))))
         .when(!!lists?.briefTicketsError, (el) => el.child(div().text_size(12.5).text_color("#F1C25B").child(`Tickets des briefs illisibles : ${lists!.briefTicketsError}`)))
         .when(!!lists?.briefUnread, (el) => el.child(div().text_size(12.5).text_color("#F1C25B").child(`${lists!.briefUnread} ticket${lists!.briefUnread! > 1 ? "s" : ""} illisible${lists!.briefUnread! > 1 ? "s" : ""} : la liste des tickets créés peut être incomplète.`)))
-        .children(sets.map((set, at) => this.briefCard(`briefs-card-${index}-${at}`, project.host, set)));
+        .children(sets.filter((one): one is NonNullable<typeof one> => one !== null));
     });
     return [head, filters, v_flex().id("briefs-list").flex_1().min_h_0().gap(18).overflow_y_scrollbar().children(groups)];
   }
 
-  /** One brief folder on the list: what it is, what it holds, and the tickets made from it. Its left part opens it. */
-  briefCard(id: string, host: string, set: BriefFolder): NativeElement {
+  /** One brief on the list: an entry of a set (or the set whole), what it holds, and the tickets made from it. Its left part opens it. */
+  briefCard(id: string, host: string, row: BriefRow): NativeElement {
+    const { set, entry } = row;
     const lists = this.hostLists.get(host);
     const files = this.briefFiles.get(`${host}\n${set.set}`);
-    const tickets = lists?.briefTickets ? ticketsOfBrief(set.set, lists.briefTickets) : undefined;
-    const title = this.briefHeading(host, set.set);
+    const tickets = entry ? entry.tickets : lists?.briefTickets ? ticketsOfBrief(set.set, lists.briefTickets) : undefined;
+    const title = this.briefHeading(host, set.set, entry, row.alone);
+    const name = briefCardName(row);
+    const contents = entry ? briefContents(entry.files) : files?.files ? briefContents(files.files) || "vide" : files?.error ? "illisible" : `${set.files} fichier${set.files > 1 ? "s" : ""}`;
+    const bytes = entry ? entry.files.reduce((n, f) => n + f.bytes, 0) : set.bytes;
     return h_flex().id(id).flex_none().w_full().gap(18).px(20).py(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
       .hover((style) => style.border_color("#3A4052"))
-      // The tickets at the right open their own page: the folder opens from its left part only.
+      // The tickets at the right open their own page: the brief opens from its left part only.
       .child(h_flex().id(`${id}-open`).flex_1().min_w_0().gap(18).cursor_pointer()
-        .on_click((_event, cx) => { this.briefOpen = { host, set: set.set }; this.briefFilesShown = false; this.readBriefFiles(host, set.set, cx); cx.notify(); })
+        .on_click((_event, cx) => { this.briefOpen = { host, set: set.set, ...(entry ? { entry: entry.name } : {}) }; this.briefFilesShown = !!entry && entry.main === null; this.readBriefFiles(host, set.set, cx); if (entry?.main) this.readBriefText(host, `${set.set}/${entry.main}`, cx); cx.notify(); })
         .child(h_flex().flex_none().w(40).h(40).rounded(10).bg("#20242D").items_center().justify_center().child(icon("brief", "#B7B8FF", 18)))
         .child(v_flex().flex_1().min_w_0().gap(4)
           .child(div().truncate().text_size(16).font_semibold().text_color("#ffffff").child(title))
           .child(h_flex().min_w_0().gap(6).text_size(12.5).text_color("#9AA2AD")
-            .when(title !== set.set, (el) => el.child(div().flex_none().font_family("JetBrains Mono").child(set.set)).child(div().flex_none().child("·")))
+            .when(title !== name, (el) => el.child(div().flex_none().font_family("JetBrains Mono").child(name)).child(div().flex_none().child("·")))
             .child(div().min_w_0().truncate().child(`modifié le ${briefDay(set.modified)}`)))
           .child(h_flex().flex_wrap().gap(28).mt(10)
-            .child(this.briefFact("Contenu", files?.files ? briefContents(files.files) || "vide" : files?.error ? "illisible" : `${set.files} fichier${set.files > 1 ? "s" : ""}`))
-            .child(this.briefFact("Taille", fileSize(set.bytes)))
-            .child(this.briefFact("Écrit par le Pilote, à rapatrier", set.pilot ? `${set.pilot} fichier${set.pilot > 1 ? "s" : ""}` : "rien", set.pilot ? "#F1C25B" : "#EAEDF1")))))
+            .child(this.briefFact("État", BRIEF_STATE[row.state], row.state === "open" ? "#B7B8FF" : row.state === "done" ? "#6FD39A" : "#EAEDF1"))
+            .child(this.briefFact("Contenu", contents))
+            .child(this.briefFact("Taille", fileSize(bytes)))
+            .when(entry?.kind === "folder" && entry.main === null, (el) => el.child(this.briefFact("Texte principal", "non reconnu", "#F1C25B")))
+            .child(this.briefFact(entry ? "À rapatrier (le jeu)" : "Écrit par le Pilote, à rapatrier", set.pilot ? `${set.pilot} fichier${set.pilot > 1 ? "s" : ""}` : "rien", set.pilot ? "#F1C25B" : "#EAEDF1")))))
       .child(v_flex().flex_none().w(300).pl(18).gap(4).border_l_1().border_color("#262A33")
         .child(div().mb(4).text_size(11).font_semibold().text_color("#7F8798").child(`TICKETS CRÉÉS${tickets?.length ? ` · ${tickets.length}` : ""}`))
         .when(tickets === undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(lists?.briefTicketsError ? "illisibles" : "Chargement…")))
@@ -7051,23 +7146,28 @@ export default class Console extends View {
   }
 
   /** A brief folder open: its document read large in a block that scrolls, and beside it the way from brief to tickets. */
-  briefPage(open: { host: string; set: string; path?: string }): NativeElement[] {
+  briefPage(open: { host: string; set: string; entry?: string; path?: string }): NativeElement[] {
     const lists = this.hostLists.get(open.host);
     const set = lists?.briefSets?.find((one) => one.set === open.set);
-    const files = this.briefFiles.get(`${open.host}\n${open.set}`);
-    const path = open.path ?? mainDocument(files?.files ?? []) ?? files?.files?.[0]?.path;
+    const all = this.briefFiles.get(`${open.host}\n${open.set}`);
+    const entry = open.entry === undefined ? undefined : this.briefEntriesBy.get(`${open.host}\n${open.set}`)?.entries?.find((one) => one.name === open.entry);
+    // An entry shows its own files, its main text first; the set whole shows all of them, as before.
+    const ordered = entry ? [...entry.files].sort((a, b) => Number(b.path === entry.main) - Number(a.path === entry.main)) : all?.files;
+    const files = all && ordered ? { ...all, files: ordered } : all;
+    const unrecognised = entry !== undefined && entry.kind === "folder" && entry.main === null;
+    const path = open.path ?? (entry ? entry.main ?? undefined : mainDocument(files?.files ?? []) ?? files?.files?.[0]?.path);
     const file = files?.files?.find((one) => one.path === path);
     const read = path === undefined ? undefined : file && !file.text ? { text: null } : this.briefTexts.get(`${open.host}\n${open.set}/${path}`);
-    const tickets = lists?.briefTickets ? ticketsOfBrief(open.set, lists.briefTickets) : undefined;
-    const head = this.header("brief", "Briefs", h_flex().child(pageLine(this.projectName(open.host), [open.set])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
+    const tickets = entry ? entry.tickets : lists?.briefTickets ? ticketsOfBrief(open.set, lists.briefTickets) : undefined;
+    const head = this.header("brief", "Briefs", h_flex().child(pageLine(this.projectName(open.host), [open.entry ? `${open.set}/${open.entry}` : open.set])), undefined, { label: "BRIEFS", go: { kind: "show", page: "briefs" } });
     const crumb = h_flex().id("brief-crumb").flex_none().w_full().min_w_0().items_center().gap(10).text_size(13)
       .child(div().id("brief-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child("‹ Tous les briefs")
         .on_click((_event, cx) => { this.briefOpen = null; cx.notify(); }))
       .child(div().flex_none().text_color("#6F7883").child("·"))
-      .child(div().flex_none().font_family("JetBrains Mono").font_semibold().text_color("#F4F6F8").child(open.set))
-      .when(set !== undefined, (el) => el.child(div().min_w_0().truncate().text_color("#9AA2AD").child(pageLine("", [`${set!.files} fichier${set!.files > 1 ? "s" : ""}`, fileSize(set!.bytes), `modifié le ${briefDay(set!.modified)}`]))));
+      .child(div().flex_none().font_family("JetBrains Mono").font_semibold().text_color("#F4F6F8").child(open.entry ? `${open.set}/${open.entry}` : open.set))
+      .when(set !== undefined && entry === undefined, (el) => el.child(div().min_w_0().truncate().text_color("#9AA2AD").child(pageLine("", [`${set!.files} fichier${set!.files > 1 ? "s" : ""}`, fileSize(set!.bytes), `modifié le ${briefDay(set!.modified)}`]))));
     const body = !files ? this.note("Chargement…") : files.error ? this.note(`Fichiers illisibles : ${files.error}`, "#F1C25B")
-      : path === undefined ? this.note("Ce dossier est vide.")
+      : path === undefined ? this.note(unrecognised ? "Aucun texte principal n’est reconnu dans ce dossier (brief.md, README.md, ou son seul fichier Markdown) : ouvrez un de ses fichiers." : "Ce dossier est vide.")
       : !read ? this.note("Chargement…") : "error" in read && read.error ? this.note(`Fichier illisible : ${read.error}`, "#F1C25B")
       : read.text === null || read.text === undefined ? this.note("Forge ne donne pas le contenu de ce fichier (une image, un PDF ou un fichier trop gros) : il ne s’affiche pas ici.")
       : div().w_full().text_size(16).text_color("#D9DDE6").child(TextView.markdown(`brief-text-${open.set}-${path}`, /\.(md|markdown)$/i.test(path) ? read.text : fenced(read.text)).selectable(true));
@@ -7083,6 +7183,8 @@ export default class Console extends View {
           .bg(one.path === path ? "#1F2233" : CLEAR).text_color(one.path === path ? "#ffffff" : "#C0C6CF").cursor_pointer().hover((style) => style.bg("#1C2029"))
           .on_click((_event, cx) => { this.briefOpen = { ...open, path: one.path }; this.briefFilesShown = false; if (one.text) this.readBriefText(open.host, `${open.set}/${one.path}`, cx); cx.notify(); })
           .child(div().flex_1().min_w_0().truncate().child(one.path))
+          .when(entry !== undefined && entry.kind === "folder" && one.path === entry.main, (row) => row.child(div().flex_none().text_size(11.5).text_color("#6FD39A").child("texte principal")))
+          .when(entry !== undefined && entry.kind === "folder" && one.path !== entry.main, (row) => row.child(div().flex_none().text_size(11.5).text_color("#7F8798").child("annexe")))
           .when(!one.text, (row) => row.child(div().flex_none().h(20).px(8).rounded(10).bg("#22262D").text_color("#AEB5BF").text_size(11.5).child(IMAGE.test(one.path) ? "image" : "non lisible ici")))
           .child(div().flex_none().text_size(12).text_color("#7F8798").child(fileSize(one.bytes)))))))
       .child(v_flex().id("brief-read").flex_1().min_h_0().w_full().overflow_y_scrollbar()

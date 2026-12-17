@@ -366,6 +366,21 @@ export interface BriefTicket {
   paths: string[];
 }
 
+/** One entry of a brief set (T-36): a file of the set's root, or a sub-folder with its main text and annexes. */
+export interface BriefEntryView {
+  name: string;
+  kind: "file" | "folder";
+  files: { path: string; bytes: number; text: boolean }[];
+  /** Its main text (a path in the set); null for a folder where none is recognised. */
+  main: string | null;
+  /** Its other files, to read and never to split into tickets. */
+  annexes: string[];
+  /** Where it stands from its tickets; null when the host cannot say (an older host: its tickets do not name their briefs). */
+  state: "none" | "open" | "done" | null;
+  /** The tickets that cite it (a path in a sub-folder counts for the folder). */
+  tickets: BriefTicket[];
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -379,6 +394,9 @@ export interface Payloads {
   "briefs.sets": OnHost;
   "briefs.file": OnHost & { path: string };
   "briefs.tickets": OnHost;
+  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
+   *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
+  "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
@@ -463,6 +481,8 @@ export interface Results {
   "briefs.file": { host: string; path: string; bytes: number; text: string | null };
   /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
   "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
+  /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
+  "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;
