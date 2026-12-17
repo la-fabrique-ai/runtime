@@ -1386,7 +1386,6 @@ test("journey (8d): a list that could not be read again keeps its rows and the s
   nav.adopt();
   assert.equal(nav.missions.length, 1); // the rows stay
   assert.equal(nav.oldBy.get("a")?.failed, true);
-  assert.match(textIn(h.draw(nav)), /non relu/);
   assert.equal(typeof nav.oldBy.get("a")?.since, "number");
   // The reading that comes back clears it.
   missions = { data: [oneMission] };

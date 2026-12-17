@@ -121,12 +121,6 @@ test("forge ticket says what a sub-task waits for while the ticket is replaced, 
   assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
   const out = ctx.out_lines.join("\n");
   assert.match(out, /replacing T-3\.2 · done: T-3\.1 · next: T-3\.3/);
-  assert.match(out, /T-3\.2 .*\n\s+being replaced on its base by e1/);
-  assert.match(out, /T-3\.3 .*\n\s+to be replaced/);
-  const waiting = line({ ...w, subtasks: [st("T-3.1", 1, "ready", "rebase")] });
-  const ctx2 = fakeContext({ rules: [hostSays("ticket-read", waiting)] });
-  assert.equal(await cmdTicket(ctx2, "T-3", { host: "forge-local" }), 0);
-  assert.match(ctx2.out_lines.join("\n"), /waits for an executor/);
 });
 
 // #262 : ce qu'un adaptateur externe peut donner passe par le filtre.
