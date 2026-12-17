@@ -149,7 +149,7 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, { ticket: t.id, n, total, text: subtask.text, carries: subtask.carries }, texts.get(branch) ?? undefined);
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch) ?? undefined);
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
@@ -187,19 +187,19 @@ export async function cmdShip(
   return 0;
 }
 
-// The pull requests that have a proposal to show: a new one, or an open one whose
-// text on GitHub is not the proposal. A pull request without a proposal is not
-// here: it gets the mechanical text, or keeps what GitHub has, as before.
+// The pull requests that have a text to show: a new one (the proposal, or the
+// mechanical text when there is none or its title is only a block name), or an
+// open one whose text on GitHub is not the proposal. An open pull request
+// without a proposal keeps what GitHub has. Nothing is created unseen.
 async function textItems(
   ctx: Context, root: string, ownerRepo: string, t: TicketStack, steps: Step[], specCommit: boolean,
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
-    if (!proposal) continue;
-    if (isBlockName(cleanPrText(proposal).title)) {
+    let proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
+    if (proposal && isBlockName(cleanPrText(proposal).title)) {
       ctx.out(`${step.subtask.id}: the proposed title is only the name of a block ("${printable(proposal.title).slice(0, 40)}"): the proposal is not used`);
-      continue;
+      proposal = undefined;
     }
     const { plan } = step;
     const branch = `agent/${plan.task}`;
@@ -207,6 +207,8 @@ async function textItems(
     const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
     const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
     if (step.open) {
+      // Without a proposal an open pull request keeps the text GitHub has.
+      if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       const a = cleanPrText(text), b = cleanPrText(proposal);
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });

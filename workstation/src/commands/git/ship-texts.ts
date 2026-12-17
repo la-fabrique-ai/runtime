@@ -10,7 +10,8 @@ import { cleanPrText, closedIssues, prTextProblems, type PrText } from "../../se
 
 export type TextItem = {
   branch: string; n: number; total: number;
-  proposal: PrText;
+  // Absent: no proposal of the team (none, or its title is only a block name): the text starts as the mechanical one.
+  proposal?: PrText;
   // The title and body of the open pull request, when there is one: the proposal then replaces them.
   open?: { url: string; text: PrText };
   // The mechanical text (the commits' subjects): shown and checked like the proposal when it is taken.
@@ -38,13 +39,13 @@ function show(ctx: Context, heading: string, t: PrText, whole: boolean): void {
 export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextItem[]): Promise<Map<string, TextChoice>> {
   const out = new Map<string, TextChoice>();
   for (const item of items) {
-    let text = cleanPrText(item.proposal);
-    let mechanical = false;
+    let mechanical = item.proposal === undefined;
+    let text = cleanPrText(item.proposal ?? await item.mechanical());
     const label = `${item.branch} (pull request ${item.n} of ${item.total})`;
     for (;;) {
       const problems = prTextProblems(text, ownerRepo);
       if (item.open) show(ctx, `${label}: the open pull request ${printable(item.open.url)} says:`, cleanPrText(item.open.text), false);
-      show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : "the team proposes:"}`, text, problems.length === 0);
+      show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : item.proposal ? "the team proposes:" : "your text:"}`, text, problems.length === 0);
       for (const p of problems) ctx.out(`  refused: ${p}`);
       // Not refused, but never silent: merging the pull request closes these issues.
       const closes = closedIssues(text);
