@@ -142,6 +142,20 @@ test("a bare number for the disk of a VM is accepted and written in GiB", async 
   assert.equal((host.written[0] as { executors: { disk: string } }).executors.disk, "80GiB");
 });
 
+// Contrat (raison 2) : le disque du profil est celui que l'hôte dit ; sans lui, aucun chiffre.
+test("the question of the VM disk shows the host's profile disk, and no figure when the host says none", async () => {
+  for (const [rootDisk, want, absent] of [["80GiB", "[80, the profile's]", "50"], [undefined, "[the profile's]", "50"]] as const) {
+    const { rules } = fakeHost(null, { vm: true });
+    const withDisk = rules.map((r) => r.match === "'project-read'" && rootDisk !== undefined
+      ? { ...r, stdout: r.stdout!.replace('"host":{', `"host":{"rootDisk":"${rootDisk}",`) } : r);
+    const ctx = fakeContext({ rules: [...withDisk, ...IN_CLONE(), ...GH_READY], answers: [null, null, 1, 1, 2, 1, 1, 2, null, null, 1, 1, null, null, 1] });
+    assert.equal(await run(ctx), 0);
+    const line = ctx.err_lines.find((l) => l.startsWith("Disk of each VM"))!;
+    assert.ok(line.includes(want), line);
+    assert.ok(!line.includes(absent), line);
+  }
+});
+
 test("a host that says vm: false is not asked the kind, and nothing of it is written", async () => {
   const { rules, host } = fakeHost(null, { vm: false });
   const ctx = fakeContext({ rules: [...rules, ...IN_CLONE(), ...GH_READY], answers: [null, null, 1, 1, 2, 1, 1, 1, null, null, 1] });

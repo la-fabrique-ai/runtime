@@ -43,7 +43,7 @@ export const projectReadResult = z.looseObject({
     control: z.looseObject({ memory: strOrNull }),
   }).nullable(),
   vm: z.boolean(),
-  host: z.looseObject({ memoryBytes: z.number(), cpus: z.number(), reserveBytes: z.number() }),
+  host: z.looseObject({ memoryBytes: z.number(), cpus: z.number(), reserveBytes: z.number(), rootDisk: str.optional() }),
   bases: z.record(str, strOrNull),
   read: z.record(str, z.boolean()),
   studio: z.looseObject({ origin: str, backlog: str, epic: str, repository: str }).nullable(),

@@ -43,7 +43,7 @@ type Project = { repositories: Record<string, Repo>; executors: Executors; contr
 type Read = {
   // `vm` : l'hôte peut lancer une VM ; un hôte plus ancien ne le dit pas (faux).
   vm: boolean;
-  project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number }; bases: Record<string, string | null>;
+  project: Project | null; kept: string[]; host: { memoryBytes: number; cpus: number; reserveBytes: number; rootDisk?: string }; bases: Record<string, string | null>;
   read: Record<string, boolean>; publicKeys: Record<string, string>;
   studio: StudioLink | null;
 };
@@ -62,6 +62,8 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
   const size = (x: unknown) => x === null || (typeof x === "string" && SIZE.test(x));
   const branch = (x: unknown) => x === null || (typeof x === "string" && isGitRef(x));
   if (!isObj(v.host) || !nonNegative(v.host.memoryBytes) || !nonNegative(v.host.cpus) || !nonNegative(v.host.reserveBytes)) throw bad();
+  // `rootDisk` : le disque du profil de l'hôte ; un hôte plus ancien ne le dit pas (aucun chiffre alors).
+  if (v.host.rootDisk !== undefined && !(typeof v.host.rootDisk === "string" && SIZE.test(v.host.rootDisk))) throw bad();
   if (!Array.isArray(v.kept) || !v.kept.every((k) => typeof k === "string")) throw bad();
   if (!isObj(v.bases) || !Object.entries(v.bases).every(([k, b]) => REPO_NAME.test(k) && branch(b))) throw bad();
   if (!isObj(v.read) || !Object.entries(v.read).every(([k, b]) => REPO_NAME.test(k) && typeof b === "boolean")) throw bad();
@@ -351,18 +353,19 @@ async function askCpus(ctx: Context, hostCpus: number, had: number | null | unde
 
 // The disk of each VM, in GiB like the memory: a bare number, shown and asked in digits. What is in place is
 // proposed; an empty answer keeps it. A written size (80GiB, 500MB) is still accepted. Without a value, the
-// profile's disk applies: the host's `limits.rootDisk`, 50 GiB unless its config says another.
-const PROFILE_DISK_GIB = 50;
+// profile's disk applies: the host's `limits.rootDisk`, which the host reads out (`read.host.rootDisk`); a host that
+// does not say it gets no figure.
 const GIB_ONLY = /^([0-9]+(\.[0-9]+)?)(GiB)?$/;
 const diskShown = (disk: string): string => { const n = GIB_ONLY.exec(disk)?.[1]; return n === undefined ? disk : `${n} GiB`; };
-async function askDisk(ctx: Context, had: string | null | undefined): Promise<string | null> {
-  const shown = had ? diskShown(had).replace(/ GiB$/, "") : `${PROFILE_DISK_GIB}, the profile's`;
+const profileDisk = (rootDisk: string | undefined): string => rootDisk ? `${diskShown(rootDisk)} (the profile's)` : "the profile's";
+async function askDisk(ctx: Context, had: string | null | undefined, rootDisk: string | undefined): Promise<string | null> {
+  const shown = had ? diskShown(had).replace(/ GiB$/, "") : (rootDisk ? `${diskShown(rootDisk).replace(/ GiB$/, "")}, the profile's` : "the profile's");
   for (;;) {
     const a = await ctx.prompt.ask(`Disk of each VM, in GiB: the space for its system, packages, images and clones [${shown}]`);
     if (a === null) return had ?? null;
     const gib = /^[0-9]+(\.[0-9]+)?$/.test(a) ? `${a}GiB` : a;
     if (SIZE.test(gib) && Number.parseFloat(gib) > 0) return gib;
-    ctx.err(`${printable(a)} is not a number of GiB such as ${PROFILE_DISK_GIB}.`);
+    ctx.err(`${printable(a)} is not a number of GiB such as 80.`);
   }
 }
 
@@ -400,14 +403,14 @@ async function askPackages(ctx: Context, had: string[]): Promise<string[]> {
 
 // The kind asked from the one in place. Answering the same kind changes nothing and asks nothing more;
 // going to VMs asks what a VM needs (disk, CPUs, packages), each from its value in place.
-async function askKind(ctx: Context, current: Executors, hostCpus: number): Promise<Executors | null> {
+async function askKind(ctx: Context, current: Executors, hostCpus: number, rootDisk: string | undefined): Promise<Executors | null> {
   ctx.err(VM_COST);
   const was = current.kind === "vm" ? 2 : 1;
   const i = await ctx.prompt.pick("The executors are", ["containers", "VMs"], was);
   if (i === null) return null;
   if (i === was) return current;
   if (i === 1) return { ...current, kind: "container", disk: null, packages: [] };
-  const disk = await askDisk(ctx, current.disk);
+  const disk = await askDisk(ctx, current.disk, rootDisk);
   const cpu = await askCpus(ctx, hostCpus, current.cpu);
   const packages = await askPackages(ctx, current.packages ?? []);
   return { ...current, kind: "vm", cpu, disk, packages };
@@ -452,7 +455,7 @@ function summary(ctx: Context, host: LaptopHost, p: Project, clones: Record<stri
   }
   const e = p.executors;
   const vm = e.kind === "vm"
-    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a disk of ${e.disk ? `${diskShown(e.disk)}` : `${PROFILE_DISK_GIB} GiB (the profile's)`}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
+    ? `, VMs with ${typeof e.cpu === "number" ? `${e.cpu} CPUs each (set)` : "CPUs picked by forge (automatic)"}, a disk of ${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)}${e.packages?.length ? ` and ${e.packages.join(" ")}` : ""}`
     : "";
   ctx.out(`  ${e.count} executor${e.count > 1 ? "s" : ""} of ${e.memory ?? "the profile's limit"}${vm}, ` +
     `the control container ${p.control.memory ?? "the profile's limit"}, a preview ${gib(PREVIEW_MEMORY)} while it runs (unless project.preview.memory says otherwise)`);
@@ -596,7 +599,7 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   if (line === null) return 1;
   let executors: Executors = { count: line.executors, memory: memoryOf(line.executorBytes) };
   if (read.vm) {
-    const kind = await askKind(ctx, executors, read.host.cpus);
+    const kind = await askKind(ctx, executors, read.host.cpus, read.host.rootDisk);
     if (kind === null) return 1;
     executors = kind;
   }
@@ -666,7 +669,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
       ...(kindItem ? [`change the executors' kind (${isVm ? "VMs" : "containers"})`] : []),
       ...(isVm ? [
         `change the CPUs of each VM (${typeof e.cpu === "number" ? e.cpu : "automatic"})`,
-        `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : `${PROFILE_DISK_GIB} GiB, the profile's`})`,
+        `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
       "nothing",
@@ -675,7 +678,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     if (i === null || i === items.length) break;
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
-      const executors = await askKind(ctx, p.executors, read.host.cpus);
+      const executors = await askKind(ctx, p.executors, read.host.cpus, read.host.rootDisk);
       if (executors === null || executors === p.executors) continue;
       const next = { ...p, executors };
       if (await write(ctx, host, next)) {
@@ -691,7 +694,7 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
     // A VM setting changed alone: the executors as they are, with this one field.
     if (isVm && i >= 9 && i <= 11) {
       const executors: Executors = i === 9 ? { ...e, cpu: await askCpus(ctx, read.host.cpus, e.cpu) }
-        : i === 10 ? { ...e, disk: await askDisk(ctx, e.disk) }
+        : i === 10 ? { ...e, disk: await askDisk(ctx, e.disk, read.host.rootDisk) }
         : { ...e, packages: await askPackages(ctx, e.packages ?? []) };
       if (JSON.stringify({ ...executors, cpu: executors.cpu ?? null }) === JSON.stringify({ ...e, cpu: e.cpu ?? null })) continue;
       const next = { ...p, executors };

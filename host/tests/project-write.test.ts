@@ -57,6 +57,14 @@ test("project-read without a project gives null, the host's figures, and no base
   assert.deepEqual(r.bases, {});
 });
 
+// Contrat (raison 2) : le guide du poste montre le disque du profil que l'hôte lit, pas un chiffre à lui.
+test("project-read gives the profile's disk of the host's config", async () => {
+  writeFileSync(cfgFile, JSON.stringify({ limits: { rootDisk: "80GiB" } }));
+  const { ctx } = ctxOf();
+  assert.equal(await cmdTeam(ctx, ["project-read"]), 0);
+  assert.equal(lastJson(ctx).host.rootDisk, "80GiB");
+});
+
 test("project-read names the keys the guide does not know as kept, and never a key's path", async () => {
   writeFileSync(cfgFile, JSON.stringify({ project: {
     repositories: { web: { repo: "o/web", deployKey: "~/.ssh/web-deploy", specDir: "docs/specs" } },
