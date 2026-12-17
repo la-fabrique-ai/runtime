@@ -2,7 +2,8 @@
 // états de la pause d'un exécuteur, avec le faux incus et un faux hc.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { missionLockPath } from "../host/src/container-api/mission-lock.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
@@ -600,4 +601,17 @@ test("a VM converge never starts a paused VM: the pause is read under the lock, 
   await convergeExecutor(ctx, vmCfg, projectMembers(vmCfg.project!).find((m) => m.name === E1)!);
   assert.equal(instance(E1).status, "Stopped");
   assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+});
+
+test("a converge starts a stopped, unpaused VM while it holds the missions lock", async () => {
+  for (const name of [E1, E2]) instance(name).vm = true;
+  instance(E1).status = "Stopped";
+  const inner = ctx.exec;
+  let heldAtStart: boolean | null = null;
+  ctx.exec = async (argv, opts) => {
+    if (argv[0] === "incus" && argv.includes("start") && argv.includes(E1)) heldAtStart = existsSync(missionLockPath());
+    return inner(argv, opts);
+  };
+  await convergeExecutor(ctx, vmCfg, projectMembers(vmCfg.project!).find((m) => m.name === E1)!).catch(() => undefined);
+  assert.equal(heldAtStart, true);
 });

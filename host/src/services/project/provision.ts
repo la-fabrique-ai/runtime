@@ -596,7 +596,7 @@ async function pausedNow(ctx: Context, name: string): Promise<boolean> {
   return i !== undefined && i.status === "Stopped" && pauseMarked(i.config);
 }
 
-// Le seul démarrage d'un converge : la pause est lue et le démarrage fait sous le verrou des missions, comme la reprise
+// Le démarrage d'un converge (convergeExecutor, convergeVm) : la pause est lue et le démarrage fait sous le verrou des missions, comme la reprise
 // et la pause elles-mêmes (une pause posée entre la lecture et le démarrage ne se perd pas). Faux : en pause, rien démarré.
 async function startUnlessPaused(ctx: Context, name: string, start: () => Promise<void>): Promise<boolean> {
   return withMissionLock(async () => {
