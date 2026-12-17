@@ -24,7 +24,7 @@ export async function cmdTicketFollowUp(ctx: Context, id: string | undefined, wh
   const read = await request(ctx, host, "ticket.read", { id }, {});
   const f = read?.followUp ?? null;
   if (f === null) throw new ForgeError(`${id} has no follow-up proposal`);
-  if (f.state !== "pending") throw new ForgeError(`${id}: the proposal is already ${f.state === "accepted" ? `accepted (${f.ticket ?? "?"})` : "refused"}`);
+  if (f.state !== "pending") throw new ForgeError(`${id}: the proposal is already ${f.state === "accepted" ? `accepted (${f.ticket ?? "?"})` : f.state === "withdrawn" ? "withdrawn by the QA (nothing was created)" : "refused"}`);
   // Ce que l'humain a lu : l'identifiant donné doit être celui de la proposition d'aujourd'hui, sinon une QA l'a
   // remplacée depuis (`stale`) et rien n'est décidé.
   if (opts.proposal !== undefined && opts.proposal !== f.comment) {

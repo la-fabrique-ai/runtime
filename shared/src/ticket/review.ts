@@ -244,15 +244,15 @@ export function assembleReview(a: {
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
-    // Une proposition que la QA a retirée n'est plus montrée comme en attente : elle n'a plus rien à décider.
-    ...(a.followUp == null || a.followUp.state === "withdrawn" ? [] : [
+    // La proposition est montrée avec son état (en attente, acceptée, refusée, retirée) : une retirée reste lisible, avec ses points.
+    ...(a.followUp == null ? [] : [
       "## Follow-up proposal",
       "",
       a.followUp.state === "pending"
         ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
-        : "Written by the QA; what you decided is in the line below.",
+        : "Written by the QA; its state is in the first line below.",
       "",
-      ...followUpLines(a.followUp, false),
+      ...followUpLines(a.followUp),
       "",
     ]),
   ].join("\n");

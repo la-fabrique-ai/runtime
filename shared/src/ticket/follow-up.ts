@@ -130,10 +130,11 @@ export function droppedPoints(comments: Comment[]): DroppedGroup[] {
 
 // Les points écartés, une ligne chacun (texte d'agent sur une ligne), avec ce qui les a écartés.
 export function droppedLines(groups: DroppedGroup[]): string[] {
-  return groups.flatMap((g) => g.points.map((p) => {
+  const all = groups.flatMap((g) => g.points.map((p) => {
     const by = p.by === null ? "an earlier proposal" : `the proposal "${titleLine(p.by.title)}" (${p.by.state === "accepted" ? `accepted: ${p.by.ticket}` : "refused"})`;
-    return `${oneLine(p.file)}: ${oneLine(p.text)} (QA event ${g.event}, not proposed again: its file is in ${by})`;
+    return clip(`${oneLine(p.file)}: ${oneLine(p.text)} (QA event ${g.event}, not proposed again: its file is in ${by})`);
   }));
+  return [...all.slice(0, LINES_MAX), ...more(all.length - LINES_MAX)];
 }
 
 // Le corps de la proposition tel que la dernière note le porte : une QA rejouée ou refaite
@@ -147,10 +148,18 @@ export const isProposalId = isCommentId;
 
 // Un texte d'agent sur une seule ligne : un saut de ligne laisserait une ligne du texte au début de la
 // ligne du rapport ou de la description, où elle imiterait un titre de section (`## Needs your attention`).
-const oneLine = (t: string): string => t.replace(/\s+/g, " ").trim();
+// Les caractères de contrôle et les invisibles (largeur nulle, sens d'écriture, BOM) en sont retirés : le texte du ticket
+// créé, que le Pilote lit, est aussi sûr que celui qui s'imprime.
+const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const oneLine = (t: string): string => t.replace(/\s+/g, " ").replace(INVISIBLE, "").trim();
+// Ce qu'un compte rendu montre d'une liste de textes d'agent : leur nombre et leur longueur sont bornés.
+export const LINE_MAX = 300;
+export const LINES_MAX = 20;
+const clip = (t: string): string => (t.length > LINE_MAX ? `${t.slice(0, LINE_MAX)}… [cut]` : t);
+const more = (n: number): string[] => (n > 0 ? [`… and ${n} more not shown here`] : []);
 // Le titre est seul sur sa ligne : un `#` en tête en ferait un titre de section.
 export const titleLine = (t: string): string => oneLine(t).replace(/^[#>\-\s]+/, "");
-const pointLine = (p: { file: string; text: string }): string => `- ${oneLine(p.file)}: ${oneLine(p.text)}`;
+const pointLine = (p: { file: string; text: string }): string => clip(`- ${oneLine(p.file)}: ${oneLine(p.text)}`);
 
 // Le texte lisible : pour le compte rendu de relecture et `forge ticket`. Un texte d'agent, cité.
 export function followUpLines(f: QaFollowUp & Pick<StoredFollowUp, "state" | "ticket" | "addToTitle">, withState = true): string[] {
@@ -160,7 +169,8 @@ export function followUpLines(f: QaFollowUp & Pick<StoredFollowUp, "state" | "ti
   return [
     withState ? `${titleLine(f.title)} (${state})` : titleLine(f.title),
     `${where}; priority ${f.priority === null ? "not advised" : f.priority}; ${oneLine(f.why)}`,
-    ...f.points.map(pointLine),
+    ...f.points.slice(0, LINES_MAX).map(pointLine),
+    ...more(f.points.length - LINES_MAX),
   ];
 }
 

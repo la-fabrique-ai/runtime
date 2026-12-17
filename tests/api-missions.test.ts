@@ -1317,8 +1317,7 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.equal(parse({ followUp: null })().followUp, null);
   assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 30/);
   assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
-  // Un retrait est explicite : null le dit, un champ absent ne retire rien.
-  assert.equal(parse({ followUp: null })().followUp, null);
+  // Un champ absent ne retire rien.
   assert.equal("followUp" in parse({})(), false);
   assert.throws(parse({ followUp: { ...followUp, title: "###" } }), /followUp\.title must not start with #/);
   for (const bad of ["--", "…", " . ", "\u200b-\u200b"]) assert.throws(parse({ followUp: { ...followUp, title: bad } }), /followUp\.title says nothing/);

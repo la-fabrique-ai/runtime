@@ -1501,14 +1501,26 @@ test("follow-up: a refusal creates nothing, and the refused proposal cannot be a
   assert.equal(await count(tickets), 1);
 });
 
-test("follow-up: a proposal the QA withdrew is not pending: it cannot be accepted, and nothing is created", async () => {
+test("follow-up: a QA withdrawing its proposal (followUp: null) leaves it withdrawn, with its points: it cannot be accepted, and nothing is created", async () => {
   const { d, tickets } = await setup();
   const id = await proposed(tickets);
-  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: withdrawnText(id) });
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "withdrawn");
+  await writeFollowUp(tickets, "T-1", "9", null);
+  const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments);
+  assert.equal(f?.state, "withdrawn");
+  assert.equal(f?.points.length, 1);
   refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /withdrew/);
   assert.equal(((await human(d, { op: "follow-up-refuse", id: "T-1", proposal: id })) as unknown as { already: boolean }).already, true);
   assert.equal(await count(tickets), 1);
+});
+
+test("follow-up: control and invisible characters of the proposal never reach the created ticket's title or description", async () => {
+  const { d, tickets } = await setup();
+  const id = await proposed(tickets, { ...PROPOSAL, title: "Tidy\u202e the\u200b pager\u001b[2J", why: "same\u0007 files", points: [{ file: "web/\u200fpager.ts", text: "rename\u001b[31m the limit" }] });
+  await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
+  const t = (await tickets.listTickets({})).tickets.find((x) => x.id !== "T-1")!;
+  const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+  assert.equal(bad.test(t.title), false);
+  assert.equal(bad.test((await tickets.getTicket({ id: t.id })).description ?? ""), false);
 });
 
 test("follow-up: a proposal replaced since the human read it is stale, and nothing is created", async () => {
