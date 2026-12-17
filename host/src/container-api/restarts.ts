@@ -121,7 +121,7 @@ export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs
 export const WAITING_RETRY_MS = 60_000;
 let lastRetryFailure = "";
 
-type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number; journal?: Journal; previewAlive?: (pid: number) => boolean };
+type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number; journal?: Journal; previewAlive?: (owner: { pid: number; identity?: string }) => boolean };
 
 // Une VM qui tient une mission et que la règle a laissée arrêtée faute de place (T-37, MEMORY_STOPPED_KEY) : le même minuteur la démarre dès
 // que la règle de la mémoire le permet, avant toute création (elle reprend sa place d'abord). Chaque VM est

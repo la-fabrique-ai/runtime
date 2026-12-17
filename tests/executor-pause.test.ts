@@ -243,7 +243,7 @@ test("resume of a paused VM does not start it when its place was taken: it stays
 // T-30.1 : le propriétaire de la pause, la relance d'un preview mort, la session morte, ce qui se voit (règle 3).
 const PREVIEW = { by: "preview", pid: 4242 } as const;
 const GONE = () => false;
-const ALIVE = (pid: number) => pid === PREVIEW.pid;
+const ALIVE = (o: { pid: number }) => o.pid === PREVIEW.pid;
 
 test("a pause carries its owner and its date: the human by default, a preview by its pid", async () => {
   await humanPause(ctx, p, journal, E2, { sleep: async () => assert.fail("free") });
@@ -274,6 +274,23 @@ test("the host resumes the executor a dead preview left paused, mission and conv
   const run = ctx.calls.find((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run")!;
   assert.equal(run[run.indexOf("--resume") + 1], CONVERSATION);
   assert.ok(journal.entries().some((e) => e.op === "resume" && e.to === E1 && e.caller === "host"));
+});
+
+// Raison 3 : après un redémarrage de l'hôte, le pid du preview peut être pris par un autre processus ; son identité de
+// démarrage diffère, le preview est mort, et la pause se lève au tour suivant.
+test("a pid reused after a host reboot is not the preview: the pause is lifted at the next turn", async () => {
+  busy();
+  sessions[E1] = "idle";
+  const owner = { ...PREVIEW, identity: "11111111-1111-1111-1111-111111111111 500" };
+  await humanPause(ctx, p, journal, E1, { by: owner, sleep: async () => assert.fail("idle") });
+  assert.match(keys(E1)[PAUSED_KEY]!, /preview:\d+@11111111-1111-1111-1111-111111111111\/500/);
+  // Le même preview, la même identité : rien ne bouge.
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { lockHolder: () => ({ pid: owner.pid, identity: owner.identity }) }), []);
+  assert.equal(instance(E1).status, "Stopped");
+  // Le pid vit, mais c'est un autre démarrage de l'hôte : relancé.
+  const reused = { pid: owner.pid, identity: "22222222-2222-2222-2222-222222222222 90" };
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { lockHolder: () => reused }), [E1]);
+  assert.equal(instance(E1).status, "Running");
 });
 
 test("a dead preview that only asked for the pause is cancelled: the executor was never stopped", async () => {

@@ -413,6 +413,10 @@ test("a state file whose run is gone counts as none, and pipe needs forge's prev
   previewProject();
   writePreviewState({ pid: 4_000_000, ports: [3000] });
   assert.equal(readPreviewState(undefined, () => false), null);
+  // Un pid réutilisé après un redémarrage de l'hôte : vivant, mais d'une autre identité de démarrage.
+  writePreviewState({ pid: process.pid, ports: [3000], identity: "11111111-1111-1111-1111-111111111111 5" });
+  assert.equal(readPreviewState(undefined, () => true, () => "22222222-2222-2222-2222-222222222222 5"), null);
+  assert.notEqual(readPreviewState(undefined, () => true, () => "11111111-1111-1111-1111-111111111111 5"), null);
   writePreviewState({ pid: process.pid, ports: [3000] });
   const fake = host();
   fake.addInstance("agent-forge", PREVIEW, { status: "Running", config: { "user.forge.role": "executor" } });

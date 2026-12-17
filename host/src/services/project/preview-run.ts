@@ -26,9 +26,9 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
 import { humanPause, humanResume, resumeOrphanedPauses } from "../../container-api/pause.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
-import { CONTROL, projectMembers, repoTeamMirror } from "./project.ts";
+import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
 import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
-import { clearPreviewState, previewActivity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
+import { clearPreviewState, previewActivity, processIdentity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
 
 // Une ligne de sortie d'un service, au plus : au-delà, coupée.
@@ -375,7 +375,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
       });
     });
     // Les connexions du Mac passent à partir d'ici : avant, pipe refuse sans rien lancer dans le container.
-    writePreviewState({ pid: process.pid, ports: forwardedPorts(launch).map((f) => f.port) });
+    writePreviewState({ pid: process.pid, identity: processIdentity(process.pid) ?? undefined, ports: forwardedPorts(launch).map((f) => f.port) });
     touchPreviewActivity();
     for (const f of forwardedPorts(launch)) ctx.out(`  ${printableText(f.service)}  :${f.port}${f.url === null ? "" : `  ${f.url}`}`);
     ctx.out("Ctrl-C stops the preview.");
@@ -433,7 +433,7 @@ async function makeRoom(
 ): Promise<boolean> {
   const need = limitBytes(previewMemory(p), totalmem());
   const measure = deps.available ?? (() => availableBytes(ctx));
-  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid } }));
+  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid, identity: processIdentity(process.pid) ?? undefined } }));
   const candidates = pauseOrder(runningExecutors(p, await listInstancesOrFail(ctx)));
   let available = await measure();
   while (need > available) {

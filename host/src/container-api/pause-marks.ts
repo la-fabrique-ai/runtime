@@ -18,17 +18,18 @@ export const PAUSED_KEY = "user.forge.paused";
 
 // Le propriétaire d'une pause. Une marque sans propriétaire lisible (éditée à la main, d'avant T-30) est celle de l'humain :
 // jamais relancée seule.
-export type PauseOwner = { by: "human" } | { by: "preview"; pid: number };
+export type PauseOwner = { by: "human" } | { by: "preview"; pid: number; identity?: string };
 export type Paused = { at: string; session: string | null } & PauseOwner;
 
 // Une date relue est toujours un ISO canonique : jamais un texte libre qu'une marque éditée à la main ferait passer dans une ligne d'état.
 const isoOf = (v: unknown): string => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : new Date(0).toISOString());
 
-export const ownerText = (o: PauseOwner): string => (o.by === "human" ? "human" : `preview:${o.pid}`);
+// `preview:<pid>` ou `preview:<pid>@<boot_id>/<starttime>` : l'identité de démarrage du preview, qui distingue son pid d'un pid réutilisé.
+export const ownerText = (o: PauseOwner): string => (o.by === "human" ? "human" : `preview:${o.pid}${o.identity === undefined ? "" : `@${o.identity.replace(" ", "/")}`}`);
 
 export function readOwner(value: unknown): PauseOwner {
-  const m = typeof value === "string" ? /^preview:([1-9]\d{0,9})$/.exec(value) : null;
-  return m === null ? { by: "human" } : { by: "preview", pid: Number(m[1]) };
+  const m = typeof value === "string" ? /^preview:([1-9]\d{0,9})(?:@([0-9a-f-]{36})\/(\d+))?$/.exec(value) : null;
+  return m === null ? { by: "human" } : { by: "preview", pid: Number(m[1]), ...(m[2] === undefined ? {} : { identity: `${m[2]} ${m[3]}` }) };
 }
 
 // La marque d'attente : un ISO (l'humain), ou le JSON d'un preview. Absente : null.

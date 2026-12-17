@@ -43,11 +43,17 @@ export const RESUME_NOTICE =
 // `by` : qui pose la pause (l'humain par défaut ; le preview qui l'a lancée, par son pid) ; `previewAlive` : si ce preview existe encore.
 export type PauseOptions = {
   pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number;
-  by?: PauseOwner; previewAlive?: (pid: number) => boolean;
+  by?: PauseOwner; previewAlive?: (owner: { pid: number; identity?: string }) => boolean;
+  lockHolder?: () => { pid: number; identity: string | undefined } | null; // le verrou du preview qui tourne ; les tests le fixent
 };
 
 // Un preview existe tant que son verrou est tenu par son processus vivant.
-const previewExists = (pid: number, opts: PauseOptions): boolean => (opts.previewAlive ?? ((x: number) => previewLockHolder() === x))(pid);
+// Même pid, même identité de démarrage : un pid réutilisé après un redémarrage de l'hôte n'est pas ce preview.
+const previewExists = (owner: { pid: number; identity?: string }, opts: PauseOptions): boolean =>
+  (opts.previewAlive ?? ((o) => {
+    const h = (opts.lockHolder ?? previewLockHolder)();
+    return h !== null && h.pid === o.pid && (o.identity === undefined || h.identity === undefined || h.identity === o.identity);
+  }))(owner);
 
 // Ce qu'un regard décide : l'exécuteur est en pause, ou on attend, pour cette raison.
 type Look = { paused: true; session: string | null } | { paused: false; waiting: string };
@@ -98,7 +104,7 @@ export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner):
   let owner = asked;
   // Le propriétaire est celui de la marque déjà posée : une pause demandée par l'humain ne passe jamais à un preview.
   const marked = readDrain(inst.config[DRAIN_KEY]);
-  if (marked !== null) owner = marked.by === "human" ? { by: "human" } : { by: "preview", pid: marked.pid };
+  if (marked !== null) owner = marked.by === "human" ? { by: "human" } : { by: "preview", pid: marked.pid, identity: marked.identity };
   const held = readHeld(inst.config[MISSION_KEY]);
   if (held === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   // La conversation à reprendre : la dernière que l'hôte a lancée, si c'était Claude Code.
@@ -205,7 +211,7 @@ export async function resumeOrphanedPauses(ctx: Context, cfg: ForgeConfig, journ
         const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === m.name);
         if (inst === undefined) return null;
         const mark = readPaused(inst.config?.[PAUSED_KEY]) ?? readDrain(inst.config?.[DRAIN_KEY]);
-        if (mark === null || mark.by !== "preview" || previewExists(mark.pid, opts)) return null;
+        if (mark === null || mark.by !== "preview" || previewExists(mark, opts)) return null;
         const line = await resume(ctx, cfg, m.name, opts);
         journal.append({ caller: "host", op: "resume", to: m.name, task: null, summary: null, text: `its preview (pid ${mark.pid}) is gone`, outcome: "ok", error: null }, new Date(), 0);
         return line;

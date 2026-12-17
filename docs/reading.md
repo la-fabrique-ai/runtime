@@ -660,11 +660,11 @@ carries `pause`:
 - `state`: `paused` (the instance is stopped), or `pausing` (the mark is set, the executor gets no new mission, and the
   pause waits for its rest).
 - `by`: `human` or `preview`. The mark an instance carries is its config key `user.forge.paused`
-  (`{"at", "session", "by"}`; `by` is `human` or `preview:<pid>`; the pause asked for and not yet done is
+  (`{"at", "session", "by"}`; `by` is `human` or `preview:<pid>@<boot id>/<start time>`, the identity of the preview's process; the pause asked for and not yet done is
   `user.forge.drain`, an ISO date for the human or `{"at", "by"}` for a preview). A mark without a readable owner is the human's.
 - The pause of the human is never lifted by the host: only `forge team resume`. The pause of a preview ends with the
   preview: when its process no longer holds the preview's lock, the host resumes the executor on its own, at the start of
-  its service, when the next preview starts, and every minute (a preview counts as gone when no live process holds its lock; a pid reused by another process after a reboot keeps the pause until `forge team resume`). A session that is gone (exited, lost or absent) is at rest:
+  its service, when the next preview starts, and every minute (a preview counts as gone when no live process holds its lock; a pid reused by another process after a host reboot has another boot identity, so it is not the preview and the pause is lifted). A session that is gone (exited, lost or absent) is at rest:
   its pause is done at once, with no conversation to resume, and the orchestrator starts its mission again as for a lost session.
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
   and the screens.
