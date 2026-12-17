@@ -386,6 +386,17 @@ forge signs again when fewer than 90 days remain, or when the host key or addres
 If the signing does not happen (no agent, a refused touch), the host keeps its pinned key and
 `forge update` tries again. A host key that changes without a valid certificate is refused.
 
+**What this means for your login key.** The key that signs is the same key that logs in, and
+every workstation that trusts it trusts the certificates it signs. Whoever can make that key
+sign (anyone who holds it, or who can use your SSH agent with it, for example through a
+forwarded agent on a machine they control) can issue a host certificate for the addresses forge
+knows, and a workstation of yours would then accept a server of their choosing at one of those
+addresses without a question. Guard the key as the authority it is: keep it on a hardware key
+that asks for a touch, do not forward your agent to machines you do not trust, and treat a lost
+or exposed key as a compromise of the hosts' identities too: replace it, install the new one,
+and let `forge update` sign again. The certificate is valid for the addresses forge lists in
+it only, and for 52 weeks.
+
 ## Remote host
 
 The same install, on a VM that you create:
