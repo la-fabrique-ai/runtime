@@ -762,15 +762,18 @@ each named by a repository of the project and never by a path:
 - `forge team receive init <repository>` creates the empty mirror, with the origin the host expects to
   read there, and notes the repository as pushed by your machine. Refused for a repository with a deploy
   key (level 1) and for one with `lfs` (a push of git carries no LFS object: it stays at levels 1 and 3).
-  It prints `{"version": 1, "repository": "web", "mirror": "created"}` (`"kept"` when it was there).
+  It prints `{"version": 1, "repository": "web", "mirror": "created"}` (`"kept"` when it was there). It also
+  drops the `agent` and `agent/*` references a mirror kept from level 3, which a push cannot remove.
 - `forge team receive pack <repository>` is what `git push --receive-pack` runs over SSH (git adds a path,
   which is ignored). It receives branches and tags of the remote repository, deletions included, and
-  refuses every other reference, and every `refs/heads/agent/*`; no hook of the mirror runs and the
+  refuses every other reference, the branch `agent` and every `refs/heads/agent/*` (your machine leaves them out too); no hook of the mirror runs and the
   objects received are checked (`fsckObjects`), as the agents' mirror does.
 - `forge team receive default <repository>` reads the remote's default branch on stdin (nothing for a
   repository with no commit), points the mirror's `HEAD` at it and records it as the base, where the host
   would otherwise ask GitHub. It prints `{"version": 1, "repository": "web", "base": "main"}`.
-- `forge team receive end <repository>` drops the note: the repository goes back to level 1 or 3.
+- `forge team receive end <repository>` drops the note: the repository goes back to level 1 or 3. Your machine
+  calls it when `gh` is missing or logged out, or the clone is lost; not when GitHub is merely out of reach (a network
+  cut, a timeout): the note stays and the repository is said late until the next pass.
 
 Once noted, the host tries nothing for that repository: `forge team sync`, the converge and
 `forge project`'s check neither read GitHub nor ask for the agent. `forge team repositories` says it, per

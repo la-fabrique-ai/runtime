@@ -9,7 +9,7 @@ import type { ProjectConfig } from "../../../../shared/src/config/project-config
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HOST_GIT_CWD, ensureEmptyMirror, pointMirrorHead, receivePackArgv } from "../../services/git/mirror.ts";
+import { HOST_GIT_CWD, dropAgentRefs, ensureEmptyMirror, pointMirrorHead, receivePackArgv } from "../../services/git/mirror.ts";
 import { recordBase } from "../../services/git/repo-base.ts";
 import { eligibleForPush, isPushed, markPushed, markPushReceived, unmarkPushed } from "../../services/project/pushed.ts";
 import { repoOriginMirror, requireRepository } from "../../services/project/project.ts";
@@ -31,6 +31,7 @@ export async function receiveCommand(
     if (r.deployKey !== null) throw new ForgeError(`${repo} has a deploy key: the host reads it itself (level 1)`);
     if (r.lfs) throw new ForgeError(`${repo} uses Git LFS, which a push of git does not carry: it stays at levels 1 and 3`);
     const made = await ensureEmptyMirror(ctx, mirror, r.repo);
+    await dropAgentRefs(ctx, mirror);
     markPushed(repo, now);
     ctx.out(JSON.stringify({ version: 1, repository: repo, mirror: made }));
     return 0;

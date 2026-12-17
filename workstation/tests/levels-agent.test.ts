@@ -109,3 +109,28 @@ test("pilot.open: pushes are bounded, none starts once the budget is spent", asy
   assert.equal(prepared.late.length, 0);
   assert.ok(!joined(ctx).some((c) => c.includes("push")), "no push was started");
 });
+
+// Règle 3 : la transition d'un dépôt noté poussé par cette machine quand `gh` ne répond plus.
+const PUSHED = { ...WEB, pushed: true };
+const endCalls = (ctx: ReturnType<typeof fakeContext>) => joined(ctx).filter((c) => c.includes("'receive' 'end'"));
+const pilot = async (gh: ExecRule[]) => {
+  saveHost(host);
+  const ctx = fakeContext({ rules: [declared([PUSHED]), { match: "gh --version", stdout: "gh 2\n" }, ...gh, ...CLONE, ...PUSH, RPC] });
+  const a = await callHost(ctx, host, "pilot.open", { id: "T-1" });
+  return { ctx, a };
+};
+
+test("gh cannot reach GitHub (network cut): the note of the host stays, the repository is said late, the agent is not forwarded", async () => {
+  const { ctx, a } = await pilot([{ match: "gh auth status", code: 1, stderr: "error connecting to api.github.com\n" }, { match: " fetch ", code: 128, stderr: "fatal: unable to access: Could not resolve host\n" }]);
+  assert.ok(a.ok);
+  assert.deepEqual(endCalls(ctx), []);
+  assert.equal(forwarded(ctx, "'rpc'").length, 0);
+  const warnings = (a.ok ? (a.data as { warnings?: { code: string }[] }).warnings : undefined) ?? [];
+  assert.equal(warnings[0]?.code, "pilot-mirror-stale");
+});
+
+test("gh logged out: the note of the host is ended and the repository falls to the agent, as before", async () => {
+  const { ctx } = await pilot([{ match: "gh auth status", code: 1, stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login\n" }]);
+  assert.equal(endCalls(ctx).length, 1);
+  assert.equal(forwarded(ctx, "'rpc'").length, 1);
+});

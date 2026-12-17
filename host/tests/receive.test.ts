@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { receivePackArgv } from "../src/services/git/mirror.ts";
+import { isReceivableBranch, receivePackArgv } from "../src/services/git/mirror.ts";
 import { repoBase } from "../src/services/git/repo-base.ts";
 import { receiveCommand } from "../src/commands/team/receive.ts";
 import { sync } from "../src/commands/team/sync.ts";
@@ -50,6 +50,13 @@ test("init creates the empty mirror with its origin and notes the repository; a 
   // A note made stale by a deploy key added later no longer counts: the host reads the repository itself.
   assert.equal(isPushed(project({ deployKey: "/k" }), "web"), false);
   assert.equal(isPushed(project({ lfs: true }), "web"), false);
+});
+
+test("init drops the old agent references a mirror kept from level 3 (the branch agent included), and only those", async () => {
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/heads/agent\nrefs/heads/agent/T-1.1\nrefs/heads/agentx\n" }] });
+  await receiveCommand(ctx, project(), ["init", "web"], { now: NOW });
+  const dropped = ctx.calls.filter((c) => c.includes("update-ref")).map((c) => c.at(-1));
+  assert.deepEqual(dropped, ["refs/heads/agent", "refs/heads/agent/T-1.1"]);
 });
 
 test("pack runs git's receive-pack on the repository's own mirror, whatever path git adds; an unnoted repository or a path as name never gets there", async () => {
@@ -217,4 +224,10 @@ test("a read of the notes never waits for the lock: the clean-up of a stale note
   rmSync(lockDir(), { recursive: true });
   assert.equal(pushedNote(project({ deployKey: "/k" }), "web"), null);
   assert.equal(pushedNote(project(), "web"), null);
+});
+
+test("the branch agent and agent/* have one fate: neither is received nor can be the default branch", () => {
+  assert.equal(isReceivableBranch("agent"), false);
+  assert.equal(isReceivableBranch("agent/T-1.1"), false);
+  assert.equal(isReceivableBranch("agents"), true);
 });

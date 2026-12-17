@@ -287,7 +287,7 @@ test("--watch refreshes a level-2 repository from this machine: gh over HTTPS, a
   assert.ok(fetch.includes("https://github.com/o/web.git") && fetch.includes("credential.helper=!gh auth git-credential"), fetch);
   assert.ok(fetch.includes("+refs/heads/*:refs/forge/mirror/heads/*") && !/refs\/heads\/\*:refs\/heads/.test(fetch), fetch);
   const push = ctx.calls.findIndex((c) => c.includes("push"));
-  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent/")), "agent branches are dropped before the push");
+  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent")), "agent branches are dropped before the push");
   assert.ok(push >= 0 && ctx.execOptions[push]!.env!.GIT_SSH_COMMAND!.includes("ForwardAgent=no"));
   assert.ok(calls[push]!.includes("ssh://forge-local/web") && calls[push]!.includes("refs/forge/mirror/heads/*:refs/heads/*"));
   const dflt = ctx.calls.findIndex((c) => c.join(" ").includes("'receive' 'default' 'web'"));

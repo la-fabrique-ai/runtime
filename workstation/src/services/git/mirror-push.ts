@@ -4,7 +4,7 @@
 //   - la lecture : HTTPS, `gh` comme assistant d'identifiants, quel que soit le protocole du clone ; elle ne
 //     range ses références que sous refs/forge/mirror/ du clone connu : ni l'arbre de travail, ni une
 //     branche ou une étiquette locale, ni la configuration du clone ne bougent ;
-//   - la poussée : branches et étiquettes (retraits compris), jamais une branche `agent/*` (l'hôte les
+//   - la poussée : branches et étiquettes (retraits compris), jamais la branche `agent` ni une `agent/*` (l'hôte les
 //     refuse), puis la branche par défaut du dépôt distant.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { REPO_NAME } from "../../../../shared/src/ticket/model.ts";
@@ -146,10 +146,11 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
   if (fetched.timedOut === true) return `reading ${printableText(r.repo)} with gh failed: ${why(fetched)}`;
   if (fetched.code !== 0) return readFailure(ctx, clone, url, r, fetched.stderr, fetched.code);
 
-  // Les branches des agents sont à l'hôte (son miroir d'équipe) : elles ne sont jamais poussées.
-  const agent = await ctx.exec(safe("for-each-ref", "--format=%(refname)", `${NS}/heads/agent/`), { cwd: clone });
+  // Les branches des agents sont à l'hôte (son miroir d'équipe) : elles ne sont jamais poussées. Une branche
+  // nommée exactement `agent` a le même sort que `agent/*` : l'hôte la refuse aussi.
+  const agent = await ctx.exec(safe("for-each-ref", "--format=%(refname)", `${NS}/heads/agent`), { cwd: clone });
   if (agent.code !== 0) return why(agent);
-  for (const ref of agent.stdout.split("\n").filter((l) => l.startsWith(`${NS}/heads/agent/`))) {
+  for (const ref of agent.stdout.split("\n").filter((l) => l === `${NS}/heads/agent` || l.startsWith(`${NS}/heads/agent/`))) {
     await ctx.exec(safe("update-ref", "-d", ref), { cwd: clone });
   }
 

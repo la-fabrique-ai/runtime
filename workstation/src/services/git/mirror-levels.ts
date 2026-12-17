@@ -21,9 +21,16 @@ export async function ghReady(ctx: Context): Promise<string | null> {
   const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
   if (auth.timedOut === true) return `gh auth status timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   // Logged out, or GitHub out of reach: gh says which.
-  if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
+  if (auth.code !== 0) return `gh auth status failed: ${auth.timedOut === true ? "timed out" : said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
   return null;
 }
+
+// Whether the reason `ghReady` gave is GitHub out of reach (a network cut, a timeout) rather than gh missing or
+// logged out: the first passes by itself, so a repository the host notes as pushed by this machine keeps its
+// note (and is said late) instead of falling to level 3.
+export const ghUnreachable = (reason: string | null): boolean =>
+  reason !== null && reason.startsWith("gh auth status failed: ") &&
+  /error connecting|dial tcp|no such host|could not resolve|network is unreachable|connection (refused|reset|timed out)|i\/o timeout|timed out|tls handshake|temporary failure|\beof\b/i.test(reason);
 
 // What the host declares (`forge team repositories`); a host that does not answer is Unreachable.
 export async function readDeclared(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {
@@ -56,8 +63,10 @@ export async function planLevels(
   const levels = new Map<string, Level>();
   const clones = new Map<string, string | null>();
   for (const r of declared) {
-    const clone = r.deployKey || gh !== null ? null : await knownClone(ctx, host, r);
-    levels.set(r.name, chooseLevel(r, { ghReady: gh === null, clone: clone !== null, cloud: host.kind === "cloud" }));
+    // A transient gh failure does not move a repository the host already notes as pushed by this machine.
+    const usable = gh === null || (r.pushed === true && ghUnreachable(gh));
+    const clone = r.deployKey || !usable ? null : await knownClone(ctx, host, r);
+    levels.set(r.name, chooseLevel(r, { ghReady: usable, clone: clone !== null, cloud: host.kind === "cloud" }));
     clones.set(r.name, clone);
   }
   return { levels, clones };

@@ -61,3 +61,11 @@ test("what forge sync --watch runs before the pushes is bounded too: the host's 
   const hung = fakeContext({ rules: [{ match: "gh --version", code: 124, timedOut: true }] });
   assert.match((await ghReady(hung)) ?? "", /timed out/);
 });
+
+test("the branch agent is left out of the push like agent/*: the host refuses both, so they have one fate", async () => {
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent\nrefs/forge/mirror/heads/agent/T-1\nrefs/forge/mirror/heads/agents\n" },
+    { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" }] });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const dropped = ctx.calls.filter((c) => c.includes("update-ref")).map((c) => c.at(-1));
+  assert.deepEqual(dropped, ["refs/forge/mirror/heads/agent", "refs/forge/mirror/heads/agent/T-1"]);
+});
