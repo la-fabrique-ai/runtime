@@ -45,7 +45,15 @@ export type Prompt = {
   waitKey?(ms: number): Promise<boolean>;
 };
 
+// Un programme gardé ouvert, parlé ligne à ligne (la session de `forge-host rpc --session`, docs/reading.md) :
+// `send` écrit une ligne sur son entrée, `close` ferme son entrée et l'arrête. `onExit` : une fois, quand il
+// a fini (ou n'a pas pu démarrer), avec son code. Il ne retient jamais la boucle d'évènements.
+export type Stream = { send(line: string): void; close(): void };
+export type StreamHandlers = { onLine(line: string): void; onExit(code: number): void };
+
 export type Context = {
+  // Absente : pas de programme gardé ouvert (les tests, une commande qui n'en a pas besoin).
+  stream?(argv: string[], on: StreamHandlers): Stream;
   exec(argv: string[], opts?: ExecOptions): Promise<ExecResult>;
   attach(argv: string[], opts?: AttachOptions): Promise<number>;
   prompt: Prompt;
@@ -230,8 +238,42 @@ function attach(argv: string[], opts?: AttachOptions): Promise<number> {
   });
 }
 
+function stream(argv: string[], on: StreamHandlers): Stream {
+  const child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "ignore"], env: process.env });
+  child.unref();
+  (child.stdin as unknown as { unref?: () => void }).unref?.();
+  (child.stdout as unknown as { unref?: () => void }).unref?.();
+  let rest = "";
+  let done = false;
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (c: string) => {
+    rest += c;
+    for (let nl = rest.indexOf("\n"); nl !== -1; nl = rest.indexOf("\n")) {
+      const line = rest.slice(0, nl);
+      rest = rest.slice(nl + 1);
+      if (line.trim() !== "") on.onLine(line);
+    }
+  });
+  const finish = (code: number) => {
+    if (done) return;
+    done = true;
+    on.onExit(code);
+  };
+  child.stdin.on("error", () => {});
+  child.on("error", () => finish(127));
+  child.on("close", (code, signal) => finish(exitCode(code, signal)));
+  return {
+    send: (line) => { if (!done) child.stdin.write(`${line}\n`); },
+    close: () => {
+      try { child.stdin.end(); } catch { /* déjà fermée */ }
+      setTimeout(() => { try { child.kill("SIGTERM"); } catch { /* fini */ } }, 2_000).unref();
+    },
+  };
+}
+
 export function createContext(): Context {
   return {
+    stream,
     exec: run,
     attach,
     prompt: createPrompt(),

@@ -44,7 +44,7 @@ A change to a critical file is said in the report and needs a human review.
   caller is the socket. The verbs of a mission (`assign`, `release`, `status`, `events`, `stack`,
   `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch.
 - `src/workstation-api/`: what the host offers the human's machine. `forge-host rpc` reads one
-  request on stdin and writes one answer line.
+  request on stdin and writes one answer line (`--session`: several reads, one line each, closed by itself).
 - `src/services/`: what the commands share, by what they talk to (`incus/`, `egress/`, `project/`,
   `config/`, `git/`, `briefs/`, `sessions/`).
 
@@ -55,7 +55,7 @@ agent's request comes through its own socket, and is checked as coming from that
 
 ## What crosses its boundary
 
-- From the human's machine, over SSH: `forge-host rpc` (one request, one answer line) and the host
+- From the human's machine, over SSH: `forge-host rpc` (one request, one answer line; or a session of reads) and the host
   commands.
 - To and from the containers: the container API's sockets; `incus exec` with an argv, never a
   shell; the files pushed into a container.

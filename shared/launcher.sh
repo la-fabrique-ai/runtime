@@ -8,6 +8,11 @@
 # faire.
 set -e
 
+# Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris : il serait un dossier que le contrôle plus bas
+# n'a pas vu. On le retire avant le premier appel de node (version, contrôle des dépendances), qui le
+# lirait et y écrirait sinon.
+unset NODE_COMPILE_CACHE
+
 # Le nom du programme : depuis le chemin invoqué, les liens suivis un à un (readlink, pas -f) jusqu'à
 # celui qui mène au lanceur ; le nom de ce dernier lien est celui du programme. Ainsi
 # /usr/local/bin/forge → …/cli/forge-host → launcher.sh lance forge-host, et ~/.local/bin/forge →
@@ -65,4 +70,46 @@ fi
 # Chemin d'invocation stable pour herdr (il le tape dans ses onglets), contrairement au chemin résolu,
 # qui change à chaque release.
 export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"
+# forge-host, lancé par SSH à chaque demande d'un écran, garde le code compilé de ses modules (le cache de
+# compilation de Node) : le deuxième appel ne recompile pas. Le dossier est celui de l'utilisateur qui lance,
+# en 0700, jamais un dossier partagé ; Node ne reprend une entrée que si le contenu du source est le même.
+# Le contrôle est positif : le dossier et chacun de ses parents jusqu'à la racine doivent se lire par stat,
+# appartenir à l'utilisateur ou à root, et n'être écrits ni par le groupe ni par les autres (sauf un parent
+# à bit collant que root possède, comme /tmp). Tout ce qui ne se prouve pas sûr ne coûte que le cache : le
+# programme tourne sans. Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris tel quel : il serait
+# un dossier que ce contrôle n'a pas vu.
+cache_dir_safe() {
+  local start dir info owner mode
+  # le chemin réel : un lien dans la chaîne ne cache pas les parents de sa cible
+  start="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
+  dir="$start"
+  while :; do
+    # stat GNU d'abord (sous BSD/macOS, -c est refusé), puis la forme BSD
+    info="$(stat -c '%u %a' -- "$dir" 2>/dev/null || stat -f '%u %Lp' -- "$dir" 2>/dev/null)" || return 1
+    owner="${info% *}"
+    mode="${info#* }"
+    case "$owner" in '' | *[!0-9]*) return 1 ;; esac
+    case "$mode" in '' | *[!0-7]*) return 1 ;; esac
+    [ "$owner" = "$(id -u)" ] || [ "$owner" = "0" ] || return 1
+    if [ $((8#$mode & 8#022)) -ne 0 ]; then
+      # écrit par d'autres : seul un parent collant de root (/tmp) est admis
+      [ "$dir" != "$start" ] && [ "$owner" = "0" ] && [ $((8#$mode & 8#1000)) -ne 0 ] || return 1
+    fi
+    [ "$dir" = "/" ] && return 0
+    dir="$(dirname -- "$dir")"
+  done
+}
+if [ "$name" = "forge-host" ]; then
+  if [ -n "${HOME:-}" ]; then
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/agent-forge/node-compile"
+    case "$cache" in
+      /*)
+        if (umask 077 && mkdir -p "$cache") 2>/dev/null && [ -d "$cache" ] && [ ! -L "$cache" ] \
+           && [ -w "$cache" ] && [ -O "$cache" ] && cache_dir_safe "$cache"; then
+          export NODE_COMPILE_CACHE="$cache"
+        fi
+        ;;
+    esac
+  fi
+fi
 exec node "$dir/src/$name.ts" "$@"

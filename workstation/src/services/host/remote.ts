@@ -74,6 +74,10 @@ export function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input
   return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
 }
 
+// The argv of a session (forge-host rpc --session): the same options as remoteExec, never the agent.
+export const remoteSessionArgv = (host: LaptopHost, argv: string[]): string[] =>
+  ["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)];
+
 // Bytes rather than text: the archive of a brief set read from `inputFile` as
 // the command's stdin, or its stdout written to `stdoutFile`.
 export function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], files: { inputFile?: string; stdoutFile?: string }): Promise<ExecResult> {

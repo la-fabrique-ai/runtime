@@ -162,7 +162,10 @@ export async function baseState(ctx: Context, p: ProjectConfig, stack: unknown, 
 
 // Les pointes de plusieurs réfs d'un même miroir, par un seul git (`for-each-ref`) : une réf absente n'y est pas.
 export async function mirrorTips(ctx: Context, mirror: string, refs: string[]): Promise<Map<string, string>> {
-  const r = await ctx.exec(["git", `--git-dir=${mirror}`, "for-each-ref", "--format=%(objectname) %(refname)", ...refs],
+  // for-each-ref lit ses arguments comme des motifs : un nom de branche valide n'a jamais de `*?[\`, donc une réf qui en porte n'est pas demandée (sa pointe reste absente).
+  const literal = refs.filter((ref) => !/[*?[\\]/.test(ref));
+  if (literal.length === 0) return new Map();
+  const r = await ctx.exec(["git", `--git-dir=${mirror}`, "for-each-ref", "--format=%(objectname) %(refname)", ...literal],
     { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
   if (r.timedOut) throw new ForgeError(`git for-each-ref in ${mirror} timed out after ${GIT_MS / 1000} s`);
   const tips = new Map<string, string>();
