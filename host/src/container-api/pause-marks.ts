@@ -4,11 +4,11 @@
 // converge, et par forge team status.
 //
 // `user.forge.drain` : la pause demandée, avec son propriétaire : l'instant en
-// ISO (l'humain), ou `{"at":…,"by":"preview:<pid>"}` (un preview). Un exécuteur
+// ISO (l'humain), ou `{"at":…,"by":"preview:<pid>@<boot_id>/<starttime>"}` (un preview). Un exécuteur
 // marqué ne reçoit plus de mission ; il attend son repos pour s'arrêter.
 // `user.forge.paused` : le JSON de la pause faite, `{"at":…,"session":<id>|null,"by":…}`.
 // `by` dit qui l'a posée : `"human"` (elle ne se relance jamais seule), ou
-// `"preview:<pid>"` (le preview qui l'a posée : quand il n'existe plus, l'hôte
+// `"preview:<pid>@<boot_id>/<starttime>"` (le preview qui l'a posée : quand il n'existe plus, l'hôte
 // relance l'exécuteur, voir pause.ts).
 // Le container est arrêté, pas supprimé : son disque garde le clone, la
 // mission et la conversation de l'agent, dont `session` est l'id (Claude Code

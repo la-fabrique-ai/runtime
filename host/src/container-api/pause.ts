@@ -40,7 +40,7 @@ export const RESUME_NOTICE =
   "Ta mission, ton clone et tes fichiers sont tels que tu les as laissés : reprends là où tu t'étais arrêté.";
 
 // `hostMemory` : la RAM de l'hôte contre laquelle la reprise est vérifiée ; les tests la fixent.
-// `by` : qui pose la pause (l'humain par défaut ; le preview qui l'a lancée, par son pid) ; `previewAlive` : si ce preview existe encore.
+// `by` : qui pose la pause (l'humain par défaut ; le preview qui l'a lancée, par son pid et son identité de démarrage) ; `previewAlive` : si ce preview existe encore.
 export type PauseOptions = {
   pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number;
   by?: PauseOwner; previewAlive?: (owner: { pid: number; identity?: string }) => boolean;
