@@ -17,58 +17,56 @@
 
 # Written aside first, and checked against the key sshd serves: a certificate of another key (a
 # host key that was rotated since the workstation pinned it) would make sshd refuse to start.
-- name: Write the host certificate aside
-  ansible.builtin.copy:
-    content: "{{ forge_host_certificate }}\n"
-    dest: "{{ forge_users_host_key }}-cert.pub.new"
-    owner: root
-    group: root
-    mode: "0644"
-  # A scratch file, rewritten and removed on every pass: only the install below reports a change.
-  changed_when: false
+# The file written aside is removed on every pass, a failed check included.
+- name: Install the host certificate, checked first
   when: forge_host_certificate is defined
+  block:
+    - name: Write the host certificate aside
+      ansible.builtin.copy:
+        content: "{{ forge_host_certificate }}\n"
+        dest: "{{ forge_users_host_key }}-cert.pub.new"
+        owner: root
+        group: root
+        mode: "0644"
+      # A scratch file, rewritten and removed on every pass: only the install below reports a change.
+      changed_when: false
 
-- name: Read the certificate's key
-  ansible.builtin.command:
-    argv: [ssh-keygen, -L, -f, "{{ forge_users_host_key }}-cert.pub.new"]
-  register: forge_users_cert_info
-  changed_when: false
-  when: forge_host_certificate is defined
+    - name: Read the certificate's key
+      ansible.builtin.command:
+        argv: [ssh-keygen, -L, -f, "{{ forge_users_host_key }}-cert.pub.new"]
+      register: forge_users_cert_info
+      changed_when: false
 
-- name: Read the host key's fingerprint
-  ansible.builtin.command:
-    argv: [ssh-keygen, -l, -f, "{{ forge_users_host_key }}.pub"]
-  register: forge_users_host_fingerprint
-  changed_when: false
-  when: forge_host_certificate is defined
+    - name: Read the host key's fingerprint
+      ansible.builtin.command:
+        argv: [ssh-keygen, -l, -f, "{{ forge_users_host_key }}.pub"]
+      register: forge_users_host_fingerprint
+      changed_when: false
 
-- name: Check that the certificate is for this host's key
-  ansible.builtin.assert:
-    that:
-      - forge_users_host_fingerprint.stdout.split()[1] in forge_users_cert_info.stdout
-    fail_msg: >-
-      The certificate is for another key than the one this host serves: its host key
-      changed since this workstation pinned it. Forget the old key, pin the new one, and run forge update again.
-    quiet: true
-  when: forge_host_certificate is defined
+    - name: Check that the certificate is for this host's key
+      ansible.builtin.assert:
+        that:
+          - forge_users_host_fingerprint.stdout.split()[1] in forge_users_cert_info.stdout
+        fail_msg: >-
+          The certificate is for another key than the one this host serves: its host key
+          changed since this workstation pinned it. Forget the old key, pin the new one, and run forge update again.
+        quiet: true
 
-- name: Install the host certificate beside the host key
-  ansible.builtin.copy:
-    src: "{{ forge_users_host_key }}-cert.pub.new"
-    remote_src: true
-    dest: "{{ forge_users_host_key }}-cert.pub"
-    owner: root
-    group: root
-    mode: "0644"
-  when: forge_host_certificate is defined
-  notify: Reload sshd for the host certificate
-
-- name: Remove the file written aside
-  ansible.builtin.file:
-    path: "{{ forge_users_host_key }}-cert.pub.new"
-    state: absent
-  changed_when: false
-  when: forge_host_certificate is defined
+    - name: Install the host certificate beside the host key
+      ansible.builtin.copy:
+        src: "{{ forge_users_host_key }}-cert.pub.new"
+        remote_src: true
+        dest: "{{ forge_users_host_key }}-cert.pub"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd for the host certificate
+  always:
+    - name: Remove the file written aside
+      ansible.builtin.file:
+        path: "{{ forge_users_host_key }}-cert.pub.new"
+        state: absent
+      changed_when: false
 
 # A global option: before any Match block, so first in the file. devsec's own
 # template carries the line on a full run (the hardening role's
