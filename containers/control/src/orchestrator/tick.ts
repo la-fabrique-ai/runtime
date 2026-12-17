@@ -857,15 +857,24 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     if (ticket.status !== "qa" || waiting.has(ticket.id) || !finished(subtasks)) continue;
     try {
       // Seul un ticket que cette règle a retenu : une demande `[forge checks]` répondue.
-      if (!(await tickets.listRequests({ ticket: ticket.id })).some((r) => r.answer !== null && isChecksRequest(r))) continue;
+      const requests = await tickets.listRequests({ ticket: ticket.id });
+      if (!requests.some((r) => r.answer !== null && isChecksRequest(r))) continue;
       const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
       // Un verdict `ko` retenu pour l'humain (sans correctif) y va aussi : la dispense le fait avancer.
       if (last === undefined || last.outcome === "fixes" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
       const { comments } = await tickets.listComments({ ticket: ticket.id });
-      // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est
-      // clos, la dispense ne se recompte pas.
-      // Une pile replacée depuis le verdict repasse par la QA, dispense ou non.
-      if (!closedSinceVerdict(comments) && (replacedSinceVerdict(comments) || (await missingOf(tickets, ticket.id)).length > 0)) continue;
+      // Un passage qui change le code (dev, rebase par agent, replay) plus récent que le
+      // dernier verdict : la pile a bougé depuis, la QA repasse, dispense ou non (le compte
+      // des sous-tâches finies ne bouge pas quand une même sous-tâche est rejouée).
+      if (replacedSinceVerdict(comments) || workSinceVerdict(comments, await tickets.listRuns({ ticket: ticket.id }))) continue;
+      // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est clos,
+      // la dispense ne se recompte pas. Sinon le raccourci ne vaut que pour un cycle ouvert :
+      // une demande répondue depuis la dernière note `closed`.
+      if (!closedSinceVerdict(comments)) {
+        const since = closedAt(comments);
+        if (!requests.some((r) => r.answer !== null && isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.answeredAt ?? r.at) > since))) continue;
+        if ((await missingOf(tickets, ticket.id)).length > 0) continue;
+      }
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
       await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
       ticket.status = "human-review";
@@ -1302,6 +1311,13 @@ function closedSinceVerdict(comments: Comment[]): boolean {
   const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
   const closed = last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE);
   return closed === comments.length - 1 && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+}
+
+// Une mission de développement ou de rebase démarrée après le dernier verdict de la QA.
+function workSinceVerdict(comments: Comment[], runs: Run[]): boolean {
+  const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
+  const at = verdict < 0 ? NaN : Date.parse(comments[verdict]!.at);
+  return runs.some((r) => (r.kind === "dev" || r.kind === "rebase") && (Number.isNaN(at) || Date.parse(r.startedAt) > at));
 }
 
 // Une note de replacement (programme ou agent) après le dernier verdict : la pile a bougé depuis.
@@ -1743,7 +1759,14 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
       // Interrompu, le tour suivant retrouve le ticket en `qa` et la pile à finir de replacer ;
       // si une branche va à un agent, `sendBack` le remet en `dev`.
+      // La note d'abord, le statut ensuite : un statut posé sans note (un écrit qui échoue
+      // entre les deux) laisserait le raccourci de la dispense croire la pile inchangée.
       try {
+        const line = `[forge replay] ${q.ticket.id} goes back to QA: ${q.stack[stale]!.branch} is not on the tip of ${q.stack[stale]!.base}, the stack is replaced first.`;
+        const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+        if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
+          await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
+        }
         await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
         q.ticket.status = "qa";
       } catch (e) {

@@ -491,9 +491,12 @@ counts, given on your own channel: the Pilot's `answer-request` refuses it, and
 an answer to another request never waives anything. A dispense, and a check the
 QA proved, stay acquired from one return to QA to the next as long as the code
 they cover has not changed. The code has changed when a development or rebase
-run started, or the stack was replayed by the program or sent back to an agent
-(`[forge replay] … replayed by the program`, `[forge rebase] …`); a stack found
-already in place changes nothing. The ticket still goes back through the QA when
+run started, or the stack was sent back to an agent (`[forge rebase] …`); a stack
+the program replays without a conflict, or finds already in place, changes nothing
+(the QA runs again, the dispense and the proofs stay). The shortcut that lets a
+dispense in without a new QA holds only for a request answered since the last
+`[forge checks] closed` note, and never after a development or rebase run started,
+or a replay or rebase note was written, since the last verdict. The ticket still goes back through the QA when
 its stack is replaced, but the QA is not asked again for what was acquired; when
 the code changed, the dispense and the proof come back and the new request says
 why (`Back: V1, V2 was dispensed or proved before the code changed (…)`).

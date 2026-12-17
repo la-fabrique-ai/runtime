@@ -138,9 +138,8 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
 }
 
 // Le dernier moment où le code que les preuves couvrent a changé : une mission de
-// développement ou de rebase démarrée (un correctif compris), ou une pile rejouée
-// par le programme ou renvoyée à un agent (`[forge replay] … replayed by the program`,
-// `[forge rebase] …`). Tant qu'il n'y en a pas eu, une dispense donnée et une
+// développement ou de rebase démarrée (un correctif compris), ou une pile renvoyée à un
+// agent (`[forge rebase] …`) ; un replay par le programme, sans conflit, n'en est pas un. Tant qu'il n'y en a pas eu, une dispense donnée et une
 // vérification prouvée par la QA restent acquises, d'un retour en QA à l'autre.
 export type CodeChange = { at: number; why: string };
 export function codeChange(comments: Comment[], runs: Run[]): CodeChange | null {
@@ -150,7 +149,8 @@ export function codeChange(comments: Comment[], runs: Run[]): CodeChange | null 
   for (const c of comments) {
     if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
     const line = c.text.split("\n", 1)[0] ?? "";
-    if ((line.startsWith("[forge replay]") && line.includes("replayed by the program")) || line.startsWith("[forge rebase]")) take(Date.parse(c.at), `the stack was replayed: ${line.slice(0, 120)}`);
+    // Un replay par le programme, sans conflit, ne change pas le code du ticket : il n'annule rien.
+    if (line.startsWith("[forge rebase]")) take(Date.parse(c.at), `the stack was replayed: ${line.slice(0, 120)}`);
   }
   return out;
 }

@@ -3110,10 +3110,64 @@ test("retour en QA sans code changé : la dispense et la preuve notée faite res
 });
 
 test("retour en QA après un code changé : la dispense revient, la demande dit pourquoi", async () => {
-  const c = await dispensed("[forge replay] agent/T-2.1 replayed by the program on origin/main (1 commit, abc to def), without an agent, then QA again.\n");
+  const c = await dispensed("[forge rebase] agent/T-2.1 goes to an agent: abc conflicts with def (conflict), on origin/main, then QA again.\n");
   assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
   const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
   assert.match(req!.text, /^\[forge checks\][^\n]*\n- V1[^\n]*\n- V2[^\n]*\n\nBack: V1, V2 was dispensed or proved before the code changed \(the stack was replayed/);
+});
+
+// Règle 3 : un replay par le programme, sans conflit, ne change pas le code du ticket (la QA repasse, la dispense reste).
+test("un replay par le programme sans conflit garde la dispense : la QA repasse, puis human-review sans nouvelle demande", async () => {
+  const c = await dispensed("[forge replay] agent/T-2.1 replayed by the program on origin/main (1 commit, abc to def), without an agent, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
+});
+
+async function humanReviewAfterDispense() {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  await pause();
+  return c;
+}
+
+// Chemin (a) : `replaceOnNewBase` remet la sous-tâche en `ready` pour un rebase par agent, sans note ;
+// elle revient `done`, le compte ne bouge pas, la note `closed` reste la dernière : la QA repasse quand même.
+test("un rebase par agent sans note (nouvelle base) après la clôture : le ticket ne revient pas en human-review sans QA", async () => {
+  const c = await humanReviewAfterDispense();
+  const run = await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "b", kind: "rebase" });
+  await c.tickets.closeRun({ ticket: "T-2", id: run.id, outcome: "done" });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
+});
+
+// Chemin (b) : `watchStacks` écrit sa note avant le statut ; une note qui ne s'écrit pas laisse le ticket en revue.
+test("watchStacks : la note de replacement s'écrit avant le statut `qa` ; sans elle, le ticket reste en human-review", async () => {
+  const c = await humanReviewAfterDispense();
+  c.host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  c.host.replies.set("agent/T-2.1", replayedOut(1));
+  c.host.replies.set("agent/T-2.2", replayedOut(1));
+  const { addComment } = c.tickets;
+  c.tickets.addComment = async (a) => {
+    if (a.text.startsWith("[forge replay] T-2 goes back")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" });
+    return addComment.call(c.tickets, a);
+  };
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  c.tickets.addComment = addComment;
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  const notes = (await c.tickets.listComments({ ticket: "T-2" })).comments;
+  assert.ok(notes.some((x) => x.text.startsWith("[forge replay] T-2 goes back")));
+  // Le ticket replacé n'est pas pris dans le même tour : la QA part au suivant, sans raccourci.
+  assert.equal((await turn(c)).qa.filter((x) => x.verdict === "started").length, 1);
 });
 
 // Une écriture de l'entrée en human-review échoue au milieu, le tour est rejoué : la dispense tient,
