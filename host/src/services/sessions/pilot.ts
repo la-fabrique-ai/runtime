@@ -22,7 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
-import { noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
+import { hasQueued, noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
 
 export { PilotRefusal };
 
@@ -124,7 +124,16 @@ export function pilotRunning(ctx: Context, expiresAt?: number): Promise<boolean>
 // (forge team up, forge pilot) la remet en auto.
 // `fresh` est un « clear » (T-31) : quand le Pilote travaille (ni au repos ni absent), rien n'est coupé et le
 // résultat est `working`, tant que l'humain n'a pas dit oui (`cut`). Pas d'attente, pas de repos mesuré.
-export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; cut?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running" | "working"> {
+export async function ensurePilot(ctx: Context, opts: EnsureOptions = {}): Promise<"started" | "running" | "working"> {
+  const outcome = await ensureSession(ctx, opts);
+  // Une ligne gardée pendant un départ qui n'a pas abouti (session qui n'a pas démarré, session neuve qui n'a pas
+  // répondu à temps) est tapée par le prochain appel qui trouve une session : acceptée une fois, tapée une fois.
+  if (outcome === "running" && hasQueued() && !restarting()) await drainQueued(ctx, { tries: 1 });
+  return outcome;
+}
+
+type EnsureOptions = { fresh?: boolean; cut?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean };
+async function ensureSession(ctx: Context, opts: EnsureOptions): Promise<"started" | "running" | "working"> {
   if (opts.bypassPermissions && !opts.fresh) throw new ForgeError("--bypass-permissions only goes with --fresh: the mode is chosen when the session starts");
   const budget = opts.fresh || opts.expiresAt !== undefined
     ? startupBudget(ctx, opts.expiresAt)
@@ -233,7 +242,8 @@ async function drainQueued(ctx: Context, opts: { tries?: number; pollMs?: number
   for (const line of takeQueued()) {
     let result: SendResult | "changed" = "not told";
     for (let n = opts.tries ?? DRAIN_TRIES; n > 0 && (result === "not told" || result === "not running"); n--) {
-      try { result = await tellPilot(ctx, line); } catch { result = "not told"; }
+      // Une erreur ne se retente pas : la ligne a pu être tapée, la retaper la doublerait.
+      try { result = await tellPilot(ctx, line); } catch { result = "not told"; n = 0; }
       if ((result === "not told" || result === "not running") && n > 1) await (ctx.sleep ? ctx.sleep(opts.pollMs ?? DRAIN_POLL_MS) : new Promise<void>((r) => setTimeout(r, opts.pollMs ?? DRAIN_POLL_MS)));
     }
     if (result === "not told" || result === "not running" || result === "blocked") queueNotice(line);

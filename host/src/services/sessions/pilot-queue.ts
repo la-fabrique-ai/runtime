@@ -29,6 +29,13 @@ export function setRestarting(on: boolean): void {
   mkdirSync(apiDataDir(), { recursive: true });
   writeFileSync(file(RESTARTING), String(Date.now()));
 }
+export function hasQueued(): boolean {
+  try {
+    return readFileSync(file(PENDING), "utf8").length > 0;
+  } catch {
+    return false;
+  }
+}
 export function queueNotice(line: string): void {
   mkdirSync(apiDataDir(), { recursive: true });
   appendFileSync(file(PENDING), JSON.stringify(line) + "\n");

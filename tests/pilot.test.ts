@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
 import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot } from "../host/src/services/sessions/pilot.ts";
-import { setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
+import { queueNotice, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -948,6 +948,16 @@ test("a line sent during a human's restart is accepted and reaches the new sessi
   assert.equal(sends(ctx).length, 1);
   assert.ok(sends(ctx)[0].endsWith("[forge] mid-restart"), sends(ctx)[0]);
   assert.ok(!lines(ctx).some((l) => l.includes("find /home/aiuser/.forge/messages")), "the Pilot's waiting messages are not cleared");
+}));
+
+test("a line kept by a restart that did not finish is typed once by the next call that finds a session", withProject(async () => {
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  queueNotice("[forge] kept");
+  assert.equal(await ensurePilot(ctx), "running");
+  assert.equal(await ensurePilot(ctx), "running");
+  const sent = lines(ctx).filter((l) => l.includes(" hc send "));
+  assert.equal(sent.length, 1, "never twice");
+  assert.ok(sent[0].endsWith("[forge] kept"));
 }));
 
 test("a line for the Pilot that arrives during the restart reaches the new session once", withProject(async () => {
