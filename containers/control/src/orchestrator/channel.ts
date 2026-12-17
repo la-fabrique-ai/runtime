@@ -1368,9 +1368,10 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
     d.log(`create-fixes ${id}: ${items.length} fixes deposited, ticket ${ticket.status}: created at the first safe moment`);
     return { ok: true, subtasks: [], pending: true };
   }
-  const ids = await applyReview(tickets, ticket, review);
+  const closed: { subtask: string; names: string; noObject: boolean }[] = [];
+  const ids = await applyReview(tickets, ticket, review, closed);
   d.log(`create-fixes ${id}: ${items.length} sub-tasks, ticket to dev`);
-  return { ok: true, subtasks: ids, pending: false };
+  return { ok: true, subtasks: ids, pending: false, ...(closed.length > 0 ? { onClosed: closed } : {}) };
 }
 
 // ---------------------------------------------------------------- la préparation sur un écran (#240, lot 4)

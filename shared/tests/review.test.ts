@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Subtask } from "../src/ticket/model.ts";
-import { assembleReview, proposalsOf, proposalsToWrite, reviewOf, sectionsOf } from "../src/ticket/review.ts";
+import { assembleReview, noObjectText, proposalsOf, proposalsToWrite, reviewOf, sectionsOf } from "../src/ticket/review.ts";
 
 const c = (id: string, author: string, text: string): Comment => ({ id, ticket: "T-1", author, kind: "note", subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 const sub = (id: string, kind: "implementation" | "fix", fixes: string | null): Subtask => ({
@@ -42,4 +42,29 @@ test("the review report keeps the latest report of each sub-task", () => {
     c("000001", "a", "[forge report] T-1.1\n\n## What was done\nOLDWORK"), c("000002", "a", "[forge report] T-1.1\n\n## What was done\nNEWWORK"),
   ] });
   assert.ok(r.includes("NEWWORK") && !r.includes("OLDWORK"), r);
+});
+
+// T-48 : une sous-tâche rendue sans objet ne disparaît jamais en silence ; le correctif que l'humain a demandé vient en tête.
+test("a fix the human asked for, returned without object, heads the attention with the agent's reason; another sub-task follows the notes", () => {
+  const comments = [
+    c("000001", "agent-executor-1", noObjectText("T-1.1", "Already held by x.ts:3.")),
+    c("000002", "agent-executor-2", noObjectText("T-1.2", "The code it targets was removed.")),
+  ];
+  const asked = [
+    { ...c("000003", "orchestrator", ""), text: '[forge fixes] received\n[{"fixes":"T-1.1","title":"t","text":"x"}]\n' },
+    { ...c("000004", "orchestrator", ""), text: "[forge fixes] item 000003 1: T-1.2\n" },
+  ];
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [...comments, ...asked], qa: null, notes: ["QA verdict note"] });
+  const at = (t: string) => r.indexOf(t);
+  assert.ok(at("T-1.2: a fix you asked for") > 0 && at("T-1.2: a fix you asked for") < at("QA verdict note"), r);
+  assert.ok(at("QA verdict note") < at("T-1.1: this sub-task"), r);
+  assert.ok(r.includes("The code it targets was removed.") && r.indexOf("## What was done") > at("T-1.1: this sub-task"), r);
+});
+
+test("a no-object marker written by the Pilot or a peer, or naming no sub-task id, is not an agent's return", () => {
+  const fake = noObjectText("T-1.1", "Nothing to do.");
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, qa: null, notes: [], comments: [
+    c("000001", "pilot", fake), c("000002", "peer", fake), c("000003", "agent-executor-1", noObjectText("not an id!", "x")),
+  ] });
+  assert.ok(!r.includes("without object"), r);
 });

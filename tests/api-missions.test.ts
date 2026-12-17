@@ -717,7 +717,7 @@ test("an executor's status is its mission", async () => {
 test("done with nothing beyond the base is refused", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "nothing committed on agent/T-1.1 beyond origin/main" });
+  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
   assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
 });
 
@@ -963,6 +963,46 @@ test("ask on a dirty clone, without a mission, from the control, or holding a se
   assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
 });
 
+// --------------------------------------------------------------- no-object : rien à changer (T-48)
+
+// Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la
+// cible n'existe plus : `done` refuse, `ask` n'est pas « rien à faire ». `no-object` les accepte, sans rien copier.
+test("no-object with nothing committed (a dev, a rebase whose commit was skipped) is accepted, copies nothing, and its event carries the reason", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  const r = await call(E1, { op: "no-object", text: "The limit is already enforced in api.ts:12." }) as unknown as { ok: boolean; id: number };
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(!mirrorFetch());
+  const ev = await call(CONTROL, { op: "events", after: 0 });
+  assert.deepEqual(ev, { ok: true, events: [{
+    id: r.id, kind: "no-object", executor: E1, ticket: "T-1", subtask: "T-1.1", text: "The limit is already enforced in api.ts:12.", mission: "dev",
+  }], last: r.id });
+  // L'hôte ne libère pas : c'est l'orchestrateur qui le fait.
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+  // Le même cas, pour un rebase.
+  hold(E2, rebaseHeld());
+  setup([{ match: "rev-list --count", stdout: "0\n" }]);
+  assert.equal((await call(E2, { op: "no-object", text: "Its only commit was skipped: already in its base." })).ok, true);
+});
+
+// Règle 1 : un exécuteur ne rend que sa propre mission ; la requête ne nomme aucune sous-tâche, l'hôte lit la sienne.
+test("no-object: only the mission the caller holds; no mission, a QA, the control, an empty reason, a secret, a named sub-task: refused, nothing journaled as ok", async () => {
+  hold(E1, held());
+  setup();
+  refused(await call(E2, { op: "no-object", text: "nothing to do" }), /holds no mission/);
+  assert.equal((await call(E1, { op: "no-object", text: "nothing to do", subtask: "T-9.9" })).ok, false);
+  assert.equal((await call(E1, { op: "no-object", text: "  " })).ok, false);
+  assert.equal((await call(E1, { op: "no-object", text: "use tok-123" })).ok, false);
+  assert.deepEqual(await call(CONTROL, { op: "no-object", text: "x" }), { ok: false, error: "no-object is not a verb of the control container" });
+  hold(E2, qaHeld());
+  refused(await call(E2, { op: "no-object", text: "nothing to test" }), /QA mission/);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("tok-123"));
+  assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
+  // Un clone avec des changements suivis n'est pas rendu sans objet : le travail non commité se tranche d'abord.
+  setup([{ match: "/workspace/web -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
+  refused(await call(E1, { op: "no-object", text: "nothing to do" }), /uncommitted changes/);
+});
+
 // ------------------------------------------------------- les trois genres
 
 test("a qa assign detaches the clone on team/<branch> as aiuser, records no branch, starts the session", async () => {
@@ -1201,7 +1241,7 @@ test("a rebase done must stand on its base's tip, with a commit beyond it: refus
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
   // Rendu vide : rien au-delà de la base, rien de copié.
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "nothing committed on agent/T-1.2 beyond agent/T-1.1" });
+  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch") && c.includes("src")));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
   // Les refus d'avant ont pris les ids 1 et 2 du journal.
@@ -1290,11 +1330,14 @@ test("a fix done with nothing beyond what the team mirror holds of its branch is
   const TIP = "4".repeat(40);
   const inTeam = tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TIP);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error:
-    "nothing committed on agent/T-1.1 beyond team/agent/T-1.1: a fix adds its own commits" });
+  refused(await call(E1, { op: "done" }), /beyond team\/agent\/T-1\.1.*no-object/);
+  assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
+  // Le second cas du 17 décembre : sa cible n'existe plus, le correctif n'a rien à commiter : il se rend sans objet.
+  assert.equal((await call(E1, { op: "no-object", text: "The code this fix targets was removed by T-1.1's second commit." })).ok, true);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 2 });
+  setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
+  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 3 });
 });
 
 

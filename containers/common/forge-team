@@ -18,6 +18,9 @@
 //   forge-team ask [--recommended-file <fichier>]
 //                                       une question pour l'humain (sur stdin) : ton travail en cours,
 //                                       commité, est rendu, et ce container va être libéré
+//   forge-team no-object                la sous-tâche que tu tiens n'a rien à changer (sur stdin, la raison) :
+//                                       elle est close comme sans objet, la raison est écrite dans le ticket,
+//                                       ce container va être libéré
 //   forge-team status                   la mission que tu tiens, ou aucune
 //
 // Sorties : 0 accepté ; 1 refusé (la raison sur stderr) ; 2 socket injoignable ;
@@ -51,6 +54,7 @@ function readApiConfig() {
 }
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file>]
        forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
+       forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
        forge-team status`;
 const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team ticket <id> [--json]
@@ -290,6 +294,9 @@ function request() {
       }
       return { op: "ask", text: readStdin("question"), recommended };
     }
+    case "no-object":
+      if (args.length > 0) usage("no-object takes no argument: the reason is read from stdin");
+      return { op: "no-object", text: readStdin("reason") };
     case "done": {
       let report = null;
       let qa;
@@ -510,6 +517,9 @@ function printControl(req, reply) {
     for (const e of reply.executors) {
       process.stdout.write(`${e.name} session=${e.session} mission=${e.mission === null ? "none" : e.mission.subtask}\n`);
     }
+  } else if (req.op === "no-object") {
+    process.stdout.write(`ok ${reply.id}\nyour reason goes into the ticket, and the sub-task is closed as without object: ` +
+      "this container is about to be released\n");
   } else if (req.op === "ask") {
     process.stdout.write(`ok ${reply.id}\nyour question goes to the human, with your work in progress: ` +
       "this container is about to be released; the sub-task resumes later, with the answer\n");

@@ -90,6 +90,9 @@ export type MissionRequest =
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
   | { op: "done"; report: string | null; qa: unknown }
   | { op: "ask"; text: string; recommended: string | null }
+  // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
+  // rend que sa propre mission (celle que l'hôte lit sur lui).
+  | { op: "no-object"; text: string }
   | { op: "stack"; branches: StackBranch[] }
   // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
   // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
@@ -122,11 +125,11 @@ export type MissionVerb = MissionRequest["op"];
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
   control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
-  executor: ["done", "status", "ask"],
+  executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
+  status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -451,6 +454,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (recommended !== null) checkText(recommended, INSTRUCTION_MAX, "recommended answer", secrets);
       return { op: "ask", text, recommended };
     }
+    case "no-object": {
+      const text = json.text;
+      if (typeof text !== "string" || text.trim() === "") throw new ForgeError("no-object: the reason must be a non-empty string");
+      checkText(text, INSTRUCTION_MAX, "reason", secrets);
+      return { op: "no-object", text };
+    }
     default:
       return { op: "status" };
   }
@@ -588,7 +597,7 @@ function entryFields(
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
-          : req.op === "ask" ? req.text : null,
+          : req.op === "ask" || req.op === "no-object" ? req.text : null,
     ...(mission === undefined ? {} : { mission }),
     ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
     ...(qa === undefined ? {} : { qa }),
@@ -761,7 +770,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       return { reply: () => ({ ok: true, branches: out }), quiet: true };
     }
     case "done":
-    case "ask": {
+    case "ask":
+    case "no-object": {
       const r = req;
       return exclusive(() => withMissionLock(() => handBack({ ...d, ctx: bounded(d.ctx) }, caller, r), { target: caller.name }));
     }
@@ -1616,38 +1626,42 @@ function events(d: ApiDeps, after: number): Outcome {
   const entries = d.journal.entries();
   const last = entries.reduce((max, e) => Math.max(max, e.id), 0);
   const list: HostEvent[] = entries
-    .filter((e) => (e.op === "done" || e.op === "ask") && e.outcome === "ok" && e.id > after && e.mission !== undefined)
+    .filter((e) => (e.op === "done" || e.op === "ask" || e.op === "no-object") && e.outcome === "ok" && e.id > after && e.mission !== undefined)
     .sort((a, b) => a.id - b.id)
     .map((e): HostEvent => {
       const base = { id: e.id, executor: e.caller, ticket: e.mission!.ticket, subtask: e.mission!.subtask };
       // Une ligne écrite par la partie 2 n'a pas d'autre genre que `dev`.
       const mission: MissionKind = (e.mission!.kind as MissionKind | undefined) ?? "dev";
+      if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, mission };
       return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null };
     });
   return { reply: () => ({ ok: true, events: list, last }), quiet: true };
 }
 
-// `done` et `ask` rendent la mission : une mission tenue, des clones sans
+// `done`, `ask` et `no-object` rendent la mission : une mission tenue, des clones sans
 // changements suivis, la branche copiée dans le miroir d'équipe du dépôt ;
 // puis la ligne du journal, dont l'id est celui de l'évènement. `done` exige
 // au moins un commit au-delà de la base ; `ask` (décision 35 : une question
 // pour l'humain, avec le travail en cours) l'accepte sans commit, et ne copie
-// alors rien. L'hôte ne libère pas l'exécuteur : l'orchestrateur le fait. Les clones
+// alors rien ; `no-object` (T-48 : rien à changer, la raison est le texte)
+// aussi, sans rien copier. L'hôte ne libère pas l'exécuteur : l'orchestrateur le fait. Les clones
 // sont lus comme `status` les lit (tous, pas seulement celui de la mission) :
 // un done accepté sur un clone sale libérerait un exécuteur que `status` dit
 // ensuite `unknown`, et qui ne recevrait plus de mission.
 async function handBack(
   d: ApiDeps, caller: ProjectMember,
-  req: { op: "done"; report: string | null; qa: unknown } | { op: "ask"; text: string; recommended: string | null },
+  req: { op: "done"; report: string | null; qa: unknown } | { op: "ask"; text: string; recommended: string | null } | { op: "no-object"; text: string },
 ): Promise<Outcome> {
   const { ctx } = d;
-  const again = req.op === "done" ? "report done again" : "ask again";
+  const again = req.op === "done" ? "report done again" : req.op === "ask" ? "ask again" : "return it again";
   const m = readHeld(await configRead(ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === null) {
-    throw new ForgeError(`${caller.name} holds no mission: there is nothing to ${req.op === "done" ? "report done" : "ask about"}`);
+    throw new ForgeError(`${caller.name} holds no mission: there is nothing to ${req.op === "done" ? "report done" : req.op === "ask" ? "ask about" : "return"}`);
   }
   if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+  // Une QA n'a pas de sous-tâche à rendre sans objet : son doute passe par `ask`, son verdict par `done`.
+  if (req.op === "no-object" && m.kind === "qa") throw new ForgeError("a QA mission is not returned as without object: end it with forge-team done --qa-report-file");
   // Le compte rendu d'une QA, validé contre la mission tenue avant tout git.
   let qa: QaReport | undefined;
   if (req.op === "done" && m.kind === "qa") {
@@ -1677,6 +1691,11 @@ async function handBack(
     const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa), d.now());
     return { entry, reply: (id) => ({ ok: true, id }) };
   }
+  if (req.op === "no-object") {
+    // Rien n'est copié : la branche, avec ce qu'elle porte, ne part nulle part. La raison est journalisée.
+    const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
+    return { entry, reply: (id) => ({ ok: true, id }) };
+  }
   const git = gitIn(ctx, caller.name, m.repository);
   // La base, à jour dans le clone : `origin/<b>` après `git fetch origin`,
   // `agent/<x>` est `team/agent/<x>` après `git fetch team`.
@@ -1685,7 +1704,7 @@ async function handBack(
   const from = stacked ? `team/${m.base}` : m.base;
   const count = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`));
   let ahead = Number.parseInt(count.stdout.trim(), 10) > 0;
-  if (!ahead && req.op === "done") throw new ForgeError(`nothing committed on ${m.branch} beyond ${m.base}`);
+  if (!ahead && req.op === "done") throw new ForgeError(`nothing committed on ${m.branch} beyond ${m.base}: if the sub-task has nothing to change, return it with forge-team no-object (the reason on stdin)`);
   if (m.kind === "rebase" && req.op === "done") {
     // Un rebase garde au moins un commit au-delà de sa base (plus haut) ; il
     // doit être posé sur la pointe de sa base, et la branche réécrite est
@@ -1703,7 +1722,7 @@ async function handBack(
     if (tip !== null && SHA.test(tip)) {
       const beyond = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${tip}..${m.branch}`));
       if (!(Number.parseInt(beyond.stdout.trim(), 10) > 0)) {
-        throw new ForgeError(`nothing committed on ${m.branch} beyond team/${m.branch}: a fix adds its own commits`);
+        throw new ForgeError(`nothing committed on ${m.branch} beyond team/${m.branch}: a fix adds its own commits; if there is nothing to fix, return it with forge-team no-object (the reason on stdin)`);
       }
     }
   }

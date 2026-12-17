@@ -7,6 +7,7 @@ import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import type { Ticket } from "../../../shared/src/ticket/model.ts";
 import { addFix, applyReview, resolveFixed } from "../src/orchestrator/fixes.ts";
+import { noObjectText } from "../../../shared/src/ticket/review.ts";
 
 // T-1 : A (T-1.1, position 1) et B (T-1.2, position 2), finies, dans web.
 async function setup(): Promise<{ tickets: Connector; t: Ticket; dir: string }> {
@@ -81,4 +82,16 @@ test("applyReview : un élément dont la sous-tâche visée a été annulée est
   assert.equal(s.kind, "implementation");
   const notes = (await tickets.listComments({ ticket: t.id })).comments.filter((c) => c.text.includes("[forge fixes] note:") && c.text.includes("T-1.2"));
   assert.equal(notes.length, 1);
+});
+
+// T-48.19, règle 3 : un correctif demandé sur une sous-tâche rendue sans objet ne part pas en silence.
+test("applyReview : un correctif sur une sous-tâche sans objet est dit dans la note et rendu à l'appelant, avec le correctif et la sous-tâche", async () => {
+  const { tickets, t } = await setup();
+  await tickets.addComment({ ticket: t.id, author: "a", kind: "note", subtask: "T-1.2", text: noObjectText("T-1.2", "Already enforced.") });
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  const closed: { subtask: string; names: string; noObject: boolean }[] = [];
+  const [id] = await applyReview(tickets, t, { id: "c1", created: null, fixes: [{ fixes: "T-1.2", title: "X", text: "late" }] }, closed);
+  assert.deepEqual(closed, [{ subtask: id, names: "T-1.2", noObject: true }]);
+  const note = (await tickets.listComments({ ticket: t.id })).comments.find((c) => c.text.includes("[forge fixes] note:"))!;
+  assert.ok(note.text.includes("T-1.2") && note.text.includes("without object") && note.text.includes(`created as ${id}`), note.text);
 });

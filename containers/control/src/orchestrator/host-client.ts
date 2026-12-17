@@ -175,6 +175,9 @@ function parseEvent(e: unknown): HostEvent {
   ) {
     return { ...base, kind: "ask", text: e.text, recommended: e.recommended as string | null, mission: e.mission as MissionKind };
   }
+  if (e.kind === "no-object" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "mission"]) && isStr(e.text) && KINDS.includes(e.mission as string)) {
+    return { ...base, kind: "no-object", text: e.text, mission: e.mission as MissionKind };
+  }
   if (
     e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"]) &&
     isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string)
@@ -224,6 +227,9 @@ function parseReplaced(r: Obj): ReplaceOutcome {
   if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
   if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits)) {
     return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits };
+  }
+  if (o.kind === "no-object" && exact(o, ["kind", "onto", "commits"]) && isStr(o.onto) && isId(o.commits)) {
+    return { kind: "no-object", onto: o.onto, commits: o.commits };
   }
   if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"]) && isStr(o.reason) && isStr(o.detail)) {
     return { kind: "needs-agent", reason: o.reason, detail: o.detail };
