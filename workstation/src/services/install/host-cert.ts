@@ -1,4 +1,4 @@
-// The host's SSH certificate (T-40.1), and the signature that stands in for it.
+// The host's SSH certificate (T-40.1).
 //
 // The authority is the human's own login key: the one forge's alias offers (forgeKeyPath),
 // carried by their SSH agent, which the host already accepts for the forge user. forge signs the
@@ -13,10 +13,7 @@
 // the certified key being the one the host offers); forge's part is to sign only what was
 // pinned, for this host's names only, for a finite time, and to trust the authority for that
 // host alone.
-//
-// The signature is the second choice, for a poste that cannot take a certificate: forge signs a
-// statement about the host key in a namespace of its own, and checks it with the human's public
-// key before it pins anything.
+
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -208,57 +205,4 @@ export function distrustAuthority(name: string): void {
   const current = readFileSync(path, "utf8");
   const next = current.split("\n").filter((l) => !(l.startsWith("@cert-authority ") && l.endsWith(` ${marker(name)}`))).join("\n");
   if (next !== current) writePrivate(path, next);
-}
-
-// ---- The signature, second choice --------------------------------------------------------
-
-export const SIGNATURE_NAMESPACE = "forge-host-key";
-
-// What the human's key signs: this host's name and the key, and nothing else, so that a
-// signature made for another host or another key is no proof for this one.
-export const hostKeyStatement = (address: string, hostKey: string): string =>
-  `forge host key\n${address}\n${keyOf(hostKey)}\n`;
-
-// Signed through the agent with the authority's public key (`-Y sign -U`). The armored signature.
-export async function signHostKey(ctx: Context, host: LaptopHost, hostKey: string): Promise<string | null> {
-  const authority = authorityKey(host);
-  if (authority === null) return null;
-  const dir = mkdtempSync(join(tmpdir(), "forge-hostsig-"));
-  try {
-    const pub = join(dir, "authority.pub");
-    const message = join(dir, "statement");
-    writeFileSync(pub, `${authority}\n`);
-    writeFileSync(message, hostKeyStatement(host.address, hostKey));
-    const r = await ctx.exec(["ssh-keygen", "-Y", "sign", "-U", "-f", pub, "-n", SIGNATURE_NAMESPACE, message],
-      { ...agentEnv(host), timeoutMs: SIGN_TIMEOUT_MS });
-    return r.code === 0 ? readFileSync(`${message}.sig`, "utf8") : null;
-  } catch {
-    return null;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-// True only when `signature` was made by `authority` (its public key), in forge's namespace,
-// over this address and this key. Anything else is false: the key is not pinned.
-export async function verifyHostKeySignature(
-  ctx: Context, o: { authority: string; address: string; hostKey: string; signature: string },
-): Promise<boolean> {
-  const authority = keyOf(o.authority);
-  if (!/^[a-z0-9@.-]+ [A-Za-z0-9+/=]+$/.test(authority) || !o.signature.startsWith("-----BEGIN SSH SIGNATURE-----")) return false;
-  const dir = mkdtempSync(join(tmpdir(), "forge-hostsig-"));
-  try {
-    const signers = join(dir, "allowed_signers");
-    const sig = join(dir, "statement.sig");
-    writeFileSync(signers, `forge-human namespaces="${SIGNATURE_NAMESPACE}" ${authority}\n`);
-    writeFileSync(sig, o.signature);
-    const r = await ctx.exec(
-      ["ssh-keygen", "-Y", "verify", "-f", signers, "-I", "forge-human", "-n", SIGNATURE_NAMESPACE, "-s", sig],
-      { input: hostKeyStatement(o.address, o.hostKey), timeoutMs: 30_000 });
-    return r.code === 0;
-  } catch {
-    return false;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }

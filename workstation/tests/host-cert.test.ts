@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../shared/src/system/context.ts";
 import {
-  authorityKey, certificateServes, ensureHostCertificate, hostKeyStatement, signHostKey, trustAuthority,
-  distrustAuthority, verifyHostKeySignature,
+  authorityKey, certificateServes, ensureHostCertificate, trustAuthority,
+  distrustAuthority,
 } from "../src/services/install/host-cert.ts";
 import { forgeKeyPath, knownHostsPath, type LaptopHost } from "../src/services/host/state.ts";
 
@@ -152,33 +152,6 @@ test("the authority is trusted for this host only, once, and the plain pinned ke
     distrustAuthority(host.name);
     assert.ok(!readFileSync(knownHostsPath(), "utf8").includes("@cert-authority"));
     assert.ok(readFileSync(knownHostsPath(), "utf8").includes(pinned));
-  } finally { r.stop(); }
-});
-
-test("a host key signature is checked: only the authority, forge's namespace, this address and this key pin anything", async () => {
-  const r = rig(["ed25519", "rsa"]);
-  try {
-    const ctx = createContext();
-    const host = hostOf(r, "login-rsa");
-    const hostKey = pinHostKey(r, host);
-    const signature = await signHostKey(ctx, host, hostKey);
-    assert.ok(signature);
-    const authority = authorityKey(host)!;
-    const ok = { authority, address: host.address, hostKey, signature: signature! };
-    assert.equal(await verifyHostKeySignature(ctx, ok), true);
-    // another authority
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, authority: authorityKey(hostOf(r, "login-ed25519"))! }), false);
-    // another host, another key
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, address: "203.0.113.11" }), false);
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, hostKey: pinHostKey(r, { ...host, address: "203.0.113.12" }) }), false);
-    // another namespace: a signature of the same statement, made for something else
-    const msg = join(r.dir, "m");
-    writeFileSync(msg, hostKeyStatement(host.address, hostKey));
-    execFileSync("ssh-keygen", ["-Y", "sign", "-U", "-f", join(r.dir, "login-rsa.pub"), "-n", "git", msg], { env: { ...process.env, SSH_AUTH_SOCK: r.agent }, stdio: "ignore" });
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, signature: readFileSync(`${msg}.sig`, "utf8") }), false);
-    // not a signature, and none
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, signature: "garbage" }), false);
-    assert.equal(await verifyHostKeySignature(ctx, { ...ok, signature: "" }), false);
   } finally { r.stop(); }
 });
 
