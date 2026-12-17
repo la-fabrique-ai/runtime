@@ -220,7 +220,12 @@ need root on the host (the admin account's `sudo`).
   within a minute; if it stays, the reason is on the host's service log (often
   the memory: free some, it retries). By the human, it is yours:
   `forge team resume agent-executor-<n>`. The ticket line of a mission that
-  waits behind it says so in `forge tickets`.
+  waits behind it says so in `forge tickets`. A pause by a preview that still
+  runs for more than two hours is listed in the problems, with the mission that
+  waits: stop the preview. If a resume says `stays paused` or `was not resumed`,
+  it names the cause (memory, a mark that could not be cleared) and the executor
+  stays stopped and marked: run `forge team resume agent-executor-<n>` again.
+  The API journal (`pause` and `resume` lines) tells who paused and resumed it.
 
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it

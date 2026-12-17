@@ -316,7 +316,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
       // Le container s'arrête avec tout ce qui tourne dedans, quelle que soit la fin, avant les reprises.
       await stopPreviewInstance(ctx).catch(() => undefined);
     }
-    const resume = deps.resume ?? ((name: string) => humanResume(ctx, cfg, p, Journal.open(journalPath()), name));
+    const resume = deps.resume ?? ((name: string) => humanResume(ctx, cfg, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid } }));
     for (const { name, pausing } of paused) {
       let said: string | null = null, failed = "";
       // Une pause interrompue avant d'avoir posé sa marque : on la laisse la poser, puis on l'annule.
@@ -459,7 +459,8 @@ async function makeRoom(
     onStop(null);
     if (won === "signal") return false;
     if (won !== "paused") {
-      // Refusée (déjà en pause, par l'humain entre-temps) : pas la nôtre, rien à reprendre.
+      // Refusée (déjà en pause, par l'humain entre-temps), ou échouée : humanPause a défait sa marque et dit la commande
+      // qui répare ce qu'elle n'a pas pu défaire. Rien à reprendre ici.
       paused.splice(paused.indexOf(entry), 1);
       throw won;
     }

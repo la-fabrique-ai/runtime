@@ -447,6 +447,15 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
   await applyBoot(ctx, m.name, vm ? false : null);
+  // Un container en pause reste arrêté : seule `forge team resume` le démarre (T-30). Ni ses fichiers ni ses clones ne
+  // se posent sur une instance arrêtée ; un converge après la reprise les met à jour. (Une VM en pause : convergeVm.)
+  if (!vm) {
+    const held = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+    if (held !== undefined && held.status === "Stopped" && pauseMarked(held.config)) {
+      ctx.out(`NOTE: ${m.name} is paused: it stays stopped and is not brought up to date; forge team resume ${m.name}, then forge team converge.`);
+      return { instructionsChanged: false };
+    }
+  }
   const present = new Set(await deviceNames(ctx, m.name));
   const added = Object.fromEntries(Object.entries(p.repositories)
     .filter(([name]) => !present.has(originDevice(name)) || !present.has(teamDevice(name))));

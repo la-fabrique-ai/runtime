@@ -10,12 +10,13 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
-import { memberStatuses, pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
+import { memberStatuses, pauseLines, pauseOf, pauseProblems } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
-import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
+import { handleMission, inspectBranch, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
 import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
 import { DRAIN_KEY, PAUSED_KEY, readDrain, readPaused } from "../host/src/container-api/pause-marks.ts";
 import type { HeldMission } from "../shared/src/container-api/missions.ts";
+import { convergeExecutor } from "../host/src/services/project/provision.ts";
 import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
 
 const cfg = parseConfig("/c.json", {
@@ -400,4 +401,128 @@ test("the ticket list reads pauses from the host marks: an executor whose sessio
   const { members } = r as Awaited<ReturnType<typeof memberStatuses>>;
   assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
   assert.equal(members.find((m) => m.name === E2)!.session, "unknown");
+});
+
+// T-30.2 : la reprise atomique, la pause défaite, le journal, rien ne démarre un exécuteur en pause (règle 3).
+// Fait échouer la commande incus dont l'argv contient tous ces mots (une seule fois si `once`).
+function failing(words: string[], once = false): { off: () => void } {
+  const inner = ctx.exec;
+  let armed = true;
+  ctx.exec = async (argv, opts) => {
+    if (armed && words.every((w) => argv.some((a) => a.startsWith(w)))) {
+      if (once) armed = false;
+      return { code: 1, stdout: "", stderr: "Error: boom\n" };
+    }
+    return inner(argv, opts);
+  };
+  return { off: () => { armed = false; } };
+}
+const hcRuns = () => ctx.calls.filter((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run").length;
+const pausedE1 = () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "human" });
+};
+
+test("a resume whose mark removal fails leaves the executor stopped and marked, without starting its agent; the next resume passes", async () => {
+  pausedE1();
+  const f = failing(["config", "unset", E1, PAUSED_KEY]);
+  await assert.rejects(humanResume(ctx, cfg, p, journal, E1), /was not resumed.*forge team resume/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.notEqual(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(hcRuns(), 0);
+  f.off();
+  await humanResume(ctx, cfg, p, journal, E1);
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(hcRuns(), 1);
+});
+
+test("an agent that does not start after the marks went leaves the executor free, with its mission, for the orchestrator", async () => {
+  pausedE1();
+  const f = failing(["hc"]);
+  const said = await humanResume(ctx, cfg, p, journal, E1);
+  f.off();
+  assert.match(said, /did not start/);
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), HELD);
+});
+
+test("a pause that fails after the stop is undone: the executor runs again, unmarked, and the journal says why", async () => {
+  busy();
+  sessions[E1] = "idle";
+  failing(["config", "set", E1, PAUSED_KEY]);
+  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: async () => undefined }), /could not be recorded.*started again/);
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  const last = journal.entries().filter((e) => e.op === "pause").at(-1)!;
+  assert.equal(last.outcome, "refused");
+});
+
+test("a pause that fails and cannot restart the executor leaves it stopped and marked; resume starts it", async () => {
+  busy();
+  sessions[E1] = "idle";
+  failing(["config", "set", E1, PAUSED_KEY]);
+  failing(["start", E1]);
+  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: async () => undefined }), /stopped and marked: forge team resume/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.notEqual(keys(E1)[DRAIN_KEY], undefined);
+});
+
+test("every gesture leaves a line, and who: requested, paused, cut, resumed", async () => {
+  busy();
+  sessions[E1] = "working";
+  let stop = () => {};
+  await assert.rejects(humanPause(ctx, p, journal, E1, {
+    by: PREVIEW, onSignal: (f) => { stop = f; return () => undefined; }, sleep: async () => stop(),
+  }), /stopped waiting/);
+  // Coupée : la marque reste, et la ligne le dit.
+  assert.notEqual(keys(E1)[DRAIN_KEY], undefined);
+  assert.equal(instance(E1).status, "Running");
+  let lines = journal.entries().filter((e) => e.op === "pause" && e.to === E1);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]!.outcome, "ok");
+  assert.match(lines[0]!.text!, /preview:4242/);
+  assert.equal(lines[1]!.outcome, "refused");
+  // L'annulation par la reprise, puis une pause faite et sa reprise.
+  await humanResume(ctx, cfg, p, journal, E1, { by: PREVIEW });
+  sessions[E1] = "idle";
+  await humanPause(ctx, p, journal, E1, { sleep: async () => undefined });
+  await humanResume(ctx, cfg, p, journal, E1);
+  lines = journal.entries().filter((e) => e.to === E1 && (e.op === "pause" || e.op === "resume"));
+  assert.deepEqual(lines.map((e) => `${e.op}:${e.outcome}:${e.caller}`), [
+    "pause:ok:host", "pause:refused:host", "resume:ok:host", "pause:ok:human", "pause:ok:human", "resume:ok:human",
+  ]);
+});
+
+test("reading an executor's clone branch never starts a paused executor", async () => {
+  pausedE1();
+  await assert.rejects(inspectBranch(ctx, p, E1, "web", "agent/T-1.1"), /is paused/);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+});
+
+test("a container converge never starts a paused executor", async () => {
+  pausedE1();
+  await convergeExecutor(ctx, cfg, member(E1));
+  assert.equal(instance(E1).status, "Stopped");
+  assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
+});
+
+test("a preview's pause that lasts too long is a problem naming the mission that waits; it is never lifted", () => {
+  const since = "2026-12-14T10:00:00.000Z";
+  const row = (by: "human" | "preview", at: string) => ({
+    name: E1, kind: "executor", present: true, mission: HELD, session: "paused", pause: { state: "paused", by, since: at },
+  }) as unknown as Parameters<typeof pauseProblems>[0][number];
+  const soon = new Date("2026-12-14T11:00:00Z");
+  const late = new Date("2026-12-14T13:00:00Z");
+  assert.deepEqual(pauseProblems([row("preview", since)], soon), []);
+  assert.deepEqual(pauseProblems([row("human", since)], late), []);
+  const [line] = pauseProblems([row("preview", since)], late);
+  assert.match(line!, /T-1\.1/);
+
 });

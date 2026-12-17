@@ -30,6 +30,7 @@ import { asHuman, INCUS_MS, MISSION_KEY, readHeld, readSessionMarks, requireHuma
 import { DRAIN_KEY, drainValue, ownerText, PAUSED_KEY, readDrain, readPaused, type PauseOwner } from "./pause-marks.ts";
 import { previewLockHolder } from "../services/project/preview-state.ts";
 import { projectMembers } from "../services/project/project.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
 
 // Le regard sur l'exécuteur, toutes les quelques secondes.
 export const PAUSE_POLL_MS = 5_000;
@@ -45,6 +46,8 @@ export type PauseOptions = {
   pollMs?: number; sleep?: (ms: number) => Promise<void>; vmStartMs?: number; hostMemory?: number;
   by?: PauseOwner; previewAlive?: (owner: { pid: number; identity?: string }) => boolean;
   lockHolder?: () => { pid: number; identity: string | undefined } | null; // le verrou du preview qui tourne ; les tests le fixent
+  // La fin du terminal pendant l'attente de la pause ; les tests la déclenchent.
+  onSignal?: (stop: () => void) => () => void;
 };
 
 // Un preview existe tant que son verrou est tenu par son processus vivant.
@@ -58,36 +61,96 @@ const previewExists = (owner: { pid: number; identity?: string }, opts: PauseOpt
 // Ce qu'un regard décide : l'exécuteur est en pause, ou on attend, pour cette raison.
 type Look = { paused: true; session: string | null } | { paused: false; waiting: string };
 
+// Refusée parce que l'exécuteur est déjà en pause : la pause n'est pas celle de l'appelant, il n'a rien à défaire.
+export class AlreadyPausedError extends ForgeError {}
+// Annulée pendant l'attente (forge team resume) : la marque est déjà retirée, rien à défaire.
+class PauseCancelledError extends ForgeError {}
+
+// Un geste de pause ou de reprise laisse sa ligne au journal, avec qui l'a fait : l'humain, ou le preview (l'hôte).
+function trace(journal: Journal, op: "pause" | "resume", to: string, owner: PauseOwner, outcome: "ok" | "refused", text: string, error: string | null = null): void {
+  journal.append({ caller: owner.by === "human" ? "human" : "host", op, to, task: null, summary: null, text: `${text} (by ${ownerText(owner)})`, outcome, error }, new Date(), 0);
+}
+
+// La fin du terminal pendant l'attente : un signal, qui arrête d'attendre sans défaire la marque.
+const waitSignals = (stop: () => void): (() => void) => {
+  const sigs: NodeJS.Signals[] = ["SIGHUP", "SIGINT", "SIGTERM"];
+  for (const s of sigs) process.on(s, stop);
+  return () => { for (const s of sigs) process.off(s, stop); };
+};
+
 export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journal, to: string, opts: PauseOptions = {}): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const owner: PauseOwner = opts.by ?? { by: "human" };
-  await asHuman(journal, { op: "pause", to, task: null, summary: null, text: null }, async () => {
+  // La marque que CE geste a posée : seule celle-là se défait si la pause échoue.
+  let posted = false;
+  let cut = false;
+  let reported = false;
+  let wake: () => void = () => undefined;
+  const woken = new Promise<void>((r) => { wake = r; });
+  const detach = (opts.onSignal ?? waitSignals)(() => { cut = true; wake(); });
+  try {
     requireHumanTarget(p, to);
     await withMissionLock(async () => {
       const inst = await instanceOf(ctx, to);
-      if (readPaused(inst.config[PAUSED_KEY]) !== null) throw new ForgeError(`${to} is already paused: forge team resume ${to} resumes it`);
+      if (readPaused(inst.config[PAUSED_KEY]) !== null) throw new AlreadyPausedError(`${to} is already paused: forge team resume ${to} resumes it`);
       if ((inst.config[DRAIN_KEY] ?? "") === "") {
         await mustSucceed("mark the pause", inTime(`marking the pause of ${to}`, INCUS_MS,
           configSet(ctx, to, DRAIN_KEY, drainValue(new Date().toISOString(), owner), { timeoutMs: INCUS_MS })));
+        posted = true;
+        trace(journal, "pause", to, owner, "ok", "pause requested");
       }
     }, { target: to });
     let said = "";
     for (;;) {
       const look = await withMissionLock(() => lookAndPause(ctx, to, owner), { target: to });
       if (look.paused) {
+        trace(journal, "pause", to, owner, "ok", look.session === null ? "paused: container stopped" : "paused: container stopped, conversation kept");
         ctx.out(look.session === null
           ? `Paused ${to}: its container is stopped, its memory is back to the host. forge team resume ${to} starts it again.`
           : `Paused ${to}: its container is stopped, its memory is back to the host; its mission and its conversation stay. ` +
             `forge team resume ${to} resumes them.`);
         return;
       }
+      if (cut) {
+        // Coupée (Ctrl-C, fin du terminal) : la marque reste, l'exécuteur ne reçoit plus de mission ; la ligne le dit.
+        trace(journal, "pause", to, owner, "refused", "waiting stopped", `waiting for ${to} to rest was stopped: it stays marked until forge team resume ${to}`);
+        reported = true;
+        throw new ForgeError(`stopped waiting: ${to} stays marked and gets no mission until forge team resume ${to}`);
+      }
       if (look.waiting !== said) {
         ctx.out(`Waiting for ${to} to rest: ${look.waiting}. Ctrl-C stops waiting; ${to} then stays marked, and gets no mission until forge team resume ${to}.`);
         said = look.waiting;
       }
-      await sleep(opts.pollMs ?? PAUSE_POLL_MS);
+      await Promise.race([sleep(opts.pollMs ?? PAUSE_POLL_MS), woken]);
     }
-  });
+  } catch (e) {
+    if (reported) throw e;
+    const why = e instanceof ForgeError ? e.message : "internal error";
+    // Une pause qui échoue à moitié est défaite : la marque de CE geste part, sauf si l'instance est arrêtée (alors la marque
+    // reste, et `forge team resume` la relance).
+    let undone = "";
+    if (posted && !(e instanceof AlreadyPausedError) && !(e instanceof PauseCancelledError)) undone = await undoMark(ctx, to);
+    trace(journal, "pause", to, owner, "refused", "pause failed", `${why}${undone === "" ? "" : `; ${undone}`}`);
+    throw undone === "" ? e : new ForgeError(`${why}; ${undone}`);
+  } finally {
+    detach();
+  }
+}
+
+// La marque d'attente retirée d'un exécuteur qui tourne ; arrêté, il garde sa marque (il n'a plus de mission à recevoir)
+// et la commande qui le relance est dite. Rend ce que l'appelant ajoute à son message.
+async function undoMark(ctx: Context, to: string): Promise<string> {
+  try {
+    return await withMissionLock(async () => {
+      const inst = await instanceOf(ctx, to);
+      if (readPaused(inst.config[PAUSED_KEY]) !== null || (inst.config[DRAIN_KEY] ?? "") === "") return "";
+      if (inst.status === "Stopped") return `${to} is stopped and marked: forge team resume ${to} starts it again`;
+      await unmark(ctx, to, DRAIN_KEY);
+      return `the pause was undone: ${to} gets missions again`;
+    }, { target: to });
+  } catch (e) {
+    return `the pause could not be undone (${e instanceof ForgeError ? e.message : "internal error"}): forge team resume ${to} repairs it`;
+  }
 }
 
 // Les états d'une session que rien ne fait plus travailler.
@@ -100,7 +163,7 @@ export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner):
   const already = readPaused(inst.config[PAUSED_KEY]);
   if (already !== null) return { paused: true, session: already.session };
   // L'humain a annulé (forge team resume) pendant l'attente.
-  if ((inst.config[DRAIN_KEY] ?? "") === "") throw new ForgeError(`the pause of ${to} was cancelled`);
+  if ((inst.config[DRAIN_KEY] ?? "") === "") throw new PauseCancelledError(`the pause of ${to} was cancelled`);
   let owner = asked;
   // Le propriétaire est celui de la marque déjà posée : une pause demandée par l'humain ne passe jamais à un preview.
   const marked = readDrain(inst.config[DRAIN_KEY]);
@@ -122,8 +185,17 @@ export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner):
   }
   if (dead) conversation = null;
   if (inst.status !== "Stopped") await stop(ctx, to);
-  await mustSucceed("record the pause", inTime(`recording the pause of ${to}`, INCUS_MS,
-    configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: new Date().toISOString(), session: conversation, by: ownerText(owner) }), { timeoutMs: INCUS_MS })));
+  try {
+    await mustSucceed("record the pause", inTime(`recording the pause of ${to}`, INCUS_MS,
+      configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: new Date().toISOString(), session: conversation, by: ownerText(owner) }), { timeoutMs: INCUS_MS })));
+  } catch (e) {
+    // Arrêté sans marque de pause : jamais laissé ainsi. Il redémarre (la place qu'il vient de rendre est la sienne) ; sinon
+    // il reste marqué à l'attente, et `forge team resume` le relance.
+    const why = e instanceof ForgeError ? e.message : "internal error";
+    const back = await ensureRunning(ctx, to, { timeoutMs: INCUS_MS }).then(() => true, () => false);
+    throw new ForgeError(`the pause of ${to} could not be recorded (${why}); ` +
+      (back ? `${to} was started again` : `${to} is stopped and marked: forge team resume ${to} starts it again`));
+  }
   return { paused: true, session: conversation };
 }
 
@@ -135,52 +207,74 @@ async function stop(ctx: Context, to: string): Promise<void> {
 }
 
 export async function humanResume(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, journal: Journal, to: string, opts: PauseOptions = {}): Promise<string> {
-  let said = "";
-  await asHuman(journal, { op: "resume", to, task: null, summary: null, text: null }, async () => {
+  const who: PauseOwner = opts.by ?? { by: "human" };
+  try {
     requireHumanTarget(p, to);
-    said = await withMissionLock(() => resume(ctx, cfg, to, opts), { target: to });
-  });
-  return said;
+    const said = await withMissionLock(() => resume(ctx, cfg, to, opts), { target: to });
+    trace(journal, "resume", to, who, "ok", said);
+    return said;
+  } catch (e) {
+    trace(journal, "resume", to, who, "refused", "resume failed", e instanceof ForgeError ? e.message : "internal error");
+    throw e;
+  }
 }
 
+// La reprise ne laisse jamais un état faux : l'exécuteur tourne sans marque, ou il est en pause avec sa marque. Les marques
+// partent avant l'agent (une marque qui ne part pas arrête l'exécuteur de nouveau, l'agent n'a pas démarré) ; un échec
+// ensuite laisse un exécuteur sans marque et sans session, que l'orchestrateur relance comme une session perdue.
 async function resume(ctx: Context, cfg: ForgeConfig, to: string, opts: PauseOptions): Promise<string> {
   const inst = await instanceOf(ctx, to);
   const paused = readPaused(inst.config[PAUSED_KEY]);
   const draining = (inst.config[DRAIN_KEY] ?? "") !== "";
   if (paused === null && !draining) throw new ForgeError(`${to} is not paused`);
-  if (paused === null) {
+  const stopped = inst.status === "Stopped";
+  if (paused === null && !stopped) {
     // Il attendait son repos : la pause est annulée, il n'a jamais été arrêté.
     await unmark(ctx, to, DRAIN_KEY);
     return `Cancelled the pause of ${to}: it gets missions again.`;
   }
+  const held = readHeld(inst.config[MISSION_KEY]);
+  if (held === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   // Par la règle de la mémoire (T-18, T-37) : une VM en pause a rendu sa place, la reprise la retrouve ou dit
   // qu'elle manque, et ne démarre rien. La pause reste posée ; la reprise se relance quand la place est libre.
-  if (inst.type === "virtual-machine") {
+  if (stopped && inst.type === "virtual-machine") {
     const fit = await vmFit(ctx, cfg, await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS }), to, (e) => e.inPlace, opts.hostMemory);
     if (!fit.fits) throw new ForgeError(`${to} stays paused: ${missingMessage(to, "resume", fit)}: free memory, then forge team resume ${to} again`);
   }
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
-  if (inst.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: opts.vmStartMs ?? VM_START_MS, delayMs: 2000 });
-  const held = readHeld(inst.config[MISSION_KEY]);
-  if (held === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
+  try {
+    if (inst.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: opts.vmStartMs ?? VM_START_MS, delayMs: 2000 });
+    if (draining) await unmark(ctx, to, DRAIN_KEY);
+    if (paused !== null) await unmark(ctx, to, PAUSED_KEY);
+  } catch (e) {
+    // Une marque qui reste ne laisse pas tourner l'exécuteur : il s'arrête de nouveau, marqué, et la reprise se relance.
+    const why = e instanceof ForgeError ? e.message : "internal error";
+    const again = stopped ? await stop(ctx, to).then(() => true, () => false) : false;
+    throw new ForgeError(`${to} was not resumed (${why}); ` + (again
+      ? `it is stopped and marked as before: forge team resume ${to} again`
+      : `it runs and keeps its mark: forge team resume ${to} again repairs it`));
+  }
   let said = `Resumed ${to}: it is free and gets missions again.`;
   if (held !== null) {
     // L'outil du rôle, relu comme à l'assign : c'est lui qui dit si la conversation se reprend.
     const profile = resolveProfile(readAgentSettings(), roleOfMission(held.kind), held.ticket);
-    if (paused.session !== null && profile.agent === "claude") {
-      requireAgentCredential(profile.agent);
-      await startSession(ctx, { name: to }, held.subtask, RESUME_NOTICE, {
-        cwd: cloneDir(held.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile, resumeId: paused.session,
-      });
-      said = `Resumed ${to}: its agent goes on with ${held.subtask}, in its own conversation.`;
+    if (paused?.session != null && profile.agent === "claude") {
+      try {
+        requireAgentCredential(profile.agent);
+        await startSession(ctx, { name: to }, held.subtask, RESUME_NOTICE, {
+          cwd: cloneDir(held.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile, resumeId: paused.session,
+        });
+        said = `Resumed ${to}: its agent goes on with ${held.subtask}, in its own conversation.`;
+      } catch (e) {
+        said = `Resumed ${to}: its container runs, but its agent did not start (${printableText(e instanceof Error ? e.message : "internal error").slice(0, 200)}); ` +
+          `the orchestrator starts a new session on ${held.subtask}.`;
+      }
     } else {
       // Rien à reprendre (un autre outil, ou les réglages ont changé) : la
       // mission reste tenue sans session, et l'orchestrateur la relance.
       said = `Resumed ${to}: its container runs; the orchestrator starts a new session on ${held.subtask}.`;
     }
   }
-  await unmark(ctx, to, PAUSED_KEY);
-  if (draining) await unmark(ctx, to, DRAIN_KEY);
   return said;
 }
 

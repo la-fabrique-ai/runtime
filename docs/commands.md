@@ -113,6 +113,21 @@ forge team resume agent-executor-2
   preview no longer exists (it was killed, the host restarted). An executor
   whose session is gone (exited, lost, absent) is at rest: it pauses at once,
   and when it resumes, the orchestrator starts its mission again.
+- Every gesture leaves a line in the API journal (`pause`, `resume`): the pause
+  asked for, done, failed or cancelled, the wait stopped by Ctrl-C (the executor
+  then stays marked and gets no mission), the resume, and who did it (the human,
+  or the preview by its pid). A pause that fails halfway is undone: the executor
+  runs again and the error says so; when it cannot be undone (the instance is
+  stopped and marked), the error gives the command, `forge team resume`.
+- `resume` is atomic. The marks go before the agent starts, so an executor
+  never runs with a pause mark: either it runs unmarked, or it is stopped and
+  marked. If a mark cannot be cleared, the executor is stopped again and
+  `forge team resume` is run again; if its agent does not start, it is free with
+  its mission and the orchestrator starts a new session on it. A VM is resumed
+  only when the memory rule of the host lets it (`forge team resume` says what
+  is missing and starts nothing). Nothing but `resume` starts a paused executor:
+  not `forge team converge`, not the read of its clone's branch (`executor.branch`,
+  `forge team abandon`), not the host's restart.
 - `resume` starts it again. An agent paused in the middle of its mission
   goes on in its own conversation (`claude --resume`, the session id the
   host gave it), with a line saying it was paused. Codex and OpenCode

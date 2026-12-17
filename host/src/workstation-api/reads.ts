@@ -59,6 +59,23 @@ export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLin
   return by;
 }
 
+// Une pause de preview qui dure trop : un preview oublié ouvert garde des exécuteurs arrêtés et leurs missions en attente. La durée
+// est celle du constructeur (2 h) ; la pause n'est jamais levée de force, le problème dit les missions qui attendent.
+export const PREVIEW_PAUSE_LONG_MS = 2 * 3_600_000;
+
+export function pauseProblems(members: ProjectMemberStatus[], now: Date = new Date()): string[] {
+  const lines: string[] = [];
+  for (const m of members) {
+    if (m.pause?.state !== "paused" || m.pause.by !== "preview") continue;
+    const age = now.getTime() - Date.parse(m.pause.since);
+    if (!(age > PREVIEW_PAUSE_LONG_MS)) continue;
+    const waits = m.mission === null ? "no mission waits" : `${m.mission.subtask} (${m.mission.ticket}) waits`;
+    lines.push(`${m.name} has been paused by a preview for ${Math.floor(age / 3_600_000)} h (since ${m.pause.since}): ${waits}; ` +
+      `stop the preview, or forge team resume ${m.name}`);
+  }
+  return lines;
+}
+
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
 
 // Les membres du projet, tels que `forge team status --json` les dit. `warn` reçoit
@@ -154,14 +171,15 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
   // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
-  const pauses = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => pauseLines(r.members), () => new Map<string, PauseLine[]>());
+  const seen = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => r.members, () => []);
+  const pauses = pauseLines(seen);
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
     return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...problems] };
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...pauseProblems(seen), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;

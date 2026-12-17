@@ -164,6 +164,11 @@ preview stops, the executors it paused resume one after the other, each with
 its conversation. A no starts nothing. The control and the proxy are never
 paused. `forge team pause` and `forge team resume` do the same by hand.
 
+A preview left open keeps those executors stopped, and their missions wait.
+After two hours, `forge team status` and `forge tickets` list a problem for each
+such pause, with the mission that waits. The host never resumes it by force while
+the preview runs: stop the preview, or `forge team resume agent-executor-<n>`.
+
 ## What you saw is what you ship
 
 Once its pages answer, the host notes on the ticket the commit it runs, with
