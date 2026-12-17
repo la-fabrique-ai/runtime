@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
-import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Comment, Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
@@ -19,11 +19,12 @@ import { isBriefChange } from "./brief-change.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
-import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
+import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, noObjectsOf, noObjectText, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -849,6 +850,40 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // change rien.
   await watchStacks(tickets, host, report, touched, held);
 
+  // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
+  // demande est répondue et plus rien ne manque (l'humain a dispensé), le ticket
+  // continue sans nouvelle QA ; sinon la QA reprend avec la réponse, plus bas.
+  for (const { ticket, subtasks } of picture) {
+    if (ticket.status !== "qa" || waiting.has(ticket.id) || !finished(subtasks)) continue;
+    try {
+      // Seul un ticket que cette règle a retenu : une demande `[forge checks]` répondue.
+      const requests = await tickets.listRequests({ ticket: ticket.id });
+      if (!requests.some((r) => r.answer !== null && isChecksRequest(r))) continue;
+      const last = verdictsOf((await tickets.listComments({ ticket: ticket.id })).comments).at(-1);
+      // Un verdict `ko` retenu pour l'humain (sans correctif) y va aussi : la dispense le fait avancer.
+      if (last === undefined || last.outcome === "fixes" || last.done !== subtasks.filter((x) => x.status === "done").length) continue;
+      const { comments } = await tickets.listComments({ ticket: ticket.id });
+      // Un passage qui change le code (dev, rebase par agent, replay) plus récent que le
+      // dernier verdict : la pile a bougé depuis, la QA repasse, dispense ou non (le compte
+      // des sous-tâches finies ne bouge pas quand une même sous-tâche est rejouée).
+      if (replacedSinceVerdict(comments) || workSinceVerdict(comments, await tickets.listRuns({ ticket: ticket.id }))) continue;
+      // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est clos,
+      // la dispense ne se recompte pas. Sinon le raccourci ne vaut que pour un cycle ouvert :
+      // une demande répondue depuis la dernière note `closed`.
+      if (!closedSinceVerdict(comments)) {
+        const since = closedAt(comments);
+        if (!requests.some((r) => r.answer !== null && isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.answeredAt ?? r.at) > since))) continue;
+        if ((await missingOf(tickets, ticket.id)).length > 0) continue;
+      }
+      const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
+      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
+      ticket.status = "human-review";
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: to human review: ${message(e)}`);
+    }
+  }
+
   // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
   const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
   const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
@@ -1234,22 +1269,26 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
   await writeProposals(tickets, ev.ticket, subs, text, null);
-  if (outcome !== "fixes") {
-    const notes = outcome === "held for the human"
-      ? [`The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${qa.verdict}.`]
-      : [];
-    const body = assembleReview({
-      ticket: ev.ticket, subtasks: subs, comments: (await tickets.listComments({ ticket: ev.ticket })).comments,
-      qa: { subtask: ev.subtask, text }, notes,
-    });
-    if (reviewOf((await tickets.listComments({ ticket: ev.ticket })).comments)?.text !== body) {
-      await tickets.addComment({ ticket: ev.ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+  let entered = false;
+  if (outcome === "fixes") {
+    await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });
+  } else {
+    // Une vérification exigée de l'équipe ou de la QA que rien ne dit faite (#380) :
+    // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
+    const missing = closedSinceVerdict((await tickets.listComments({ ticket: ev.ticket })).comments) ? [] : await missingOf(tickets, ev.ticket);
+    if (missing.length > 0) {
+      const request = checksRequestText(missing, await backOf(tickets, ev.ticket));
+      const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
+      if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
+    } else {
+      const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
+      await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
+      entered = true;
     }
   }
-  await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
   // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
   // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
-  if (outcome !== "fixes" && !marked && wasReviewed(comments)) {
+  if (entered && !marked && wasReviewed(comments)) {
     try {
       await host.notify("pilot", "returned", ev.ticket);
     } catch (e) {
@@ -1259,6 +1298,85 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+}
+
+// Le cycle des vérifications est clos depuis le dernier verdict de la QA : une
+// entrée en human-review déjà commencée que l'on rejoue (le statut a échoué).
+// Un nouveau verdict (une QA de plus) rouvre le compte. Le raccourci ne vaut que
+// pour le même passage en QA : la note de clôture s'écrit en dernier, juste avant
+// le statut ; tout commentaire après elle (une note de replay ou de rebase, une
+// QA qui revient) dit que le ticket a quitté ce passage, et l'annule.
+function closedSinceVerdict(comments: Comment[]): boolean {
+  const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
+  const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
+  const closed = last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE);
+  return closed === comments.length - 1 && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+}
+
+// Une mission de développement ou de rebase démarrée après le dernier verdict de la QA.
+function workSinceVerdict(comments: Comment[], runs: Run[]): boolean {
+  const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
+  const at = verdict < 0 ? NaN : Date.parse(comments[verdict]!.at);
+  return runs.some((r) => (r.kind === "dev" || r.kind === "rebase") && (Number.isNaN(at) || Date.parse(r.startedAt) > at));
+}
+
+// Une note de replacement (programme ou agent) après le dernier verdict : la pile a bougé depuis.
+function replacedSinceVerdict(comments: Comment[]): boolean {
+  const first = (c: Comment) => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] ?? "" : "");
+  const verdict = comments.reduce((n, c, i) => (VERDICT_LINE.test(first(c)) ? i : n), -1);
+  return comments.some((c, i) => i > verdict && (first(c).startsWith("[forge replay]") || first(c).startsWith("[forge rebase]")));
+}
+
+const heldNote = (verdict: string): string => `The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
+
+// Ce qui revient parce que le code a changé depuis une dispense ou une preuve (à dire dans la demande).
+async function backOf(tickets: Connector, ticket: string): Promise<{ ids: string[]; why: string } | null> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  return checksBack(spec, (await tickets.listComments({ ticket })).comments, await tickets.listRequests({ ticket }), await tickets.listRuns({ ticket }));
+}
+
+// Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;
+// vide quand la spec n'en liste pas (un ticket d'avant).
+async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCheck[]> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  if (requiredChecks(spec).length === 0) return [];
+  const { comments } = await tickets.listComments({ ticket });
+  return missingChecks(spec, comments, await tickets.listRequests({ ticket }), await tickets.listRuns({ ticket }));
+}
+
+// L'entrée en `human-review`, par tous les chemins (verdict de la QA, dispense de
+// l'humain) : les preuves de l'humain en note, puis le même compte rendu de
+// relecture (T-24), preuves en tête, puis le statut. Rien n'est écrit deux fois
+// (un tour rejoué) ; le statut change en dernier.
+async function enterHumanReview(
+  tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
+): Promise<void> {
+  const spec = (await tickets.readMission({ ticket })).spec;
+  // Les preuves de l'humain : une note, qui ne rouvre pas ce que l'humain a noté fait
+  // tant que le code n'a pas changé ; changé, elles reviennent et la note dit pourquoi.
+  const plan = proofsPlan(spec, (await tickets.listComments({ ticket })).comments, await tickets.listRuns({ ticket }));
+  if (plan.note !== null) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: plan.note });
+  const subs = await tickets.listSubtasks({ ticket });
+  const { comments } = await tickets.listComments({ ticket });
+  // Les retraits et affaiblissements écrits par la spec, d'abord dans l'attention.
+  const changed = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith(SPEC_CHANGED_LINE)).map((c) => c.text.trim());
+  const leftIds = new Set(proofsLeft(comments).map((l) => l.split(":", 1)[0]));
+  const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
+  // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
+  const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs });
+  if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
+  // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
+  // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
+  // compter que les demandes d'après). La dispense vaut au-delà tant que le code n'a
+  // pas changé (`codeChange`) ; changé, elle revient avec sa raison.
+  {
+    const { comments } = await tickets.listComments({ ticket });
+    const since = closedAt(comments);
+    const asked = (await tickets.listRequests({ ticket })).some((r) => isChecksRequest(r) && (Number.isNaN(since) || Date.parse(r.at) > since));
+    if (asked) await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", text: `${CLOSED_LINE}\n` });
+  }
+  await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }
 
 // Un `ask` (décision 35) : le développeur a rendu son travail en cours avec une
@@ -1292,8 +1410,8 @@ async function openOnce(tickets: Connector, ev: AskEvent, subtask: string): Prom
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
-  // changé, que seul l'orchestrateur écrit : elle reste une question.
-  const asked = ev.text.startsWith("[forge brief]") ? `Question: ${ev.text}` : ev.text;
+  // changé ni de vérifications non faites, que seul l'orchestrateur écrit : elle reste une question.
+  const asked = ev.text.startsWith("[forge brief]") || ev.text.startsWith("[forge checks]") ? `Question: ${ev.text}` : ev.text;
   const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
   const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {
@@ -1641,7 +1759,14 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
       // Interrompu, le tour suivant retrouve le ticket en `qa` et la pile à finir de replacer ;
       // si une branche va à un agent, `sendBack` le remet en `dev`.
+      // La note d'abord, le statut ensuite : un statut posé sans note (un écrit qui échoue
+      // entre les deux) laisserait le raccourci de la dispense croire la pile inchangée.
       try {
+        const line = `[forge replay] ${q.ticket.id} goes back to QA: ${q.stack[stale]!.branch} is not on the tip of ${q.stack[stale]!.base}, the stack is replaced first.`;
+        const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+        if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
+          await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
+        }
         await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
         q.ticket.status = "qa";
       } catch (e) {

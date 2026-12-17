@@ -303,3 +303,27 @@ test("a developer's request answered as a gesture replies like every gesture: al
   const r = await human(d, { op: "answer", id: "T-1", request: "1", text: "10", by: "Ada" });
   assert.deepEqual([r.ok, r.already, r.phase, r.wake], [true, false, null, false]);
 });
+
+test("approve of a spec that weakens a required check writes the trace note", async () => {
+  const { d, tickets } = await setup();
+  await toSpecReview(d);
+  await tickets.writeMission({ ticket: "T-1", file: "spec", text: "# Spec\n\n## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n" });
+  assert.equal((await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Change.", gesture: "g-1" })).ok, true);
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n\n## Vérifications exigées\n- V1 [équipe] a\n", note: "drop V2" })).ok, true);
+  assert.equal((await human(d, { op: "approve", id: "T-1", file: "spec", revision: 2 })).ok, true);
+  const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge checks] spec changed:"));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!.text, /V2 removed/);
+});
+
+test("approve refuses a spec whose required checks do not read, and approves nothing", async () => {
+  const { d, tickets } = await setup();
+  await toSpecReview(d);
+  const bad = "# Spec\n\n## Vérifications exigées\n- run the tests\n";
+  assert.equal((await human(d, { op: "request-change", id: "T-1", file: "spec", revision: 1, text: "Add checks.", gesture: "g-1" })).ok, true);
+  assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: bad, note: "checks" })).ok, true);
+  const refused = await human(d, { op: "approve", id: "T-1", file: "spec", revision: 2 });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error!, /required checks/);
+  assert.equal((await tickets.listRevisions({ ticket: "T-1" })).find((r) => r.revision === 2)!.approvedAt, null);
+});

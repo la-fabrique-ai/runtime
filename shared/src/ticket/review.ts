@@ -184,6 +184,8 @@ const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 // l'attention le dit.
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
+  // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
+  proofs?: string[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -216,9 +218,11 @@ export function assembleReview(a: {
   }
   const block = (title: string, items: string[], empty: string) =>
     `## ${title}\n\n${items.length === 0 ? empty : items.join(title === "Needs your attention" ? "\n" : "\n\n")}`;
+  const proofs = a.proofs ?? [];
   return [
     `${REVIEW_MARK} ${a.ticket}`,
     "",
+    ...(proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""]),
     block("Needs your attention", attention, "Nothing was reported."),
     "",
     block("What was done", done, "Nothing was reported."),
@@ -226,6 +230,21 @@ export function assembleReview(a: {
     block("What was verified", verified, "Nothing was reported."),
     "",
   ].join("\n");
+}
+
+// Le compte rendu déjà rangé avec une note de plus en tête de « Needs your attention » :
+// un affaiblissement de la spec écrit après l'entrée en revue. Le même texte si la note y est déjà.
+export function withAttention(review: string, note: string): string {
+  const item = `- ${indent(note.trim())}`;
+  const head = "## Needs your attention\n\n";
+  const at = review.indexOf(head);
+  if (at < 0) return review;
+  const rest = review.slice(at + head.length);
+  // Seule la part de forge compte : la section de l'attention, jusqu'au titre suivant.
+  const section = rest.split(/\n## /, 1)[0]!;
+  if (`\n${section}\n`.includes(`\n${item}\n`)) return review;
+  const empty = "Nothing was reported.";
+  return `${review.slice(0, at + head.length)}${item}${rest.startsWith(empty) ? rest.slice(empty.length) : `\n${rest}`}`;
 }
 
 // Le dernier compte rendu de relecture du ticket, ou null.

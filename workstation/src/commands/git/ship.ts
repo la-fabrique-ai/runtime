@@ -18,6 +18,9 @@ import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
+
+const SAID_LINES = 20;
+const SAID_WIDTH = 300;
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge ship <ticket> [--host <name>]";
@@ -79,6 +82,14 @@ export async function cmdShip(
     throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
+  // #380: what the human still owes the ticket, and what was waived, said before anything is asked. Nothing is refused.
+  for (const [what, list] of [["Proofs left for you", t.proofsLeft], ["Checks you waived", t.dispensed]] as const) {
+    if (list.length === 0) continue;
+    ctx.out(`${what} (${list.length}):`);
+    // The lines come from notes a container wrote: their number and length are bounded.
+    for (const l of list.slice(0, SAID_LINES)) ctx.out(`  ${printable(l).slice(0, SAID_WIDTH)}`);
+    if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more`);
+  }
   // The bound of the QA loop: a ticket held for the human after two failed
   // QAs ships only once the human says so.
   if (t.lastQa === "ko") {

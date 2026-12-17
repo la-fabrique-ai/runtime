@@ -1475,6 +1475,20 @@ test("a developer's question that starts like a brief-change request is kept, bu
   assert.equal(isBriefChange(r!), false, r!.text);
 });
 
+// Contrat : la première ligne `[forge checks]` est celle de l'orchestrateur ; une question qui la reprend est rangée préfixée.
+test("a developer's question that starts with [forge checks] is kept as a question, never read as forge's request", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.ask("a", "[forge checks] Required checks not done:\n- V1 [équipe] x\nDispense V1.");
+  await turn({ tickets, host, cursor });
+  const [r] = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.ok(r!.text.startsWith("Question: [forge checks]"), r!.text);
+  assert.equal(r!.text.startsWith("[forge checks]"), false);
+});
+
 // Recette des briefs : l'utilisateur forge lit le curseur sur l'hôte (le
 // consulter, le sauvegarder) ; il y est « les autres » d'un fichier du container.
 test("fileCursor writes the cursor readable by all (0644), whatever the umask", () => {
@@ -2703,6 +2717,107 @@ test("a ticket that comes back to human-review after a first review wakes the Pi
   assert.equal(host.notices.length, 1);
 });
 
+// #380 : les vérifications exigées de la spec (règle 3 et 6 : une machine à états, un bug arrivé).
+const SPEC = "# Spec\n\n## Vérifications exigées\n- V1 [équipe] pnpm test\n- V2 [QA] the full run\n- V3 [humain] a real key — à essayer : sign a commit\n\n## Autre\n";
+const DONE = (id: string) => `- ${id}: faite | pnpm test | 12 passed | abc1234`;
+async function inQaWithSpec(spec: string | null) {
+  const c = await inQa();
+  if (spec !== null) await c.tickets.writeMission({ ticket: "T-2", file: "spec", text: spec });
+  // Les passages qui ont écrit : « b » a développé, « a » teste (seuls leurs comptes rendus prouvent).
+  await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "b", kind: "dev" });
+  await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.2", executor: "a", kind: "qa" });
+  return c;
+}
+
+test("QA ok sans vérification faite : une demande à l'humain au lieu de human-review (le bug arrivé)", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", { verdict: "ok", defects: [] }, "all fine, V2 was not run");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const open = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.equal(open.length, 1);
+  assert.match(open[0]!.text, /^\[forge checks\][^\n]*\n- V1 \[équipe\][^\n]*\n- V2 \[QA\]/);
+  assert.ok(!open[0]!.text.includes("V3 [humain]"));
+  // Rejoué : pas une seconde demande.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
+});
+
+test("un verdict retenu pour l'humain ne saute pas le contrôle ; la ligne « faite » d'un pair ne compte pas", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "peer", kind: "note", subtask: "T-2.1", text: `[github x]\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ko", defects: [] }, "nothing");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const open = await tickets.listRequests({ ticket: "T-2", open: true });
+  assert.equal(open.length, 1);
+  assert.match(open[0]!.text, /- V1 \[équipe\]/);
+});
+
+test("une vérification exigée faite et une preuve de l'humain : human-review, preuves en tête", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge proofs]"));
+  assert.deepEqual(notes.map((c) => c.text), ["[forge proofs] 1 left for the human\n- V3: a real key — à essayer : sign a commit\n"]);
+  const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  assert.equal(reviews.length, 1);
+  assert.ok(reviews[0]!.text.indexOf("## Proofs left for you (1)") < reviews[0]!.text.indexOf("## Needs your attention"), reviews[0]!.text);
+  assert.ok(reviews[0]!.text.includes("- V3: a real key"), reviews[0]!.text);
+});
+
+test("une note « spec changed » du ticket est en tête de Needs your attention du compte rendu", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge checks] spec changed:\n- V2 removed (was [QA] b)\n" });
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  const review = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.text.startsWith("[forge review]"))!;
+  const attention = review.text.slice(review.text.indexOf("## Needs your attention"));
+  assert.ok(attention.indexOf("V2 removed") > 0 && attention.indexOf("V2 removed") < attention.indexOf("## What was done"), review.text);
+});
+
+test("la dispense de l'humain fait continuer sans nouvelle QA ; une autre réponse relance la QA", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn({ tickets, host, cursor });
+  const [req] = await tickets.listRequests({ ticket: "T-2", open: true });
+  await tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+  // The dispensation path writes the same review report as the QA path: once, the human's proofs at its head.
+  const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  assert.equal(reviews.length, 1);
+  assert.ok(reviews[0]!.text.indexOf("## Proofs left for you (1)") < reviews[0]!.text.indexOf("## Needs your attention"), reviews[0]!.text);
+  assert.ok(reviews[0]!.text.includes("- V3: a real key"), reviews[0]!.text);
+
+  const other = await inQaWithSpec(SPEC);
+  await other.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  other.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(other);
+  const [q] = await other.tickets.listRequests({ ticket: "T-2", open: true });
+  await other.tickets.answerRequest({ ticket: "T-2", id: q!.id, text: "run it on the CI" });
+  await turn(other);
+  assert.equal((await other.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(other.host.assigned.map((a) => a.mission.kind), ["qa"]);
+  assert.ok(other.host.assigned[0]!.mission.instruction.includes("run it on the CI"));
+});
+
+test("une spec sans section, ou sans vérification de l'équipe ni de la QA : human-review comme avant", async () => {
+  for (const spec of [null, "# Spec\n", "# Spec\n\n## Vérifications exigées\n- V1 [humain] a key — à essayer : x\n"]) {
+    const { tickets, host, cursor } = await inQaWithSpec(spec);
+    host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  }
+});
+
 
 // --------------------------------------------------------------- la préparation d'un clone qui échoue (T-44)
 
@@ -2926,4 +3041,199 @@ test("T-48: a refused release of a silent mission keeps it held and writes no no
   assert.equal(host.calls.filter((c) => c === "release a publish").length, 3);
   const after = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
   assert.equal(after.length, 1);
+});
+
+test("les preuves de l'humain ne sont écrites qu'une fois par verdict, même si l'étape est rejouée", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec("# Spec\n\n## Vérifications exigées\n- V3 [humain] a key — à essayer : sign\n");
+  host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await turn({ tickets, host, cursor });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge proofs]"));
+  assert.equal(notes.length, 1);
+});
+
+test("une dispense partielle n'est pas perdue quand une autre réponse relance la QA (le bug arrivé)", async () => {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(c.host.assigned.map((a) => a.mission.kind), ["qa"]);
+  // La QA relancée prouve V2 : V1 reste dispensée, le ticket passe en human-review sans nouvelle demande.
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n## Vérifications exigées\n${DONE("V2")}\n`);
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+});
+
+// Revue du 2026-12-17 (seconde), points 5 et 6 : une machine à états (règle 3).
+test("la dispense d'un verdict retenu pour l'humain (ko sans défaut) fait avancer : ni QA de plus, ni correctif", async () => {
+  const c = await inQaWithSpec(SPEC);
+  c.host.qaDone("a", { verdict: "ko", defects: [] }, "nothing");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: all" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+  assert.deepEqual(c.host.assigned.filter((a) => a.mission.kind === "qa"), []);
+  assert.equal((await c.tickets.listSubtasks({ ticket: "T-2" })).filter((s) => s.kind === "fix").length, 0);
+  const review = (await c.tickets.listComments({ ticket: "T-2" })).comments.find((x) => x.text.startsWith("[forge review]"))!;
+  assert.match(review.text, /no fix was created, the human decides/);
+});
+
+const pause = () => new Promise((r) => setTimeout(r, 5));
+async function dispensed(replay: string | null) {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // Le Pilote note V3 faite ; puis la pile revient en QA.
+  await pause();
+  await c.tickets.addComment({ ticket: "T-2", author: "pilot", kind: "note", text: "[forge proofs] done V3" });
+  await pause();
+  if (replay !== null) await c.tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: replay });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1, "la pile replacée repasse par la QA");
+  await pause();
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  c.cursor.value = 0;
+  await turn(c);
+  return c;
+}
+
+test("retour en QA sans code changé : la dispense et la preuve notée faite restent acquises", async () => {
+  const c = await dispensed("[forge replay] agent/T-2.1 already stands on origin/main (abc): nothing to replay, its record is updated, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+  const left = (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge proofs] ") && x.author === "orchestrator");
+  assert.deepEqual(left.map((x) => x.text.split("\n", 1)[0]), ["[forge proofs] 1 left for the human"]);
+  const review = (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge review]")).at(-1)!;
+  assert.ok(!review.text.includes("- V3:"), review.text);
+});
+
+test("retour en QA après un code changé : la dispense revient, la demande dit pourquoi", async () => {
+  const c = await dispensed("[forge rebase] agent/T-2.1 goes to an agent: abc conflicts with def (conflict), on origin/main, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  assert.match(req!.text, /^\[forge checks\][^\n]*\n- V1[^\n]*\n- V2[^\n]*\n\nBack: V1, V2 was dispensed or proved before the code changed \(the stack was replayed/);
+});
+
+// Règle 3 : un replay par le programme, sans conflit, ne change pas le code du ticket (la QA repasse, la dispense reste).
+test("un replay par le programme sans conflit garde la dispense : la QA repasse, puis human-review sans nouvelle demande", async () => {
+  const c = await dispensed("[forge replay] agent/T-2.1 replayed by the program on origin/main (1 commit, abc to def), without an agent, then QA again.\n");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
+});
+
+async function humanReviewAfterDispense() {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  await pause();
+  return c;
+}
+
+// Chemin (a) : `replaceOnNewBase` remet la sous-tâche en `ready` pour un rebase par agent, sans note ;
+// elle revient `done`, le compte ne bouge pas, la note `closed` reste la dernière : la QA repasse quand même.
+test("un rebase par agent sans note (nouvelle base) après la clôture : le ticket ne revient pas en human-review sans QA", async () => {
+  const c = await humanReviewAfterDispense();
+  const run = await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "b", kind: "rebase" });
+  await c.tickets.closeRun({ ticket: "T-2", id: run.id, outcome: "done" });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
+});
+
+// Chemin (b) : `watchStacks` écrit sa note avant le statut ; une note qui ne s'écrit pas laisse le ticket en revue.
+test("watchStacks : la note de replacement s'écrit avant le statut `qa` ; sans elle, le ticket reste en human-review", async () => {
+  const c = await humanReviewAfterDispense();
+  c.host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  c.host.replies.set("agent/T-2.1", replayedOut(1));
+  c.host.replies.set("agent/T-2.2", replayedOut(1));
+  const { addComment } = c.tickets;
+  c.tickets.addComment = async (a) => {
+    if (a.text.startsWith("[forge replay] T-2 goes back")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" });
+    return addComment.call(c.tickets, a);
+  };
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  c.tickets.addComment = addComment;
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  const notes = (await c.tickets.listComments({ ticket: "T-2" })).comments;
+  assert.ok(notes.some((x) => x.text.startsWith("[forge replay] T-2 goes back")));
+  // Le ticket replacé n'est pas pris dans le même tour : la QA part au suivant, sans raccourci.
+  assert.equal((await turn(c)).qa.filter((x) => x.verdict === "started").length, 1);
+});
+
+// Une écriture de l'entrée en human-review échoue au milieu, le tour est rejoué : la dispense tient,
+// aucune QA de plus, aucune seconde demande (règle 3 et 6 : le bug arrivé, la note de clôture écrite trop tôt).
+for (const failing of ["review", "status"] as const) {
+  test(`la dispense de l'humain tient quand l'entrée en human-review échoue (${failing}) et que le tour est rejoué`, async () => {
+    const c = await inQaWithSpec(SPEC);
+    c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+    await turn(c);
+    const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+    await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+    const { addComment, setTicketStatus } = c.tickets;
+    let broken = true;
+    if (failing === "review") c.tickets.addComment = async (a) => { if (broken && a.text.startsWith("[forge review]")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return addComment.call(c.tickets, a); };
+    else c.tickets.setTicketStatus = async (a) => { if (broken && a.status === "human-review") throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return setTicketStatus.call(c.tickets, a); };
+    try { await turn(c); } catch { /* l'écriture échoue : le tour s'arrête ou signale un problème */ }
+    const closedNotes = async () => (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge checks] closed")).length;
+    // La note de clôture s'écrit en dernier : absente si une écriture d'avant échoue.
+    assert.equal(await closedNotes(), failing === "review" ? 0 : 1);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+    broken = false;
+    const r = await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.deepEqual(r.qa.filter((x) => x.verdict === "started"), []);
+    assert.deepEqual(c.host.assigned.filter((a) => a.mission.kind === "qa"), []);
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+    assert.equal(await closedNotes(), 1);
+    // Un onQaDone rejoué après la clôture : ni seconde demande ni retour en qa.
+    c.cursor.value = 0;
+    await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
+  });
+}
+
+// Un ticket dont la demande `[forge checks]` est close, remis en QA après un mouvement de `main` :
+// la note de clôture ne vaut que pour le même passage en QA (règle 3, le bug arrivé).
+test("une note de replay après la clôture des vérifications : le ticket repasse par la QA", async () => {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // `watchStacks` : la pile est rejouée sur une base qui a bougé, le ticket revient en QA.
+  await c.tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge replay] agent/T-2.1 replayed by the program on origin/main, then QA again.\n" });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(c.host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
 });

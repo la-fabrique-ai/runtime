@@ -7,6 +7,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
+import { proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
@@ -51,9 +52,10 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
 // What `forge ticket <id>` prints of a ticket read whole; the loop of forge prints it the same way.
 export function printTicket(ctx: Context, reply: TicketWhole): void {
   const t = reply.ticket;
+  const proofs = proofsLeft(reply.comments);
   const line: TicketLine = {
     id: t.id, title: t.title, status: t.status, priority: t.priority, held: reply.held, lastQa: reply.lastQa, prs: [], awaits: reply.awaits ?? null,
-    waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+    proofsLeft: proofs.length, waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
   };
   const w = waitsFor(line);
   ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
@@ -68,10 +70,19 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
   }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
-  // The review report first (spec T-24): what the human must look at, then what was done and verified.
-  if (reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review")) {
+  // The review report first (spec T-24): the proofs only the human can make at its head (#380), then what
+  // the human must look at, what was done and verified. Without a report, the proofs alone, one a line.
+  const stored = reply.reviewReport != null && (t.status === "human-review" || t.status === "pr-review") ? reply.reviewReport.text : null;
+  // The report was written once, at entry: its proofs section lists what was left then. What is left now
+  // (the Pilot notes some done) is read from the comments, so the stored section is replaced, or dropped.
+  const report = stored === null ? null : withProofs(stored, proofs);
+  if (report !== null) {
     ctx.out("");
-    for (const l of p(reply.reviewReport.text).replace(/\n$/, "").split("\n")) ctx.out(l);
+    for (const l of p(report).replace(/\n$/, "").split("\n")) ctx.out(l);
+  } else if (proofs.length > 0) {
+    ctx.out("");
+    ctx.out(`Proofs left for you (${proofs.length}):`);
+    for (const l of proofs) ctx.out(`  ${p(l)}`);
   }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
@@ -154,4 +165,15 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   const files = (["spec", "answers", "split"] as const).filter((k) => reply.mission[k] !== null);
   ctx.out("");
   ctx.out(files.length === 0 ? "mission files: none yet" : `mission files: ${files.map((k) => `${k} (forge ticket ${t.id} --${k})`).join(", ")}`);
+}
+
+// The report with its "## Proofs left for you (n)" section replaced by the proofs left now (none: dropped).
+export function withProofs(report: string, proofs: string[]): string {
+  const lines = report.split("\n");
+  const at = lines.findIndex((l) => /^## Proofs left for you \(/.test(l));
+  if (at < 0) return report;
+  let end = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  if (end < 0) end = lines.length;
+  const fresh = proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""];
+  return [...lines.slice(0, at), ...fresh, ...lines.slice(end)].join("\n");
 }

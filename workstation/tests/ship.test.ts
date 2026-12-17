@@ -747,3 +747,32 @@ test("a ticket whose announced branch is absent from the clone is refused", asyn
   await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
   assert.equal(pushes(ctx).length, 0);
 });
+
+// #380, contract: what the host says of the proofs left and the waived checks is printed before the signing question,
+// and refuses nothing. A host that says nothing (an older one) prints nothing.
+test("ship says the proofs left for the human and the waived checks before it asks, and still ships", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (over: Record<string, unknown>) => [ticket({ subtasks: [sub(1, "The API")], ...over }), creates("main", "agent/T-1.1", url(1))];
+  const said = plainContext({ rules: rules({ proofsLeft: ["V3: try it on a real host\x1b[2K"], dispensed: ["V2 [QA] run the e2e suite"] }), answers: [1] });
+  assert.equal(await ship(said), 0);
+  // Positions of the lines that carry each item, not their wording.
+  const at = (frag: string) => said.out_lines.findIndex((l) => l.includes(frag));
+  assert.ok(at("V3") >= 0 && at("V2") >= 0, JSON.stringify(said.out_lines));
+  assert.equal(said.out_lines.filter((l) => l.includes("V3")).length, 1);
+  assert.ok(at("V3") < at("agent/T-1.1:") && at("V2") < at("agent/T-1.1:"), "said before the signing list");
+  assert.ok(shippedSent(said) !== null);
+  // The lines come from a container's notes: no control character reaches the terminal.
+  assert.ok(!said.out_lines.some((l) => CONTROL.test(l) && l.includes("V3")));
+});
+
+// #380, security (a container's notes reach the terminal): the number of lines and their length are bounded.
+test("ship bounds the proofs it says: twenty lines of three hundred characters", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const many = Array.from({ length: 25 }, (_, i) => `V${i + 1}: ${"x".repeat(i === 0 ? 1000 : 5)}`);
+  const said = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")], proofsLeft: many }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await ship(said), 0);
+  const shown = said.out_lines.filter((l) => /\bV\d+: /.test(l));
+  assert.equal(shown.length, 20);
+  assert.equal(Math.max(...shown.map((l) => l.length)), 2 + 300);
+  assert.ok(!said.out_lines.some((l) => l.startsWith("  V21:")));
+});

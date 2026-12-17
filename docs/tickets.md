@@ -466,10 +466,59 @@ developer or of a QA repeats the lines that are theirs, one by one, in the form
 a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
 QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
 never a "not verified" line. A check left to the QA is not "not done" in a
-developer's report. A spec without the section requires nothing and passes as
+developer's report. The reading forgives what does not change the meaning: case, accents
+(`equipe`), bold (`**V1**`), `V1:` or `V1.`, parentheses for the brackets, a
+numbered bullet, a heading that goes on (`Vérifications exigées (par qui)`).
+What looks like the list but does not read is never silent: a neighbouring
+heading (`Vérifications à faire`), a bullet of the section that is not a check
+(`[dev]`, no brackets), or `V<n> [who]` lines with no section. The spec is then
+refused, by `write-mission` and by `approve`, with the lines at fault, so the
+Pilot fixes it before the ticket starts. A spec without the section requires nothing and passes as
 before. A check that is not required stays a free line of the report and blocks
 nothing. The connector does not change: the spec and the reports are text the
 base already keeps.
+
+The orchestrator holds this, not a model's judgement. It checks the form of a "faite" line and who wrote it, not that the command ran or that the commit is on the branch: the proof is the executor's own word, and you read the commands and results it lists. When a QA says ok but a
+`équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's reports written since the code last changed for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
+and a request opens for you, `[forge checks] Required checks not done:` with the
+missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
+them, this once: the answer is written in the ticket, and the ticket goes to
+`human-review` without another QA. This holds for a verdict kept for you too (a
+`ko` with no defect named, or a second `ko` in a row): the dispense lets it in,
+no QA runs again and no fix is created. Any other answer runs the QA again with it,
+and a partial `Dispense:` stays for that run. Only your answer to this request
+counts, given on your own channel: the Pilot's `answer-request` refuses it, and
+an answer to another request never waives anything. A dispense, and a check the
+QA proved, stay acquired from one return to QA to the next as long as the code
+they cover has not changed. The code has changed when a development or rebase
+run started, or the stack was sent back to an agent (`[forge rebase] …`); a stack
+the program replays without a conflict, or finds already in place, changes nothing
+(the QA runs again, the dispense and the proofs stay). The shortcut that lets a
+dispense in without a new QA holds only for a request answered since the last
+`[forge checks] closed` note, and never after a development or rebase run started,
+or a replay or rebase note was written, since the last verdict. The ticket still goes back through the QA when
+its stack is replaced, but the QA is not asked again for what was acquired; when
+the code changed, the dispense and the proof come back and the new request says
+why (`Back: V1, V2 was dispensed or proved before the code changed (…)`).
+A `humain` line never blocks the move: when the ticket enters `human-review`
+the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
+per proof with what to try (a proof you had the Pilot note done stays done at the next
+entry while the code has not changed; when it changed, the proofs come back, the note
+has a `Back:` line saying why, and the report names it in its attention), and `forge ticket` prints them at the head, under
+`Proofs left for you`, counting only what is still left. `forge tickets` says `waits for your review, 2 proofs
+left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
+`[forge proofs] done V3` or `[forge proofs] abandoned all`).
+This list is an aid, not a gate: nothing waits on it, and a Pilot that wrote
+`done` without you hides a proof from this head (the spec and the report still
+show it). Treat the Pilot's `done` as its word, not as forge's check.
+
+The Pilot may rewrite the spec after its approval, and forge refuses nothing
+there. When a written spec removes a required check or weakens it (`équipe` or
+`QA` to `humain`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
+naming each line, and the review report puts it first under `Needs your attention`.
+Written while the ticket is already in `human-review` or `pr-review`, the note also
+rewrites the filed report with the line added there, so the report you read is never older than the spec.
+Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.
 
 ## Your review
 

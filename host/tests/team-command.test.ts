@@ -1,3 +1,4 @@
+import { CHECKS_CONTEXT, CHECKS_LINE } from "../../shared/src/ticket/required-checks.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -482,7 +483,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
     ], previewed: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
@@ -503,6 +504,26 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
   assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);
   assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));
+});
+
+// Règle 3 : ce que le contrôle dit des demandes se lit après vérification de sa forme ; illisible, c'est un échec, jamais « aucune dispense ».
+test("team ticket refuses a reply whose requests or runs are unreadable, and drops a waiver the code has outlived", async () => {
+  const run = (reply: unknown) => project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify({ ...MISSION_REPLY, spec: "## Vérifications exigées\n- V1 [QA] a\n" }) },
+  ]).ctx;
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, requests: "none" }), ["ticket", "T-1"]), /no readable requests/);
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, requests: [{ text: 1 }] }), ["ticket", "T-1"]), /no readable requests/);
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, runs: [{ kind: 3 }] }), ["ticket", "T-1"]), /unreadable runs/);
+  const waiver = { id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer: "Dispense: V1", at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 1, answeredAt: "2026-01-02T00:00:00Z", answeredBy: "h" };
+  const said = async (runs: unknown[]) => {
+    const ctx = run({ ...TICKET_REPLY, requests: [waiver], runs });
+    assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
+    return JSON.parse(ctx.out_lines.join("\n")).dispensed as string[];
+  };
+  const dev = (startedAt: string) => ({ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "x", kind: "dev", startedAt, endedAt: null, outcome: null });
+  assert.equal((await said([dev("2026-01-01T00:00:00Z")])).length, 1);
+  assert.deepEqual(await said([dev("2026-01-03T00:00:00Z")]), []);
 });
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
