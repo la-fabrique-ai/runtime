@@ -264,7 +264,7 @@ test("converge warns, without refusing, when the containers' limits add up to mo
   // Le contrôle et deux exécuteurs sans limite propre : 75 % de 4 GiB chacun, soit 9 GiB.
   const fake = FakeIncus.withRuntime();
   for (const n of ["agent-control", "agent-executor-1", "agent-executor-2"]) fake.addInstance("agent-forge", n, { status: "Running" });
-  const { ctx } = project(fake);
+  const { ctx } = project(fake, [{ match: "systemctl show -p MemoryMin --value", stdout: "0\n" }]);
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: PROJECT.project }));
   assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 4 * GIB }), 0);
   const warning = ctx.err_lines.find((l) => l.startsWith("WARNING: the 3 containers' memory limits add up to 9.0 GiB"));

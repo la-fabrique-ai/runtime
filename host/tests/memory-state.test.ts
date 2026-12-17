@@ -12,12 +12,12 @@ const cfg = parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 3, memory: "8GiB" }, control: { memory: "2GiB" } },
 });
 
-function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean; container?: boolean; manual?: boolean }>): FakeIncus {
+function host(states: Record<string, { status: "Running" | "Stopped"; mission?: boolean; container?: boolean; manual?: boolean; paused?: boolean }>): FakeIncus {
   const fake = FakeIncus.withRuntime();
   fake.addProfile("agent-forge", "agent-forge");
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "limits.memory": "2GiB" } });
   for (const [name, s] of Object.entries(states)) {
-    fake.addInstance("agent-forge", name, { status: s.status, vm: s.container !== true, config: { "limits.memory": "8GiB", ...(s.status === "Stopped" ? { "volatile.last_state.power": s.manual ? "STOPPED" : "RUNNING" } : {}), ...(s.mission ? { "user.forge.mission": "{}" } : {}) } });
+    fake.addInstance("agent-forge", name, { status: s.status, vm: s.container !== true, config: { "limits.memory": "8GiB", ...(s.status === "Stopped" ? { "volatile.last_state.power": s.manual ? "STOPPED" : "RUNNING" } : {}), ...(s.mission ? { "user.forge.mission": "{}" } : {}), ...(s.paused ? { "user.forge.drain": "2026-01-01T00:00:00Z" } : {}) } });
   }
   return fake;
 }
@@ -33,6 +33,14 @@ test("after the host's start the stopped executors restart one by one while the 
   assert.ok(ctx.err_lines.join("\n").includes("agent-executor-2"), ctx.err_lines.join("\n"));
   assert.equal(fake.instances.get("agent-forge")!.get("agent-executor-2")!.status, "Stopped");
   assert.equal(fake.instances.get("agent-forge")!.get("agent-control")!.status, "Running");
+});
+
+// Règle 3 (T-37, point 3) : une pause marquée reste arrêtée au démarrage de l'hôte, même si Incus note RUNNING et que la place y est.
+test("after the host's start an executor marked paused stays stopped, whatever Incus noted and the room", async () => {
+  const ctx = fakeContext({ incus: host({ "agent-executor-1": { status: "Stopped", paused: true }, "agent-executor-2": { status: "Stopped" } }) });
+  await startAfterBoot(ctx, cfg, { uptimeS: 60, ramBytes: 64 * GIB });
+  assert.deepEqual(started(ctx).map((c) => /agent-executor-\d/.exec(c)![0]), ["agent-executor-2"]);
+  assert.deepEqual(ctx.err_lines, []);
 });
 
 // Règle 3 (machine à états) : ne repart que ce qui tournait avant l'arrêt de l'hôte, même dans la fenêtre.

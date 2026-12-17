@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseConfig } from "../src/services/config/config.ts";
+import { projectMembers } from "../src/services/project/project.ts";
 import { memoryWarning } from "../src/services/project/team-memory.ts";
 
 const GIB = 2 ** 30;
@@ -25,7 +26,7 @@ test("the warning names only the limits the config leaves to the profile (#191)"
 });
 
 // ---- La règle de l'état en place (T-18) : transitions, bug arrivé, somme.
-import { memoryInputs, planMemory, type MemoryEntry } from "../src/services/project/team-memory.ts";
+import { hostReserveBytes, memoryInputs, planMemory, type MemoryEntry } from "../src/services/project/team-memory.ts";
 import type { Instance } from "../src/services/incus/incus.ts";
 
 const e = (name: string, o: Partial<MemoryEntry>): MemoryEntry =>
@@ -255,4 +256,57 @@ test("at the host's start an executor starts only while the sum fits; a control 
   assert.deepEqual(full, { start: false, needBytes: 8 * GIB, missingBytes: 4 * GIB });
   // A container is never left stopped by this rule.
   assert.deepEqual(bootDecision(entries.map((x) => x.name === "exec-4" ? { ...x, vm: false } : x), 0, 32 * GIB, 2 * GIB, "exec-4"), { start: true });
+});
+
+// ---- T-37.1 : la règle sans trous.
+import { bootDecision as boot2, fitsInPlace as fit2 } from "../src/services/project/team-memory.ts";
+
+// Règle 3 (point 2) : un seul choix pour une VM en pause. Arrêtée elle ne compte pas, la règle ne la démarre
+// pas : ni attente, ni place réservée, ni démarrage de l'hôte ; sa reprise (fitsInPlace) dit la place qui manque.
+test("a paused stopped VM never waits, reserves nothing, and is not started at the host's start; its resume asks fitsInPlace", () => {
+  const paused = e("exec-1", { running: false, inPlace: 8 * GIB, target: 8 * GIB, paused: true });
+  const entries = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }), paused,
+    e("exec-2", { exists: false, running: false, target: 8 * GIB })];
+  const plan = planMemory(entries, 0, 12 * GIB, 0);
+  assert.equal(waits(plan, "exec-1"), false);
+  // Place libre : 12 - 2 = 10 ; la VM à créer (8) l'a prise, la VM en pause n'a rien réservé.
+  assert.equal(waits(plan, "exec-2"), false);
+  assert.equal(plan.promisedBytes, 10 * GIB);
+  assert.deepEqual(boot2(entries, 0, 12 * GIB, 0, "exec-1"), { start: false, paused: true });
+  // La reprise retrouve sa place, ou dit qu'elle manque.
+  const resumed = [entries[0], paused, { ...entries[2], exists: true, running: true, inPlace: 8 * GIB }];
+  assert.deepEqual(fit2(resumed, 0, 12 * GIB, 0, "exec-1", 8 * GIB), { fits: false, needBytes: 8 * GIB, missingBytes: 6 * GIB });
+});
+
+test("memoryInputs marks a stopped executor with a pause mark as paused, and a running one as not", () => {
+  const cfg = parseConfig("/c.json", { limits: { memory: "2GiB" },
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2, kind: "vm", memory: "2GiB" } } });
+  const inst = (name: string, status: string, config: Record<string, string>) =>
+    ({ name, status, type: "virtual-machine", config, expandedConfig: config }) as unknown as Instance;
+  const { entries } = memoryInputs(cfg, projectMembers(cfg.project!), [
+    inst("agent-executor-1", "Stopped", { "user.forge.drain": "2026-01-01T00:00:00Z" }),
+    inst("agent-executor-2", "Running", { "user.forge.drain": "2026-01-01T00:00:00Z" })], 8 * GIB, () => false);
+  assert.deepEqual(entries.filter((x) => x.kind === "executor").map((x) => x.paused), [true, false]);
+});
+
+// Règle 3 (point 5) : une VM arrêtée qui tient une mission reprend sa place avant qu'une création ne la prenne.
+test("a stopped VM holding a mission is decided before a VM to create, though it comes after it in the config", () => {
+  const entries = [e("control", { kind: "control", vm: false, inPlace: 2 * GIB, target: 2 * GIB }),
+    e("exec-1", { exists: false, running: false, target: 8 * GIB }),
+    e("exec-2", { running: false, inPlace: 8 * GIB, target: 8 * GIB, held: true })];
+  // 12 - 2 = 10 : une seule des deux tient.
+  const plan = planMemory(entries, 0, 12 * GIB, 0);
+  assert.equal(waits(plan, "exec-2"), false);
+  assert.equal(waits(plan, "exec-1"), true);
+  assert.ok(plan.order.indexOf("exec-2") < plan.order.indexOf("exec-1"));
+});
+
+// Règle 3 (point 7) : une réserve illisible ne compte plus zéro ; une valeur lue reste la sienne.
+test("an unreadable reserve counts for the role's default, a readable one for itself", async () => {
+  const none = fakeContext({ rules: [{ match: "systemctl show", code: 1 }] });
+  assert.equal(await hostReserveBytes(none), (384 + 256) * 2 ** 20);
+  const inf = fakeContext({ rules: [{ match: "systemctl show", stdout: "infinity\n" }] });
+  assert.equal(await hostReserveBytes(inf), (384 + 256) * 2 ** 20);
+  const read = fakeContext({ rules: [{ match: "systemctl show", stdout: "1000\n" }] });
+  assert.equal(await hostReserveBytes(read), 2000);
 });

@@ -5,6 +5,7 @@ import { totalmem, uptime } from "node:os";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { loadConfig, parseConfig, type ForgeConfig } from "../config/config.ts";
 import { configPath } from "../config/paths.ts";
+import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { ensureRunning } from "../incus/session.ts";
 import { listInstances, listInstancesOrFail, type Instance } from "../incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -100,12 +101,15 @@ export async function startAfterBoot(ctx: Context, cfg: ForgeConfig, opts: { upt
       const mine = instances.find((i) => i.name === m.name);
       // Un exécuteur en container garde boot.autostart d'Incus : il repart avec l'hôte comme avant.
       if (mine === undefined || mine.status !== "Stopped" || mine.type !== "virtual-machine") continue;
+      // En pause : il le reste, quoi qu'Incus ait noté de son état (`forge team resume` le reprend, par la règle).
+      if (pauseMarked(mine.config)) continue;
       // Arrêté à la main avant l'arrêt de l'hôte : il le reste.
       if (!ranBeforeShutdown(mine)) continue;
       const ram = opts.ramBytes ?? totalmem();
       const { entries, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ram, holdsMission);
       const d = bootDecision(entries, outsideBytes, ram, await hostReserveBytes(ctx), m.name);
       if (!d.start) {
+        if (d.paused) continue;
         ctx.err(`forge api: ${bootLeftLine(m.name, d)}`);
         continue;
       }
