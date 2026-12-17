@@ -320,6 +320,12 @@ human's `forge ticket <id> depend <ticket>`) is **refused**, with a message
 that says the ticket base does not keep what a ticket waits for; it is never
 ignored in silence.
 
+Nothing is added to the connector for a ticket that starts from the branch of the
+ticket it waits for ([tickets](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)):
+forge reads `dependsOn`, the status, the sub-tasks and the comments of the ticket it waits
+for, as it does for any ticket. An adapter without `dependsOn` has no ticket that waits, so
+none that starts from another branch.
+
 The refusals of the rule (a ticket that does not exist, a ticket that waits for
 itself, a loop, directly or through several tickets, a cancelled ticket) are
 made by forge before it calls your adapter, so you do not have to repeat them;

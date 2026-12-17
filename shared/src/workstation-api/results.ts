@@ -154,6 +154,8 @@ export type StatusTicketLine = {
   dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
   // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
   pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
+  // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
+  startsFrom?: { ticket: string; branch: string } | null;
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };

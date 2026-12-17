@@ -36,7 +36,7 @@ import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, RuleError } from "./rule.ts";
-import { PASSED_QA, candidateBranch } from "./waits.ts";
+import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -593,6 +593,14 @@ function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
   return { op, req: json };
 }
 
+// La branche candidate d'un ticket qui n'attend qu'un ticket (T-23), ou null ; un ticket attendu illisible n'en donne pas.
+async function candidateOf(tickets: Connector, ticket: Ticket): Promise<string | null> {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1) return null;
+  const waited = await tickets.getTicket({ id: on[0]! }).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
+  return waited === null ? null : candidateBranch(ticket, { ticket: waited, subtasks: await tickets.listSubtasks({ ticket: waited.id }) });
+}
+
 async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   switch (op) {
@@ -693,6 +701,15 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Un ticket attendu hors de la sélection (un autre statut) se lit à part : son état dit s'il est satisfait.
       const unseen = [...new Set(r.tickets.flatMap((t) => t.dependsOn ?? []))].filter((x) => !byId.has(x));
       if (unseen.length > 0) for (const t of (await tickets.listTickets({})).tickets) byId.set(t.id, t);
+      // La branche d'où part chaque ticket qui n'attend qu'un ticket (T-23), lue une fois par ticket.
+      const fromOf = new Map<string, string | null>();
+      const placedOf = new Map<string, boolean>();
+      await Promise.all(r.tickets.map(async (t, i) => {
+        if ((t.dependsOn ?? []).length !== 1) return;
+        const begun = more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0;
+        fromOf.set(t.id, await candidateOf(tickets, t));
+        placedOf.set(t.id, (await stackedOn(tickets, t, begun)) !== null);
+      }));
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
@@ -717,7 +734,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             sprint: t.sprint ?? null, rank: t.rank ?? null,
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
             dependsOn: waitLines(t, byId),
-            retained: isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
+            // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
+            retained: !placedOf.get(t.id) && isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
+            startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -741,18 +760,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const stuck = d.problems().filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       // Ce qu'il attend (T-12) : l'état de chaque ticket attendu, et s'il est retenu par eux.
       const waits = waitLines(ticket, new Map((ticket.dependsOn ?? []).length === 0 ? [] : (await tickets.listTickets({})).tickets.map((t) => [t.id, t])));
-      const retained = isRetained(ticket, waits, subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0);
+      const begun = subtasks.some((s) => s.status === "in-dev" || s.status === "done") || runs.length > 0;
       // `startsFrom` (T-23) : la branche du ticket attendu, candidate (le sommet de sa pile entière), tant que
       // ce ticket existe : la pile fusionnée, le ticket replacé ou le ticket attendu réécrit n'y changent rien.
       // Le contrôle ne décide pas de la limite : `forge ship`, `fetch` et `review` la décident (T-23.2).
-      let from: string | null = null;
-      const on = ticket.dependsOn ?? [];
-      if (on.length === 1) {
-        const waited = await tickets.getTicket({ id: on[0]! }).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
-        if (waited !== null) from = candidateBranch(ticket, { ticket: waited, subtasks: await tickets.listSubtasks({ ticket: waited.id }) });
-      }
+      const from = await candidateOf(tickets, ticket);
+      // Retenu : ce que le tick décide (`stackedOn`) ; un ticket posé sur la pile attendue n'est plus retenu.
+      const retained = (await stackedOn(tickets, ticket, begun)) === null && isRetained(ticket, waits, begun);
       return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions, dependsOn: waits, retained, startsFrom: from };
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained,
+        startsFrom: from === null ? null : { ticket: ticket.dependsOn![0]!, branch: from } };
     }
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };

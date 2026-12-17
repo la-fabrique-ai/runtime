@@ -66,6 +66,19 @@ test("forge tickets says what each ticket waits for, held first, then a count; -
   assert.deepEqual(json.out_lines, [answer(TICKETS)]);
 });
 
+// T-23: a ticket whose awaited ticket was cancelled says so; it does not say it starts from that ticket's branch.
+test("forge tickets says that the ticket a stacked ticket starts from was cancelled", async () => {
+  const stacked = (status: string) => line({ tickets: [{ id: "T-2", title: "Next", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+    dependsOn: [{ id: "T-1", status, satisfied: false }], retained: false, startsFrom: { ticket: "T-1", branch: "agent/T-1.2" } }], problems: [] });
+  const live = fakeContext({ rules: [hostSays("tickets-read", stacked("human-review"))] });
+  assert.equal(await cmdTickets(live, [], { host: "forge-local" }), 0);
+  assert.match(live.out_lines[0]!, /starts from T-1's branch/);
+  const gone = fakeContext({ rules: [hostSays("tickets-read", stacked("cancelled"))] });
+  assert.equal(await cmdTickets(gone, [], { host: "forge-local" }), 0);
+  assert.match(gone.out_lines[0]!, /T-1 was cancelled/);
+  assert.doesNotMatch(gone.out_lines[0]!, /starts from/);
+});
+
 const WHOLE = line({
   ticket: { id: "T-3", title: "Cart \u001b[31mred\u001b[0m", description: "The cart.", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
   held: false, lastQa: null,

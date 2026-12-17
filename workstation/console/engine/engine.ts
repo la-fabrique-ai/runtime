@@ -212,7 +212,7 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const whole = await ticket(forge, id(key));
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "" } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),

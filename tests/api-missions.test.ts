@@ -1234,6 +1234,13 @@ test("stack: a branch without a record is behind, not current when its trial mer
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: many }), { ok: false, error: "stack: branches must be a list of at most 50" });
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], repository: "nope" }] }),
     { ok: false, error: "repository nope is not declared in the project" });
+  // T-23 : `fromTicket` ne vaut que pour une base qui est la branche d'un autre ticket, jamais l'origine.
+  const reply = await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], fromTicket: true }] }) as { ok: boolean; error?: string };
+  assert.equal(reply.ok, false);
+  assert.match(reply.error ?? "", /fromTicket needs a base that is a branch/);
+  const typed = await call(CONTROL, { op: "stack", branches: [{ ...STACK[0], fromTicket: "yes" }] }) as { ok: boolean; error?: string };
+  assert.equal(typed.ok, false);
+  assert.match(typed.error ?? "", /fromTicket must be a boolean/);
 });
 
 // ------------------------------------------------------------- le verbe replace (T-42)

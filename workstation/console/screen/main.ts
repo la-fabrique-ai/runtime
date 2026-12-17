@@ -9527,7 +9527,7 @@ export default class Console extends View {
       && !waits.some((w) => w.key === one.key)).slice(0, 8);
     return h_flex().flex_none().items_center().gap(6)
       .when(this.waitsError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.waitsError)))
-      .children(waits.map((w) => chip(`ticket-undepend-${w.key}`, `Attend ${w.key} · ${w.satisfied ? "fusionné" : w.status} ✕`, w.satisfied ? "#7FD3A0" : "#F1C25B",
+      .children(waits.map((w) => chip(`ticket-undepend-${w.key}`, w.status === "Annulé" ? `${w.key} annulé : en attente de votre réponse ✕` : issue.startsFrom === w.key && issue.retained !== true ? `Part de ${w.key} ✕` : `Attend ${w.key} · ${w.satisfied ? "fusionné" : w.status} ✕`, w.satisfied ? "#7FD3A0" : "#F1C25B",
         (cx) => this.changeWaits(key, host, w.key, false, cx))))
       .children(offer.map((one) => chip(`ticket-depend-${one.key}`, `+ ${one.key}`, "#C0C6CF", (cx) => this.changeWaits(key, host, one.key, true, cx))))
       .child(chip("ticket-depend-menu", open ? "Fermer" : "Attendre un ticket", "#C0C6CF", (cx) => {

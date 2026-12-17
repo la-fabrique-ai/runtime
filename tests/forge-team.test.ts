@@ -135,6 +135,18 @@ test("control: ticket prints a request without answer as WAITING", async () => {
   assert.match(r.stdout, /request 1 on T-1\.1: WAITING\nWhich limit\?\n/);
 });
 
+test("control: tickets and ticket say that the ticket a stacked ticket starts from was cancelled (T-23)", async () => {
+  const line = { id: "T-2", title: "Next", status: "dev", priority: 2, waiting: 0, held: false, dependsOn: [{ id: "T-1", status: "cancelled", satisfied: false }], retained: false, startsFrom: { ticket: "T-1", branch: "agent/T-1.2" } };
+  answer = JSON.stringify({ ok: true, tickets: [line], problems: [] });
+  const list = await control(["tickets"]);
+  assert.match(list.stdout, /T-1 was cancelled/);
+  assert.doesNotMatch(list.stdout, /starts from/);
+  answer = JSON.stringify({ ok: true, ticket: { id: "T-2", title: "Next", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
+    subtasks: [], comments: [], requests: [], dependsOn: line.dependsOn, startsFrom: line.startsFrom });
+  const one = await control(["ticket", "T-2"]);
+  assert.doesNotMatch(one.stdout, /starts from/);
+});
+
 // Lu par l'hôte (forge team ticket) : la réponse du canal, en JSON.
 test("control: ticket --json prints the reply's ticket, sub-tasks, requests and comments; mission --json the three files", async () => {
   const reply = {
@@ -144,7 +156,7 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   };
   answer = JSON.stringify({ ok: true, ...reply });
   const r = await control(["ticket", "T-1", "--json"]);
-  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [], dependsOn: [], retained: false }]);
+  assert.deepEqual([r.code, JSON.parse(r.stdout)], [0, { ...reply, preparation: null, questions: [], revisions: [], dependsOn: [], retained: false, startsFrom: null }]);
   assert.equal(received.at(-1), JSON.stringify({ op: "ticket", id: "T-1" }));
   answer = JSON.stringify({ ok: true, mission: { spec: "s", answers: null, split: null } });
   const m = await control(["mission", "T-1", "--json"]);

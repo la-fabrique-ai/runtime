@@ -48,6 +48,8 @@ export interface IssueSummary extends OnHost {
   dependsOn?: { key: string; status: string; satisfied: boolean }[];
   /** Ready but held back by a ticket it waits for: no executor, and none awaited; forge launches it at the last one. */
   retained?: boolean;
+  /** The ticket whose branch it starts from (T-23), once that ticket has passed its QA. */
+  startsFrom?: string;
   /** Who works on it now, as forge says (`working`): executor null when forge does not know which one. */
   working?: Working[];
   /** Its sub-tasks, counted by state (`subtasks`). */

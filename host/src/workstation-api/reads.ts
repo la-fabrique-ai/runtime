@@ -163,7 +163,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
     // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
-    dependsOn?: WaitLine[]; retained?: boolean;
+    dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: { ticket: string; branch: string } | null;
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -201,6 +201,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     awaits, waitingSince,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
     dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
+    // Le ticket dont il part (T-23), ou null.
+    startsFrom: reply.startsFrom ?? null,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
