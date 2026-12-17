@@ -631,7 +631,8 @@ is signed: its stack still moves. It fetches again, then, bottom first:
 - opens one pull request per sub-task, or finds the one that exists: the
   bottom one against the ticket's base (`main`), each other against the
   branch below. Without a proposal (the mechanical text you were shown), the title is the sub-task's title (its first line of text when the
-  host does not send the optional `title` field), and the body says `Ticket T-3, pull request 2
+  host does not send the optional `title` field) and the body lists
+  its commits' subjects, then says `Ticket T-3, pull request 2
   of 2, carrying 1 sub-task.` (a pull request carries its sub-task and its
   fixes);
 - links the pull requests as a GitHub stack with the `gh-stack` extension
