@@ -12,9 +12,11 @@ import { followUpLines } from "../../../../shared/src/ticket/follow-up.ts";
 import { request, sendRequest } from "../../services/host/answered.ts";
 import { selectHost } from "../../services/host/state.ts";
 
-const USAGE = "forge ticket <id> follow-up accept|refuse [--json] [--host <name>]";
+const USAGE = "forge ticket <id> follow-up accept|refuse [--proposal <id>] [--json] [--host <name>]";
 
-export type FollowUpOptions = { host?: string; json?: boolean };
+// `proposal` : l'identifiant de la proposition que l'humain a lue (`forge ticket <id>` le donne). Sans terminal
+// (script, --json), c'est lui qui lie le geste à ce qui a été lu.
+export type FollowUpOptions = { host?: string; json?: boolean; proposal?: string };
 
 export async function cmdTicketFollowUp(ctx: Context, id: string | undefined, what: string | undefined, opts: FollowUpOptions = {}): Promise<number> {
   if (id === undefined || !isTicketId(id) || (what !== "accept" && what !== "refuse")) throw new ForgeError(USAGE);
@@ -23,9 +25,23 @@ export async function cmdTicketFollowUp(ctx: Context, id: string | undefined, wh
   const f = read?.followUp ?? null;
   if (f === null) throw new ForgeError(`${id} has no follow-up proposal`);
   if (f.state !== "pending") throw new ForgeError(`${id}: the proposal is already ${f.state === "accepted" ? `accepted (${f.ticket ?? "?"})` : "refused"}`);
+  // Ce que l'humain a lu : l'identifiant donné doit être celui de la proposition d'aujourd'hui, sinon une QA l'a
+  // remplacée depuis (`stale`) et rien n'est décidé.
+  if (opts.proposal !== undefined && opts.proposal !== f.comment) {
+    throw new ForgeError(`stale: the proposal of ${id} is no longer ${printableText(opts.proposal)} (a QA replaced it); read it again with forge ticket ${id}. Nothing was decided.`);
+  }
   if (what === "accept") {
-    // Ce que l'humain accepte, avant le geste : titre, base, priorité et points (chaque texte sur une ligne).
-    if (!opts.json) for (const l of followUpLines(f, false)) ctx.out(printableText(l));
+    if (opts.proposal === undefined) {
+      // Pas d'identifiant : l'humain lit la proposition ici et dit oui. Un non, ou aucun terminal, ne fait rien.
+      if (opts.json) throw new ForgeError(`accepting without a terminal needs the proposal you read: forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)} (forge ticket ${id} shows it). Nothing was created.`);
+      for (const l of followUpLines(f, false)) ctx.out(printableText(l));
+      const yes = await ctx.prompt.confirm(`Accept this proposal${f.addTo === null ? " and create the ticket" : ` and add the points to ${printableText(f.addTo)}`}?`);
+      if (yes === null) throw new ForgeError(`no terminal to ask: pass the proposal you read, forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)}. Nothing was created.`);
+      if (yes !== true) {
+        ctx.out("Nothing created.");
+        return 1;
+      }
+    }
     return sendRequest(ctx, host, "ticket.follow-up-accept", { id, proposal: f.comment }, { json: opts.json },
       (r) => `${id}: ${r.already === true ? "already accepted" : "accepted"}: ${f.addTo === null ? "ticket" : "points added to"} ${String(r.created)}.`);
   }
