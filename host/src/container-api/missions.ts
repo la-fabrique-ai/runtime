@@ -39,7 +39,7 @@ import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
-import { tellPilot } from "../services/sessions/pilot.ts";
+import { restPilot, tellPilot } from "../services/sessions/pilot.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
@@ -122,21 +122,24 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] }
+  // T-31 : l'orchestrateur dit si un ticket se prépare ou si une revue se traite (`busy`) ; l'hôte
+  // décide seul de la reprise du Pilote sur une session neuve, au repos.
+  | { op: "pilot-rest"; busy: boolean };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell", "pilot-rest"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
-  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"], "pilot-rest": ["busy"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -449,6 +452,9 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (!Array.isArray(subtasks) || subtasks.length > 50 || !subtasks.every(isSubtaskId)) throw new ForgeError("tell: subtasks must be up to 50 sub-task ids");
       return { op: "tell", to: target as string, what, ticket, subtasks: subtasks as string[] };
     }
+    case "pilot-rest":
+      if (typeof json.busy !== "boolean") throw new ForgeError("pilot-rest: busy must be a boolean");
+      return { op: "pilot-rest", busy: json.busy };
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -758,6 +764,17 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
       return { reply: () => ({ ok: true, told }) };
+    }
+    case "pilot-rest": {
+      // Au mieux : un Pilote absent, occupé ou illisible attend le tour suivant.
+      let outcome = "waiting";
+      try {
+        outcome = (await restPilot(d.ctx, req.busy)).outcome;
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+      }
+      // Journalisé seulement quand il agit : un tour sans départ ne remplit pas le journal.
+      return { reply: () => ({ ok: true, outcome }), quiet: outcome !== "restarted" };
     }
     case "usage": {
       requireExecutor(req.executor);

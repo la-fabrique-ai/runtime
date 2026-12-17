@@ -165,7 +165,8 @@ export type StatusTicketLine = {
   startsFrom?: { ticket: string; branch: string } | null;
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
+// `pilotRestart` : pourquoi il repartira seul sur une session neuve à sa prochaine pause (T-31).
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; pilotRestart?: "instructions" | "size" };
 
 // Ce que rendent launch.read et launch.write : la liste de lancement du projet, null quand il n'en a pas.
 export const launchResult = z.looseObject({ launch: launchSchema.nullable() });

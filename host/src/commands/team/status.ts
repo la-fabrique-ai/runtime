@@ -5,7 +5,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
-import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
+import { pilotRestartDue } from "../../services/sessions/pilot.ts";
 import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
 import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 
@@ -64,18 +64,20 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
 export async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
   const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
-  const pilotStale = pilotInstructionsStale();
+  const pilotRestart = pilotRestartDue();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
   const memory = quick ? [] : await currentMemoryProblems(ctx);
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   if (json) {
-    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}) } satisfies ProjectStatus));
+    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotRestart === "instructions" ? { pilotStale: true } : {}), ...(pilotRestart !== null ? { pilotRestart } : {}) } satisfies ProjectStatus));
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
-  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot <ticket> --fresh gives it a new one.");
+  if (pilotRestart !== null) ctx.out(pilotRestart === "instructions"
+    ? "The Pilot will start a new session by itself at its next pause: its instructions changed."
+    : "The Pilot will start a new session by itself at its next pause: its session has grown old.");
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");

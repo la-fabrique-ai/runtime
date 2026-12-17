@@ -89,6 +89,9 @@ export interface HostApi {
   // `fixes-created` au Pilote, réveillé sur ce que forge a créé seul (ids seulement). Rend
   // si la ligne a été tapée ; une session absente ou occupée n'est pas une erreur.
   notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
+  // T-31 : `busy` dit qu'un ticket se prépare ou qu'une revue se traite ; l'hôte décide seul si le Pilote
+  // repart sur une session neuve (consignes changées, session trop vieille), jamais au milieu d'un travail.
+  restPilot(busy: boolean): Promise<"none" | "waiting" | "restarted">;
 }
 
 const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;
@@ -400,6 +403,10 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
+    restPilot: (busy) => run({ op: "pilot-rest", busy }, (r) => {
+      if (r.outcome !== "none" && r.outcome !== "waiting" && r.outcome !== "restarted") throw new Error("pilot-rest invalide");
+      return r.outcome;
+    }),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
   };
 }

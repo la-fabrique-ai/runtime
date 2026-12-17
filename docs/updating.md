@@ -19,8 +19,14 @@ and writes the new bash completion itself, converge or not. When the checkout is
 host runs, it says both versions and asks before going back. A host whose
 install did not finish is refused, with the command that resumes it.
 
-When the Pilot's instructions changed, the final block of the command lists `forge pilot <ticket>
---fresh`, which gives the Pilot a new session that reads them.
+When the Pilot's instructions changed, the command ends on a note that asks nothing: the host
+starts the Pilot on a new session by itself at its next pause, the first moment it has done
+nothing for a while, with no ticket in preparation and no review waiting for its fixes (never in
+the middle of an exchange). A message for the Pilot that is waiting at that moment is typed once
+into the new session. Until then `forge team status` says so. Any other cause that rewrites its
+instructions follows the same rule, and so does a session that has grown old (three days, the one
+measure that reads the same for Claude Code, Codex and OpenCode); forge never runs `/compact`.
+What the Pilot knows of a ticket is in the ticket, so nothing is lost.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the

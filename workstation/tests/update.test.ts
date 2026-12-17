@@ -191,20 +191,17 @@ test("an image older than what builds it ends on forge install, which rebuilds i
   assert.ok(/agent-base[^]*forge install --host forge-local/.test(ctx.out_lines.join("\n")), ctx.out_lines.join("\n"));
 });
 
-test("a Pilot left on old instructions is an action of the final block, with its full command, written once", async () => {
+test("a Pilot on old instructions is a note, not an action: it restarts by itself, nothing is asked", async () => {
   host();
   const stale = JSON.stringify({ members: [{ name: "agent-control", present: true }], pilotStale: true });
   const ctx = fakeContext({ rules: [{ match: "'forge-host' 'team' 'status' '--json'", stdout: stale }, ...rules()] });
   assert.equal(await run(ctx), 0);
   const out = ctx.out_lines;
-  const hits = out.filter((l) => l.includes("forge pilot <ticket> --fresh --host forge-local"));
-  assert.equal(hits.length, 1, out.join("\n"));
-  assert.ok(out.indexOf(hits[0]) > out.indexOf("To do next:"), out.join("\n"));
-  assert.ok(!out.some((l) => l.startsWith("NOTE: the Pilot")));
-  // Nothing stale: no pilot action.
+  assert.equal(out.filter((l) => l.includes("starts a new session by itself")).length, 1, out.join("\n"));
+  assert.ok(!out.some((l) => l.includes("--fresh")), out.join("\n"));
   const fresh = fakeContext({ rules: rules() });
   await run(fresh);
-  assert.ok(!fresh.out_lines.some((l) => l.includes("forge pilot")));
+  assert.ok(!fresh.out_lines.some((l) => l.includes("the Pilot")));
 });
 
 test("a whole playbook whose last run is not recorded is said once, not at every update", async () => {

@@ -22,6 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
+import { clearRestState, hasQueued, pendingRestart, queueNotice, restDecision, restedFor, restarting, setPendingRestart, setRestarting, takeQueued, type RestReason } from "./pilot-rest.ts";
 
 export { PilotRefusal };
 
@@ -30,6 +31,8 @@ export { PilotRefusal };
 // bloc final (T-22). Une session lancée l'efface.
 const staleMarker = (): string => join(apiDataDir(), "pilot-instructions-stale");
 export const pilotInstructionsStale = (): boolean => existsSync(staleMarker());
+// Ce que la reprise attend, pour `forge team status` : les consignes changées, ou la session trop grosse.
+export const pilotRestartDue = (): RestReason | null => pilotInstructionsStale() ? "instructions" : pendingRestart();
 export function markPilotInstructionsStale(): void {
   mkdirSync(apiDataDir(), { recursive: true });
   writeFileSync(staleMarker(), "");
@@ -132,21 +135,80 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   return withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    let profile;
-    try {
-      profile = resolveProfile(readAgentSettings(), "pilot");
-    } catch (e) {
-      throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
-    }
-    try {
-      requireAgentCredential(profile.agent);
-    } catch (e) {
-      throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
-    }
-    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
-    rmSync(staleMarker(), { force: true });
+    await startFresh(sessionCtx, !!opts.bypassPermissions);
     return "started";
   }, budget === undefined);
+}
+
+// Le démarrage d'une session neuve, sous le verrou du Pilote.
+async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Promise<void> {
+  let profile;
+  try {
+    profile = resolveProfile(readAgentSettings(), "pilot");
+  } catch (e) {
+    throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
+  }
+  try {
+    requireAgentCredential(profile.agent);
+  } catch (e) {
+    throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
+  }
+  await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile });
+  rmSync(staleMarker(), { force: true });
+  clearRestState();
+}
+
+// La reprise au repos (T-31) : le Pilote repart sur une session neuve quand ses consignes ont changé
+// ou que sa session a trop grossi, au premier moment où l'hôte le lit au repos (`idle`, par ses hooks,
+// jamais sur ce qu'il affirme) depuis assez longtemps, et que l'orchestrateur ne dit ni préparation
+// ni revue en cours (`busy`). Jamais de question à l'humain. Les lignes que forge voulait lui taper
+// pendant le départ sont gardées, puis tapées une fois à la session neuve.
+export type RestOutcome = "none" | "waiting" | "restarted";
+export async function restPilot(ctx: Context, busy: boolean, now: number = Date.now()): Promise<{ outcome: RestOutcome; due: RestReason | null }> {
+  const info = await sessionInfo(ctx, CONTROL, 7_000);
+  const resting = info.state === "idle" || info.state === "done";
+  if (pilotSessionAbsent(info.state) || info.state === "unknown") return { outcome: "none", due: pendingRestart() };
+  if (resting && hasQueued()) await drainQueued(ctx);
+  const { due, go } = restDecision({
+    stale: pilotInstructionsStale(),
+    ageMs: info.createdMs === undefined ? undefined : now - info.createdMs,
+    state: info.state, restedForMs: restedFor(resting, now), busy,
+  });
+  setPendingRestart(due);
+  if (due === null) return { outcome: "none", due };
+  if (!go) return { outcome: "waiting", due };
+  const restarted = await withPilotLock(async () => {
+    // Le marqueur d'abord : une ligne qui arrive à partir de là est gardée. Puis un dernier regard :
+    // une ligne tapée avant lui a mis le Pilote au travail, et le départ n'a pas lieu.
+    setRestarting(true);
+    try {
+      const again = await sessionInfo(ctx, CONTROL, 7_000);
+      if ((again.state !== "idle" && again.state !== "done") || again.pid !== info.pid || again.address !== info.address) {
+        restedFor(false, now);
+        return false;
+      }
+      await startFresh(ctx, false);
+      return true;
+    } finally {
+      setRestarting(false);
+    }
+  }).catch((e) => {
+    if (e instanceof PilotRefusal || e instanceof NoticeRefused) return false;
+    throw e;
+  });
+  if (!restarted) return { outcome: "waiting", due };
+  await drainQueued(ctx);
+  return { outcome: "restarted", due: null };
+}
+
+// Les lignes gardées pendant un départ : retirées du fichier avant d'être tapées (une fois), et
+// remises seulement si la session ne les a pas reçues.
+async function drainQueued(ctx: Context): Promise<void> {
+  for (const line of takeQueued()) {
+    let result: SendResult | "changed";
+    try { result = await tellPilot(ctx, line); } catch { result = "not told"; }
+    if (result === "not told" || result === "not running" || result === "blocked") queueNotice(line);
+  }
 }
 
 type SendResult = PilotDelivery | "blocked";
@@ -205,5 +267,10 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
     }
   }
   budget?.remaining(); // A delayed SSH command must expire before taking the lock.
+  // Pendant la reprise au repos, la ligne est gardée pour la session neuve plutôt que tapée dans celle qui s'en va.
+  if (conversation === undefined && restarting()) {
+    queueNotice(notice);
+    return "not told";
+  }
   return conversation === undefined ? deliver() : withPilotLock(deliver);
 }

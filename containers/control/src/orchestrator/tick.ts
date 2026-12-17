@@ -862,6 +862,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
   await watchStacks(tickets, host, report, touched, held);
+  await restPilot(tickets, host, report);
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
   // demande est répondue et plus rien ne manque (l'humain a dispensé), le ticket
@@ -1737,6 +1738,28 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
+  }
+}
+
+// La reprise du Pilote sur une session neuve (T-31) : l'hôte décide (consignes changées, session trop
+// vieille, Pilote au repos depuis un moment) ; l'orchestrateur ne dit que ce que lui seul sait, qu'un
+// ticket se prépare (`spec`, avec le Pilote) ou qu'une revue déposée n'a pas ses correctifs. Un
+// refus ou une panne n'est qu'un tour de plus d'attente, sans problème à dire.
+async function restPilot(tickets: Connector, host: HostApi, report: TickReport): Promise<void> {
+  try {
+    let busy = (await tickets.listTickets({ status: ["spec"] })).tickets.length > 0;
+    if (!busy) {
+      for (const t of (await tickets.listTickets({ status: ["dev", "qa", "human-review", "pr-review"] })).tickets) {
+        if (pendingReviews((await tickets.listComments({ ticket: t.id })).comments).length > 0) {
+          busy = true;
+          break;
+        }
+      }
+    }
+    await host.restPilot(busy);
+  } catch (e) {
+    // Un hôte plus ancien ne connaît pas le verbe : ce n'est pas un problème à dire à chaque tour.
+    if (!local(e) && !(e instanceof HostError)) throw e;
   }
 }
 
