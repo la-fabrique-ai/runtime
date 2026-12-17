@@ -753,11 +753,13 @@ test("a ticket whose announced branch is absent from the clone is refused", asyn
 test("ship says the proofs left for the human and the waived checks before it asks, and still ships", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = (over: Record<string, unknown>) => [ticket({ subtasks: [sub(1, "The API")], ...over }), creates("main", "agent/T-1.1", url(1))];
-  const said = plainContext({ rules: rules({ proofsLeft: ["V3: try it on a real host"], dispensed: ["V2 [QA] run the e2e suite"] }), answers: [1] });
+  const said = plainContext({ rules: rules({ proofsLeft: ["V3: try it on a real host\x1b[2K"], dispensed: ["V2 [QA] run the e2e suite"] }), answers: [1] });
   assert.equal(await ship(said), 0);
   const at = (l: string) => said.out_lines.indexOf(l);
-  assert.ok(at("Proofs left for you (1):") >= 0 && said.out_lines[at("Proofs left for you (1):") + 1] === "  V3: try it on a real host", JSON.stringify(said.out_lines));
+  assert.ok(at("Proofs left for you (1):") >= 0 && said.out_lines[at("Proofs left for you (1):") + 1] === "  V3: try it on a real host[2K", JSON.stringify(said.out_lines));
   assert.ok(at("Checks you waived (1):") >= 0 && said.out_lines[at("Checks you waived (1):") + 1] === "  V2 [QA] run the e2e suite");
   assert.ok(at("Proofs left for you (1):") < at("agent/T-1.1:"), "said before the signing list");
   assert.ok(shippedSent(said) !== null);
+  // The lines come from a container's notes: no control character reaches the terminal.
+  assert.ok(!said.out_lines.some((l) => CONTROL.test(l) && l.includes("V3")));
 });

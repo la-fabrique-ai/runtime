@@ -79,17 +79,17 @@ export async function cmdShip(
     throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
-  // The bound of the QA loop: a ticket held for the human after two failed
-  // QAs ships only once the human says so.
-  if (t.lastQa === "ko") {
-    const yes = await ctx.prompt.pick(`${t.id}'s last QA is ko (its defects are in the ticket): ship it anyway?`, ["yes", "no"]);
-    if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko, and shipping it was not confirmed`);
-  }
   // #380: what the human still owes the ticket, and what was waived, said before anything is asked. Nothing is refused.
   for (const [what, list] of [["Proofs left for you", t.proofsLeft], ["Checks you waived", t.dispensed]] as const) {
     if (list.length === 0) continue;
     ctx.out(`${what} (${list.length}):`);
     for (const l of list) ctx.out(`  ${printable(l)}`);
+  }
+  // The bound of the QA loop: a ticket held for the human after two failed
+  // QAs ships only once the human says so.
+  if (t.lastQa === "ko") {
+    const yes = await ctx.prompt.pick(`${t.id}'s last QA is ko (its defects are in the ticket): ship it anyway?`, ["yes", "no"]);
+    if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko, and shipping it was not confirmed`);
   }
   for (const s of t.subtasks) {
     if (!(await refExists(ctx, root, agentRef(remote, s.branch.slice("agent/".length))))) {

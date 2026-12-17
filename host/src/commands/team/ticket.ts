@@ -66,10 +66,10 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     lastQa: lastVerdict(comments)?.verdict ?? null,
     // Si le projet a de quoi faire un aperçu : forge ship compare alors le haut de chaque pile au commit vu.
     launch: hasLaunch(),
-    // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
     proofsLeft: proofsLeft(comments),
     dispensed: dispensedChecks(mission.spec, Array.isArray(requests) ? requests as Request[] : []),
+    // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;

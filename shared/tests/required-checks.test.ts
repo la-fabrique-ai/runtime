@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, missingChecks, proofsLeft, proofsNote, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
@@ -147,4 +147,11 @@ test("le format se lit aussi en anglais : team, human, done", () => {
   assert.deepEqual(ids("## Required checks\n- V1 [team] a\n- V2 [QA] b\n- V3 [Human] c"), ["V1:équipe", "V2:QA", "V3:humain"]);
   assert.deepEqual([...doneIn("- V1: done | pnpm test | 12 pass | abc1234\n- V2: faite | x | y | abc1234\n- V3: done | | y | abc1234")].sort(), ["V1", "V2"]);
   assert.deepEqual(requiredChecksIssues("## Required checks\n- V1 [team] a"), []);
+});
+
+test("les vérifications dispensées que forge ship rappelle : celles de l'équipe et de la QA, jamais celles de l'humain, jamais une demande sans réponse", () => {
+  assert.deepEqual(dispensedChecks(SPEC, [asked("Dispense: V2, V3")]), ["V2 [QA] b"]);
+  assert.deepEqual(dispensedChecks(SPEC, [asked("Dispense: all")]), ["V1 [équipe] a", "V2 [QA] b"]);
+  assert.deepEqual(dispensedChecks(SPEC, [asked(null)]), []);
+  assert.deepEqual(dispensedChecks(null, [asked("Dispense: all")]), []);
 });
