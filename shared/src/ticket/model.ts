@@ -365,3 +365,7 @@ export function stackOf(subtasks: Subtask[], repository: string, merged: Set<str
     .filter((s) => s.kind === "implementation" && s.repository === repository && !merged.has(s.id))
     .sort((a, b) => a.position - b.position);
 }
+
+// La borne d'un titre de ticket, en octets : le canal de l'orchestrateur refuse au-delà ; l'hôte la
+// tient aussi pour la proposition de suite d'une QA, qu'il ne doit pas accepter si le canal la refuse.
+export const TICKET_TITLE_MAX = 200;

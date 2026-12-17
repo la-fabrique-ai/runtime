@@ -24,7 +24,7 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -178,7 +178,7 @@ const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
-const TITLE_MAX = FIX_TITLE_MAX;
+const TITLE_MAX = TICKET_TITLE_MAX;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
 

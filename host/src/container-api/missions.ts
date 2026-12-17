@@ -45,7 +45,7 @@ import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
-import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
+import { isGitRef, isSubtaskId, isTicketId, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
@@ -625,6 +625,8 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
       if (typeof t !== "string" || t.trim() === "" || /[\r\n]/.test(t)) throw new ForgeError(`done: qa.followUp.${k} must be one non-empty line`);
       checkText(t, QA_LINE_MAX * 4, `qa.followUp.${k}`, secrets);
     }
+    // Le titre devient celui d'un ticket : le canal le refuse au-delà de TICKET_TITLE_MAX octets, l'hôte aussi.
+    if (Buffer.byteLength(f.title as string, "utf8") > TICKET_TITLE_MAX) throw new ForgeError(`done: qa.followUp.title is longer than ${TICKET_TITLE_MAX} bytes: the ticket channel refuses a longer title`);
     const prio = f.priority ?? null;
     if (prio !== null && (typeof prio !== "number" || !Number.isInteger(prio) || prio < 0 || prio > 4)) throw new ForgeError("done: qa.followUp.priority is 0 to 4, or null");
     // Rien d'autre qu'un ticket existant et non commencé n'est visé : l'hôte ne le sait pas, l'humain le lit.

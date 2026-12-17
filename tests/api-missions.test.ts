@@ -1,3 +1,4 @@
+import { TICKET_TITLE_MAX } from "../shared/src/ticket/model.ts";
 import { agentSettingsPath, applyChange, defaultSettings, writeAgentSettings } from "../host/src/services/project/agents.ts";
 import { parseTarget } from "../shared/src/config/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
@@ -1315,6 +1316,9 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 30/);
   assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
   assert.throws(parse({ followUp: { ...followUp, title: "uses tok-123" } }), /followUp\.title.*secret/);
+  // La borne du canal (200 octets) : au-dessus, refusé ici avec la raison ; à la borne, accepté.
+  assert.throws(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX + 1) } }), /followUp\.title is longer than 200 bytes/);
+  assert.equal(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX) } })().followUp?.title.length, TICKET_TITLE_MAX);
 });
 
 // T-52 (règle 3 : forge, pas l'agent, juge le sommet). Un verdict d'un commit qui n'est plus le sommet ne vaut pas.
@@ -1342,7 +1346,7 @@ test("a QA done carrying the review fields reaches the orchestrator's client unc
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
   const { ticket: _t, ...stored } = qa;
-  await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0].qa, stored));
+  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, stored));
 });
 
 // T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
