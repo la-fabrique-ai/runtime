@@ -482,7 +482,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
     ], previewed: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };

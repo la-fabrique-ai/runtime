@@ -24,6 +24,9 @@ export type TicketStack = {
   // The last commit the human previewed in this repository (null: none), and whether the project has a launch
   // list. A host older than the preview answers neither: none, and no list.
   previewed: string | null; launch: boolean;
+  // #380: the proofs left for the human (`V<n>: text`) and the checks the human waived (`V<n> [who] text`);
+  // [] from a host that does not say.
+  proofsLeft: string[]; dispensed: string[];
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -50,6 +53,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   const launch = raw.launch ?? false;
   if (typeof launch !== "boolean") return bad();
   const id = raw.id;
+  // Absent from an older host: none. Only shown, never a reason to refuse the ticket.
+  const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
   // Absent from an older host: no proposal. Never a reason to refuse the ticket: the pull requests get the mechanical text.
   const proposals = !Array.isArray(raw.prProposals) ? [] : raw.prProposals.flatMap((p: unknown) =>
     isObj(p) && isStr(p.subtask) && SUBTASK_ID.test(p.subtask) && p.subtask.startsWith(`${id}.`) && isStr(p.title) && isStr(p.body)
@@ -92,6 +97,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, previewed: mine.previewed, launch,
+    proofsLeft: lines(raw.proofsLeft), dispensed: lines(raw.dispensed),
   };
 }
 

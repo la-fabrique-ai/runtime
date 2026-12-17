@@ -747,3 +747,17 @@ test("a ticket whose announced branch is absent from the clone is refused", asyn
   await assert.rejects(shipNow(ctx, "T-2"), (e: unknown) => e instanceof ForgeError && /forge fetch T-1/.test(e.message));
   assert.equal(pushes(ctx).length, 0);
 });
+
+// #380, contract: what the host says of the proofs left and the waived checks is printed before the signing question,
+// and refuses nothing. A host that says nothing (an older one) prints nothing.
+test("ship says the proofs left for the human and the waived checks before it asks, and still ships", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (over: Record<string, unknown>) => [ticket({ subtasks: [sub(1, "The API")], ...over }), creates("main", "agent/T-1.1", url(1))];
+  const said = plainContext({ rules: rules({ proofsLeft: ["V3: try it on a real host"], dispensed: ["V2 [QA] run the e2e suite"] }), answers: [1] });
+  assert.equal(await ship(said), 0);
+  const at = (l: string) => said.out_lines.indexOf(l);
+  assert.ok(at("Proofs left for you (1):") >= 0 && said.out_lines[at("Proofs left for you (1):") + 1] === "  V3: try it on a real host", JSON.stringify(said.out_lines));
+  assert.ok(at("Checks you waived (1):") >= 0 && said.out_lines[at("Checks you waived (1):") + 1] === "  V2 [QA] run the e2e suite");
+  assert.ok(at("Proofs left for you (1):") < at("agent/T-1.1:"), "said before the signing list");
+  assert.ok(shippedSent(said) !== null);
+});

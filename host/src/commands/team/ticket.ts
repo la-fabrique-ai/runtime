@@ -5,6 +5,8 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import { dispensedChecks, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
+import type { Request } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
@@ -53,6 +55,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   const comments = ticketComments(id, t);
   // Le dernier commit vu en aperçu de chaque pile, dans son dépôt (null : aucun).
   const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository) }));
+  const requests = (t as { requests?: unknown }).requests;
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
@@ -64,6 +67,9 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     // Si le projet a de quoi faire un aperçu : forge ship compare alors le haut de chaque pile au commit vu.
     launch: hasLaunch(),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
+    // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
+    proofsLeft: proofsLeft(comments),
+    dispensed: dispensedChecks(mission.spec, Array.isArray(requests) ? requests as Request[] : []),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;

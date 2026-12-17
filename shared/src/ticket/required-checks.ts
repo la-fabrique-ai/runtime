@@ -179,6 +179,13 @@ export function closedAt(comments: Comment[]): number {
   return c === undefined ? NaN : Date.parse(c.at);
 }
 
+// Les vérifications de l'équipe ou de la QA que l'humain a dispensées, une ligne
+// chacune (`V1 [QA] texte`) : ce que `forge ship` lui rappelle avant de demander.
+export function dispensedChecks(spec: string | null, requests: Request[]): string[] {
+  const waived = dispensedBy(requests);
+  return requiredChecks(spec).filter((c) => c.who !== "humain" && (waived.all || waived.ids.has(c.id))).map((c) => `${c.id} [${c.who}] ${c.text}`);
+}
+
 // La demande que l'orchestrateur ouvre : première ligne fixe, puis une ligne par manque.
 export function checksRequestText(missing: RequiredCheck[]): string {
   return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}`).join("\n")}\n\n` +
