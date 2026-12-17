@@ -108,7 +108,9 @@ test("the host tries nothing for a pushed repository: no GitHub, no agent; first
   assert.equal(line.repositories[0]!.pushed, true);
   // pushedAt follows the last push received.
   madeMirror();
-  await receiveCommand(fakeContext(), p, ["pack", "web"], { now: NOW });
+  const traced = fakeContext();
+  traced.attach = async (_a, o) => { writeFileSync(o!.env!.GIT_TRACE_PACKET!, "packet: receive-pack> 409e5a81ecbf866dc55a3c545366cb1bf3acf35b refs/heads/main\n"); return 0; };
+  await receiveCommand(traced, p, ["pack", "web"], { now: NOW });
   const again = fakeContext();
   await repositories(again, p);
   assert.equal((JSON.parse(again.out_lines[0]!) as { repositories: { pushedAt: string }[] }).repositories[0]!.pushedAt, NOW().toISOString());
@@ -141,4 +143,38 @@ for (let i = 0; i < 60; i++) markPushReceived(process.argv[2] + "-" + i, new Dat
     const saved = JSON.parse(readFileSync(join(dir, "mirrors", "pushed.json"), "utf8")) as { repositories: Record<string, unknown> };
     assert.equal(Object.keys(saved.repositories).length, names.length * 60);
   });
+});
+
+test("a push marks pushedAt only when the mirror accepted a reference or was already up to date", async () => {
+  const p = project();
+  await receiveCommand(fakeContext(), p, ["init", "web"], { now: NOW });
+  madeMirror();
+  const pushedAt = async () => {
+    const out = fakeContext();
+    await repositories(out, p);
+    return (JSON.parse(out.out_lines[0]!) as { repositories: { pushedAt: string | null }[] }).repositories[0]!.pushedAt;
+  };
+  // What git's receive-pack traces (GIT_TRACE_PACKET): the client's request, then the server's report. Exit 0 in all.
+  const ask = "receive-pack< 0000000000000000000000000000000000000000 409e5a81ecbf866dc55a3c545366cb1bf3acf35b refs/heads/x";
+  const announce = "receive-pack> 409e5a81ecbf866dc55a3c545366cb1bf3acf35b refs/heads/main";
+  const pushing = (lines: string[]) => {
+    const ctx = fakeContext();
+    const attach = ctx.attach;
+    ctx.attach = async (argv, o) => {
+      writeFileSync(o!.env!.GIT_TRACE_PACKET!, lines.map((l) => `10:00:00.000 pkt-line.c:85           packet: ${l}\n`).join(""));
+      return attach(argv, o);
+    };
+    return ctx;
+  };
+  const NEXT = () => new Date("2026-12-17T10:00:00.000Z");
+  await receiveCommand(pushing([announce, ask, "receive-pack> unpack ok", "receive-pack> ng refs/heads/x deny updating a hidden ref"]), p, ["pack", "web"], { now: NOW });
+  assert.equal(await pushedAt(), null, "every reference refused");
+  await receiveCommand(pushing([announce, ask, "receive-pack> unpack eof", "receive-pack> ng refs/heads/x unpacker error"]), p, ["pack", "web"], { now: NOW });
+  assert.equal(await pushedAt(), null, "history refused by fsck");
+  await receiveCommand(pushing([announce, ask, "receive-pack> unpack ok", "receive-pack> ok refs/heads/x"]), p, ["pack", "web"], { now: NOW });
+  assert.equal(await pushedAt(), NOW().toISOString(), "one reference accepted");
+  await receiveCommand(pushing([announce]), p, ["pack", "web"], { now: NEXT });
+  assert.equal(await pushedAt(), NEXT().toISOString(), "mirror already up to date");
+  await receiveCommand(fakeContext(), p, ["pack", "web"], { now: () => new Date("2027-01-01T00:00:00.000Z") });
+  assert.equal(await pushedAt(), NEXT().toISOString(), "no trace, no proof");
 });
