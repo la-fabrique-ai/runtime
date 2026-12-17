@@ -74,6 +74,8 @@ test("la dispense et la preuve de la QA valent tant que le code n'a pas changé 
   const back = checksBack(SPEC, [qa], [waived], fixed)!;
   assert.deepEqual(back.ids, ["V1", "V2"]);
   assert.match(back.why, /dev run of T-1\.1/);
+  // Ce qui compte est le moment de la réponse : ouverte avant le correctif, répondue après, elle vaut.
+  assert.deepEqual(missingChecks(SPEC, [qa], [{ ...waived, at: "2026-01-02T00:00:00Z", answeredAt: "2026-01-07T00:00:00Z" }], fixed).map((x) => x.id), ["V2"]);
   // Une pile rejouée par le programme est un changement de code.
   const replay = { ...c("orchestrator", "note", "[forge replay] agent/T-1.1 replayed by the program on origin/main (1 commit), then QA again.\n"), at: "2026-01-06T00:00:00Z" };
   assert.deepEqual(missingChecks(SPEC, [qa, replay], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);

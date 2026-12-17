@@ -188,7 +188,7 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   const from = codeChange(comments, runs)?.at ?? NaN;
   const qaDone = new Set<string>();
   for (const c of comments) if (c.kind === "qa-report" && qas.has(c.author) && after(c.at, from)) for (const id of doneIn(c.text)) qaDone.add(id);
-  const waived = dispensedBy(requests.filter((r) => after(r.at, from)));
+  const waived = dispensedBy(requests.filter((r) => after(r.answeredAt ?? r.at, from)));
   return required.filter((c) => !(c.who === "QA" ? qaDone : team).has(c.id) && !waived.all && !waived.ids.has(c.id));
 }
 
@@ -201,7 +201,7 @@ export function checksBack(spec: string | null, comments: Comment[], requests: R
   const qas = new Set(runs.filter((r) => r.kind === "qa").map((r) => r.executor));
   const earlier = new Set<string>();
   for (const c of comments) if (c.kind === "qa-report" && qas.has(c.author) && !after(c.at, change.at)) for (const id of doneIn(c.text)) earlier.add(id);
-  const waived = dispensedBy(requests.filter((r) => !after(r.at, change.at)));
+  const waived = dispensedBy(requests.filter((r) => !after(r.answeredAt ?? r.at, change.at)));
   const ids = missingChecks(spec, comments, requests, runs).filter((c) => earlier.has(c.id) || waived.all || waived.ids.has(c.id)).map((c) => c.id);
   return ids.length === 0 ? null : { ids, why: change.why };
 }
