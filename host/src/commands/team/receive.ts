@@ -6,7 +6,7 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, readStdin } from "../../../../shared/src/system/context.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_GIT_CWD, ensureEmptyMirror, pointMirrorHead, receivePackArgv } from "../../services/git/mirror.ts";
@@ -83,9 +83,15 @@ export async function receiveCommand(
 // Une poussée compte quand le miroir a reçu au moins une référence (`ok`), ou qu'il était déjà à jour (le client
 // n'a demandé aucune mise à jour). Elle ne compte pas quand elle a des demandes et que toutes sont refusées
 // (`ng`), ni sans trace lisible : sans preuve, `pushedAt` n'avance pas et un ticket attend le prochain fetch.
+const TRACE_MAX_BYTES = 64 * 1024 * 1024;
+
 export function pushWasAccepted(tracePath: string): boolean {
   let text: string;
-  try { text = readFileSync(tracePath, "utf8"); } catch { return false; }
+  // Une trace plus grosse que la borne n'est pas lue en mémoire : le push n'est pas compté, le ticket attend (échec fermé).
+  try {
+    if (statSync(tracePath).size > TRACE_MAX_BYTES) return false;
+    text = readFileSync(tracePath, "utf8");
+  } catch { return false; }
   const lines = text.split("\n");
   // Les demandes du client : `receive-pack< <ancien> <nouveau> <réf>` ; le rapport du serveur : `receive-pack> ok|ng <réf>`.
   // Les motifs sont ancrés au début de la ligne : seul le préfixe que git écrit lui-même (heure, source) peut précéder
