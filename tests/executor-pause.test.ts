@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { missionLockPath } from "../host/src/container-api/mission-lock.ts";
+import { missionLockPath, withMissionLock } from "../host/src/container-api/mission-lock.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
@@ -603,15 +603,26 @@ test("a VM converge never starts a paused VM: the pause is read under the lock, 
   assert.equal(ctx.calls.some((c) => c[0] === "incus" && c.includes("start")), false);
 });
 
-test("a converge starts a stopped, unpaused VM while it holds the missions lock", async () => {
+test("a converge holds the missions lock for the start only: a VM whose agent never answers does not freeze the team", async () => {
   for (const name of [E1, E2]) instance(name).vm = true;
   instance(E1).status = "Stopped";
   const inner = ctx.exec;
   let heldAtStart: boolean | null = null;
+  let heldAtAgentWait: boolean | null = null;
+  let otherTookIt = false;
   ctx.exec = async (argv, opts) => {
     if (argv[0] === "incus" && argv.includes("start") && argv.includes(E1)) heldAtStart = existsSync(missionLockPath());
+    if (argv[0] === "incus" && argv.includes("exec") && argv.includes(E1) && argv.at(-1) === "true" && heldAtAgentWait === null) {
+      heldAtAgentWait = existsSync(missionLockPath());
+      // Un autre exécuteur change de mission (assign, release) pendant que l'agent n'arrive pas.
+      await withMissionLock(async () => { otherTookIt = true; }, { target: E2, waitMs: 0 });
+      return { code: 1, stdout: "", stderr: "agent not running" };
+    }
     return inner(argv, opts);
   };
-  await convergeExecutor(ctx, vmCfg, projectMembers(vmCfg.project!).find((m) => m.name === E1)!).catch(() => undefined);
+  const run = convergeExecutor(ctx, vmCfg, projectMembers(vmCfg.project!).find((m) => m.name === E1)!).catch(() => undefined);
+  await Promise.race([run, new Promise((r) => setTimeout(r, 1500))]);
   assert.equal(heldAtStart, true);
+  assert.equal(heldAtAgentWait, false);
+  assert.equal(otherTookIt, true);
 });

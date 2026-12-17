@@ -479,7 +479,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
     if (!shared) repos = { ...p, repositories: Object.fromEntries(Object.entries(p.repositories).filter(([name]) => !(name in added))) };
   } else {
     // Relue sous le verrou : une pause posée depuis le regard du début l'emporte, le container reste arrêté.
-    if (!(await startUnlessPaused(ctx, m.name, () => ensureRunning(ctx, m.name)))) {
+    if (!(await startUnlessPaused(ctx, m.name, () => startBounded(ctx, m.name)))) {
       ctx.out(`NOTE: ${m.name} is paused: it stays stopped and is not brought up to date; forge team resume ${m.name}, then forge team converge.`);
       return { instructionsChanged: false };
     }
@@ -549,9 +549,7 @@ async function addShares(ctx: Context, p: ProjectConfig, name: string, workspace
 
 async function startVm(ctx: Context, name: string): Promise<void> {
   await ensureRunning(ctx, name);
-  ctx.out(`Waiting for ${name}'s VM agent...`);
-  await waitAgent(ctx, name, { timeoutMs: VM_AGENT_MS });
-  await waitReady(ctx, name);
+  await awaitVm(ctx, name);
 }
 
 // Les CPU que forge pose sur une VM d'exécuteur, ou null quand le profil VM
@@ -596,14 +594,28 @@ async function pausedNow(ctx: Context, name: string): Promise<boolean> {
   return i !== undefined && i.status === "Stopped" && pauseMarked(i.config);
 }
 
-// Le démarrage d'un converge (convergeExecutor, convergeVm) : la pause est lue et le démarrage fait sous le verrou des missions, comme la reprise
-// et la pause elles-mêmes (une pause posée entre la lecture et le démarrage ne se perd pas). Faux : en pause, rien démarré.
-async function startUnlessPaused(ctx: Context, name: string, start: () => Promise<void>): Promise<boolean> {
-  return withMissionLock(async () => {
+// Le démarrage d'un converge (convergeExecutor, convergeVm) : sous le verrou des missions, comme la reprise et la pause elles-mêmes, seulement la
+// relecture de la pause et le démarrage de l'instance, borné (une pause posée entre la lecture et le démarrage ne se perd pas). Ce qui attend
+// l'intérieur de l'instance (l'agent de la VM, son état prêt) se fait après, hors du verrou : il durerait plus que l'attente des autres
+// (assign, release, done, ask, pause, resume), comme le redémarrage de restarts.ts. Faux : en pause, rien démarré.
+async function startUnlessPaused(ctx: Context, name: string, start: () => Promise<void>, after?: () => Promise<void>): Promise<boolean> {
+  const started = await withMissionLock(async () => {
     if (await pausedNow(ctx, name)) return false;
     await start();
     return true;
   }, { target: name });
+  if (started) await after?.();
+  return started;
+}
+
+// Le démarrage d'une instance sous le verrou : l'`incus start` a un délai.
+const startBounded = (ctx: Context, name: string): Promise<void> => ensureRunning(ctx, name, { timeoutMs: SERVICE_STOP_MS });
+
+// L'attente d'une VM démarrée : son agent, puis son état prêt. Hors du verrou des missions.
+async function awaitVm(ctx: Context, name: string): Promise<void> {
+  ctx.out(`Waiting for ${name}'s VM agent...`);
+  await waitAgent(ctx, name, { timeoutMs: VM_AGENT_MS });
+  await waitReady(ctx, name);
 }
 
 // `extra` : ce que le marquage dit en plus de ce qui demande un redémarrage (les paquets d'une VM occupée,
@@ -619,7 +631,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
     const waits = [...pending, ...extra];
     await mustSucceed(`mark ${name}`, configSet(ctx, name, RESTART_KEY, waits.join(", ")));
     ctx.out(`NOTE: ${name} holds a mission: it waits for a restart (${waits.join(", ")}); the host restarts it once the mission is released, at the latest when the next one is assigned to it.`);
-    if (!holdStart) await startUnlessPaused(ctx, name, () => startVm(ctx, name));
+    if (!holdStart) await startUnlessPaused(ctx, name, () => startBounded(ctx, name), () => awaitVm(ctx, name));
     return !pending.includes("shares");
   }
   if (pending.length > 0) {
@@ -641,7 +653,7 @@ async function convergeVm(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, name
   }
   // En pause (forge team pause, peut-être pendant ce redémarrage) : ses réglages sont posés, elle reste
   // arrêtée ; forge team resume la démarre.
-  if (holdStart || !(await startUnlessPaused(ctx, name, () => startVm(ctx, name)))) return true;
+  if (holdStart || !(await startUnlessPaused(ctx, name, () => startBounded(ctx, name), () => awaitVm(ctx, name)))) return true;
   // La marque part en dernier : une VM qui n'est pas revenue reste refusée.
   if (found.config[RESTART_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart mark`, configUnset(ctx, name, RESTART_KEY));
   if (found.config[RESTART_FAILED_KEY] !== undefined) await mustSucceed(`clear ${name}'s restart failure`, configUnset(ctx, name, RESTART_FAILED_KEY));
