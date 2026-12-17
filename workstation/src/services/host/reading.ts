@@ -40,7 +40,7 @@ export type TicketLine = {
   // The tickets it waits for, each with its status and whether it is satisfied (done); `retained`: ready but held back by them,
   // with no executor (T-12). Absent from an older host.
   dependsOn?: WaitLine[]; retained?: boolean;
-  // The ticket it starts from (T-23): the branch of the one ticket it waits for, once that ticket has passed its QA. Absent from an older host.
+  // The ticket it starts from (T-23): the candidate branch of the one ticket it waits for; the ticket is placed on it when `retained` is false. Absent from an older host.
   startsFrom?: StartsFrom | null;
 };
 export type StartsFrom = { ticket: string; branch: string };
@@ -303,7 +303,7 @@ export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean; sta
   // The ticket it waits for was cancelled: it stopped and asks the human; it does not start from that branch any more.
   const gone = on.find((x) => x.status === "cancelled");
   if (gone) return `${p(gone.id)} was cancelled: waits for your answer`;
-  if (t.startsFrom) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
+  if (t.startsFrom && t.retained !== true && on.some((x) => !x.satisfied)) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
 }
