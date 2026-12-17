@@ -9795,7 +9795,7 @@ export default class Console extends View {
       const stacked = one?.stacked ?? [];
       const partial = one?.partial ?? [];
       const pr = one?.pr ?? null;
-      return h_flex().flex_none().items_center().gap(8)
+      return h_flex().flex_none().items_center().gap(8).children(error)
         .child(div().w(260).child(this.cancelSubReason ? Input.new(this.cancelSubReason) : div()))
         .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${pr !== null ? ` Sa pull request (${pr}) sort de la pile sans être fermée.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
         .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, { stacked, pr }, cx)))
@@ -9824,7 +9824,7 @@ export default class Console extends View {
     // the screen draws the new one (the channel only knows a yes, so the comparison is the console's).
     const now = this.cancellable(key).find((o) => o.id === asked.subtask);
     if (!now || now.stacked.join(",") !== shown.stacked.join(",") || now.pr !== shown.pr) {
-      this.cancelSubError = "La pile ou la pull request de cette sous-tâche a changé : relisez ce qui est montré avant de confirmer.";
+      this.cancelSubError = "Ce qui est montré a changé : relisez avant de confirmer.";
       return void cx.notify();
     }
     const stacked = shown.stacked.length > 0 || shown.pr !== null;
