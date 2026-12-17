@@ -198,22 +198,30 @@ test("the Pilot cannot change what a started ticket waits for, even when the awa
   assert.deepEqual((await tickets.getTicket({ id: "T-3" })).dependsOn, ["T-1"]);
 });
 
-// `ticket.read` n'annonce « part de la branche de T-x » (`startsFrom`) que pour un ticket réellement
-// posé sur la pile attendue (règles 2 et 3) : pas parce que cette pile est fusionnée.
-test("ticket read says startsFrom only for a ticket stacked on the waited ticket's top, not for a merged stack", async () => {
+// `ticket.read` annonce la branche du ticket attendu comme candidate (`startsFrom`, règle 2) tant que ce ticket
+// existe : pile fusionnée, ticket replacé sur la base, ticket attendu réécrit ou terminé n'y changent rien ;
+// la machine de l'humain décide de la limite. Elle est le sommet de la pile ENTIÈRE.
+test("ticket read always says the waited ticket's top as the candidate, whatever the state of its stack", async () => {
   const { d, tickets } = await setup(2);
   const sub = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  const top = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 1, kind: "implementation", title: "A top", text: "s" });
   await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
   await pilot(d, { op: "set-depends-on", id: "T-2", on: ["T-1"] });
+  const read = async (id = "T-2") => (await pilot(d, { op: "ticket", id })).startsFrom;
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
-  await tickets.setSubtaskStatus({ id: sub.id, status: "done" });
-  // Le ticket attendu a passé sa QA, T-2 est commencé : posé sur le sommet de la pile attendue.
+  assert.equal(await read(), `agent/${top.id}`);
+  // T-2 commencé (replacé sur la base, par exemple) : la candidate est la même.
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "in-dev" });
-  assert.equal((await pilot(d, { op: "ticket", id: "T-2" })).startsFrom, `agent/${sub.id}`);
-  // La pile attendue est fusionnée, le ticket attendu terminé : T-2 part de la branche par défaut.
+  assert.equal(await read(), `agent/${top.id}`);
+  // Une partie de la pile attendue fusionnée, puis toute la pile, le ticket attendu terminé : la candidate reste le sommet.
   await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: sub.id, text: mergedText([sub.id]) });
+  assert.equal(await read(), `agent/${top.id}`);
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: top.id, text: mergedText([top.id]) });
   await tickets.setTicketStatus({ id: "T-1", status: "done" });
-  assert.equal((await pilot(d, { op: "ticket", id: "T-2" })).startsFrom, null);
+  assert.equal(await read(), `agent/${top.id}`);
+  // Un ticket attendu réécrit par un correctif : le sommet de la pile est toujours une sous-tâche d'implémentation.
+  await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "fix", fixes: top.id, title: "A fix", text: "s" });
+  assert.equal(await read(), `agent/${top.id}`);
   // Un ticket qui n'attend rien ne part de rien.
-  assert.equal((await pilot(d, { op: "ticket", id: "T-1" })).startsFrom, null);
+  assert.equal(await read("T-1"), null);
 });

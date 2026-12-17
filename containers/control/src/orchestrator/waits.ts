@@ -63,3 +63,20 @@ export function startsFrom(
   if (!begun && !PASSED_QA.includes(waited.ticket.status)) return null;
   return `agent/${top.id}`;
 }
+
+// La branche que `ticket.read` annonce comme candidate (`startsFrom`, T-23) : le sommet de la pile
+// ENTIÈRE du seul ticket attendu (même dépôt), tant que ce ticket existe. Elle ne dit pas que le
+// ticket est posé dessus : la machine de l'humain décide de la limite (`forge ship`, `fetch`,
+// `review`), car la pile attendue peut être fusionnée (squash compris), réécrite, ou le ticket
+// replacé sur la base. Le contrôle ne la restreint donc ni par la fusion, ni par le statut.
+export function candidateBranch(
+  ticket: Ticket, waited: { ticket: Ticket; subtasks: Subtask[] } | null,
+): string | null {
+  const on = ticket.dependsOn ?? [];
+  if (on.length !== 1 || waited === null || waited.ticket.id !== on[0]) return null;
+  if (ticket.repositories.length !== 1 || waited.ticket.repositories.length !== 1) return null;
+  const repository = ticket.repositories[0]!.name;
+  if (waited.ticket.repositories[0]!.name !== repository) return null;
+  const top = stackOf(waited.subtasks, repository).at(-1);
+  return top === undefined ? null : `agent/${top.id}`;
+}
