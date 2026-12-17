@@ -156,10 +156,15 @@ rule), the ticket starts once the mirror was fetched after the last wait was
 seen satisfied. Until
 then `forge tickets`, `forge ticket`, `forge team status` and the console say
 `held back, not launched: waits for T-3 dev`, which is not the same as a
-ticket waiting for an executor. (For the moment between the last wait
-being merged and the mirror being refreshed, the ticket reads as waiting
-for tickets that are all `done`, and the orchestrator's notice says why it is
-not launched yet.) A waited ticket that is cancelled stops the
+ticket waiting for an executor. A wait that is satisfied says nothing on a
+ticket's line any more (it reads as a block): `forge ticket T-5` keeps the
+trace (`waited for T-3 done`), and a ticket held back only by its mirror says
+`held back, not launched:` and why. The advice is the one that works for the
+repository: with a deploy key the host refreshes the mirror by itself, within
+the delay the message gives (about ten minutes at most), and that wait is shown
+on the ticket, not under PROBLEMS; it becomes a problem when it lasts longer
+than that. Without a deploy key only `forge sync` from your machine refreshes
+it, and the problem says so at once. A waited ticket that is cancelled stops the
 ticket, in any phase (`dev`, `qa`, `human-review`, `pr-review`): forge asks you
 once, as a request of its first sub-task, and nothing is thrown away before your
 answer. Three choices: start from the default branch (`undepend`: the ticket is

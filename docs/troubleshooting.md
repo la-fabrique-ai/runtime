@@ -29,8 +29,13 @@ script). It changes no status. Two lines you may meet:
 - `its mirror does not have the merged work of the tickets it waits for yet`: the
   ticket waits for a merged ticket and the origin mirror does not hold its merge
   commit yet. A repository with a deploy key is refreshed by the host alone (at
-  most every five minutes, checked at each orchestrator turn); one without
-  needs `forge sync` from your machine. `its mirror was not fetched since the
+  most every five minutes, checked at each orchestrator turn): the ticket shows
+  `held back, not launched` with the delay, and it is listed under PROBLEMS only
+  when the host did not refresh it within that delay (then read the
+  `repository-refresh` problems, or run `forge team sync <repository>` on the
+  host). One without a deploy key needs `forge sync` from your machine, and the
+  problem says so at once. A host from before this rule does not say which
+  repository has a key: the advice then gives both gestures. `its mirror was not fetched since the
   tickets it waits for were merged` is the same wait when forge has no merge
   commit to look for (a ticket merged before `forge sync` recorded them, or a
   host to update): it ends at the next fetch.
