@@ -1468,6 +1468,16 @@ test("follow-up: a proposal replaced since the human read it is stale, and nothi
   assert.equal(await count(tickets), 1);
 });
 
+test("follow-up: accepting a new ticket is refused when the adapter does not keep what a ticket waits for, and nothing is created", async () => {
+  const { d, tickets } = await setup();
+  const id = await proposed(tickets);
+  const bare = Object.create(tickets) as Connector;
+  bare.setTicketDependsOn = undefined;
+  refusal(await human({ ...d, tickets: bare }, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /setTicketDependsOn/);
+  assert.equal(await count(tickets), 1);
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
+});
+
 test("follow-up: points go to a ticket not yet started, and to no other", async () => {
   const { d, tickets } = await setup();
   const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });

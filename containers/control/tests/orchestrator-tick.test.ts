@@ -17,7 +17,7 @@ import { clearWaits, fileCursor, MAX_RELEASE_FAILURES, PREPARE_ASIDE_MS, PREPARE
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
-import { acceptedText, followUpOf, refusedText } from "../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, followUpLines, followUpOf, refusedText } from "../../../shared/src/ticket/follow-up.ts";
 import { reviewOf } from "../../../shared/src/ticket/review.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -1109,7 +1109,9 @@ test("QA ok avec une proposition de suite : gardée une fois, montrée au rappor
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.equal(followUpOf(comments)?.state, "pending");
   assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
-  assert.match(reviewOf(comments)!.text, /## Follow-up proposal[\s\S]*docs\/a\.md: align/);
+  // Le rapport porte les lignes de la proposition gardée (pas ses mots).
+  const reportLines = reviewOf(comments)!.text.split("\n");
+  assert.ok(followUpLines(followUpOf(comments)!, false).every((l) => reportLines.includes(l)));
   assert.equal((await tickets.listTickets({})).tickets.some((t) => t.title === "Minor points"), false);
 });
 
@@ -1125,7 +1127,9 @@ test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la propos
   await turn({ tickets, host, cursor });
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.equal(followUpOf(comments)?.state, "pending");
-  assert.match(reviewOf(comments)!.text, /## Follow-up proposal[\s\S]*docs\/a\.md: align/);
+  // Le rapport porte les lignes de la proposition gardée (pas ses mots).
+  const reportLines = reviewOf(comments)!.text.split("\n");
+  assert.ok(followUpLines(followUpOf(comments)!, false).every((l) => reportLines.includes(l)));
 });
 
 test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {

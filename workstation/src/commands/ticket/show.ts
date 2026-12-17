@@ -4,6 +4,7 @@
 // printableText.
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { followUpLines } from "../../../../shared/src/ticket/follow-up.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
@@ -93,9 +94,11 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   if (reply.followUp != null) {
     const f = reply.followUp;
     ctx.out("");
-    ctx.out(`Follow-up proposed by the QA: ${p(f.title)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse` : f.state === "refused" ? "refused, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
-    ctx.out(`  ${f.addTo === null ? "a new ticket that starts from this one" : `add the points to ${p(f.addTo)}, not yet started`}; priority ${f.priority === null ? "not advised" : f.priority}; ${p(f.why)}`);
-    for (const pt of f.points) ctx.out(`  - ${p(pt.file)}: ${p(pt.text)}`);
+    // Les lignes de la proposition, chaque texte d'agent sur une ligne (shared/src/ticket/follow-up.ts).
+    const [head, where, ...points] = followUpLines(f, false);
+    ctx.out(`Follow-up proposed by the QA: ${p(head!)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse` : f.state === "refused" ? "refused, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
+    ctx.out(`  ${p(where!)}`);
+    for (const l of points) ctx.out(`  ${p(l)}`);
   }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
