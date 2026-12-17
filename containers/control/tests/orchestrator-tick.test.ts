@@ -1976,6 +1976,32 @@ test("an older host, or a merge with no recorded commit, keeps the comparison of
   assert.equal(assignedTo(await turn({ tickets: t2, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 })).includes("T-3.1"), false);
 });
 
+test("a sub-task merged through two pull requests holds the ticket until the mirror has both merge commits", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: "T-1.1", text: mergedText(["T-1.1"], new Map([["T-1.1", [MERGE, "b".repeat(40)]]])) });
+  const host = new FakeHost(["a", "b", "c"]);
+  host.fetchedAt = 500;
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
+  host.mirrorHolds = [MERGE]; // la première seulement
+  assert.equal(assignedTo(await run()).includes("T-3.1"), false);
+  host.mirrorHolds = [MERGE, "b".repeat(40)];
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
+});
+
+test("a repository where the awaited tickets have no sub-task is not held back, whatever the last fetch", async () => {
+  const { tickets } = await setup();
+  const w = await tickets.createTicket({ title: "w", description: "d", priority: 4, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: w.id, status: "done" });
+  await waiter(tickets, [w.id]);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.mirrorHolds = [];
+  host.fetchedAt = 500; // avant l'instant de l'attente satisfaite
+  const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
+  assert.equal(assignedTo(r).includes("T-4.1"), true);
+});
+
 test("a ticket whose awaited ticket is cancelled does not start, and the problem names it", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);

@@ -50,6 +50,8 @@ export async function mergeProofOf(tickets: Connector, ticket: Ticket): Promise<
     }
   }
   for (const r of unknown) byRepo.delete(r);
+  // Un dépôt du ticket où aucun ticket attendu n'a de sous-tâche : rien n'y est attendu (liste vide), pas de comparaison des heures.
+  for (const r of ticket.repositories) if (!unknown.has(r.name) && !byRepo.has(r.name)) byRepo.set(r.name, []);
   return byRepo;
 }
 
@@ -63,11 +65,13 @@ export async function mirrorStale(ticket: Ticket, host: HostApi, since: number, 
   for (const r of ticket.repositories) {
     // Un dépôt sans fusion connue (aucune sous-tâche attendue dedans, ou sans commit noté) : la comparaison des heures.
     const subs = proof.get(r.name);
-    const b = await host.base(r.name, r.base, subs === undefined ? undefined : [...new Set(subs.flat())]);
+    const b = await host.base(r.name, r.base, subs === undefined || subs.length === 0 ? undefined : [...new Set(subs.flat())]);
     if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;
+    if (subs !== undefined && subs.length === 0) continue; // rien n'est attendu dans ce dépôt
     if (subs !== undefined && b.contains !== undefined) {
       const held = new Set(b.contains);
-      if (subs.every((oids) => oids.some((o) => held.has(o)))) continue;
+      // Tous les commits notés d'une sous-tâche : une branche à deux pull requests n'est là qu'avec les deux.
+      if (subs.every((oids) => oids.every((o) => held.has(o)))) continue;
       return `${r.name}: its mirror does not have the merged work of the tickets it waits for yet: run forge sync (or wait for the host to refresh it)`;
     }
     // Un dépôt poussé par la machine de l'humain : la date du dernier envoi reçu tient lieu de fetch
