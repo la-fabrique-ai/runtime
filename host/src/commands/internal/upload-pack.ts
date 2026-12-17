@@ -58,6 +58,9 @@ export async function cmdUploadPack(
     dir = path;
   }
   if (!(await isRunning(ctx, name))) {
+    // Le refus ne joue que si l'appelant de l'hôte se signale (FROM_HOST_ENV) : un appelant
+    // de l'hôte qui ajoute un autre chemin vers `forge upload-pack` doit poser cette variable,
+    // sinon il démarre un exécuteur en pause (accepté par l'humain : l'humain qui fetch le peut aussi).
     if (process.env[FROM_HOST_ENV] === "1" && pauseMarked({
       [DRAIN_KEY]: await configRead(ctx, name, DRAIN_KEY), [PAUSED_KEY]: await configRead(ctx, name, PAUSED_KEY),
     })) {

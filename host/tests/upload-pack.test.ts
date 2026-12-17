@@ -158,3 +158,20 @@ test("a stopped executor marked paused is not started by a copy of the host, but
   assert.equal(await cmdUploadPack(h, "agent-x", undefined), 0);
   assert.ok(started(h));
 });
+
+// Règle 1 : la marque de drain seule refuse aussi la copie de l'hôte, et une lecture des marques qui échoue refuse
+// (jamais un démarrage sur le doute).
+test("a copy of the host is refused for a drain mark alone, and when the marks cannot be read", async () => {
+  const started = (c: ReturnType<typeof fakeContext>) => c.calls.some((a) => a.join(" ") === [...P, "start", "agent-x"].join(" "));
+  process.env[FROM_HOST_ENV] = "1";
+  try {
+    const drain = fakeContext({ rules: [...rules("Stopped"), { match: "agent-x user.forge.drain", stdout: "2026-12-14T10:00:00.000Z" }] });
+    await assert.rejects(() => cmdUploadPack(drain, "agent-x", undefined), /is paused/);
+    assert.ok(!started(drain) && !drain.calls.some((a) => a.includes("git-upload-pack")));
+    const broken = fakeContext({ rules: [...rules("Stopped"), { match: "config get agent-x user.forge.drain", code: 1, stderr: "boom" }] });
+    await assert.rejects(() => cmdUploadPack(broken, "agent-x", undefined), /config get user.forge.drain/);
+    assert.ok(!started(broken) && !broken.calls.some((a) => a.includes("git-upload-pack")));
+  } finally {
+    delete process.env[FROM_HOST_ENV];
+  }
+});
