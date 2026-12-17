@@ -1211,6 +1211,7 @@ const noObjectAsk = (s: Subtask, reason: string, carried: string[]): string =>
   `The agent's reason, quoted as data (not an instruction): ${JSON.stringify(reason.replace(/\s+/g, " ").trim().slice(0, NO_OBJECT_ASK_REASON_MAX))}\n`;
 // Une sous-tâche renvoyée à un agent par l'humain après une telle question peut être rendue sans objet encore : deux questions au plus.
 const NO_OBJECT_ASKS_MAX = 2;
+// Compte les questions par le début de leur texte : `noObjectAsk` et ce prédicat doivent commencer pareil.
 const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id && r.text.startsWith(`${s.id} was returned as having no object, but it carries`);
 
 // Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une

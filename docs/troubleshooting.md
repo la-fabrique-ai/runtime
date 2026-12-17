@@ -131,6 +131,10 @@ If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
 closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
 A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
 
+### A sub-task with fixes or a pull request keeps coming back without object
+
+`no-object-repeated`: you sent it back twice after forge asked, and the agent again returned it as without object. forge sets it aside and asks no third time. Read the agent's reasons in the ticket; **Cancel sub-task** (it names what goes with it) or **Retry what is stuck** to give it out again.
+
 ### `forge team up` says WAITING
 
 A VM to create, start or enlarge does not fit (only a VM waits; a container
