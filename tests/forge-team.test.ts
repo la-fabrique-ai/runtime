@@ -206,6 +206,16 @@ test("ask sends stdin as the question and the file as recommended, trailing newl
   assert.equal(received.length, 3);
 });
 
+test("no-object sends stdin as the reason, takes no argument, and refuses an empty reason; it says the container is about to be released", async () => {
+  const r = await run(["no-object"], "The target is already in its base: api.ts:12.\n");
+  assert.equal(received[0], JSON.stringify({ op: "no-object", text: "The target is already in its base: api.ts:12." }));
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /^ok 7\n/);
+  assert.equal((await run(["no-object", "nothing"], "x")).code, 64);
+  assert.equal((await run(["no-object"], "\n")).code, 64);
+  assert.equal(received.length, 1);
+});
+
 test("done --qa-report-file sends the parsed report as qa; a file that is not JSON exits 64 and sends nothing; status says the kind", async () => {
   const qa = join(dir, "qa.json");
   writeFileSync(qa, '{"verdict":"ko","defects":[{"subtask":"T-1.1","text":"empty"}]}\n');

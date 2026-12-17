@@ -54,7 +54,12 @@ export type AskEvent = {
   id: number; kind: "ask"; executor: string; ticket: string; subtask: string; text: string; recommended: string | null;
   mission: MissionKind;
 };
-export type HostEvent = DoneEvent | AskEvent;
+// Une mission rendue comme sans objet (T-48) : la sous-tâche n'a rien à changer, `text` en
+// donne la raison (jamais vide). Rien n'est copié dans le miroir d'équipe.
+export type NoObjectEvent = {
+  id: number; kind: "no-object"; executor: string; ticket: string; subtask: string; text: string; mission: MissionKind;
+};
+export type HostEvent = DoneEvent | AskEvent | NoObjectEvent;
 
 // Une branche d'une pile, et ce que l'hôte sait d'elle : `builtOn` est le
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
@@ -77,7 +82,10 @@ export type StackState = { branch: string; current: boolean; builtOn: string | n
 export type ReplaceOutcome =
   | { kind: "current"; onto: string }
   | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
-  | { kind: "needs-agent"; reason: string; detail: string };
+  | { kind: "needs-agent"; reason: string; detail: string }
+  // Tous les commits de la branche sont déjà dans sa base (T-48) : rien à rejouer, rien à
+  // livrer ; l'orchestrateur close la sous-tâche sans objet, sans mission.
+  | { kind: "no-object"; onto: string; commits: number };
 
 // Ce qu'a consommé une session Claude Code, par modèle, le plus sollicité d'abord (verbe `usage`,
 // lu par l'hôte dans la transcription : host/src/services/sessions/agent-usage.ts, la même forme).

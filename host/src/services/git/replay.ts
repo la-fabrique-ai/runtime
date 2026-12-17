@@ -41,7 +41,8 @@ export type ReplayReason =
 export type ReplayOutcome =
   | { kind: "current"; onto: string }
   | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
-  | { kind: "needs-agent"; reason: ReplayReason; detail: string };
+  | { kind: "needs-agent"; reason: ReplayReason; detail: string }
+  | { kind: "no-object"; onto: string; commits: number };
 
 const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: "needs-agent", reason, detail });
 
@@ -143,6 +144,8 @@ export async function replayBranch(
 
   const started = Date.now();
   let parent = onto;
+  // Les commits du début devenus vides : tant qu'aucun commit n'a été refait, `parent` est `onto`.
+  let emptied = 0;
   for (const line of listed) {
     if (Date.now() - started > REPLAY_BUDGET_MS) return needs("too-slow", "the replay took longer than its budget");
     const [sha, ...parents] = line.split(" ");
@@ -162,8 +165,17 @@ export async function replayBranch(
     if (!isSha(tree)) throw new ForgeError(`cannot replace ${branch}: merge-tree answered with something that is not a tree id`);
     const parentTree = (await must("rev-parse tree", git(GIT_MS, ["rev-parse", `${parent}^{tree}`]))).trim();
     // Un commit devenu vide (ce qu'il change y est déjà) : un rebase le
-    // lâcherait, ce qui change la sous-tâche ; un agent le juge.
-    if (tree === parentTree) return needs("empty-commit", `${sha!.slice(0, 12)} changes nothing on ${parent.slice(0, 12)}`);
+    // lâcherait. Si tous le sont (T-48), la branche n'a plus rien à livrer : la
+    // sous-tâche est sans objet, sans agent. Un seul vide parmi d'autres change
+    // la sous-tâche : un agent le juge.
+    if (tree === parentTree) {
+      if (parent === onto) {
+        emptied++;
+        continue;
+      }
+      return needs("empty-commit", `${sha!.slice(0, 12)} changes nothing on ${parent.slice(0, 12)}`);
+    }
+    if (emptied > 0) return needs("empty-commit", `${emptied} commit${emptied === 1 ? "" : "s"} before ${sha!.slice(0, 12)} change nothing on ${onto.slice(0, 12)}`);
 
     // Mêmes auteur (date comprise), committer (identité) et message, octet pour
     // octet ; jamais signé. L'identité va dans l'environnement, jamais dans une option.
@@ -178,6 +190,8 @@ export async function replayBranch(
     }))).trim();
     if (!isSha(parent)) throw new ForgeError(`cannot replace ${branch}: commit-tree answered with something that is not a commit id`);
   }
+
+  if (emptied === listed.length) return { kind: "no-object", onto, commits: emptied };
 
   // Le seul geste qui change quelque chose : la réf avance si, et seulement si,
   // elle est encore à `oldTip` (un `done` qui l'a copiée entre-temps l'emporte).
