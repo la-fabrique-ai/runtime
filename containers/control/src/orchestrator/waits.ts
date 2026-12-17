@@ -65,6 +65,7 @@ export async function mergeProofOf(tickets: Connector, ticket: Ticket): Promise<
 //    tient (la retenue n'est alors pas un problème : le ticket attend), null une fois dépassé ou sans clé ;
 //  - sans clé : le geste de l'humain (`forge sync`) ; hôte plus ancien (il ne dit pas la clé) : les deux.
 // `now` : l'instant du tour, pour savoir si le délai tient depuis `since`.
+export const CONTAINS_MAX = 256; // la borne de `base.contains` côté hôte (host/src/container-api/missions.ts)
 export type MirrorWait = { why: string; selfLifting: number | null };
 
 export async function mirrorStale(
@@ -72,8 +73,11 @@ export async function mirrorStale(
 ): Promise<MirrorWait | null> {
   for (const r of ticket.repositories) {
     // Un dépôt sans fusion connue (aucune sous-tâche attendue dedans, ou sans commit noté) : la comparaison des heures.
-    const subs = proof.get(r.name);
-    const b = await host.base(r.name, r.base, subs === undefined || subs.length === 0 ? undefined : [...new Set(subs.flat())]);
+    // L'hôte refuse plus de CONTAINS_MAX commits (borne de taille) : au-delà, pas de preuve par le contenu, la
+    // comparaison des heures reste (elle retient plus longtemps, jamais moins).
+    const all = proof.get(r.name) === undefined ? undefined : [...new Set(proof.get(r.name)!.flat())];
+    const subs = all !== undefined && all.length > CONTAINS_MAX ? undefined : proof.get(r.name);
+    const b = await host.base(r.name, r.base, subs === undefined || subs.length === 0 ? undefined : all);
     if (!b.present) return { why: `${r.name}: ${r.base} is not in the origin mirror`, selfLifting: null };
     if (subs !== undefined && subs.length === 0) continue; // rien n'est attendu dans ce dépôt
     const lacking = (what: string): MirrorWait => {

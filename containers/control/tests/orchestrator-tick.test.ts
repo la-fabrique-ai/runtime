@@ -12,6 +12,7 @@ import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -2004,6 +2005,22 @@ test("a repository where the awaited tickets have no sub-task is not held back, 
   host.fetchedAt = 500; // avant l'instant de l'attente satisfaite
   const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
   assert.equal(assignedTo(r).includes("T-4.1"), true);
+});
+
+test("a proof larger than the host's bound is not sent: the comparison of times decides (bug: the host refused the request)", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  const ticket = (await tickets.getTicket({ id: "T-3" }))!;
+  const repo = ticket.repositories[0]!.name;
+  const oids = Array.from({ length: CONTAINS_MAX + 1 }, (_, i) => i.toString(16).padStart(40, "0"));
+  const seen: Array<string[] | undefined> = [];
+  const host = new FakeHost(["a"]);
+  const base = host.base.bind(host);
+  host.base = async (r, b, c) => { seen.push(c); return base(r, b, c); };
+  host.mirrorHolds = oids;
+  host.fetchedAt = 500;
+  assert.notEqual(await mirrorStale(ticket, host, 1000, new Map([[repo, oids.map((o) => [o])]]), 1000), null);
+  assert.deepEqual(seen, [undefined]);
 });
 
 // T-28.2 : le conseil est celui du dépôt ; une retenue que l'hôte lève seul n'est un problème qu'au-delà de son délai.
