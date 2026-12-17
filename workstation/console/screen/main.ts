@@ -4101,14 +4101,15 @@ export default class Console extends View {
     this.adopted.clear();
     // The page shows what is known at once, marked as such, and is read once: the last reading of this ticket, if any.
     const known = this.lastRead.get(ticketId(host, key));
-    this.provisionalAt = known?.at ?? null;
+    // As old as the oldest of what is shown.
+    this.provisionalAt = known ? Math.min(...[known.issueAt, known.detailAt].filter((at): at is number => at !== undefined)) : null;
     if (known) { this.issue = known.issue ?? null; this.detail = known.detail ?? null; }
     cx.notify();
     this.readIssue(turn, key, host, cx);
   }
 
   /** The last reading of each ticket opened (its issue, its mission and when), shown at once on the next opening: never without saying so (`provisionalAt`). */
-  lastRead = new Map<string, { issue?: IssueDetail; detail?: MissionDetail; at: number }>();
+  lastRead = new Map<string, { issue?: IssueDetail; detail?: MissionDetail; issueAt?: number; detailAt?: number }>();
   /** When the reading the page on screen shows was made, while the page waits for a new one; null once it is current. */
   provisionalAt: number | null = null;
 
@@ -4116,7 +4117,7 @@ export default class Console extends View {
     const id = ticketId(host, key);
     const before = this.lastRead.get(id);
     this.lastRead.delete(id);
-    this.lastRead.set(id, { ...before, ...part, at: Date.now() });
+    this.lastRead.set(id, { ...before, ...part, ...(part.issue ? { issueAt: Date.now() } : {}), ...(part.detail ? { detailAt: Date.now() } : {}) });
     if (this.lastRead.size > 20) this.lastRead.delete(this.lastRead.keys().next().value!);
   }
 
@@ -4141,7 +4142,6 @@ export default class Console extends View {
         const { mission, ...issue } = reply.data;
         this.issue = issue;
         this.issueError = "";
-        this.provisionalAt = null;
         this.remember(host, key, { issue });
         this.ticketProject();
         // The same reading carries the mission: one `ticket.read` opens the page. A gesture on its way, or an engine
@@ -4154,6 +4154,9 @@ export default class Console extends View {
           applied = true;
         }
       } else this.issueError = reply.error.message;
+      // The mark goes once what is shown is read: the mission came with the issue, or there is none to show; else the
+      // reading of the mission (`follow`) lifts it, and a failure of that one keeps it.
+      if ("data" in reply && (applied || !this.detail)) this.provisionalAt = null;
       if (!applied) this.follow(cx); // a mission that already left the list is known from its issue's stage
       cx.notify();
     });
@@ -4188,6 +4191,7 @@ export default class Console extends View {
       if (turn !== this.opens || sends !== this.sends) return;
       const error = "error" in reply ? reply.error.message : "";
       const moved = "data" in reply && this.staged(reply.data, asked);
+      if ("data" in reply && this.provisionalAt !== null) { this.provisionalAt = null; cx.notify(); } // read: the mark goes, whether or not it changed
       if (!moved && error === this.detailError && ("error" in reply || JSON.stringify(reply.data) === JSON.stringify(this.detail))) return;
       this.detailError = error;
       if ("data" in reply) { this.read(reply.data); this.provisionalAt = null; this.remember(host, key, { detail: reply.data }); }
