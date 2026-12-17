@@ -76,17 +76,22 @@ export function replacementOf(ticketStatus: string, subtasks: readonly ReplaceSu
   const lastRun = runs.reduce<(typeof runs)[number] | null>((m, r) => (m === null || r.startedAt! > m.startedAt! ? r : m), null);
   const lastIsRebase = runs.length === 0 || lastRun?.kind === "rebase";
   const replaced = live.filter((s) => rebase(s) && s.status === "done");
+  // Le dernier replacement : les sous-tâches dont un passage `rebase` est plus récent que tout autre genre de passage.
+  // La raison `rebase` d'un tour précédent traîne sur une sous-tâche finie : elle ne dit pas à quel tour. Sans `kind`
+  // et `startedAt` (un hôte d'avant), on ne sait pas les distinguer : toutes celles à raison `rebase`.
+  const lastOther = runs.reduce<string | null>((m, r) => (r.kind !== "rebase" && (m === null || r.startedAt! > m) ? r.startedAt! : m), null);
+  const lastRound = runs.length === 0 ? replaced : replaced.filter((s) => (s.runs ?? []).some((r) => r.kind === "rebase" && r.startedAt !== undefined && (lastOther === null || r.startedAt > lastOther)));
   const none: StackReplacement = { state: "none", current: null, done: [], next: [], waitsForExecutor: false };
   if (current === undefined) {
     // Une sous-tâche replacée, pas encore revérifiée : le ticket est en dev ou en QA, la QA repasse sur toute la pile.
     // Une sous-tâche de correctif encore à faire (la QA a trouvé un défaut après) n'est pas un replacement à revérifier :
     // la raison `rebase` reste sur une sous-tâche finie, seule la pile entière finie le dit.
-    const recheck = replaced.length > 0 && lastIsRebase && live.every((s) => s.status === "done") && (ticketStatus === "dev" || ticketStatus === "qa");
+    const recheck = lastRound.length > 0 && lastIsRebase && live.every((s) => s.status === "done") && (ticketStatus === "dev" || ticketStatus === "qa");
     for (const s of live) {
-      if (recheck && rebase(s) && s.status === "done") waits.set(s.id, "recheck");
+      if (recheck && lastRound.includes(s)) waits.set(s.id, "recheck");
       else if (neverStarted(s)) waits.set(s.id, "never-started");
     }
-    return { waits, replacement: recheck ? { ...none, state: "recheck", done: replaced.map((s) => s.id) } : none };
+    return { waits, replacement: recheck ? { ...none, state: "recheck", done: lastRound.map((s) => s.id) } : none };
   }
   const inDev = current.status === "in-dev";
   waits.set(current.id, inDev ? "replacing" : "replace-waiting");

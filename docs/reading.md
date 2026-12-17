@@ -917,6 +917,12 @@ per request with the same `id`, in the order they finish. What a session never c
   input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first
   (45 s, 9 minutes, 180 requests) so that it never sends a line the host is closing on;
 - a request without an `id`, or that is not valid JSON, is refused alone: the session goes on.
+- a read that outlives its budget is answered `timeout` and frees its place (one of the 16), but the work behind it is
+  not cancelled: it may still run on the host until it ends, while another request takes the place. A session never
+  holds more than 16 answers pending, yet a run of slow reads can leave more than 16 handlers running for a while.
+  That costs time and memory, never a right: a session serves reads only, so a late handler writes nothing. The
+  session itself ends within 10 minutes, and the process stops with it. A one-shot `forge-host rpc` stops its
+  process as soon as it has written a `timeout`.
 
 A client whose session fails (an older host, SSH refused, the session cut with a read pending) sends the read again
 as a request of its own and does not try a session on that host for a minute: it costs nothing but the time. A
