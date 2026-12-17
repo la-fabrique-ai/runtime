@@ -159,7 +159,10 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   a container executor and the control container never do (past the host's
   RAM they only get the warning), but a running container still counts, at its
   limit in place, in the sum a VM is checked against. `forge team up` prints `WAITING: <instance>…` with
-  the memory that is missing. Once the shrinking VM is free and restarted, the
+  the memory that is missing. A stopped VM that holds a mission is placed before a VM to create. A paused VM
+  never waits and is never started by this rule (nor at the host's start): it counts for nothing while
+  stopped, and its resume is the one that needs its room. If the host's reserve cannot be read, the
+  Ansible role's default (640 MiB) counts, never zero. Once the shrinking VM is free and restarted, the
   host creates what waited; if it cannot (no SSH agent for the mirrors, say),
   run `forge team up` again. Incus counts a VM's whole `limits.memory` (it ends up
   touching all of it) and a container's limit (the profile's when it has none);
