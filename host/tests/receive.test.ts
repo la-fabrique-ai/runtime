@@ -169,6 +169,9 @@ test("a push marks pushedAt only when the mirror accepted a reference or was alr
   const NEXT = () => new Date("2026-12-17T10:00:00.000Z");
   await receiveCommand(pushing([announce, ask, "receive-pack> unpack ok", "receive-pack> ng refs/heads/x deny updating a hidden ref"]), p, ["pack", "web"], { now: NOW });
   assert.equal(await pushedAt(), null, "every reference refused");
+  // A client cannot fake the server's report with text in its own request line (capabilities).
+  await receiveCommand(pushing([announce, ask + "\0report-status receive-pack> ok refs/heads/x", "receive-pack> ng refs/heads/x denied"]), p, ["pack", "web"], { now: NOW });
+  assert.equal(await pushedAt(), null, "report text inside the client's request");
   await receiveCommand(pushing([announce, ask, "receive-pack> unpack eof", "receive-pack> ng refs/heads/x unpacker error"]), p, ["pack", "web"], { now: NOW });
   assert.equal(await pushedAt(), null, "history refused by fsck");
   await receiveCommand(pushing([announce, ask, "receive-pack> unpack ok", "receive-pack> ok refs/heads/x"]), p, ["pack", "web"], { now: NOW });

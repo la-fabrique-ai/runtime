@@ -88,8 +88,8 @@ export function pushWasAccepted(tracePath: string): boolean {
   try { text = readFileSync(tracePath, "utf8"); } catch { return false; }
   const lines = text.split("\n");
   // Les demandes du client : `receive-pack< <ancien> <nouveau> <réf>` ; le rapport du serveur : `receive-pack> ok|ng <réf>`.
-  const asked = lines.some((l) => /receive-pack< [0-9a-f]{40,64} [0-9a-f]{40,64} /.test(l));
-  if (lines.some((l) => /receive-pack> ok /.test(l))) return true;
+  const asked = lines.some((l) => /packet:\s+receive-pack< [0-9a-f]{40,64} [0-9a-f]{40,64} /.test(l));
+  if (lines.some((l) => /packet:\s+receive-pack> ok /.test(l))) return true;
   // Sans demande, le client n'avait rien à envoyer, mais il faut avoir vu l'annonce des références (la trace a servi).
-  return !asked && lines.some((l) => /receive-pack> /.test(l));
+  return !asked && lines.some((l) => /packet:\s+receive-pack> /.test(l));
 }
