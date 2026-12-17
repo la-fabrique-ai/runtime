@@ -21,6 +21,7 @@ import { TICKET_MS } from "../../workstation-api/control.ts";
 import { ticketStacks, type ReplyTicket } from "./ticket-stacks.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { readLaunch } from "./launch.ts";
+import { describeEnv, exportedVars, readPreviewEnv, writePreviewFiles } from "./preview-env.ts";
 import { humanClient } from "../../workstation-api/control.ts";
 import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
@@ -210,9 +211,11 @@ export const spawnStreamed: Streamer = (argv) => {
 };
 
 // Une étape ou un service dans le container : aiuser, son dossier, les adresses du Mac, le lanceur.
-export function serviceArgv(folder: string | undefined, run: string, urls: Record<string, string>): string[] {
+// `exported` : les variables du dépôt sans fichier (les valeurs de test des réglages), pour toutes les étapes et services.
+export function serviceArgv(folder: string | undefined, run: string, urls: Record<string, string>, exported: Record<string, string> = {}): string[] {
   const cwd = folder === undefined || folder === "." ? PREVIEW_DIR : `${PREVIEW_DIR}/${folder}`;
-  const env = Object.entries(urls).flatMap(([k, v]) => ["--env", `${k}=${v}`]);
+  // Les adresses de l'aperçu viennent après : une variable des réglages ne les redéfinit jamais (FORGE_* y est refusé).
+  const env = Object.entries({ ...exported, ...urls }).flatMap(([k, v]) => ["--env", `${k}=${v}`]);
   return incus("exec", PREVIEW, "--user", "1001", "--group", "1001", "--cwd", cwd, "--env", "HOME=/home/aiuser", ...env,
     "--", PREVIEW_RUNNER, run);
 }
@@ -334,10 +337,17 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     await clonePreview(ctx, p, target.repository, target.mirror, target.sha);
     const urls = Object.fromEntries(forwardedPorts(launch).map((f) =>
       [`FORGE_PREVIEW_URL_${f.port}`, `http://127.0.0.1:${ports.get(f.port) ?? f.port}`]));
+    // Les variables du dépôt (des valeurs de test, chez l'hôte) : leurs fichiers posés dans la copie avant les étapes,
+    // les autres exportées à chaque étape et service. Aucune valeur n'est écrite au terminal.
+    const env = readPreviewEnv(target.repository);
+    await writePreviewFiles(ctx, target.repository, target.sha, env, urls);
+    const exported = exportedVars(env, urls);
+    const described = describeEnv(env);
+    if (described !== null) ctx.out(described);
     for (const step of launch.setup) {
       if (stopped) return 130;
       ctx.out(`${printableText(step.name)}: ${printableText(step.run)}`);
-      const s = stream(serviceArgv(step.dir, step.run, urls));
+      const s = stream(serviceArgv(step.dir, step.run, urls, exported));
       children.push(s);
       let late = false;
       const limit = setTimeout(() => { late = true; s.kill(); }, deps.stepMs ?? STEP_MS);
@@ -355,7 +365,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     if (stopped) return 130;
     let left = launch.services.length;
     const running = launch.services.map((svc) => {
-      const s = stream(serviceArgv(svc.dir, svc.run, urls));
+      const s = stream(serviceArgv(svc.dir, svc.run, urls, exported));
       children.push(s);
       return relay(ctx, svc.name, s.lines).then(() => s.done).then((code) => {
         left--;

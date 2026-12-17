@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
 import { launchSchema } from "./launch.ts";
+import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés : ce
 // dossier n'importe que node:* et zod.
@@ -127,6 +128,11 @@ export const VERBS = {
   // null l'efface. Une liste illisible sur l'hôte est internal.
   "launch.read": read(30_000, z.strictObject({}), r.launchResult, BASE),
   "launch.write": write(30_000, z.strictObject({ launch: launchSchema.nullable() }), r.launchResult, BASE),
+  // Les variables d'environnement de la prévisualisation d'un dépôt déclaré du projet (T-46) : des valeurs de test,
+  // gardées sur l'hôte, jamais lues par un container ; null les efface. `not-found` : un dépôt que le projet ne déclare pas.
+  "preview-env.read": read(30_000, z.strictObject({ repository: repositoryName }), r.previewEnvResult, [...BASE, "not-found"]),
+  "preview-env.write": write(30_000, z.strictObject({ repository: repositoryName, env: previewEnvSchema.nullable() }), r.previewEnvResult,
+    [...BASE, "not-found"]),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;
