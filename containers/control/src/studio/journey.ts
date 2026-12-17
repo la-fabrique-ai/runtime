@@ -30,6 +30,7 @@ import { qaPasses } from "../../../../shared/src/ticket/verdicts.ts";
 import type { StudioSettings, StudioSource } from "../../../../shared/src/ticket/studio-source.ts";
 import type { ImportResult } from "./bridge.ts";
 import { studioText } from "./outbox.ts";
+import { backlogNotFound } from "./backlog-issue.ts";
 import { object, readStudioCredential, StudioError, studioRequest } from "../../../../shared/src/studio-http.ts";
 
 export type JourneyStep = "depile" | "plan" | "code" | "tests" | "relecture_ia" | "relecture_code" | "recette" | "livre";
@@ -399,8 +400,9 @@ const POLL_MS = 20_000;
 const PER_PASS = 40;
 // Ces refus ne changeront pas au prochain envoi : l'évènement est abandonné, journalisé.
 // 403 : le jeton ne peut pas modifier cette tâche ; 409 : une personne hors de la squad,
-// une réponse sans sa question.
-const PERMANENT = [400, 403, 404, 409, 413, 422];
+// une réponse sans sa question. Pas 404 : après le renommage d'un backlog, l'ancienne clé ne
+// répond plus ; l'évènement est gardé (`backlogNotFound`) et part quand la config est corrigée.
+const PERMANENT = [400, 403, 409, 413, 422];
 
 export function createJourneyReport(
   settings: StudioSettings, db: Pick<MarkdownBase, "studioTargets" | "getTicket" | "listRequests" | "listSubtasks" | "listComments" | "listRuns">,
@@ -477,7 +479,8 @@ export function createJourneyReport(
           if (!PERMANENT.includes(e.status)) {
             // Les évènements suivants attendent : un ticket garde son ordre.
             const failures = (waits.get(ticket)?.failures ?? 0) + 1;
-            waits.set(ticket, { failures, at: Date.now() + Math.min(3_600_000, POLL_MS * 2 ** Math.min(failures - 1, 8)), issue: e.message });
+            const issue = e.status === 404 ? backlogNotFound(settings, source.key) : e.message;
+            waits.set(ticket, { failures, at: Date.now() + Math.min(3_600_000, POLL_MS * 2 ** Math.min(failures - 1, 8)), issue });
             log(`${source.key}: ${body.externalId}: ${e.message}`);
             break;
           }

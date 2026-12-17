@@ -111,6 +111,18 @@ test("report: an error never throws; a server error keeps the run for later, a r
   assert.deepEqual(f.queue.list().map((p) => p.name), ["T-12-run-3.json"]);
 });
 
+test("report: a 404 (renamed backlog) keeps the run and sends it once the config is right", async (t) => {
+  const f = fixture(t);
+  f.queue.add("T-12", agentRunBody("T-12", run(), usage, false)!, "3");
+  f.setReply(json(404, {}));
+  assert.match((await f.report()).problems[0]!, /forge connect studio/);
+  assert.equal(f.queue.list().length, 1);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 3_600_000 });
+  f.setReply(json(201, { agentRun: { id: "r" }, replayed: false }));
+  assert.deepEqual((await f.report()).problems, []);
+  assert.equal(f.queue.list().length, 0);
+});
+
 test("report: a refused token pauses the reports without losing them", async (t) => {
   const f = fixture(t);
   f.queue.add("T-12", agentRunBody("T-12", run(), usage, false)!, "3");

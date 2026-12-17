@@ -161,7 +161,11 @@ export function createStudioImport(settings: StudioSettings, db: MarkdownBase, b
           // Le sprint et le rang suivent la tâche à chaque passe, qu'elle soit
           // ouverte ou finie : seule une tâche déjà importée a un ticket à tenir.
           const known = imports.ticketOf(summary.id);
-          if (known !== undefined) keepPlanning(db, origin, known, summary);
+          if (known !== undefined) {
+            // L'UUID décide : sous une autre clé (backlog renommé), le ticket suit.
+            db.setStudioKey(origin, known, summary.id, key, backlog);
+            keepPlanning(db, origin, known, summary);
+          }
           if (eligible(summary, backlog, state.epics!) && known === undefined && !db.resumeStudioTicket(origin, summary.id)) {
             const task = object((await read(itemUrl(key))).item);
             if (task.key !== key || task.id !== summary.id) throw new StudioError("Studio detail does not match the selected task.");

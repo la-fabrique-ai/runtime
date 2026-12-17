@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { createStudioImport } from "../src/studio/bridge.ts";
+import { AgentRunQueue, createAgentRunReport } from "../src/studio/agent-runs.ts";
 
 const origin = "https://studio.example";
 const backlog = { key: "PLAN", id: randomUUID() };
@@ -441,4 +442,34 @@ test("the sprint and the rank follow the task at each pass, done or not, and an 
   task = { ...task, sprint: { ...sprint, name: "a\nb" } };
   assert.match((await run()).problems.join("\n"), /PLAN-3: invalid sprint or rank/);
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("a task seen again under another key (backlog renamed) updates the recorded key, and a pending send goes to the new key", async t => {
+  let task: Record<string, unknown> = item(3);
+  const { db, run, dir } = fixture(t, url => {
+    if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
+    if (url.pathname === "/api/v1/items") return json({ items: [task], nextCursor: null });
+    return json({ item: task });
+  });
+  assert.deepEqual((await run()).problems, []);
+  const [{ ticket, source }] = db.studioTargets(origin);
+  assert.equal(source.key, "PLAN-3");
+
+  task = { ...task, key: "PLAN-30" };
+  assert.deepEqual((await run()).problems, []);
+  const [after] = db.studioTargets(origin);
+  assert.equal(after!.ticket, ticket);
+  assert.equal(after!.source.key, "PLAN-30");
+  assert.match(readFileSync(join(dir, ticket, "ticket.md"), "utf8"), /^studio-key: PLAN-30$/m);
+  db.assertStudioTarget(ticket, after!.source);
+
+  // A report that waited for the old key goes out to the new one.
+  const queue = new AgentRunQueue(join(dir, "studio-agent-runs"));
+  queue.add(ticket, { externalId: "r1" } as never, "1");
+  const urls: string[] = [];
+  const credential = join(dir, ".credential");
+  const report = createAgentRunReport({ origin, backlog: "PLAN", epic: epic.key, repository: "demo", credential }, db, queue,
+    (async (u: URL) => { urls.push(String(u)); return Response.json({ agentRun: { id: "r" }, replayed: false }, { status: 201 }); }) as typeof fetch, () => {});
+  await report();
+  assert.deepEqual(urls, [origin + "/api/v1/items/PLAN-30/agent-runs"]);
 });

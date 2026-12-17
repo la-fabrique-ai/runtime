@@ -561,12 +561,37 @@ stays the same from one attempt to the next.
 The body waits in the orchestrator's state
 (`~/.local/share/agent-forge/orchestrator/<project>/studio-agent-runs/` on the
 host) until the Studio answers 201, or 200 with `replayed: true`. A refusal that
-cannot change (400, 404, 409 for an id sent to another task, 413, 422) drops
-the report; another failure is retried after 20 seconds, doubling up to one
+cannot change (400, 409 for an id sent to another task, 413, 422) drops
+the report; a 404 never does (see [a backlog renamed in Le Studio](#a-backlog-renamed-in-le-studio)); another failure is retried after 20 seconds, doubling up to one
 hour, and a 401 or a token without the write scope pauses every report. None of
 this holds a mission back: a failure is written to the orchestrator's log,
 and `forge tickets` shows the reports still waiting with code `studio-import`.
 Sessions of Codex or OpenCode are not reported.
+
+### A backlog renamed in Le Studio
+
+Renaming a backlog in Le Studio rewrites the key of each of its items
+(`OLD-12` becomes `NEW-12`) and the old key answers 404. Renaming is a single
+event: Runtime does not look for the new key by itself, and the human fixes the
+setting.
+
+- **Nothing is dropped on a 404.** The journey events and the agent-run reports
+  of a task stay in the orchestrator's state and are retried (20 seconds,
+  doubling up to one hour). The orchestrator reports a problem that names the
+  backlog and the task, says the backlog was probably renamed or deleted, and
+  names the command that fixes it. Only a refusal that cannot change (400, 403,
+  409, 413, 422) drops an event.
+- **The squad's pause is never lifted by an error.** A failed read of the squad,
+  a 404 included, keeps the last known state and reports a problem. "No pause"
+  is read only from an answer that says so.
+- **After the fix, everything resumes by itself.** Run `forge connect studio`
+  again with the new backlog key. When the import sees a task it already
+  knows (by its UUID, from the same origin) under another key, it updates the
+  `studio-key` and `studio-backlog` recorded in the ticket, so the journey
+  events, agent-run reports and publications that were waiting go to the new
+  key. No prefix to declare and no file to edit by hand.
+- **What was lost before the fix is not redone.** Events and reports that an
+  earlier version dropped on a 404 are not rebuilt.
 
 ### Executors have a `.env`
 

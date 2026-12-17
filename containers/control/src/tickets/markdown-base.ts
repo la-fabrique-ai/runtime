@@ -212,6 +212,9 @@ export interface MarkdownBase extends Connector {
   // Le sprint et le rang d'une tâche importée, tels que le Studio les dit à chaque
   // lecture de l'epic : ticket.md ne change que s'ils ont changé.
   setStudioPlanning(origin: string, ticket: string, uuid: string, planning: StudioPlanning): boolean;
+  // L'UUID décide, la clé suit : une tâche déjà importée revue sous une autre clé
+  // (backlog renommé) met à jour la clé et le backlog enregistrés, ticket et reçu.
+  setStudioKey(origin: string, ticket: string, uuid: string, key: string, backlog: string): boolean;
   importStudioTicket(source: StudioSource, draft: Draft): string;
   resumeStudioTicket(origin: string, uuid: string): string | null;
   recoverStudioImports(origin: string): string[];
@@ -707,6 +710,34 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (Object.entries(next).every(([k, v]) => current.fields[k] === v)) return false;
       replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
       return true;
+    },
+    setStudioKey(origin, ticket, uuid, key, backlog) {
+      if (!isTicketId(ticket) || !studioId(uuid) || !studioKey(key, backlog)) throw new ConnectorError("invalid Studio key target");
+      const path = join(ticketDir(ticket), "ticket.md");
+      requireTicket(ticket);
+      const current = readDocument(path);
+      if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
+        throw new StudioBaseError("Studio key: the ticket's provenance changed.");
+      }
+      const next = { "studio-key": key, "studio-backlog": backlog };
+      let changed = false;
+      // Le reçu d'abord : un arrêt entre les deux écritures laisse le ticket à
+      // l'ancienne clé, et la passe suivante reprend. Le reçu garde la même
+      // identité, sans quoi une restauration du ticket redonnerait l'ancienne clé.
+      const receipt = join(receipts(origin), uuid + ".md");
+      if (existsSync(receipt)) {
+        const r = readDocument(receipt);
+        if (r.fields["studio-id"] === uuid && r.fields.id === ticket &&
+            Object.entries(next).some(([k, v]) => r.fields[k] !== v)) {
+          replaceFile(receipt, formatDocument({ ...r.fields, ...next }, r.body));
+          changed = true;
+        }
+      }
+      if (Object.entries(next).some(([k, v]) => current.fields[k] !== v)) {
+        replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+        changed = true;
+      }
+      return changed;
     },
     recoverStudioImports(origin) {
       try {

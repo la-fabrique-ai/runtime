@@ -17,6 +17,7 @@ import type { HostApi } from "../orchestrator/host-client.ts";
 import type { SessionUsage } from "../../../../shared/src/container-api/missions.ts";
 import type { ImportResult } from "./bridge.ts";
 import { type JourneyStore, usageEvents } from "./journey.ts";
+import { backlogNotFound } from "./backlog-issue.ts";
 import { object, readStudioCredential, StudioError, studioRequest } from "../../../../shared/src/studio-http.ts";
 
 // Les rôles du Studio. Le runtime n'en a que deux à déclarer : une mission `dev` ou
@@ -136,8 +137,9 @@ export async function captureAgentRuns(
 const POLL_MS = 20_000;
 const PER_PASS = 20;
 // Ces refus ne changeront pas au prochain envoi : la déclaration est abandonnée,
-// journalisée. 409 : cet `externalId` appartient à une autre tâche.
-const PERMANENT = [400, 404, 409, 413, 422];
+// journalisée. 409 : cet `externalId` appartient à une autre tâche. Pas 404 : après le
+// renommage d'un backlog, la déclaration est gardée (`backlogNotFound`), jamais jetée.
+const PERMANENT = [400, 409, 413, 422];
 
 export function createAgentRunReport(
   settings: StudioSettings, db: Pick<MarkdownBase, "studioTargets">, queue: AgentRunQueue, send = fetch,
@@ -199,7 +201,8 @@ export function createAgentRunReport(
           continue;
         }
         const failures = (waits.get(p.name)?.failures ?? 0) + 1;
-        waits.set(p.name, { failures, at: Date.now() + Math.min(3_600_000, POLL_MS * 2 ** Math.min(failures - 1, 8)), issue: e.message });
+        const issue = e.status === 404 ? backlogNotFound(settings, source.key) : e.message;
+        waits.set(p.name, { failures, at: Date.now() + Math.min(3_600_000, POLL_MS * 2 ** Math.min(failures - 1, 8)), issue });
         log(`${source.key}: ${p.body.externalId}: ${e.message}`);
       }
     }
