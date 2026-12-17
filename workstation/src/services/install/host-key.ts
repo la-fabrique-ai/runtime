@@ -36,7 +36,7 @@ export type CertificateProbe = "holds" | "expired" | "refused" | "unreachable";
 // logs when the host key check passes on a certificate, `Host '<address>' is known and matches the
 // ED25519-CERT host certificate.`: it holds nothing the peer sends, ssh logs it during the key exchange (before the peer is asked
 // anything that could carry text into the log), and the only known_hosts line it can match is our authority.
-export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date()): Promise<CertificateProbe> {
+export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date(), certs?: ShownCerts): Promise<CertificateProbe> {
   const line = authorityLine(host, authority);
   if (line === null) return "refused";
   const dir = mkdtempSync(join(tmpdir(), "forge-probe-"));
@@ -59,7 +59,7 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
     if (shown !== -1 && lines.indexOf(proof, shown + 1) !== -1) return "holds";
     // Refused: ssh got as far as the host key and turned it down. Only the log says so, as well.
     if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) {
-      return (await signedAndOver(ctx, host, authority, now)) ? "expired" : "refused";
+      return (await signedAndOver(ctx, host, authority, now, certs)) ? "expired" : "refused";
     }
     return "unreachable";
   } finally {
@@ -70,14 +70,20 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
 // Does the host show a certificate that `authority` signed and whose time is over? ssh-keyscan -c reads the
 // certificate before any authentication; only ssh-keygen -L reads it (it checks the CA's signature while parsing, so
 // a "Signing CA" that is ours was signed by our key), and the peer's text decides nothing else.
-async function signedAndOver(ctx: Context, host: LaptopHost, authority: string, now: Date): Promise<boolean> {
+// The certificates the host shows, read once for all the keys asked: a public host's fail2ban counts connections.
+type ShownCerts = { lines?: string[] };
+
+async function signedAndOver(ctx: Context, host: LaptopHost, authority: string, now: Date, shown: ShownCerts = {}): Promise<boolean> {
   if (!plainAddress(host.address)) return false;
   const want = await fingerprintOf(ctx, authority);
   if (want === null) return false;
-  const scan = await ctx.exec(["ssh-keyscan", "-c", "-t", "ed25519", "-T", "10", "-p", String(host.port), host.address], { timeoutMs: 30_000 });
+  if (shown.lines === undefined) {
+    const scan = await ctx.exec(["ssh-keyscan", "-c", "-t", "ed25519", "-T", "10", "-p", String(host.port), host.address], { timeoutMs: 30_000 });
+    shown.lines = scan.stdout.split("\n");
+  }
   const dir = mkdtempSync(join(tmpdir(), "forge-cert-"));
   try {
-    for (const l of scan.stdout.split("\n")) {
+    for (const l of shown.lines) {
       const [, type, blob] = l.trim().split(/\s+/);
       if (type !== "ssh-ed25519-cert-v01@openssh.com" || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
       const file = join(dir, "cert.pub");
@@ -99,8 +105,9 @@ async function signedAndOver(ctx: Context, host: LaptopHost, authority: string, 
 export async function certifyingKey(
   ctx: Context, host: LaptopHost, keys: string[],
 ): Promise<{ key: string; state: "holds" | "expired" } | null> {
+  const shown: ShownCerts = {};
   for (const key of keys) {
-    const state = await probeCertificate(ctx, host, key.trim().split(/\s+/).slice(0, 2).join(" "));
+    const state = await probeCertificate(ctx, host, key.trim().split(/\s+/).slice(0, 2).join(" "), new Date(), shown);
     if (state === "holds" || state === "expired") return { key, state };
   }
   return null;
