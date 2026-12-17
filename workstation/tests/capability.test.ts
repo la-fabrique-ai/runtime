@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
-import { askHello, hostHas, readCapabilities, requireCapability } from "../src/services/host/capability.ts";
+import { stampText, askHello, hostHas, readCapabilities, requireCapability } from "../src/services/host/capability.ts";
 import type { LaptopHost } from "../src/services/host/state.ts";
 
 const host: LaptopHost = { name: "forge-test", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] };
@@ -39,4 +39,11 @@ test("the host's reading is one request", async () => {
   const ctx = hello({ capabilities: ["a.b"] });
   await readCapabilities(ctx, host);
   assert.equal(ctx.calls.length, 1);
+});
+
+// Règle 1 : un texte de l'hôte n'atteint pas le terminal tel quel.
+test("a commit or date with control characters never reaches the terminal", () => {
+  const shown = stampText({ commit: "\u001b[2J\u001b[H", date: "\u001b[2J" });
+  assert.equal(/[\u0000-\u001f]/.test(shown), false);
+  assert.equal(stampText({ commit: "a".repeat(40), date: "2026-12-17T10:00:00Z" }), "aaaaaaa (2026-12-17)");
 });

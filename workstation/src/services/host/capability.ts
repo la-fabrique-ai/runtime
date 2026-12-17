@@ -32,7 +32,8 @@ export type HelloRead =
 
 /** « 1a2b3c4 (2026-12-17) », ou ce qui est connu ; « unknown » sinon. */
 export function stampText(s: Stamp): string {
-  const commit = s.commit ? s.commit.slice(0, 7) : null;
+  // Le commit vient de l'hôte : seuls des chiffres hexadécimaux atteignent le terminal.
+  const commit = s.commit && /^[0-9a-f]{7,64}$/i.test(s.commit) ? s.commit.slice(0, 7) : null;
   const date = s.date && /^\d{4}-\d{2}-\d{2}/.test(s.date) ? s.date.slice(0, 10) : null;
   if (commit && date) return `${commit} (${date})`;
   return commit ?? date ?? "unknown";
