@@ -642,6 +642,16 @@ files the Pilot wrote in the set that have not been pulled.
 `unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
 Nothing is written and no agent is forwarded.
 
+### `forge briefs entries <set>` (no verb of its own)
+
+The entries of a set and where each stands are not a verb: the client reads
+`brief.read` (the set's files) and `tickets.list` (each ticket's `briefs`) and
+joins them by one rule, shared with the console (see [Working with
+briefs](briefs.md#what-a-brief-is-in-a-set)). Nothing is added to the protocol,
+so a console or a CLI newer than the host works on an older one: when the
+tickets do not carry `briefs`, no state is told (never "no ticket"), and the
+sets show as before.
+
 ### `forge project --json` (`project.read`)
 
 `data`: the project as the host has it, from the same reading as

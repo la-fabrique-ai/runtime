@@ -101,3 +101,9 @@ still an entry, with its files, and `forge briefs entries` says so. The other fi
 cut into tickets. A ticket counts for the entry it cites (a path in a folder counts for the folder).
 
 `forge briefs entries <set>` lists a set's entries and where each stands, for whoever has no console.
+
+**What the Pilot does with it.** For a folder, the Pilot cuts the main text
+into tickets and reads the annexes with it: never one ticket per annex. For a
+folder with no recognised main text it reads the files and asks you where the
+text is. The console lists the entries, grouped by set then project, with their
+state ([the Briefs page](console.md)).

@@ -128,20 +128,28 @@ the menu, each with who has it in hand and, when forge dates it, since when;
 click one to open it. Any other ticket, opened from the project's page or from
 a brief, has no line of its own in the menu.
 
-**Briefs.** Each card is a brief folder: its content, its size, the tickets
-made from it, and the files the Pilot wrote there that no machine has pulled
-yet. That count is the host's: once any machine confirms its pull, it goes
-down for every machine, so a zero does not say the files are on this one. The
-chips above the list keep the folders without a ticket, with tickets under
-way, with every ticket done or cancelled, or with files to pull. The left part
-of a card opens the folder; a ticket at its right opens that ticket's page.
-In an open folder, the main document is read large, **Fichiers** chooses
-another file to read, the side column lists the tickets made from the folder
-(click one to open it), and **‹ Tous les briefs** goes back to the list. Forge
+**Briefs.** Each card is a brief: an entry of a brief set, a file at the
+set's root or a sub-folder with its main text and annexes ([Working with
+briefs](briefs.md#what-a-brief-is-in-a-set)). A set only groups: with several
+entries it is a heading over its cards, a set of one entry or a flat set is
+its card alone, as before. A card shows its state (no ticket, tickets under
+way, all done), its content, its size, the tickets that cite it (a path in a
+folder counts for the folder), and the files the Pilot wrote in its set that no
+machine has pulled yet; that count is the host's and is read by set. A ticket
+whose brief was renamed or removed is named under its set. A folder whose main
+text is not recognised is shown anyway, with its files, and says so. The chips
+above the list and their counts are about the entries: without a ticket, with
+tickets under way, all done, or in a set with files to pull. The left part of a
+card opens the brief; a ticket at its right opens that ticket's page.
+In an open brief, the main text is read large and first, **Fichiers** chooses
+another file (annexes are marked), the side column lists the tickets (click one
+to open it), and **‹ Tous les briefs** goes back to the list. Forge
 gives a file's text when it is valid UTF-8 text without a NUL byte, of at most 1 MiB (an SVG then
 shows as its source); for anything else, the page says that it is not shown.
+File names and titles from the host pass the safe text before they are shown.
 When a ticket's line lacks its briefs (an older host), the page says that the
-list of tickets may be short; a ticket that forge could not read at all is
+list of tickets may be short, and shows each set whole, with no state per entry;
+a ticket that forge could not read at all is
 not counted there. Depositing and pulling stay `forge briefs push` and
 `forge briefs pull` ([Working with briefs](briefs.md)).
 
@@ -548,9 +556,17 @@ the host, which reads `status` and can save the aliases (above).
 |---|---|---|---|
 | `briefs.sets` | `{ host }` | `{ host, sets: [{ set, files, bytes, modified, pilot }] }` | `briefs.list` |
 | `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
+| `briefs.entries` | `{ host, set }` | `{ host, set, entries: [{ name, kind, files, main, annexes, state, tickets }], gone: [{ key, entry }] }` | `briefs.list`, `brief.read`, `tickets.list` |
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
 | `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart? }]` | `status` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
+
+`briefs.entries` has no verb of its own: it joins the set's files and the tickets
+by the rule shared with `forge briefs entries` (`state` is `none`, `open` or
+`done`; `main` is `null` for a folder with no recognised main text; `gone`
+names the tickets whose entry the set no longer holds). On an older host whose
+tickets do not name their briefs, `state` is `null` and the page shows the set
+whole. An engine without the action does the same.
 
 In `briefs.sets`, `pilot` counts the files the Pilot wrote in the folder that
 no machine has pulled yet: the host keeps the count, for every machine. In
