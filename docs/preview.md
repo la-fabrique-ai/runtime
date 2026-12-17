@@ -60,7 +60,7 @@ with a file such as:
 - **`dir`**: a folder of the repository (`.` for its root).
 - **Limits**: at most four ports per service and eight in all, each from 1024
   to 65535, none twice. A port the list does not name is never forwarded.
-- `forge call launch.read` prints it; `{"launch": null}` removes it, and
+- `forge call launch.read` (with `{"repository": "web"}`) prints it; `{"launch": null}` removes it, and
   **Voir** is then greyed.
 
 The preview no longer reads `project.executors.env` (see [the project](project.md)):
@@ -209,7 +209,7 @@ above).
   variables the settings gave, never their values; check the location (relative
   to the repository's root) and whether it says a file of the repository was
   replaced.
-- **Voir is greyed**: the ticket's repository has no launch list (`forge call launch.read --params '{"repository":"web"}'`); a preview of a repository without one is refused.
+- **Voir is greyed**: the ticket's repository has no launch list (`echo '{"repository":"web"}' | forge call launch.read --params-file -`); a preview of a repository without one is refused.
 - **`the preview needs … and this host has …`**: answer yes to the pause, or
   free memory yourself, or lower `preview.memory`.
 - **A page never answers**: the terminal shows the service's lines; a service

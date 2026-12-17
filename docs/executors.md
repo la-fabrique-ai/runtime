@@ -32,7 +32,7 @@ the caller `human`. A mission that holds the Claude token is refused.
 
 The project's preview container, `agent-preview`, is not an executor: it runs
 the agents' code for a human to see it, with the executors' image, network
-rules and environment file, and no way to call the host ([Previewing a
+rules (not their environment file), and no way to call the host ([Previewing a
 ticket](preview.md)).
 
 ## Strict egress mode
