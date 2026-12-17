@@ -1495,6 +1495,24 @@ test("follow-up: a multi-line title of the proposal is accepted as the one line 
   assert.equal((await tickets.getTicket({ id: "T-2" })).title, "Tidy ## the pager");
 });
 
+test("follow-up: two origins whose proposals sit at the same comment number do not share a replay key", async () => {
+  const { d, tickets } = await setup();
+  const t5 = await tickets.createTicket({ title: "Five", description: "d", repositories: (await tickets.getTicket({ id: "T-1" })).repositories });
+  const a = await proposed(tickets);
+  const b = (await tickets.addComment({ ticket: t5.id, author: "orchestrator", kind: "note", text: proposedText("7", { ...PROPOSAL, title: "Other" } as never) })).id;
+  assert.equal(a, b, "the two proposals have the same comment number");
+  const one = await human(d, { op: "follow-up-accept", id: "T-1", proposal: a }) as unknown as { created: string };
+  const two = await human(d, { op: "follow-up-accept", id: t5.id, proposal: b }) as unknown as { created: string };
+  assert.notEqual(one.created, two.created);
+  assert.deepEqual((await tickets.getTicket({ id: two.created })).dependsOn, [t5.id]);
+  assert.deepEqual((await tickets.getTicket({ id: one.created })).dependsOn, ["T-1"]);
+  // A ticket that carries the key by hand but waits for another ticket is never taken for the proposal's.
+  const c = (await tickets.addComment({ ticket: t5.id, author: "orchestrator", kind: "note", text: proposedText("8", PROPOSAL as never) })).id;
+  const fake = await tickets.createTicket({ title: "Fake", description: "d", repositories: (await tickets.getTicket({ id: "T-1" })).repositories, gesture: `fu-${t5.id}-${c}` });
+  await tickets.setTicketDependsOn!({ id: fake.id, dependsOn: ["T-1"] });
+  refusal(await human(d, { op: "follow-up-accept", id: t5.id, proposal: c }), "refused", /does not wait for/);
+});
+
 test("follow-up: points go to a ticket not yet started, and to no other", async () => {
   const { d, tickets } = await setup();
   const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });

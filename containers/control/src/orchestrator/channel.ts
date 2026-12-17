@@ -1643,7 +1643,9 @@ async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string
 // `follow-up-accept` (T-52) : seul l'humain crée ce ticket. Une proposition qui nomme un ticket pas
 // commencé (`addTo`) y ajoute ses points en note ; sinon un ticket `todo` naît, du dépôt du ticket
 // d'origine et qui part de lui (il l'attend, comme un ticket de suite fait à la main). Rejoué, le ticket
-// du geste (`fu-<proposition>`) est retrouvé, jamais recréé ; la note `accepted` vient en dernier.
+// du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
+// ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
+// la note `accepted` vient en dernier.
 async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const by = label(req.by, "follow-up-accept");
@@ -1651,7 +1653,7 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
   if (f.state === "withdrawn") throw new ChannelError(`${id}: the QA withdrew the proposal (its points are settled): nothing is created from it`, "refused");
   if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
-  const gesture = `fu-${f.comment}`;
+  const gesture = `fu-${id}-${f.comment}`;
   const title = req.title === undefined ? titleLine(f.title) : req.title;
   if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
     throw new ChannelError(`follow-up-accept: title must be one line of at most ${TITLE_MAX} bytes`);
@@ -1677,6 +1679,11 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
     target = t.id;
   } else {
     const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
+    // Un ticket retrouvé d'une autre origine (une clé posée à la main) n'est jamais pris pour le sien.
+    // Sans dépendance, il vient d'être créé et l'écriture de sa dépendance a été interrompue : on la reprend.
+    if (mine !== undefined && (mine.dependsOn ?? []).length > 0 && !(mine.dependsOn ?? []).includes(id)) {
+      throw new ChannelError(`${mine.id} carries the gesture ${gesture} but does not wait for ${id}: it is not made from this proposal`, "refused");
+    }
     if (mine === undefined) await checkNewDepends(d, [id], "follow-up-accept");
     const t = mine ?? await tickets.createTicket({
       title, description: body, priority, repositories: origin.repositories, gesture, ...given(by),
