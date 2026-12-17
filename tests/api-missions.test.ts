@@ -1638,9 +1638,9 @@ test("base: a repository the human's machine pushes says when the last push was 
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA)]);
   markPushed("web", new Date("2026-12-16T10:00:00.000Z"));
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null, deployKey: false, refreshWithinMs: null });
   markPushReceived("web", new Date("2026-12-16T11:00:00.000Z"));
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z") });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z"), deployKey: false, refreshWithinMs: null });
 });
 
 // T-28 : ce que le miroir contient, dit par l'hôte (merge-base --is-ancestor), pour l'orchestrateur.
