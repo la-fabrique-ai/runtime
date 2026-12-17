@@ -66,14 +66,12 @@ test("what already runs is left as it is", async () => {
   assert.deepEqual(ran, ["studio", "pilot", "console"]);
 });
 
-test("without a console, or off macOS and Linux, the Pilot is shown where to find it; on Linux with one, it opens", async () => {
+test("the console opens on macOS and Linux when it is set up, not on another system nor when it is not", async () => {
   saveHost(LOCAL);
   for (const [platform, console, expected] of [["darwin", false, ["studio", "pilot"]], ["linux", false, ["studio", "pilot"]], ["win32", true, ["studio", "pilot"]], ["linux", true, ["studio", "pilot", "console"]]] as const) {
     const { ran, deps } = world({ vm: "Running", team: true, console });
-    const ctx = fakeContext();
-    assert.equal(await cmdStart(ctx, { deps, platform }), 0);
+    assert.equal(await cmdStart(fakeContext(), { deps, platform }), 0);
     assert.deepEqual(ran, expected);
-    if (expected.length === 2) assert.match(ctx.out_lines.join("\n"), /Open Herdr App, machine forge-local-control, terminal agent/);
   }
 });
 

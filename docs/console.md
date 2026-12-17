@@ -337,7 +337,7 @@ executable and check that the host and ID match the ticket on screen.
 
 **See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
 `forge preview <ticket> --yes --host <host>`. The code never runs on your
-Mac: the host runs it in the project's preview container, `agent-preview`,
+machine: the host runs it in the project's preview container, `agent-preview`,
 by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
 ticket's stack as the agents pushed it. The click is your yes (run by hand,
 `forge preview` asks first; `--yes` skips the question; `forge preview

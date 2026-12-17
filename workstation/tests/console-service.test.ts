@@ -2,11 +2,12 @@
 // plateforme : sur macOS le bundle Herdr.app, sur Linux le binaire herdr-app.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { appBinaryIn, consoleReady, consoleSupported, herdrAppHint, herdrAppSource, setUpConsole } from "../src/services/herdr/console.ts";
+import { appBinaryIn, consoleReady, consoleSupported, herdrAppSource, setUpConsole } from "../src/services/herdr/console.ts";
 
 const ENV = ["FORGE_HOME", "CONSOLE_INSTALL", "PATH"];
 const saved: Record<string, string | undefined> = {};
@@ -55,22 +56,37 @@ test("herdrAppSource on Linux: ~/.local/bin/herdr-app, then the PATH", () => {
   assert.equal(herdrAppSource("linux"), null);
   const bin = join(process.env.FORGE_HOME!, ".local", "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "herdr-app"), "");
-  assert.equal(herdrAppSource("linux"), join(bin, "herdr-app"));
+  const local = join(bin, "herdr-app");
+  writeFileSync(local, "");
+  // Un fichier ordinaire non exécutable ne compte pas.
+  assert.equal(herdrAppSource("linux"), null);
+  chmodSync(local, 0o755);
+  assert.equal(herdrAppSource("linux"), local);
   // Un binaire ailleurs sur le PATH est trouvé quand ~/.local/bin n'en a pas.
   rmSync(bin, { recursive: true, force: true });
   const other = join(dir, "bin");
   mkdirSync(other);
-  writeFileSync(join(other, "herdr-app"), "");
+  const candidate = join(other, "herdr-app");
+  writeFileSync(candidate, "");
+  chmodSync(candidate, 0o755);
   process.env.PATH = `${join(dir, "empty")}:${other}`;
-  assert.equal(herdrAppSource("linux"), join(other, "herdr-app"));
+  assert.equal(herdrAppSource("linux"), candidate);
+  // Une entrée relative du PATH est ignorée, même avec un herdr-app exécutable ; "." aussi.
+  const rel = join(dir, "relbin");
+  mkdirSync(rel);
+  writeFileSync(join(rel, "herdr-app"), "");
+  chmodSync(join(rel, "herdr-app"), 0o755);
+  process.env.PATH = `relbin:${other}`;
+  assert.equal(herdrAppSource("linux"), candidate);
+  process.env.PATH = `.:${other}`;
+  assert.equal(herdrAppSource("linux"), candidate);
+  // Un dossier nommé herdr-app n'est pas un binaire.
+  rmSync(candidate, { force: true });
+  mkdirSync(candidate);
+  process.env.PATH = other;
+  assert.equal(herdrAppSource("linux"), null);
   // macOS ne regarde pas le PATH.
   assert.equal(herdrAppSource("darwin"), null);
-});
-
-test("the hint names where to install Herdr App, per platform", () => {
-  assert.match(herdrAppHint("darwin"), /\/Applications/);
-  assert.match(herdrAppHint("linux"), /~\/\.local\/bin/);
 });
 
 test("setUpConsole on Linux copies the herdr-app binary, writes env.sh, the marker and the screens", async () => {
@@ -90,6 +106,28 @@ test("setUpConsole on Linux copies the herdr-app binary, writes env.sh, the mark
   const again = fakeContext();
   await setUpConsole(again, source, process.env.CONSOLE_INSTALL, "linux");
   assert.equal(again.calls.some((c) => c[0] === "cp"), false);
+});
+
+test("setUpConsole on Linux refuses a source that is not a plain file, and stops when the chmod fails", async () => {
+  const source = join(dir, "herdr-app");
+  writeFileSync(source, "binary");
+  // Un dossier comme source (un lanceur vers des ressources) est refusé.
+  const folder = join(dir, "herdr-app-dir");
+  mkdirSync(folder);
+  await assert.rejects(setUpConsole(fakeContext(), folder, process.env.CONSOLE_INSTALL, "linux"), /not a plain file/);
+  // Un chmod qui échoue arrête la préparation, avec sa cause.
+  const ctx = fakeContext({ rules: [{ match: "chmod", code: 1, stderr: "read-only file system" }] });
+  await assert.rejects(setUpConsole(ctx, source, process.env.CONSOLE_INSTALL, "linux"), /chmod 755 .* failed: read-only file system/);
+});
+
+test("env.sh keeps the home literal for the shell that sources it: a $, a backtick or a quote in the path does not evaluate", async () => {
+  const install = join(dir, "a $HOME `tick` 'quote' dir");
+  const source = join(dir, "herdr-app");
+  writeFileSync(source, "binary");
+  await setUpConsole(fakeContext(), source, install, "linux");
+  const home = join(install, "home");
+  const out = execFileSync("sh", ["-c", '. "$1"; printf %s "$HERDR_APP_HOME"', "sh", join(install, "env.sh")], { encoding: "utf8" });
+  assert.equal(out, home);
 });
 
 test("setUpConsole on macOS copies the Herdr.app bundle with ditto", async () => {

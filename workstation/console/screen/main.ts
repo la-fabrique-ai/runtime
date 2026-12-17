@@ -9618,7 +9618,7 @@ export default class Console extends View {
             : "Livrer attend une page à jour : la console relit le ticket.")),
         // The commands the buttons run, to copy when they cannot.
         div().px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(detail.deliveryCommands.preview
-          ? "« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
+          ? "« Voir » relit, lance le projet sur votre machine, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
           : "« Voir » est grisé : votre clone de ce dépôt n’est pas un projet web (ni index.html, ni framework web), rien à lancer."),
         ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
           .flatMap((argv) => argv ? [shownCommand(argv)] : []).join("\n")),

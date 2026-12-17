@@ -55,8 +55,8 @@ export type InitDeps = {
   pilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number>;
   // Le texte tapé, jusqu'à une ligne « . » ou la fin de l'entrée.
   typeText(ctx: Context): Promise<string>;
-  // La console : prête, le Herdr.app à copier, sa préparation, son ouverture
-  // (rend le journal de l'app).
+  // La console : prête, le binaire Herdr App à copier, sa préparation, son
+  // ouverture (rend le journal de l'app).
   consoleReady(): boolean;
   herdrApp(): string | null;
   setUpConsole(ctx: Context, source: string): Promise<void>;

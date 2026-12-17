@@ -67,9 +67,11 @@ if [ -S "$HERDR_APP_HOME/herdr-app.sock" ] && "$app" do layout.switch '{"name":"
   echo "The console was already open: shown on its Pilot."
   exit 0
 fi
-start_watch
-# Linux: the app needs a desktop session and a Vulkan driver.
+# Linux: the app needs a desktop session and a Vulkan driver; without one it
+# would not start, so it is not started.
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-  echo "No desktop session (DISPLAY or WAYLAND_DISPLAY): Herdr App on Linux needs one, plus a Vulkan driver." >&2
+  echo "No desktop session (DISPLAY or WAYLAND_DISPLAY): Herdr App on Linux needs one, plus a Vulkan driver: not started." >&2
+  exit 1
 fi
+start_watch
 "$app"

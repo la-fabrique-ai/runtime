@@ -6,8 +6,8 @@
 // puis les écrans (workstation/console/install.ts), le layout console
 // présélectionné ; et l'ouvre par workstation/console/launch.sh.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { forgeHome, repoRoot } from "../install/paths.ts";
 import { installScreens, isConsoleHome, MARKER } from "../../../console/install.ts";
@@ -37,6 +37,14 @@ export function herdrAppHint(platform: NodeJS.Platform = process.platform): stri
     : "the herdr-app command in ~/.local/bin or on your PATH";
 }
 
+// Un binaire herdr-app valable : un fichier ordinaire exécutable (un lien est
+// suivi ; un dossier, un spécial ne passent pas).
+const isExecutableFile = (path: string): boolean => {
+  const st = statSync(path, { throwIfNoEntry: false });
+  if (st === undefined || !st.isFile()) return false;
+  try { accessSync(path, constants.X_OK); return true; } catch { return false; }
+};
+
 // Le Herdr App de l'humain, d'où la copie part : sur macOS l'installeur de
 // herdr.dev met le bundle dans ~/Applications, un glisser-déposer dans
 // /Applications ; sur Linux il met le binaire dans ~/.local/bin, ou ailleurs
@@ -48,15 +56,21 @@ export function herdrAppSource(platform: NodeJS.Platform = process.platform): st
   }
   if (platform === "linux") {
     const local = join(forgeHome(), ".local", "bin", "herdr-app");
-    if (existsSync(local)) return local;
+    if (isExecutableFile(local)) return local;
     for (const dir of (process.env.PATH ?? "").split(":")) {
-      if (dir === "") continue;
+      // Une entrée relative ("." comprise, et l'entrée vide qui désigne le dossier
+      // courant) n'est pas un dossier fiable : ignorée.
+      if (!isAbsolute(dir)) continue;
       const candidate = join(dir, "herdr-app");
-      if (existsSync(candidate)) return candidate;
+      if (isExecutableFile(candidate)) return candidate;
     }
   }
   return null;
 }
+
+// Entre guillemets simples pour le shell qui source env.sh : un $ ou un accent
+// grave dans le chemin ne s'évalue pas (les ' internes deviennent '\'' ).
+const shQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // Ce qui manque seulement : un binaire déjà copié n'est pas recopié (il se
 // met à jour seul), un env.sh déjà écrit n'est pas réécrit.
@@ -69,13 +83,19 @@ export async function setUpConsole(ctx: Context, source: string, dir = consoleDi
       const r = await ctx.exec(["ditto", source, join(dir, "Herdr.app")]);
       if (r.code !== 0) throw new Error(`copying ${source} to ${join(dir, "Herdr.app")} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
     } else {
-      // Linux : un binaire seul, copié avec ses droits.
+      // Linux : un binaire seul, copié avec ses droits. Un lanceur ou un lien vers
+      // un dossier de ressources ne tiendrait pas seul : refusé ici, pas au
+      // premier lancement de la console.
+      if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`${source} is not a plain file: Herdr App on Linux must be one standalone binary`);
+      }
       const r = await ctx.exec(["cp", source, dest]);
       if (r.code !== 0) throw new Error(`copying ${source} to ${dest} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
-      await ctx.exec(["chmod", "755", dest]);
+      const c = await ctx.exec(["chmod", "755", dest]);
+      if (c.code !== 0) throw new Error(`chmod 755 ${dest} failed: ${c.stderr.trim() || `exit code ${c.code}`}`);
     }
   }
-  if (!existsSync(join(dir, "env.sh"))) writeFileSync(join(dir, "env.sh"), `export HERDR_APP_HOME=${JSON.stringify(homeIn(dir))}\n`);
+  if (!existsSync(join(dir, "env.sh"))) writeFileSync(join(dir, "env.sh"), `export HERDR_APP_HOME=${shQuote(homeIn(dir))}\n`);
   if (!isConsoleHome(homeIn(dir))) writeFileSync(join(homeIn(dir), MARKER), "");
   installScreens(homeIn(dir));
 }
