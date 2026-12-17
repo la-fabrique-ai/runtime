@@ -60,32 +60,50 @@ export async function mergeProofOf(tickets: Connector, ticket: Ticket): Promise<
 // décide, quelle que soit l'heure du dernier fetch. Sinon (fusion sans commit noté, hôte plus ancien),
 // le miroir doit avoir été rafraîchi (fetch réussi) après l'instant où l'orchestrateur a vu la dernière
 // attente satisfaite. Un hôte qui ne dit pas non plus l'instant de son dernier fetch ne le prouve pas :
-// le ticket ne part pas. Rend la raison de l'attente, ou null quand le miroir est à jour.
-export async function mirrorStale(ticket: Ticket, host: HostApi, since: number, proof: MergeProof = new Map()): Promise<string | null> {
+// le ticket ne part pas. Rend null quand le miroir est à jour, sinon la raison de l'attente et son remède (T-28.2) :
+//  - clé de déploiement : l'hôte rafraîchit seul, au plus dans `refreshWithinMs` ; `selfLifting` est ce délai tant qu'il
+//    tient (la retenue n'est alors pas un problème : le ticket attend), null une fois dépassé ou sans clé ;
+//  - sans clé : le geste de l'humain (`forge sync`) ; hôte plus ancien (il ne dit pas la clé) : les deux.
+// `now` : l'instant du tour, pour savoir si le délai tient depuis `since`.
+export type MirrorWait = { why: string; selfLifting: number | null };
+
+export async function mirrorStale(
+  ticket: Ticket, host: HostApi, since: number, proof: MergeProof = new Map(), now: number = since,
+): Promise<MirrorWait | null> {
   for (const r of ticket.repositories) {
     // Un dépôt sans fusion connue (aucune sous-tâche attendue dedans, ou sans commit noté) : la comparaison des heures.
     const subs = proof.get(r.name);
     const b = await host.base(r.name, r.base, subs === undefined || subs.length === 0 ? undefined : [...new Set(subs.flat())]);
-    if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;
+    if (!b.present) return { why: `${r.name}: ${r.base} is not in the origin mirror`, selfLifting: null };
     if (subs !== undefined && subs.length === 0) continue; // rien n'est attendu dans ce dépôt
+    const lacking = (what: string): MirrorWait => {
+      const within = b.deployKey === true && typeof b.refreshWithinMs === "number" ? b.refreshWithinMs : null;
+      if (within !== null) {
+        const minutes = Math.ceil(within / 60_000);
+        if (now - since <= within) {
+          return { why: `${r.name}: its mirror ${what}: the host refreshes it by itself (deploy key), within ${minutes} minutes at most`, selfLifting: within };
+        }
+        return { why: `${r.name}: its mirror ${what} and the host should have refreshed it within ${minutes} minutes: see the repository-refresh problems, or run forge team sync ${r.name} on the host`, selfLifting: null };
+      }
+      const gesture = b.deployKey === false ? "run forge sync" : "run forge sync (or wait for the host to refresh it)";
+      return { why: `${r.name}: its mirror ${what}: ${gesture}`, selfLifting: null };
+    };
     if (subs !== undefined && b.contains !== undefined) {
       const held = new Set(b.contains);
       // Tous les commits notés d'une sous-tâche : une branche à deux pull requests n'est là qu'avec les deux.
       if (subs.every((oids) => oids.every((o) => held.has(o)))) continue;
-      return `${r.name}: its mirror does not have the merged work of the tickets it waits for yet: run forge sync (or wait for the host to refresh it)`;
+      return lacking("does not have the merged work of the tickets it waits for yet");
     }
     // Un dépôt poussé par la machine de l'humain : la date du dernier envoi reçu tient lieu de fetch
     // (un envoi n'écrit pas FETCH_HEAD). Avant le premier envoi, il n'y a rien à attendre de l'hôte.
     if (b.pushedAt !== undefined) {
       if (b.pushedAt === null || b.pushedAt < since) {
-        return `${r.name}: your machine has not pushed its mirror since the tickets it waits for were merged: run forge sync from your machine`;
+        return { why: `${r.name}: your machine has not pushed its mirror since the tickets it waits for were merged: run forge sync from your machine`, selfLifting: null };
       }
       continue;
     }
-    if (b.fetchedAt === undefined) return `${r.name}: the host does not say when its mirror was fetched: update forge on the host`;
-    if (b.fetchedAt === null || b.fetchedAt < since) {
-      return `${r.name}: its mirror was not fetched since the tickets it waits for were merged: run forge sync (or wait for the host to refresh it)`;
-    }
+    if (b.fetchedAt === undefined) return { why: `${r.name}: the host does not say when its mirror was fetched: update forge on the host`, selfLifting: null };
+    if (b.fetchedAt === null || b.fetchedAt < since) return lacking("was not fetched since the tickets it waits for were merged");
   }
   return null;
 }

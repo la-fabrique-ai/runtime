@@ -139,11 +139,17 @@ async function run(
   const gh = await ghReady(ctx);
   const { levels, clones } = await planLevels(ctx, host, declared, gh);
   if (refresh) writeMirrors(host.name, declared.map((r) => ({ name: r.name, deployKey: r.deployKey, pushed: levels.get(r.name) === 2 })), say);
+  // The tickets held back, by repository (T-28.2): what a repository left alone still lifts, said beside it.
+  const held = refresh && declared.length > 0 ? await heldBack(ctx, host) : new Map<string, string[]>();
+  const heldNote = (name: string, lifts: string): string => {
+    const ids = held.get(name);
+    return ids === undefined ? "" : `; ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} held back: ${lifts}`;
+  };
   for (const r of declared) {
     const level = levels.get(r.name);
     if (level === 1) {
       repositories.push({ name: r.name, refreshed: null, by: "deploy-key", error: null });
-      say(`${r.name}: refreshed by the host (deploy key)`);
+      say(`${r.name}: nothing to do, the host refreshes it by itself (deploy key)${heldNote(r.name, "it starts at the host's next refresh, no gesture needed")}`);
       continue;
     }
     if (level === 2) {
@@ -160,12 +166,12 @@ async function run(
     }
     if (watch) {
       repositories.push({ name: r.name, refreshed: null, by: "manual", error: MANUAL_WHY });
-      say(`${r.name}: not refreshed by --watch: ${MANUAL_WHY}; ${MANUAL_REMEDY}`);
+      say(`${r.name}: not refreshed by --watch: ${MANUAL_WHY}; ${MANUAL_REMEDY}${heldNote(r.name, "a forge sync (without --watch) lifts it")}`);
       continue;
     }
     const error = await refreshWithAgent(ctx, host, r.name);
     repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
-    say(error === null ? `${r.name}: refreshed` : `${r.name}: not refreshed: ${error}`);
+    say(error === null ? `${r.name}: refreshed${heldNote(r.name, "it starts at the orchestrator's next turn")}` : `${r.name}: not refreshed: ${error}${heldNote(r.name, "it stays until the repository is refreshed")}`);
     // A cloud host never gets the agent: running forge sync again cannot fix it (its line says: a deploy key).
     if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
@@ -231,6 +237,21 @@ async function run(
     say(`the console will not show the state of the pull requests: ${p((e as Error).message)}`);
   }
   return { version: 1, at, repositories, tickets, ticketsError: null };
+}
+
+// The tickets ready but held back, by repository they work on; empty when the host does not say or cannot be read
+// (the pass goes on without that note).
+async function heldBack(ctx: Context, host: LaptopHost): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  try {
+    const { reply } = await readTickets(ctx, host, ["dev"]);
+    for (const t of reply.tickets) {
+      // Only a ticket the mirror alone holds: one that still waits for another ticket is not lifted by a refresh.
+      if (t.retained !== true || !(t.dependsOn ?? []).every((x) => x.satisfied)) continue;
+      for (const name of t.repositories ?? []) out.set(name, [...(out.get(name) ?? []), t.id]);
+    }
+  } catch {}
+  return out;
 }
 
 // null when refreshed; the reason otherwise. A cloud host never gets the agent.

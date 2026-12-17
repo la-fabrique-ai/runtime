@@ -93,7 +93,9 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
       const on = t.dependsOn ?? [];
       const gone = on.find((x) => x.status === "cancelled");
-      const dep = on.length === 0 ? "" : gone ? `  (${gone.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
+      // Une attente satisfaite ne s'affiche plus (T-28.2) ; retenu par le seul miroir, la ligne le dit.
+      const allDone = on.every((x) => x.satisfied);
+      const dep = on.length === 0 ? "" : gone ? `  (${gone.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : allDone ? (t.retained === true ? `  (held back, not launched: ${t.mirrorWait ?? "its repository mirror is not up to date yet"})` : "") : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
       const pend = (t.pendingFixes ?? 0) > 0 ? `  (${t.pendingFixes} review fix${t.pendingFixes === 1 ? "" : "es"} deposited, waits for ${t.pendingWait ?? "the first safe moment"})` : "";
       const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
       ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${b}`));

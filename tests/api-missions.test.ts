@@ -1624,14 +1624,14 @@ test("refresh: a fetch that times out is reported under failed with its time lim
 test("base: the repository's default branch and whether the origin mirror has it, without a journal line; an executor may not ask", async () => {
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA), tipRule(repoOriginMirror("web"), "refs/heads/release", null)]);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null });
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null, deployKey: false, refreshWithinMs: null });
   recordBase("api", null);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null, deployKey: false, refreshWithinMs: null });
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
-  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null }));
+  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null }));
 });
 
 test("base: a repository the human's machine pushes says when the last push was received (pushedAt), null before the first; another one has no such field", async () => {
@@ -1651,10 +1651,10 @@ test("base with contains says which of the merge commits the mirror's branch hol
   recordBase("web", "main");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), anc(HELD, 0), anc(LACKING, 1)]);
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", contains: [HELD, LACKING] }),
-    { ok: true, base: "main", present: true, fetchedAt: null, contains: [HELD] });
+    { ok: true, base: "main", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null, contains: [HELD] });
   assert.equal((await call(CONTROL, { op: "base", repository: "web", contains: ["main"] })).ok, false);
   await withHost(async (host) => assert.deepEqual(await host.base("web", "main", [HELD, LACKING]),
-    { base: "main", present: true, fetchedAt: null, contains: [HELD] }));
+    { base: "main", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null, contains: [HELD] }));
 });
 
 // T-28 : une pile de plus de BASE_CONTAINS_MAX commits se demande par morceaux, que l'hôte accepte chacun.

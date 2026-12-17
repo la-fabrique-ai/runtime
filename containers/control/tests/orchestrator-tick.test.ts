@@ -139,10 +139,14 @@ class FakeHost implements HostApi {
   pushedAt: number | null | undefined = undefined;
   // T-28 : les commits de fusion que le miroir contient (parmi ceux qu'on lui demande) ; `undefined` : un hôte qui ne le dit pas.
   mirrorHolds: string[] | undefined = undefined;
-  async base(_repository?: string, _branch?: string, contains?: string[]): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[] }> {
+  // T-28.2 : ce que l'hôte dit de la clé de déploiement et du délai de son rafraîchissement ; `undefined` : un hôte qui ne le dit pas.
+  deployKey: boolean | undefined = undefined;
+  refreshWithinMs: number | null = null;
+  async base(_repository?: string, _branch?: string, contains?: string[]): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[]; deployKey?: boolean; refreshWithinMs?: number | null }> {
     return {
       base: "main", present: true, ...(this.fetchedAt !== undefined && { fetchedAt: this.fetchedAt }),
       ...(this.pushedAt !== undefined && { pushedAt: this.pushedAt }),
+      ...(this.deployKey !== undefined && { deployKey: this.deployKey, refreshWithinMs: this.refreshWithinMs }),
       ...(this.mirrorHolds !== undefined && contains !== undefined && { contains: contains.filter((o) => this.mirrorHolds!.includes(o)) }),
     };
   }
@@ -2000,6 +2004,40 @@ test("a repository where the awaited tickets have no sub-task is not held back, 
   host.fetchedAt = 500; // avant l'instant de l'attente satisfaite
   const r = await turn({ tickets, host, cursor: memCursor(), satisfied: new Map(), now: () => 5000 });
   assert.equal(assignedTo(r).includes("T-4.1"), true);
+});
+
+// T-28.2 : le conseil est celui du dépôt ; une retenue que l'hôte lève seul n'est un problème qu'au-delà de son délai.
+test("a hold the host lifts by itself is a wait, not a problem, until its delay is over; a repository without a key is a problem at once", async () => {
+  const { tickets } = await setup();
+  await waiter(tickets, ["T-1"]);
+  await mergedWithCommits(tickets, "T-1", MERGE);
+  const host = new FakeHost(["a", "b", "c"]);
+  host.mirrorHolds = [];
+  host.deployKey = true;
+  host.refreshWithinMs = 600_000;
+  const satisfied = new Map<string, number>();
+  let clock = 1000;
+  const run = () => turn({ tickets, host, cursor: memCursor(), satisfied, now: () => clock });
+  const first = await run();
+  assert.equal(assignedTo(first).includes("T-3.1"), false);
+  assert.deepEqual(first.problems.filter((p) => p.ticket === "T-3"), []);
+  assert.deepEqual(first.mirrorWaits.map((w) => w.ticket), ["T-3"]);
+  // Le délai annoncé est passé : c'est un problème, qui ne dit plus d'attendre l'hôte.
+  clock = 1000 + 600_001;
+  const late = await run();
+  assert.equal(late.mirrorWaits.length, 0);
+  const problem = late.problems.find((p) => p.ticket === "T-3");
+  assert.match(problem?.text ?? "", /should have refreshed it within 10 minutes/);
+  // Sans clé : seul le geste de l'humain lève la retenue, dit tout de suite.
+  host.deployKey = false;
+  host.refreshWithinMs = null;
+  satisfied.clear();
+  const manual = await run();
+  assert.equal(manual.mirrorWaits.length, 0);
+  assert.match(manual.problems.find((p) => p.ticket === "T-3")?.text ?? "", /run forge sync$/);
+  // Le miroir a la fusion : il part.
+  host.mirrorHolds = [MERGE];
+  assert.deepEqual(assignedTo(await run()), ["T-3.1"]);
 });
 
 test("a ticket whose awaited ticket is cancelled does not start, and the problem names it", async () => {

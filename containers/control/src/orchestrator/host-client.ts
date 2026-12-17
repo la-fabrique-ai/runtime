@@ -67,7 +67,11 @@ export interface HostApi {
   // Absent d'un hôte plus ancien ou d'un dépôt qui n'est pas poussé.
   // `contains` (T-28) : ceux des commits donnés que la branche du miroir contient ; absent d'un hôte plus ancien,
   // et quand aucun commit n'est donné.
-  base(repository: string, branch?: string, contains?: string[]): Promise<{ base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[] }>;
+  // `deployKey` et `refreshWithinMs` (T-28.2) : le dépôt a une clé de déploiement (l'hôte le rafraîchit seul) et le
+  // délai au plus d'un rafraîchissement, null sans clé ; absents d'un hôte plus ancien : le conseil dit les deux gestes.
+  base(repository: string, branch?: string, contains?: string[]): Promise<{
+    base: string | null; present: boolean; fetchedAt?: number | null; pushedAt?: number | null; contains?: string[]; deployKey?: boolean; refreshWithinMs?: number | null;
+  }>;
   // Les branches que l'hôte a déjà vues (le miroir des agents, ou une fiche de
   // branche) : une sous-tâche dont la branche a été vue n'est jamais annulée.
   seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]>;
@@ -352,11 +356,15 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
         if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
         if (r.pushedAt !== undefined && r.pushedAt !== null && typeof r.pushedAt !== "number") throw new Error("base invalide");
         if (r.contains !== undefined && !(Array.isArray(r.contains) && r.contains.every(isStr))) throw new Error("base invalide");
+        if (r.deployKey !== undefined && typeof r.deployKey !== "boolean") throw new Error("base invalide");
+        if (r.refreshWithinMs !== undefined && r.refreshWithinMs !== null && typeof r.refreshWithinMs !== "number") throw new Error("base invalide");
         return {
           base: r.base as string | null, present: r.present,
           ...(r.fetchedAt !== undefined && { fetchedAt: r.fetchedAt as number | null }),
           ...(r.pushedAt !== undefined && { pushedAt: r.pushedAt as number | null }),
           ...(r.contains !== undefined && { contains: r.contains as string[] }),
+          ...(r.deployKey !== undefined && { deployKey: r.deployKey as boolean }),
+          ...(r.refreshWithinMs !== undefined && { refreshWithinMs: r.refreshWithinMs as number | null }),
         };
       });
       if (contains === undefined || contains.length === 0) return ask(false);
