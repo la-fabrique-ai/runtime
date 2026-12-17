@@ -324,7 +324,7 @@ the next publication. The button is not shown for a ticket already done or
 cancelled. If forge does not confirm, the console says so and reads the
 ticket again.
 
-**The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket.
+**The review report.** In Validation, the review report comes first (what needs your attention, then what was done and verified), then the proposed title of each pull request; the comments stay on the ticket. A sub-task an agent returned as without object (`forge-team no-object`) is a line of "needs your attention" with the agent's reason, a fix you asked for first; the console shows nothing else for it, the sub-task being `cancelled`.
 
 **Review before shipping.** In Validation, choose **Relire** to open a
 visible terminal running `forge fetch <ticket> --host <host>`. Read the

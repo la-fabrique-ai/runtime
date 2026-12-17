@@ -14,11 +14,12 @@ bridge's address, with a secret of its own that the host created with the
 VM and put in it (a file of mode 600).
 
 The orchestrator assigns, releases and reads the executors' state through it.
-An executor has two verbs, through the command `forge-team`:
+An executor has three verbs, through the command `forge-team`:
 
 | Command | What it does |
 |---|---|
 | `forge-team done` | The mission is finished: the host checks that `agent/<sub-task>` has commits beyond its base, copies it to the agents' mirror and records it |
+| `forge-team no-object` | The sub-task has nothing to change (its target is gone, or its base already does it): the reason is read on standard input, and the mission is handed back. The host copies nothing; the orchestrator writes the reason in the ticket, closes the sub-task as without object and frees the executor. The executor returns only the mission it holds, never another; a QA mission is not returned this way. `done` refuses a branch with nothing committed beyond its base and names this verb |
 | `forge-team status` | The mission the executor holds, or none |
 
 The host knows who calls by the socket the request arrived on, or by a VM's
@@ -230,7 +231,7 @@ does not offer VMs and `forge team up` refuses them. See "VM support" in
 | An agent sends code or tokens out | Accepted in the default open mode. Strict mode limits egress to your allowlist |
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge-host hc-exec` serves only the project's containers, from your SSH session, never from a container |
-| An agent abuses the channel to the host | An executor's socket answers three verbs, `ask`, `done` and `status` (`ask` and `done` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
+| An agent abuses the channel to the host | An executor's socket answers four verbs, `ask`, `done`, `no-object` and `status` (`ask`, `done` and `no-object` hand the mission back, nothing more); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
 | An agent edits the tickets | The ticket base and the orchestrator's state (its cursor) are mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
 | An agent rewrites a brief or plants a file in a deposit | The brief store is mounted read-only for the Pilot; it writes a brief only through the orchestrator's `write-brief`, checked and bounded, and a pull never overwrites a file you changed. A deposit is checked entry by entry before it replaces a set: no link, no path leaving it, bounded. Executors get only their ticket's briefs, read-only |
 | A stranger writes to the Pilot through GitHub | `forge comments` imports only your comments and those of accounts with write access to the repository, never a bot's, capped and stored as text in the ticket; what it leaves out never leaves your machine; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |

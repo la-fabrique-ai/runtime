@@ -382,6 +382,23 @@ writing that answer file yourself. At its next turn the orchestrator hands the
 sub-task out again, as a mission that resumes, with every answer given so far.
 Nothing a developer writes reaches the control container.
 
+When a sub-task has nothing to change (a replacement whose only commit is
+already in its base, a fix whose target an earlier commit of the stack
+removed), the developer returns it with `forge-team no-object`, the reason on
+standard input, instead of ending its turn with nothing handed in. The
+orchestrator writes the reason in the ticket as a note whose first line is
+`[forge no-object] <sub-task>`, answers the sub-task's open requests (a
+question it asked before no longer holds the ticket), sets the sub-task
+`cancelled` (it leaves its stack: with no commit there is no pull request),
+frees the executor, and the ticket goes on. The QA is given each reason as
+quoted data, not as a fact, and checks in the code that what the sub-task
+asked for is held; a sub-task it finds not held is a defect. A fix you asked
+for that is returned this way comes first in the review report, under "needs
+your attention", with the agent's reason. The replacement the host makes
+without an agent follows the same rule: a branch whose commits are all in its
+base is closed as without object, with no mission, unless it has a pull
+request, which then waits for `forge sync` to note the merge.
+
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
 a comment whose first line, `[forge report] <sub-task>`, names its sub-task:
