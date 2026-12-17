@@ -535,6 +535,13 @@ Written while the ticket is already in `human-review` or `pr-review`, the note a
 rewrites the filed report with the line added there, so the report you read is never older than the spec.
 Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.
 
+**Follow-up proposal.** The QA may group the minor points it does not hold the ticket for into a proposal of a
+follow-up ticket (a title, the points with their file, an advised priority, why it groups them). It is stored in the
+ticket and shown in the review report, in `forge ticket <id>` and in the console, as text written by an agent: nothing
+is created until you accept it (`forge ticket <id> follow-up accept`, or the console). Accepted, it becomes a `todo`
+ticket of the same repositories that waits for this one, so it starts from it; or, when the proposal names a `todo`
+ticket not yet started, the points are added to it. Refused, nothing is created and the points stay in the report.
+
 ## Your review
 
 `forge tickets` lists the tickets under way and says which wait for you
