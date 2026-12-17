@@ -8,7 +8,7 @@ import { hashFile, listSet, unpackArchive, type SentFile } from "../../../../sha
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExec, remoteExecFiles } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
-import { type BriefsOptions, readRecord, writeRecord } from "../../services/briefs/local.ts";
+import { type BriefsOptions, briefOf, filesOf, readRecord, versionsOf, writeRecord } from "../../services/briefs/local.ts";
 
 export async function pull(ctx: Context, dir: string, set: string, opts: BriefsOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);
@@ -52,7 +52,26 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
       ctx.out(`  ${printable(f.path)}`);
     }
     const sent: SentFile[] = incoming.map((f) => ({ path: f.path, hash: f.hash }));
-    writeRecord(dir, { set, host: host.name, files: { ...known, ...Object.fromEntries(sent.map((f) => [f.path, f.hash])) } });
+    const files = { ...known, ...Object.fromEntries(sent.map((f) => [f.path, f.hash])) };
+    const versions = versionsOf(record);
+    // The version seen of a brief is the host's only when this folder holds exactly what the host holds of it:
+    // pull brings back what the Pilot wrote, never the rest, so a brief the host changed in other files stays unseen.
+    try {
+      const v = await remoteExec(ctx, host, ["forge-host", "team", "briefs-versions", set]);
+      if (v.code === 0) {
+        const theirs = (JSON.parse(v.stdout.trim().split("\n").at(-1) ?? "{}") as { entries?: Record<string, { version: number; files: Record<string, string> }> }).entries ?? {};
+        const here = await filesOf(ctx, dir);
+        for (const [name, e] of Object.entries(theirs)) {
+          const mine = here.filter((p) => briefOf(p) === name);
+          const same = mine.length === Object.keys(e.files).length && mine.every((p) => e.files[p] === hashFile(join(dir, p)));
+          if (same) {
+            versions[name] = e.version;
+            for (const p of mine) files[p] = e.files[p]!;
+          }
+        }
+      }
+    } catch { /* a host before versions: nothing seen is recorded, and its push is refused until it is updated */ }
+    writeRecord(dir, { set, host: host.name, files, versions });
     const c = await remoteExec(ctx, host, ["forge-host", "team", "briefs-sent", set], JSON.stringify(sent));
     if (c.code !== 0) throw new ForgeError(`the files are written, but ${host.name} did not record it: ${c.stderr.trim()}; pull again`);
     ctx.out(incoming.length === 0 ? `${set}: nothing written by the Pilot since your last pull.`
