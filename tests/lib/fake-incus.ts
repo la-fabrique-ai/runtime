@@ -222,6 +222,14 @@ export class FakeIncus {
     return expanded;
   }
 
+  // The instance's config with its profiles' under it, as `expanded_config` (the local key wins).
+  expandedConfig(project: string, name: string): Config {
+    const inst = this.instances.get(project)!.get(name)!;
+    const expanded: Config = {};
+    for (const profile of inst.profiles) Object.assign(expanded, this.profiles.get(project)?.get(profile)?.config ?? {});
+    return Object.assign(expanded, inst.config);
+  }
+
   // One instance as `list -f json` shows it. A stopped instance has no
   // address (its DHCP lease remains, see `network list-leases`).
   private listed(p: string, i: InstanceState): Record<string, unknown> {
@@ -232,6 +240,7 @@ export class FakeIncus {
       name: i.name, status: i.status, type: i.vm ? "virtual-machine" : "container",
       config: i.config, devices: i.devices, profiles: i.profiles,
       expanded_devices: this.expandedDevices(p, i.name),
+      expanded_config: this.expandedConfig(p, i.name),
       state: { network: { [nic]: { addresses }, lo: { addresses: [{ family: "inet", address: "127.0.0.1" }] } } },
     };
   }
