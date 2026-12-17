@@ -66,3 +66,8 @@ Proposal for sub-task 2 (a value, not a phrase):
 
 ## What was not measured
 One ticket, one run; no brief or spec in the prompt; no re-review after a fix; no checks run alongside. Codex and OpenCode sub-agent model inheritance was not checked.
+
+## Corrections after the human's review (T-52.10)
+
+- Accepting and refusing a follow-up proposal are not concurrent: the orchestrator runs the verbs of one ticket one after the other, on both channels (`inTurn`, `containers/control/src/orchestrator/channel.ts`), so an accept and a refuse on the same proposal cannot interleave.
+- `containers/common/forge-team`, a critical file, is in the difference of the whole stack against the base, and the review of that file is a human one. Its change (`--pr-texts-file`) comes from T-49, under this ticket; T-52's own sub-tasks do not touch it.
