@@ -1653,3 +1653,48 @@ test("usage: the session launched before the run began is read in the executor; 
   assert.equal((await call(E1, { op: "usage", executor: E1, since: "2026-12-09T10:00:05Z" })).ok, false);
   assert.equal((await call(CONTROL, { op: "usage", executor: E1, since: "yesterday" })).ok, false);
 });
+
+// T-26 : forge tape une ligne qu'il écrit dans la session de la QA qui s'arrête ; seul le contrôle
+// a ce verbe, et la requête ne porte que des ids (le texte est celui de l'hôte).
+test("tell: only the control has it, and only with ids; the executor's session gets the host's own line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  // Une session qui ne tient pas la QA de ce ticket n'est pas prévenue.
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa", ticket: "T-9" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
+  const reply = await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] });
+  assert.deepEqual(reply, { ok: true, told: true });
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("[forge] qa: stop.") && sent.includes("T-2"), String(sent));
+  // Un exécuteur n'a pas ce verbe ; un ticket ou une cible hors forme sont refusés, sans rien taper.
+  assert.deepEqual(await call(E1, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: false, error: "tell is not a verb of the executor container" });
+  setup([]);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "qa-stopped", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-created", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
+  const before = d.journal.entries().length;
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: true });
+  const added = d.journal.entries().slice(before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].op, "tell");
+  assert.equal(added[0].outcome, "ok");
+  assert.equal(added[0].to, E1);
+  assert.equal(added[0].caller, CONTROL);
+  assert.equal(added[0].summary, "qa-stopped T-2");
+  assert.equal(added[0].text, null);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("[forge] qa: stop."));
+  // Refused (a form that is wrong): journaled as refused.
+  await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] });
+  assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
+});

@@ -109,6 +109,12 @@ class FakeHost implements HostApi {
   async usage(): Promise<null> {
     return null;
   }
+  // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
+  notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
+  async notify(to: string, what: "qa-stopped" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
+    this.notices.push({ to, what, ticket, subtasks });
+    return true;
+  }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
     return branches.map((b) => ({ branch: b.branch, seen: false }));
@@ -2054,4 +2060,93 @@ test("T-24: a QA ok writes one review report, the human's attention first; a rep
   cursor.value = 0;
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]")).length, 1);
+});
+
+// T-26: a review deposited while the ticket was busy is created before the QA, which then runs once.
+const deposit = (tickets: Connector) =>
+  tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText([{ fixes: "T-2.1", title: "T fix it", text: "fix it" }]) });
+const fixesOf = async (tickets: Connector) => (await tickets.listSubtasks({ ticket: "T-2" })).filter((s) => s.kind === "fix");
+
+test("a review deposited during a replacement is created when the replacement ends, before the QA; the Pilot is woken", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await deposit(tickets);
+  await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 1);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.ok(!host.assigned.some((a) => a.mission.kind === "qa"), "no QA on a stack that is about to change");
+  assert.equal(host.notices.length, 1);
+  assert.equal(host.notices[0]!.to, "pilot");
+  assert.equal(host.notices[0]!.what, "fixes-created");
+  assert.equal(host.notices[0]!.subtasks.length, 1);
+  // Replayed, nothing is created twice.
+  await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 1);
+  assert.equal(host.notices.length, 1);
+});
+
+test("a QA under way when the review arrives is told to stop, keeps its grace, then is released and the fixes are created", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  const qaStopping = new Map<string, number>();
+  let at = 1_000_000;
+  const deps = () => ({ tickets, host, cursor, qaStopping, now: () => at });
+  await turn(deps());
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+  await deposit(tickets);
+  await turn(deps());
+  assert.deepEqual(host.notices.map((n) => [n.to, n.what]), [["a", "qa-stopped"]]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal((await fixesOf(tickets)).length, 0);
+  // Inside the grace: nothing more, the agent is not told twice.
+  at += 60_000;
+  await turn(deps());
+  assert.equal(host.notices.length, 1);
+  assert.equal((await fixesOf(tickets)).length, 0);
+  // After it: released, fixes created, ticket back to dev.
+  at += 10 * 60_000;
+  await turn(deps());
+  assert.equal((await fixesOf(tickets)).length, 1);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.ok(host.calls.includes("release a"));
+  assert.ok(host.notices.some((n) => n.to === "pilot" && n.what === "fixes-created"));
+  assert.equal(host.executors[0]!.mission?.kind === "qa", false);
+});
+
+test("a QA told to stop that reports its findings in time keeps them; the review is created once their fix is done, before the next QA", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  const qaStopping = new Map<string, number>();
+  const deps = () => ({ tickets, host, cursor, qaStopping, now: () => 1_000_000 });
+  await turn(deps());
+  await deposit(tickets);
+  await turn(deps());
+  host.qaDone("a", { verdict: "ko", defects: [{ subtask: "T-2.2", text: "the list is empty" }] });
+  await turn(deps());
+  const defect = await fixesOf(tickets);
+  assert.deepEqual(defect.map((f) => f.fixes), ["T-2.2"]);
+  assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-2" })).comments).length, 1);
+  await tickets.setSubtaskStatus({ id: defect[0]!.id, status: "done" });
+  host.executors[0]!.mission = null;
+  await turn(deps());
+  assert.deepEqual((await fixesOf(tickets)).map((f) => f.fixes).sort(), ["T-2.1", "T-2.2"]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-2" })).comments).length, 0);
+  assert.equal(host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
+});
+
+test("a ticket that comes back to human-review after a first review wakes the Pilot; its first review does not", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal(host.notices.length, 0);
+  // A replacement and a second QA: the Pilot, who may wait for the human, is told by forge.
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await backInQa(tickets, host);
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(host.notices.map((n) => [n.to, n.what, n.ticket]), [["pilot", "returned", "T-2"]]);
+  // Replayed, it is not told twice.
+  await turn({ tickets, host, cursor });
+  assert.equal(host.notices.length, 1);
 });

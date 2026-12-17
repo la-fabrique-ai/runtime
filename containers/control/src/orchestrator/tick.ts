@@ -21,7 +21,7 @@ import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, proposalsToWrite, reviewOf, REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
-import { pendingReviews } from "../../../../shared/src/ticket/deposit.ts";
+import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { mirrorStale, waitsOf } from "./waits.ts";
 import { fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
@@ -52,7 +52,30 @@ export type TickReport = {
 };
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean };
+// `pending` : les revues de l'humain déposées dont les correctifs ne sont pas encore créés (T-26).
+type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[] };
+
+// Le temps laissé à l'agent de QA, prévenu que sa QA n'a plus d'objet, pour rendre les
+// constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
+const QA_STOP_GRACE_MS = 5 * 60_000;
+
+// Créer les correctifs de revues déposées (T-26) : forge agit seul, une fois par revue (elle est
+// marquée créée), le ticket repasse `dev`, et le Pilote est réveillé sur ce qui a été créé pour le
+// dire à l'humain. Le réveil est au mieux : un Pilote absent ne défait rien.
+async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, reviews: Review[]): Promise<void> {
+  const ids: string[] = [];
+  let now = ticket;
+  for (const review of reviews) {
+    ids.push(...(await applyReview(tickets, now, review)));
+    now = { ...now, status: "dev" };
+  }
+  if (ids.length === 0) return;
+  try {
+    await host.notify("pilot", "fixes-created", ticket.id, [...new Set(ids)]);
+  } catch (e) {
+    if (!(e instanceof HostError)) throw e;
+  }
+}
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
 // des virgules (`12 14,15`). Un fichier absent ou illisible vaut 0 : tout est
@@ -237,6 +260,9 @@ type TickDeps = {
   // Pour chaque ticket qui attend d'autres tickets, l'instant où ce tour-ci les a vus tous
   // `done` (en mémoire : un redémarrage l'oublie, et le miroir doit alors être rafraîchi de nouveau).
   satisfied?: Map<string, number>;
+  // Les tickets dont l'agent de QA a été prévenu que sa QA s'arrête (T-26), avec l'instant du
+  // message (en mémoire : un redémarrage le redit, une fois).
+  qaStopping?: Map<string, number>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -319,6 +345,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const silent = d.silent ?? new Map<string, number>();
   const restarts = d.restarts ?? new Map<string, number>();
   const working = d.working ?? new Map<string, number>();
+  const qaStopping = d.qaStopping ?? new Map<string, number>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -412,7 +439,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
       picture.push({
         ticket, subtasks, requests: await tickets.listRequests({ ticket: ticket.id }),
-        merged: mergedOf(comments), reviewed: wasReviewed(comments),
+        merged: mergedOf(comments), reviewed: wasReviewed(comments), pending: pendingReviews(comments),
       });
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
@@ -441,6 +468,47 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
   const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
+
+  // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
+  // ses correctifs est arrêté. L'agent de QA tenu est prévenu une fois et garde QA_STOP_GRACE_MS
+  // pour rendre ses constats (leur compte rendu est lu au tour suivant, le ticket étant encore
+  // en `qa`) ; passé le délai, ou sans agent, les correctifs sont créés, le ticket repasse `dev`
+  // et la mission de QA est libérée. La QA de la pile corrigée repasse sur tout.
+  for (const entry of picture) {
+    const { ticket } = entry;
+    if (ticket.status !== "qa" || entry.pending.length === 0) continue;
+    try {
+      const holder = executors.find((e) => e.mission?.kind === "qa" && e.mission.ticket === ticket.id);
+      if (holder !== undefined && holder.session !== "done") {
+        const since = qaStopping.get(ticket.id);
+        if (since === undefined) {
+          qaStopping.set(ticket.id, now());
+          try {
+            await host.notify(holder.name, "qa-stopped", ticket.id);
+          } catch (e) {
+            if (!(e instanceof HostError)) throw e;
+          }
+          continue;
+        }
+        if (now() - since < QA_STOP_GRACE_MS) continue;
+      }
+      qaStopping.delete(ticket.id);
+      await createPending(tickets, host, ticket, entry.pending);
+      ticket.status = "dev";
+      entry.pending = [];
+      entry.subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      if (holder !== undefined) {
+        await releaseRun(tickets, host, report, holder.name, ticket.id);
+        holder.mission = null;
+      }
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: review fixes: ${message(e)}`);
+    }
+  }
+  for (const id of [...qaStopping.keys()]) {
+    if (!picture.some((p) => p.ticket.id === id && p.ticket.status === "qa" && p.pending.length > 0)) qaStopping.delete(id);
+  }
 
   // 3. Reprise. Tout se recalcule depuis la photographie à chaque tour : un
   // évènement traité à moitié (crash, hôte muet) est rattrapé ici.
@@ -513,10 +581,19 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
   // Un ticket dont toutes les sous-tâches (au moins une) sont `done` passe `qa`.
-  for (const { ticket, subtasks } of picture) {
+  for (const entry of picture) {
+    const { ticket, subtasks } = entry;
     if (ticket.status !== "dev") continue;
     if (!finished(subtasks) || waiting.has(ticket.id)) continue;
     try {
+      // Des correctifs déposés pendant le développement ou le replacement sont créés avant la QA
+      // (T-26) : elle ne tourne qu'une fois, sur la pile corrigée.
+      if (entry.pending.length > 0) {
+        await createPending(tickets, host, ticket, entry.pending);
+        entry.pending = [];
+        entry.subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+        continue;
+      }
       await tickets.setTicketStatus({ id: ticket.id, status: "qa" });
       ticket.status = "qa";
     } catch (e) {
@@ -818,6 +895,15 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
     }
   }
   await tickets.setTicketStatus({ id: ev.ticket, status: outcome === "fixes" ? "dev" : "human-review" });
+  // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
+  // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
+  if (outcome !== "fixes" && !marked && wasReviewed(comments)) {
+    try {
+      await host.notify("pilot", "returned", ev.ticket);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+    }
+  }
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
@@ -1147,11 +1233,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
       const waiting = pendingReviews(comments);
       if (waiting.length > 0) {
-        let now = ticket;
-        for (const review of waiting) {
-          await applyReview(tickets, now, review);
-          now = { ...now, status: "dev" };
-        }
+        await createPending(tickets, host, ticket, waiting);
         touched.add(ticket.id);
         continue;
       }

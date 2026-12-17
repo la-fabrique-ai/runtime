@@ -340,9 +340,10 @@ it.
 (an answer, a review); `forge ticket <id>` reads one whole. `forge fetch <ticket>` brings
 its branches to your clone and shows its stack with the command that reads it
 (see [Get the work back](#get-the-work-back)). Tell the Pilot your review (`forge pilot <ticket>`):
-it sorts each point with you (a fix of a sub-task, a new sub-task, or a new
-ticket for what does not hold this one), and creates them only once you
-agree. Any fix sends the ticket through development, the rebases and the QA
+it sorts each point (a fix of a sub-task, a new sub-task, or a new
+ticket for what does not hold this one). Your review is an order: the Pilot
+creates them and tells you what it created and how it split them; it asks you
+for more only on a precise point it doubts, which it names, and the rest does not wait. Any fix sends the ticket through development, the rebases and the QA
 again before it comes back to you.
 
 Your review is written in the ticket as soon as the Pilot files its fixes
@@ -350,7 +351,14 @@ Your review is written in the ticket as soon as the Pilot files its fixes
 and the console find it. A ticket that is busy (a rebase after another ticket was merged,
 or a QA running) takes the fixes too: forge keeps them in the ticket and creates them
 at the first safe moment, once, without a further gesture from you or the Pilot (the
-ticket is then in review: `[forge fixes] created`). Until then `forge tickets`,
+ticket is then in review: `[forge fixes] created`). A fix deposited while a replacement
+runs is created when it ends, before the QA, which then runs once on the corrected
+stack. A QA already under way is useless: its agent is told to stop and report the
+findings it has (the QA's verdict and defects are kept), has five minutes to do so,
+then its mission is released, the fixes are created and the ticket goes back to `dev`.
+On a ticket in development, a question of yours still open holds the fixes until you answer.
+When forge creates the fixes on its own, it wakes the Pilot with a line that names them,
+so that you are told; you never have to call the Pilot back. It also wakes the Pilot when a ticket that was already reviewed comes back to `human-review` after a replacement and a QA, so that a review you gave and it had not yet filed is filed then. Until then `forge tickets`,
 `forge ticket`, `forge team status` and the console say how many fixes are deposited and
 not yet created, with what they wait for: the end of a replacement, of the current
 development, the QA delay, your answer to a request, or the next orchestrator turn. A review

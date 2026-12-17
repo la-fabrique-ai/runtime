@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../services/git/branch-records.ts";
-import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession } from "../services/sessions/hc-session.ts";
+import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
@@ -107,21 +107,25 @@ export type MissionRequest =
   // Ce qu'a consommé la session Claude Code d'un exécuteur qui tenait une mission
   // à l'instant `since` (le début d'un passage) : des totaux par modèle, jamais la
   // transcription (les passages d'agents du Studio, lot 2 des métriques).
-  | { op: "usage"; executor: string; since: string };
+  | { op: "usage"; executor: string; since: string }
+  // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
+  // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
+  // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
+  | { op: "tell"; to: string; what: "qa-stopped" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage"],
+  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"],
   stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
-  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa"] as const;
@@ -402,6 +406,16 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       }
       return { op: "usage", executor, since };
     }
+    case "tell": {
+      const { to: target, what, ticket, subtasks } = json;
+      if (what !== "qa-stopped" && what !== "fixes-created" && what !== "returned") throw new ForgeError("tell: what must be qa-stopped, fixes-created or returned");
+      if (what === "qa-stopped" ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
+        throw new ForgeError(`tell: ${what} goes to ${what === "qa-stopped" ? "an executor (agent-executor-<n>)" : "the pilot"}`);
+      }
+      if (!isTicketId(ticket)) throw new ForgeError("tell: ticket must be a ticket id");
+      if (!Array.isArray(subtasks) || subtasks.length > 50 || !subtasks.every(isSubtaskId)) throw new ForgeError("tell: subtasks must be up to 50 sub-task ids");
+      return { op: "tell", to: target as string, what, ticket, subtasks: subtasks as string[] };
+    }
     case "events": {
       const after = json.after;
       if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
@@ -558,7 +572,9 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req) : null,
+    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
+      // Un `tell` : ce qui est dit et de quel ticket, jamais la ligne tapée (l'hôte l'écrit, mais le journal garde des faits).
+      : req?.op === "tell" ? `${req.what} ${req.ticket}` : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -575,6 +591,18 @@ let pilotNotices: Promise<unknown> = Promise.resolve();
 function notifyPilot(ctx: Context, line: string): void {
   pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
 }
+
+// Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
+export const qaStoppedNotice = (ticket: string): string =>
+  `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
+  "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
+export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
+  `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
+  "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
+
+export const returnedNotice = (ticket: string): string =>
+  `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
+  "(it is an order, the ticket is open to it); otherwise tell the human the ticket is ready for review. Never ask the human to wake you.";
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
@@ -620,6 +648,27 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
     case "events":
       return events(d, req.after);
+    case "tell": {
+      // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
+      let told = false;
+      try {
+        if (req.what === "fixes-created" || req.what === "returned") {
+          notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          told = true;
+        } else {
+          requireExecutor(req.to);
+          // Seule la session qui tient la QA de ce ticket est prévenue.
+          const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
+          if (held === "unreadable" || held === null || held.kind !== "qa" || held.ticket !== req.ticket) throw new ForgeError(`${req.to} does not hold the QA of ${req.ticket}`);
+          await typeNotice(bounded(d.ctx), req.to, qaStoppedNotice(req.ticket));
+          told = true;
+        }
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+      }
+      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
+      return { reply: () => ({ ok: true, told }) };
+    }
     case "usage": {
       requireExecutor(req.executor);
       const usage = await sessionUsage(bounded(d.ctx), req.executor, req.since);
