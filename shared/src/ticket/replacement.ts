@@ -31,7 +31,7 @@ export function replacementsOf(comments: readonly { author: string; kind: string
 export type ReplaceSubtask = {
   id: string; repository: string; position: number; rank: number; status: string; kind: string;
   reason?: string | null;
-  runs?: { executor: string; endedAt: string | null }[];
+  runs?: { executor: string; endedAt: string | null; kind?: string; startedAt?: string }[];
 };
 
 /** Ce qu'une sous-tâche attend ; `null` pour celle qui n'attend rien de particulier. */
@@ -44,6 +44,8 @@ export type Waits =
 
 const LIVE = new Set(["ready", "in-dev"]);
 const rebase = (s: ReplaceSubtask) => s.reason === "rebase";
+// `runs` absent (un hôte d'avant) : on ne sait pas, on ne dit rien.
+const neverStarted = (s: ReplaceSubtask) => s.status === "ready" && !rebase(s) && s.runs !== undefined && s.runs.length === 0;
 const isLiveRebase = (s: ReplaceSubtask) => rebase(s) && LIVE.has(s.status);
 
 /** Le replacement de la pile : la branche qui l'occupe, celles déjà faites, celles qui viennent. */
@@ -67,27 +69,36 @@ export function replacementOf(ticketStatus: string, subtasks: readonly ReplaceSu
   const waits = new Map<string, Waits>();
   const live = subtasks.filter((s) => s.status !== "cancelled").sort(stackOrder);
   const current = live.find(isLiveRebase);
+  // Une sous-tâche finie garde sa raison `rebase` : elle ne dit pas à quel replacement. Le dernier travail du ticket,
+  // lui, le dit : la pile est à revérifier si c'est un rebase (une QA ou un correctif plus récent l'a déjà dépassé).
+  // Un hôte qui ne donne pas `kind` et `startedAt` des passages : on retombe sur la raison seule.
+  const runs = live.flatMap((s) => s.runs ?? []).filter((r) => r.kind !== undefined && r.startedAt !== undefined);
+  const lastRun = runs.reduce<(typeof runs)[number] | null>((m, r) => (m === null || r.startedAt! > m.startedAt! ? r : m), null);
+  const lastIsRebase = runs.length === 0 || lastRun?.kind === "rebase";
   const replaced = live.filter((s) => rebase(s) && s.status === "done");
   const none: StackReplacement = { state: "none", current: null, done: [], next: [], waitsForExecutor: false };
   if (current === undefined) {
     // Une sous-tâche replacée, pas encore revérifiée : le ticket est en dev ou en QA, la QA repasse sur toute la pile.
     // Une sous-tâche de correctif encore à faire (la QA a trouvé un défaut après) n'est pas un replacement à revérifier :
     // la raison `rebase` reste sur une sous-tâche finie, seule la pile entière finie le dit.
-    const recheck = replaced.length > 0 && live.every((s) => s.status === "done") && (ticketStatus === "dev" || ticketStatus === "qa");
+    const recheck = replaced.length > 0 && lastIsRebase && live.every((s) => s.status === "done") && (ticketStatus === "dev" || ticketStatus === "qa");
     for (const s of live) {
       if (recheck && rebase(s) && s.status === "done") waits.set(s.id, "recheck");
-      else if (s.status === "ready" && !rebase(s) && (s.runs ?? []).length === 0) waits.set(s.id, "never-started");
+      else if (neverStarted(s)) waits.set(s.id, "never-started");
     }
     return { waits, replacement: recheck ? { ...none, state: "recheck", done: replaced.map((s) => s.id) } : none };
   }
   const inDev = current.status === "in-dev";
   waits.set(current.id, inDev ? "replacing" : "replace-waiting");
-  const next = live.filter((s) => s.repository === current.repository && s.status === "done" && s.position > current.position);
+  // Sous la courante : déjà replacées ; au-dessus : leur tour vient. Une sous-tâche n'est jamais dans les deux.
+  const below = (s: ReplaceSubtask) => stackOrder(s, current) < 0;
+  const doneBelow = replaced.filter(below);
+  const next = live.filter((s) => s.repository === current.repository && s.status === "done" && stackOrder(s, current) > 0);
   for (const s of next) waits.set(s.id, "to-replace");
-  for (const s of live) if (!waits.has(s.id) && s.status === "ready" && !rebase(s) && (s.runs ?? []).length === 0) waits.set(s.id, "never-started");
+  for (const s of live) if (!waits.has(s.id) && neverStarted(s)) waits.set(s.id, "never-started");
   return {
     waits,
-    replacement: { state: inDev ? "running" : "waiting-executor", current: current.id, done: replaced.map((s) => s.id), next: next.map((s) => s.id), waitsForExecutor: !inDev },
+    replacement: { state: inDev ? "running" : "waiting-executor", current: current.id, done: doneBelow.map((s) => s.id), next: next.map((s) => s.id), waitsForExecutor: !inDev },
   };
 }
 

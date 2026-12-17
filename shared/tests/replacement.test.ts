@@ -37,3 +37,31 @@ test("a fix still to do after a replacement is not a replacement to recheck", ()
   assert.equal(replacement.state, "none");
   assert.equal(waits.has("T-1.1"), false);
 });
+
+const run = (kind: string, startedAt: string) => ({ executor: "e1", endedAt: startedAt, kind, startedAt });
+
+test("second replacement of a stack: a sub-task is never both replaced and to come", () => {
+  const { waits, replacement } = replacementOf("dev", [
+    sub("T-1.1", 1, "done", { reason: "rebase", runs: [run("dev", "2026-12-01"), run("rebase", "2026-12-05")] }),
+    sub("T-1.2", 2, "ready", { reason: "rebase", runs: [run("dev", "2026-12-02")] }),
+    sub("T-1.3", 3, "done", { reason: "rebase", runs: [run("rebase", "2026-12-05")] }),
+  ]);
+  assert.deepEqual(replacement, { state: "waiting-executor", current: "T-1.2", done: ["T-1.1"], next: ["T-1.3"], waitsForExecutor: true });
+  assert.equal(waits.get("T-1.3"), "to-replace");
+  assert.equal(waits.has("T-1.1"), false);
+});
+
+test("a QA after one replacement does not show it as to recheck; one after the last replacement shows", () => {
+  const stack = (qa: boolean) => [
+    sub("T-1.1", 1, "done", { reason: "rebase", runs: [run("rebase", "2026-12-05"), ...(qa ? [] : [])] }),
+    sub("T-1.2", 2, "done", { runs: [run("dev", "2026-12-02"), ...(qa ? [run("qa", "2026-12-06")] : [])] }),
+  ];
+  assert.equal(replacementOf("qa", stack(true)).replacement.state, "none");
+  assert.equal(replacementOf("qa", stack(true)).waits.has("T-1.1"), false);
+  assert.equal(replacementOf("qa", stack(false)).replacement.state, "recheck");
+});
+
+test("an old host without runs says nothing about never-started", () => {
+  const { waits } = replacementOf("dev", [sub("T-3.1", 1, "done"), sub("T-3.2", 2, "ready", { runs: undefined })]);
+  assert.equal(waits.size, 0);
+});
