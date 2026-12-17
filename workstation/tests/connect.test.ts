@@ -54,12 +54,15 @@ function studio(over: Record<string, unknown> = {}): { send: typeof fetch; seen:
   return { send, seen };
 }
 
-function fakeHost(studioLink: unknown = null): { rules: ExecRule[]; written: unknown[] } {
+const hello = (capabilities: string[]): ExecRule => ({ match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: "a".repeat(40), verbs: [], capabilities } })}\n` });
+
+function fakeHost(studioLink: unknown = null, capabilities: string[] = ["studio.write"]): { rules: ExecRule[]; written: unknown[] } {
   const written: unknown[] = [];
   const project = { repositories: { web: { repo: "o/web", deployKey: false, base: null } }, executors: { count: 1, memory: null }, control: { memory: null } };
   return {
     written,
     rules: [
+      hello(capabilities),
       { match: "'project-read'", stdout: `${JSON.stringify({ version: 1, project, studio: studioLink })}\n` },
       { match: "'studio-write'", stdout: `${JSON.stringify({ version: 1, connected: true })}\n`, respond: (o) => { written.push(JSON.parse(o?.input ?? "null")); } },
     ],
@@ -144,4 +147,15 @@ test("only an HTTPS origin is kept from what is pasted", () => {
   assert.equal(originOf(" https://Studio.example/backlogs/PLAN?x=1 "), "https://studio.example");
   assert.equal(originOf("http://studio.example"), null);
   assert.equal(originOf("https://u:p@studio.example"), null);
+});
+
+test("a host without the capability is refused before any question, and nothing is written (rule 5)", async () => {
+  for (const capabilities of [[], ["something.else"]]) {
+    const h = fakeHost(null, capabilities);
+    const ups: string[] = [];
+    const ctx = fakeContext({ rules: h.rules, answers: [] });
+    await assert.rejects(run(ctx, studio().send, ups), /does not have the Studio bridge.*forge update/);
+    assert.deepEqual(h.written, []);
+    assert.deepEqual(ups, []);
+  }
 });

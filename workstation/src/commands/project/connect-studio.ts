@@ -11,6 +11,7 @@ import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { StudioError, studioRequest, object, type Obj } from "../../../../shared/src/studio-http.ts";
 import { studioKey, studioOrganisation, studioOrganisationSlug, studioOrigin } from "../../../../shared/src/ticket/studio-source.ts";
 import { hostLine } from "../../services/host/host-line.ts";
+import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { cmdTeamLaptop } from "../team/index.ts";
 
@@ -189,6 +190,8 @@ export async function cmdConnect(ctx: Context, args: string[], opts: ConnectOpti
     ctx.err("forge connect studio asks its questions at a terminal: run it in one.");
     return 1;
   }
+  // Un seul contrôle, avant toute question : un hôte sans cette capacité ne sait pas écrire le pont.
+  requireCapability(await readCapabilities(ctx, host), "studio.write", "the Studio bridge");
   const { value } = await hostLine(ctx, host, ["project-read"]);
   const { repositories, studio } = linkOf(host, value);
   const done = await connectStudio(ctx, host, studio, repositories, opts.fetch ?? fetch);
