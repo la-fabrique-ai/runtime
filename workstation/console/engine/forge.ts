@@ -434,7 +434,9 @@ export function entriesOf(set: string, files: { path: string; bytes: number; tex
   };
 }
 
-export async function briefEntriesRead(forge: Forge, set: string): Promise<Results["briefs.entries"]> {
+export async function briefEntriesRead(forge: Forge, set: string, known?: { files: { path: string; bytes: number; text: boolean }[]; tickets: BriefTicket[]; unread: number }): Promise<Results["briefs.entries"]> {
+  // What the screen already read is used as it is: the page does not read the set and the tickets a second time (T-38).
+  if (known) return { host: forge.host, set, ...entriesOf(set, known.files, known.tickets, known.unread) };
   const listed = await listBriefs(forge, set);
   const read = await briefTickets(forge);
   return { host: forge.host, set, ...entriesOf(set, listed.files, read.tickets, read.unread) };

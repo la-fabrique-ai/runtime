@@ -6956,7 +6956,9 @@ export default class Console extends View {
       if (!still()) return;
       lists.briefTicketsError = "error" in tickets ? tickets.error.message : "";
       if ("data" in tickets) { lists.briefTickets = tickets.data.tickets; lists.briefUnread = tickets.data.unread; }
+      else lists.briefTickets = undefined; // a failed reading leaves no older list to build the entries on
       cx.notify();
+      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx, again);
     });
   }
 
@@ -6966,18 +6968,45 @@ export default class Console extends View {
     if (this.inflight.has(name) || (!again && this.briefFiles.has(key))) return;
     this.inflight.add(name);
     cx.spawn(async (cx) => {
-      const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
-      this.inflight.delete(name);
-      this.briefFiles.set(key, "data" in reply ? { files: reply.data.files } : { error: reply.error.message });
-      cx.notify();
-      // The entries, by forge's one rule; a set of a single entry is titled by its text as before, a longer one by its names.
-      const entries = await call("briefs.entries", { ...(host ? { host } : {}), set });
-      this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
-      const main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : "data" in reply ? mainDocument(reply.data.files) ?? null : null;
-      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
-      cx.notify();
+      try {
+        const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
+        this.briefFiles.set(key, "data" in reply ? { files: reply.data.files } : { error: reply.error.message });
+        if (!("data" in reply)) this.briefEntriesBy.delete(key);
+        cx.notify();
+      } finally { this.inflight.delete(name); }
+      await this.readBriefEntries(host, set, cx, again);
     });
   }
+
+  /**
+   * A set's entries, by forge's one rule, from the files and the tickets the screen already holds: the engine reads nothing
+   * more on the host. It waits for both (the tickets' reading calls it again when it ends); a set of a single entry is
+   * titled by its text as before, a longer one by its names. The mark stays until the call has answered, so two readings
+   * of the same set never cross.
+   */
+  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">, again = false) {
+    const key = `${host}\n${set}`, name = `brief-entries:${key}`;
+    const lists = this.hostLists.get(host);
+    const read = this.briefFiles.get(key);
+    if (!read) return;
+    if (!lists?.briefTickets && !lists?.briefTicketsError) return; // the tickets are still being read
+    if (this.inflight.has(name)) return void this.entriesAgain.add(name); // what it reads may be older than what came since: once more after
+    this.inflight.add(name);
+    try {
+      let main: string | null | undefined;
+      if (read.files && lists?.briefTickets) {
+        const entries = await call("briefs.entries", { ...(host ? { host } : {}), set, files: read.files, tickets: lists.briefTickets, unread: lists.briefUnread ?? 0 });
+        this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
+        main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : mainDocument(read.files) ?? null;
+      } else main = read.files ? mainDocument(read.files) ?? null : null; // the tickets did not read: the set whole
+      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
+      cx.notify();
+    } finally { this.inflight.delete(name); }
+    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx, again);
+  }
+
+  /** The entries' readings asked for again while one was under way. */
+  entriesAgain = new Set<string>();
 
   /** One brief file's text (`null` when forge does not give it: an image, a PDF, a large file). */
   readBriefText(host: string, path: string, cx: Spawner, again = false) {

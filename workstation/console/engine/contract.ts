@@ -390,8 +390,9 @@ export interface Payloads {
   "briefs.sets": OnHost;
   "briefs.file": OnHost & { path: string };
   "briefs.tickets": OnHost;
-  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). */
-  "briefs.entries": OnHost & { set: string };
+  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
+   *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
+  "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the

@@ -6010,3 +6010,38 @@ test("Briefs: a ticket's title passes the safe text before the page shows it", a
   const read = entriesOf("docs", [{ path: "a.md", bytes: 1, text: true }], [{ key: "T-1", title: "ok\u001b[2Jx", status: "dev", paths: ["docs/a.md"] }], 0);
   assert.equal(read.entries[0]!.tickets[0]!.title, "ok[2Jx");
 });
+
+test("Briefs: the entries are computed from the files and tickets the page already read, and a reading's mark holds until its answer", async () => {
+  const h = harness();
+  const set = { set: "docs", files: 1, bytes: 1, modified: "2026-12-01", pilot: 0 };
+  const tickets = [{ key: "T-1", title: "t", status: "dev", paths: ["docs/a.md"] }];
+  const seen: Record<string, any[]> = {};
+  const held: ((reply: unknown) => void)[] = [];
+  h.state.engine = (action: string, payload: any) => {
+    (seen[action] ??= []).push(payload);
+    if (action === "briefs.sets") return { data: { host: payload.host, sets: [set] } };
+    if (action === "briefs.list") return { data: { host: payload.host, set: "docs", files: [{ path: "a.md", bytes: 1, text: true }] } };
+    if (action === "briefs.tickets") return { data: { host: payload.host, tickets, unread: 0 } };
+    if (action === "briefs.entries") return new Promise((resolve) => held.push(resolve));
+    return failed;
+  };
+  const page = twoServers(h);
+  h.act(page, () => page.readBriefs("forge-a", h.cx));
+  await flush();
+  // The engine is told what the page holds: it has nothing to read on the host.
+  assert.equal(seen["briefs.entries"]!.length, 1);
+  assert.deepEqual(seen["briefs.entries"]![0].files, [{ path: "a.md", bytes: 1, text: true }]);
+  assert.deepEqual(seen["briefs.entries"]![0].tickets, tickets);
+  assert.equal(seen["briefs.list"]!.length, 1);
+  assert.equal(seen["briefs.tickets"]!.length, 1);
+  // A second reading of the set while the first awaits its answer does not cross it: one call under way, one more after.
+  h.act(page, () => page.readBriefFiles("forge-a", "docs", h.cx, true));
+  await flush();
+  assert.equal(seen["briefs.entries"]!.length, 1);
+  held.shift()!({ data: { host: "forge-a", set: "docs", entries: [], gone: [] } });
+  await flush();
+  assert.equal(seen["briefs.entries"]!.length, 2);
+  held.shift()!({ data: { host: "forge-a", set: "docs", entries: [], gone: [] } });
+  await flush();
+  assert.equal(seen["briefs.entries"]!.length, 2);
+});
