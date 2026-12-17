@@ -1,5 +1,6 @@
 import type { PilotSendRefusal } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import type { SubtaskKind, SubtaskStatus } from "../../../shared/src/ticket/model.ts";
+import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { PilotConversation } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 
 export type Stage = "prepare" | "develop" | "test" | "validate";
@@ -201,6 +202,8 @@ export interface PlanTicket {
   key?: string;
   /** The repository the sub-task changes, as forge names it. */
   repository?: string;
+  /** What it waits for while the ticket is replaced on its base (never started, to replace, replacing...); absent otherwise. */
+  waits?: Waits;
 }
 
 export interface Plan {
@@ -292,6 +295,8 @@ export interface MissionDetail extends Mission {
   plan?: Plan;
   /** Live sub-tasks once work starts or preparation ends. */
   development?: Development;
+  /** Where the ticket's replacement on its base stands; absent when none is under way. */
+  replacement?: StackReplacement;
   /** Oldest first, as recorded on the ticket. */
   qaRuns?: QaRun[];
   /** How the stack was put back on its base (T-42), oldest first: by the host's program, or by an agent, and the ticket's own line saying why. Absent from an older host. */

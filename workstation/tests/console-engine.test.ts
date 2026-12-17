@@ -748,3 +748,17 @@ test("priority sends ticket.priority once for the selected ticket and host; a va
   assert.ok((await r.action("tickets.priority", { issueKey: "T-7", host: "forge-dev", priority: 5 })).error);
   assert.equal(r.calls().length, 1);
 });
+
+test("a ticket replaced on its base: the page's model says what each sub-task waits for, and where the replacement stands", async (t) => {
+  const r = runtime(t);
+  r.put("ticket-T-3", whole("dev", { mission: { spec: "Texte", answers: null, split: "…" }, subtasks: [
+    subtask("T-3.1", "done", { reason: "rebase" }), subtask("T-3.2", "ready", { reason: "rebase" }), subtask("T-3.3", "done"),
+  ] }));
+  const { data } = await r.action("missions.show");
+  assert.deepEqual(data.plan.tickets.map((x: any) => [x.id, x.waits]), [["T-3.1", undefined], ["T-3.2", "replace-waiting"], ["T-3.3", "to-replace"]]);
+  assert.deepEqual(data.replacement, { state: "waiting-executor", current: "T-3.2", done: ["T-3.1"], next: ["T-3.3"], waitsForExecutor: true });
+  // The same reading without a replacement under way says nothing of it (a host from before sends no reason at all).
+  r.put("ticket-T-3", whole("dev", { mission: { spec: "Texte", answers: null, split: "…" }, subtasks: [subtask("T-3.1", "done"), subtask("T-3.2", "ready", { reason: null })] }));
+  const plain = (await r.action("missions.show")).data;
+  assert.equal(plain.replacement, undefined);
+});

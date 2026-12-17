@@ -100,6 +100,24 @@ may have observations in `runtime/default/` with no recorded host. The
 engine leaves them there. A ticket handed to the Pilot can temporarily
 drop out of the mission list until forge reports it in preparation.
 
+## What the console reads, and how it says a state is old
+
+The side menu always shows the last state the console read, whichever page is in
+front (the console, Pilot, a browser): each reading reaches the menu as it
+arrives, a hidden page needs no redraw. A list that could not be read again keeps
+its rows, and each of them says **non relu** and since when; a list read more than
+a minute ago says **ancien** the same way. The line goes when a reading answers.
+A host that does not answer is tried again every fifteen seconds or so, not at
+every turn of three seconds; and the alias `forge` writes (`ServerAliveInterval 5`,
+`ServerAliveCountMax 3`) makes a dead shared connection fail in fifteen seconds
+instead of forty-five.
+
+A sub-task that waits for its ticket to be replaced on its base is not shown as
+work to do: its card says what it waits for (never started, to be replaced,
+waiting for an executor, being replaced, to be rechecked by the QA), and the
+banner of the ticket says which branch is replaced and which comes next. `forge
+ticket` says the same ([reading](reading.md)).
+
 ## The rail, the side menu and their pages
 
 **The rail.** At the far left, a circle stands for each forge host, with its

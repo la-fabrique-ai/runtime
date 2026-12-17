@@ -6,6 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
+import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
@@ -305,6 +306,24 @@ export function hostAnswer(reply: object): { up: boolean; outdated: boolean } {
 export function hostsToRead(projects: readonly Project[] | null, failed: boolean): (string | undefined)[] {
   if (projects === null) return failed ? [undefined] : [];
   return projects.length ? projects.map((project) => project.host) : [undefined];
+}
+
+/** What a sub-task that waits for its replacement on its base says, in the screen's words. */
+export function waitsText(waits: Waits, executor?: string): string {
+  switch (waits) {
+    case "never-started": return "jamais commencée";
+    case "to-replace": return "à replacer : son tour viendra";
+    case "replace-waiting": return "à replacer : attend un exécuteur";
+    case "replacing": return `replacement en cours${executor ? ` · ${executor}` : ""}`;
+    case "recheck": return "replacée : à revérifier par la QA";
+  }
+}
+
+/** The ticket's own line: where its replacement stands, which branch is done and which comes, and whether it waits for an executor. */
+export function replacementText(r: StackReplacement): string {
+  if (r.state === "recheck") return `Replacé sur sa base (${r.done.join(", ")}) : la QA le revérifie`;
+  const parts = [`Replacement de ${r.current}`, r.done.length ? `fait : ${r.done.join(", ")}` : "", r.next.length ? `à venir : ${r.next.join(", ")}` : ""].filter(Boolean);
+  return `${parts.join(" · ")}${r.waitsForExecutor ? " · attend un exécuteur" : ""}`;
 }
 
 /** A list older than this (ms) says so on its lines: the missions are read every 3 s, so a minute is a missed run. */
@@ -9082,6 +9101,8 @@ export default class Console extends View {
     // Time actually spent, as far as the steps carry times: the runtime gives no estimate to compare it with.
     const time = (work?.tickets ?? []).reduce((sum, run) => sum + run.steps.reduce((total, step) => total + spent(step), 0), 0);
     const doing: Record<SubtaskState, string> = { todo: "à faire", running: "en cours", waiting: "vous attend", done: "terminée" };
+    // A sub-task that waits for its replacement on its base is never shown as work to do: it says what it waits for.
+    const saying = (ticket: PlanTicket, state: SubtaskState) => (ticket.waits ? waitsText(ticket.waits, runOf(ticket)?.executor) : doing[state]);
     // A fix is named as the fix of its target.
     const label = (ticket: PlanTicket) => (target(ticket) ? `correctif de ${target(ticket)}` : ticket.title);
     const who = (ticket: PlanTicket) => runOf(ticket)?.executor ?? "un exécuteur";
@@ -9142,6 +9163,8 @@ export default class Console extends View {
         null]
       : page === "test" ? testBanner()
       : page === "validate" ? validateBanner()
+      // The ticket is being replaced on its base: said before anything that would read as work to do or as finished.
+      : detail.replacement ? ["blue", detail.replacement.state === "recheck" ? "○" : SPIN, replacementText(detail.replacement), `${count} · ${detail.replacement.waitsForExecutor ? "l’orchestrateur attend un exécuteur libre" : next}`, null]
       : !work ? ["blue", SPIN, "L’orchestrateur prépare la première sous-tâche", `Le découpage est approuvé · ${next}`, null]
       : accepted === tickets.length ? ["green", "✓", tickets.length === 1 ? "La sous-tâche est terminée" : `Les ${tickets.length} sous-tâches sont terminées`,
         "La QA du runtime teste ensuite le haut de la pile", null]
@@ -9192,7 +9215,7 @@ export default class Console extends View {
         one.tone === "working" ? "#6B6CF5" : one.tone === "human" ? "#FF5F57" : one.tone === "problem" ? "#F1C25B" : "#6F7883"))
         : atWork.map((one) => {
           const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
-          return this.executorChip(one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
+          return this.executorChip(one.executor, ticket ? `${name(ticket)} ${saying(ticket, held.get(ticket.id)!)}` : "");
         }))
       .when(crew.length === 0 && atWork.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(nobodyAtWork(detail.team))))
       .child(div().flex_1())
@@ -9264,7 +9287,7 @@ export default class Console extends View {
         .child(h_flex().flex_none().items_center().gap(7).text_size(13).font_semibold().text_color(holder[1])
           .child(h_flex().flex_none().min_w(20).h(18).px(5).rounded(9).bg(holder[2]).items_center().justify_center().text_size(10.5).child(holder[0]))
           .child(div().flex_1().child(state === "running" && run?.executor ? `${run.executor} ${target(ticket) ? "corrige" : "construit"}`
-            : doing[state].replace(/^./, (first) => first.toUpperCase())))
+            : saying(ticket, state).replace(/^./, (first) => first.toUpperCase())))
           .when(shown > 0, (el) => el.child(div().font_normal().text_color("#9AA2AD").child(duration(shown)))))
         // The code is done; what the ticket waits for now is the pull request: said on the card, as forge sync read it.
         .when(detail.delivery === "pr-review" && !target(ticket), (el) => {
@@ -9330,7 +9353,7 @@ export default class Console extends View {
       const run = runOf(chosen);
       return this.column(`SOUS-TÂCHE ${tickets.indexOf(chosen) + 1} SUR ${tickets.length}`, "develop-side", [
         div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(chosen.title),
-        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child([doing[held.get(chosen.id)!], target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
+        div().px(10).mt(6).text_size(13.5).text_color("#9AA2AD").child([saying(chosen, held.get(chosen.id)!), target(chosen) ? `correctif de ${target(chosen)}` : ""].filter(Boolean).join(" · ")),
         ...(chosen.change ? [this.label("CE QUE ÇA CHANGE"), text(chosen.change)] : []),
         ...(chosen.how ? [this.label("COMMENT"), text(chosen.how)] : []),
         ...(chosen.covers.length ? [this.label("COUVRE, DANS LA SPEC"), ...chosen.covers.map((line) => this.line("✓", line, "", "done"))] : []),
@@ -9361,7 +9384,7 @@ export default class Console extends View {
         this.label("QUI TRAVAILLE"),
         ...(atWork.length ? atWork.map((one) => {
           const ticket = tickets.find((candidate) => candidate.id === one.ticketId);
-          return this.line("E", one.executor, ticket ? `${name(ticket)} ${doing[held.get(ticket.id)!]}` : "");
+          return this.line("E", one.executor, ticket ? `${name(ticket)} ${saying(ticket, held.get(ticket.id)!)}` : "");
         }) : detail.team === "unavailable" ? [this.line("!", nobodyAtWork(detail.team), "qui tient chaque sous-tâche n’est pas connu", "fixed")]
         : [this.line("○", nobodyAtWork(detail.team), accepted === tickets.length ? "toutes les sous-tâches sont terminées" : next)]),
         ...(events.length ? [this.label("ACTIVITÉ RÉCENTE"), ...events.map((event) => h_flex().px(10).py(4).gap(12).text_size(13.5)
@@ -9430,7 +9453,7 @@ export default class Console extends View {
         ...(done.length ? [this.label("VOS RÉPONSES"), ...done.map((request) => row(request, "✓", "done"))] : []),
         ...(meanwhile.length ? [this.label("PENDANT CE TEMPS"), ...meanwhile.map((candidate) => {
           const state = held.get(candidate.id)!;
-          return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${doing[state]}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
+          return this.line(state === "done" ? "✓" : "●", `${name(candidate)} ${saying(candidate, state)}`, state === "done" ? label(candidate) : runOf(candidate)?.executor ?? "",
             state === "done" ? "done" : "todo").id(`meanwhile-${candidate.id}`).cursor_pointer().on_click((_event, cx) => pick(candidate.id, cx));
         })] : []),
         div().id("see-board").px(10).mt(16).py(4).text_size(13).text_color("#B7B8FF").cursor_pointer()
@@ -9476,7 +9499,7 @@ export default class Console extends View {
       ...(qa.state === "running" && qa.pass > runs.length ? [this.label(`${ordinal(qa.pass).toUpperCase()} PASSAGE`), this.line("●", "En cours", "la QA du runtime teste le haut de la pile")] : []),
       ...(fixes.length ? [this.label("CORRECTIFS"), ...fixes.map((fix) => {
         const state = held.get(fix.id)!;
-        return this.line(state === "done" ? "✓" : "●", `${name(fix)} · ${label(fix)} · ${doing[state]}`,
+        return this.line(state === "done" ? "✓" : "●", `${name(fix)} · ${label(fix)} · ${saying(fix, state)}`,
           [fix.title, runOf(fix)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : "todo");
       })] : []),
     ]);
@@ -9567,7 +9590,7 @@ export default class Console extends View {
       ...tickets.filter((ticket) => group.ids.includes(ticket.id)).map((ticket) => {
         const state = held.get(ticket.id)!;
         return this.line(state === "done" ? "✓" : state === "waiting" ? "!" : state === "running" ? "●" : "○", `${name(ticket)} · ${ticket.title}`,
-          [doing[state], runOf(ticket)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : state === "waiting" ? "fixed" : "todo")
+          [saying(ticket, state), runOf(ticket)?.executor ?? ""].filter(Boolean).join(" · "), state === "done" ? "done" : state === "waiting" ? "fixed" : "todo")
           .id(`group-ticket-${ticket.id}`).cursor_pointer().on_click((_event, cx) => { this.ticket = ticket.id; cx.notify(); });
       }),
     ]);
