@@ -491,7 +491,7 @@ only when just remote hosts are listed.
 
 ## Updating
 
-`git pull`, then `forge update`: see [Updating](updating.md).
+`git pull`, then `forge update`: see [Updating](updating.md). `forge update` refuses a checkout that is behind the host, wherever it was installed from.
 
 ## Uninstalling
 

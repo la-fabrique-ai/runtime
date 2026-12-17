@@ -12,15 +12,15 @@ import { askHello, ownStamp, stampText } from "../../services/host/capability.ts
 import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
+import { hostForgeCommit, relation, short } from "../../services/host/behind.ts";
 import { up } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 
-export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date };
+export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date; force?: boolean };
 
 // Au-delà, le résumé rappelle que forge install met aussi le système à jour.
 const SYSTEM_DAYS = 30;
 const DAY_MS = 86_400_000;
-const short = (sha: string | undefined): string => (sha ? sha.slice(0, 7) : "unknown");
 
 // Les dossiers d'Ansible et de l'infrastructure, le plus récent d'abord : le déplacement (étape C du plan
 // des sous-projets) ajoute host/ansible et contributor/infra, et garde les anciens dans le pathspec, pour
@@ -88,7 +88,7 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
   }
   try {
-    return await update(ctx, host, checkout, now);
+    return await update(ctx, host, checkout, now, opts.force === true);
   } catch (e) {
     if (!(e instanceof HostUnreachable)) throw e;
     ctx.err(e.message);
@@ -99,21 +99,32 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
   }
 }
 
-async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date): Promise<number> {
-  const old = host.deployed;
+async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
+  // What the host runs: what it says (a second machine never deployed it), else what this machine deployed.
+  const old = await hostForgeCommit(ctx, host);
   const head = await checkoutHead(ctx, checkout);
-  // Tout checkout qui ne descend pas de ce que l'hôte fait tourner (plus ancien,
-  // divergent, ou d'un commit que ce clone n'a jamais vu) : on demande avant.
-  const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, "merge-base", "--is-ancestor", ...args]);
-  if (head && old && head !== old && (await git(old, head)).code !== 0) {
-    const older = (await git(head, old)).code === 0;
-    ctx.out(older
-      ? `This checkout is at ${short(head)}, older than what ${host.name} runs (${short(old)}).`
-      : `This checkout is at ${short(head)}, which does not contain what ${host.name} runs (${short(old)}).`);
-    const question = older ? `Deploy an older forge on ${host.name}?` : `Deploy ${short(head)} on ${host.name} in place of ${short(old)}?`;
-    if ((await ctx.prompt.pick(question, ["yes", "no"])) !== 1) {
-      ctx.out(`Nothing was deployed on ${host.name}: git pull, then forge update --host ${host.name}.`);
-      return 1;
+  // forge update goes forward: a checkout that does not contain what the host runs (older, divergent, or a
+  // commit this clone never saw even after a fetch) is refused, and --force goes on after a yes.
+  if (head && old && head !== old) {
+    const rel = await relation(ctx, checkout, head, old);
+    if (rel !== "descendant") {
+      const what = rel === "behind"
+        ? `This checkout is at ${short(head)}, older than what ${host.name} runs (${short(old)}).`
+        : rel === "diverged"
+          ? `This checkout is at ${short(head)}, which does not contain what ${host.name} runs (${short(old)}): the two have diverged.`
+          : `This checkout is at ${short(head)}, and does not have what ${host.name} runs (${short(old)}) even after git fetch.`;
+      ctx.out(what);
+      if (!force) {
+        ctx.out(`Nothing was deployed on ${host.name}: git pull, then forge update --host ${host.name}. To deploy this checkout anyway: forge update --host ${host.name} --force.`);
+        return 1;
+      }
+      const question = rel === "behind"
+        ? `Go back: deploy ${short(head)} on ${host.name} in place of the newer ${short(old)}?`
+        : `Diverge: deploy ${short(head)} on ${host.name} in place of ${short(old)}, which it does not contain?`;
+      if ((await ctx.prompt.confirm(question)) !== true) {
+        ctx.out(`Nothing was deployed on ${host.name}.`);
+        return 1;
+      }
     }
   }
   await playbook(ctx, host, checkout, { tags: ["forge-deploy"] });

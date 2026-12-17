@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdUpdate, outsideAreas } from "../src/commands/machine/update.ts";
+import { behindAction } from "../src/services/host/behind.ts";
 import { HC_MIN_VERSION } from "../src/services/herdr/hc.ts";
 import { inventoryPath, loadHosts, saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
@@ -74,12 +75,40 @@ test("a host whose install is not finished is refused before any call", async ()
   assert.deepEqual(ctx.calls, []);
 });
 
-test("an older checkout asks before going back, and stops on no", async () => {
+// The host's commit is an ancestor of this checkout (OLD → NEW), the same, older (NEW → OLD) or diverged.
+test("update to a descendant deploys; to an older or a diverged checkout, it refuses and says what the host runs", async () => {
   host({ deployed: OLD });
-  const ctx = fakeContext({ rules: rules(NEW, 0), answers: [2] });
-  assert.equal(await run(ctx), 1);
-  assert.equal(ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).length, 1, ctx.err_lines.join("\n"));
-  assert.deepEqual(ctx.attachCalls, []);
+  const ok = fakeContext({ rules: rules(NEW, 1) });
+  assert.equal(await run(ok), 0);
+  assert.ok(attached(ok).some((c) => c.startsWith("ansible-playbook")));
+
+  host({ deployed: OLD });
+  const older = fakeContext({ rules: rules(NEW, 0) });
+  assert.equal(await run(older), 1);
+  assert.deepEqual(older.attachCalls, []);
+  assert.ok(older.out_lines.some((l) => l.includes("1111111") && l.includes("older")), older.out_lines.join("\n"));
+
+  host({ deployed: OLD });
+  const diverged = fakeContext({ rules: [
+    { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 1 },
+    { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 1 },
+    ...rules(NEW),
+  ] });
+  assert.equal(await run(diverged), 1);
+  assert.deepEqual(diverged.attachCalls, []);
+  assert.ok(diverged.out_lines.some((l) => l.includes("diverged") && l.includes("1111111")), diverged.out_lines.join("\n"));
+});
+
+test("--force asks, and a no deploys nothing; a yes deploys", async () => {
+  host({ deployed: OLD });
+  const no = fakeContext({ rules: rules(NEW, 0), answers: [false] });
+  assert.equal(await cmdUpdate(no, { checkout: CHECKOUT, now: () => NOW, force: true }), 1);
+  assert.deepEqual(no.attachCalls, []);
+  assert.equal(loadHosts()[0].deployed, OLD);
+
+  const yes = fakeContext({ rules: rules(NEW, 0), answers: [true] });
+  assert.equal(await cmdUpdate(yes, { checkout: CHECKOUT, now: () => NOW, force: true }), 0);
+  assert.ok(attached(yes).some((c) => c.startsWith("ansible-playbook")));
 });
 
 test("a whole playbook older than 30 days is pointed out; one of 3 days is not", async () => {
@@ -105,13 +134,23 @@ test("a cloud host is deployed and nothing more", async () => {
   assert.ok(!a.some((c) => c.includes("'forge-host' 'setup'") || c.includes("converge")), a.join("\n"));
 });
 
-test("a host running a commit this checkout does not know asks too", async () => {
+test("a host running a commit this checkout does not know is refused, after a fetch", async () => {
   host({ deployed: OLD });
   const ctx = fakeContext({ rules: [
     { match: `merge-base --is-ancestor`, code: 128, stderr: "fatal: Not a valid commit name" }, ...rules(NEW),
-  ], answers: [2] });
+  ] });
   assert.equal(await run(ctx), 1);
-  assert.equal(ctx.err_lines.filter((l) => /> \[.*\]$/.test(l)).length, 1, ctx.err_lines.join("\n"));
+  assert.ok(ctx.calls.some((c) => c.join(" ").includes("fetch --quiet origin")));
+  assert.deepEqual(ctx.attachCalls, []);
+});
+
+test("the host's commit comes from hello, so a host this machine never deployed is checked too", async () => {
+  host({ deployed: undefined });
+  const ctx = fakeContext({ rules: [
+    { match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: OLD, verbs: [] } })}\n` },
+    ...rules(NEW, 0),
+  ] });
+  assert.equal(await run(ctx), 1);
   assert.deepEqual(ctx.attachCalls, []);
 });
 
@@ -233,3 +272,12 @@ test("forge update skips a file moved unchanged, and names a moved and changed o
     ["ansible/roles/firewall"]);
 });
 
+
+test("a clone behind the host is an action of the block, and a clone ahead of it is not", async () => {
+  const h = host();
+  const hello = { match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: NEW, verbs: [] } })}\n` };
+  const behind = fakeContext({ rules: [hello, { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${OLD}\n` }, { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 1 }, { match: `merge-base --is-ancestor ${OLD} ${NEW}`, code: 0 }] });
+  assert.match((await behindAction(behind, h, CHECKOUT))?.why?.[0] ?? "", /newer than this clone/);
+  const ahead = fakeContext({ rules: [hello, { match: `git -C ${CHECKOUT} rev-parse HEAD`, stdout: `${OLD}\n` }, { match: `merge-base --is-ancestor ${NEW} ${OLD}`, code: 0 }] });
+  assert.equal(await behindAction(ahead, h, CHECKOUT), null);
+});

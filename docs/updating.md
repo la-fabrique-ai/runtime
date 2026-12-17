@@ -15,8 +15,12 @@ the checkout's `forge` on the host and nothing else of the playbook, runs
 and their Herdr App machines. It ends on one summary, `<host>: forge <old> →
 <new>` (`<host>: forge <commit>, already up to date` when nothing moved),
 after the team's own lines. The deployment restarts the host's API service
-and writes the new bash completion itself, converge or not. When the checkout is older than what the
-host runs, it says both versions and asks before going back. A host whose
+and writes the new bash completion itself, converge or not. The deployment only goes forward: the host says which commit it runs, and when the checkout does not
+contain it (older, diverged, or a commit this clone never saw, even after a `git fetch`), `forge update`
+names that commit and deploys nothing. `forge update --force` goes on after a question that says it goes
+back or diverges; a no deploys nothing. It works the same from a second workstation that never deployed
+the host. When your clone is behind the host, `forge attach` and `forge sync` say so in their "To do next"
+block (`git pull`). A host whose
 install did not finish is refused, with the command that resumes it.
 
 When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a

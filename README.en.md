@@ -94,7 +94,7 @@ again, review, approve; `forge tickets` shows what is under way.
 | [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
 | [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
 | [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, VM executors, the security model |
-| [Updating and release notes](docs/updating.md) | `forge update`, what changed |
+| [Updating and release notes](docs/updating.md) | `forge update` (it never goes back), what changed |
 | [When something goes wrong](docs/troubleshooting.md) | Troubleshooting |
 | [Reading tickets from your machine](docs/reading.md) | The protocol (`forge rpc`) and the `--json` output of `forge tickets`, `ticket`, `init` and the others |
 | [The console](docs/console.md) | Installing the Herdr App screen and following a ticket from the request to shipping |

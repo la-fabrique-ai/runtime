@@ -24,7 +24,8 @@ import { forgeKeyPath, hostDir, knownHostsPath, loadHosts, saveHost, validHostNa
 import { openClone } from "../../services/git/clone.ts";
 import { writeRecord } from "../../services/briefs/local.ts";
 import { consoleDir, consoleReady, herdrAppSource, setUpConsole } from "../../services/herdr/console.ts";
-import { printNextSteps } from "../../ui/next-steps.ts";
+import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
+import { behindAction } from "../../services/host/behind.ts";
 import { askHostName, sshConfig, stepsFor } from "./install.ts";
 import { forgetOnThisMachine, knownHostKeys } from "./remove.ts";
 
@@ -96,7 +97,10 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
   // Without a project the host refuses briefs.list: nothing to bring, attach goes on.
   if (await projectAndClones(ctx, host)) await briefs(ctx, host);
   await console_(ctx, deps.platform);
-  printNextSteps(ctx, [{ todo: "see what the host holds", command: `forge tickets --host ${name}`, canWait: true }]);
+  const behind = await behindAction(ctx, host);
+  const todo: NextAction[] = [{ todo: "see what the host holds", command: `forge tickets --host ${name}`, canWait: true }];
+  if (behind) todo.unshift(behind);
+  printNextSteps(ctx, todo);
   return 0;
 }
 
