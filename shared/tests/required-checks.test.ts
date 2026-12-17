@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
+import { createdText } from "../src/ticket/deposit.ts";
 import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
@@ -187,10 +188,10 @@ test("les vérifications dispensées que forge ship rappelle : celles de l'équi
 // Règle 3 (bug trouvé en revue de sécurité) : un cycle de correctifs né d'une revue de l'humain rouvre aussi les vérifications de l'équipe.
 test("après des correctifs créés depuis une revue, une ligne « faite » d'avant ne compte plus", () => {
   const dev = c("b", "note", "- V1: faite | t | r | abc1234");
-  const created = c("orchestrator", "note", "[forge fixes] created R-1: T-1.3\n");
+  const created = c("orchestrator", "note", createdText("R-1", ["T-1.3"]));
   const qa = c("a", "qa-report", "- V2: faite | t | r | abc1234");
   assert.deepEqual(missingChecks(SPEC, [dev, created, qa], [], RUNS).map((x) => x.id), ["V1"]);
   assert.deepEqual(missingChecks(SPEC, [dev, created, c("b", "note", "- V1: faite | t | r | def5678"), qa], [], RUNS).map((x) => x.id), []);
   // le même texte écrit par un autre auteur ne rouvre rien
-  assert.deepEqual(missingChecks(SPEC, [dev, c("b", "note", "[forge fixes] created R-1: T-1.3\n"), qa], [], RUNS).map((x) => x.id), []);
+  assert.deepEqual(missingChecks(SPEC, [dev, c("b", "note", createdText("R-1", ["T-1.3"])), qa], [], RUNS).map((x) => x.id), []);
 });
