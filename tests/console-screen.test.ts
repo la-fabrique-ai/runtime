@@ -5997,6 +5997,12 @@ test("Briefs: the page lists a set's entries; a flat set, a set with a folder, a
   assert.equal(briefRows(set, { error: "x" }, tickets).length, 1);
   assert.equal(briefRows(set, undefined, []).length, 1);
   assert.equal(briefRows(set, { entries: [] }, []).length, 1);
+
+  // A set of one entry keeps the set's name on its card; two sets of one `brief.md` each are told apart by it.
+  const { briefCardName } = inboxRules;
+  const one = (name: string) => briefRows({ ...set, set: name }, { entries: entriesOf(name, [file("brief.md")], [], 0).entries }, [])[0];
+  assert.deepEqual(["alpha", "beta"].map((n) => briefCardName(one(n))), ["alpha", "beta"]);
+  assert.deepEqual(rows.map((r: any) => briefCardName(r)), ["a.md", "b.md", "mode/"]); // several entries: the entries' names
 });
 
 test("Briefs: a ticket's title passes the safe text before the page shows it", async () => {

@@ -414,7 +414,14 @@ export function briefState(set: string, tickets: readonly BriefTicket[]): BriefS
 export type EntriesRead = { entries?: BriefEntryView[]; gone?: { key: string; entry: string }[]; error?: string };
 
 /** One line of the list: an entry of a set, or the set as a whole (`entry` null: as before the entries, one card per set). */
-export type BriefRow = { set: BriefFolder; entry: BriefEntryView | null; state: BriefState };
+export type BriefRow = { set: BriefFolder; entry: BriefEntryView | null; state: BriefState; alone?: boolean };
+
+/** The name a card falls back on and shows under its title: the set's when it has one entry only (as a set whole), else the entry's. */
+export function briefCardName(row: BriefRow): string {
+  const { set, entry } = row;
+  if (!entry || row.alone) return set.set;
+  return entry.kind === "folder" ? `${entry.name}/` : entry.name;
+}
 
 /**
  * The rows of one set. Its entries when they were read and the host could say each one's state; otherwise the set whole,
@@ -422,7 +429,7 @@ export type BriefRow = { set: BriefFolder; entry: BriefEntryView | null; state: 
  */
 export function briefRows(set: BriefFolder, read: EntriesRead | undefined, tickets: readonly BriefTicket[]): BriefRow[] {
   const entries = read?.entries;
-  if (entries && entries.length > 0 && entries.every((entry) => entry.state !== null)) return entries.map((entry) => ({ set, entry, state: entry.state! }));
+  if (entries && entries.length > 0 && entries.every((entry) => entry.state !== null)) return entries.map((entry) => ({ set, entry, state: entry.state!, alone: entries.length === 1 }));
   return [{ set, entry: null, state: briefState(set.set, tickets) }];
 }
 
@@ -6986,10 +6993,10 @@ export default class Console extends View {
   }
 
   /** A folder's title on the list and at the top of its page: its main document's first heading, else its name. */
-  briefHeading(host: string, set: string, entry?: BriefEntryView | null): string {
+  briefHeading(host: string, set: string, entry?: BriefEntryView | null, alone = false): string {
     const main = entry ? entry.main ?? undefined : mainDocument(this.briefFiles.get(`${host}\n${set}`)?.files ?? []);
     const text = main === undefined ? undefined : this.briefTexts.get(`${host}\n${set}/${main}`)?.text;
-    return (text ? briefTitle(text) : undefined) ?? (entry ? entry.name : set);
+    return (text ? briefTitle(text) : undefined) ?? (entry && !alone ? entry.name : set);
   }
 
   /** A ticket's line under a brief: its key, its title and where it stands; a click opens its page. */
@@ -7081,8 +7088,8 @@ export default class Console extends View {
     const lists = this.hostLists.get(host);
     const files = this.briefFiles.get(`${host}\n${set.set}`);
     const tickets = entry ? entry.tickets : lists?.briefTickets ? ticketsOfBrief(set.set, lists.briefTickets) : undefined;
-    const title = this.briefHeading(host, set.set, entry);
-    const name = entry ? (entry.kind === "folder" ? `${entry.name}/` : entry.name) : set.set;
+    const title = this.briefHeading(host, set.set, entry, row.alone);
+    const name = briefCardName(row);
     const contents = entry ? briefContents(entry.files) : files?.files ? briefContents(files.files) || "vide" : files?.error ? "illisible" : `${set.files} fichier${set.files > 1 ? "s" : ""}`;
     const bytes = entry ? entry.files.reduce((n, f) => n + f.bytes, 0) : set.bytes;
     return h_flex().id(id).flex_none().w_full().gap(18).px(20).py(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
