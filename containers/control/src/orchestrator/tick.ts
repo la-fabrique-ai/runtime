@@ -18,6 +18,7 @@ import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
+import { inTurn, settleAcceptance } from "./channel.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
@@ -1279,7 +1280,14 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
 // reproposés (un doublon reformulé) mais ne se perdent pas non plus : une note `dropped` les garde, que
 // la relecture de l'humain liste avec la proposition qui les a écartés ; s'il ne reste aucun point, rien
 // d'autre n'est écrit.
-async function writeFollowUp(tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> {
+// Écrite dans le couloir du ticket, celui de l'acceptation : une proposition ne s'écrit jamais entre la lecture
+// d'une acceptation et sa note. Une acceptation interrompue est d'abord achevée (`settleAcceptance`).
+export const writeFollowUp = (tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> =>
+  inTurn(ticket, async () => {
+    await settleAcceptance(tickets, ticket);
+    await writeFollowUpTurn(tickets, ticket, event, f0);
+  });
+async function writeFollowUpTurn(tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> {
   const { comments } = await tickets.listComments({ ticket });
   if (f0 === null) {
     const last = followUpOf(comments);

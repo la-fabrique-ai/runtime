@@ -1698,6 +1698,27 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   return { ok: true, already: false, created: target, phase: null, wake: false };
 }
 
+// Une acceptation interrompue entre la création du ticket (ou la note d'ajout) et sa note `accepted` laisse la
+// proposition en attente alors que son ticket existe. Avant d'écrire une autre proposition (dans le couloir du
+// ticket), la note manquante est écrite : sinon la nouvelle, acceptée, créerait un second ticket des mêmes points.
+export async function settleAcceptance(tickets: Connector, id: string): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket: id });
+  const f = followUpOf(comments);
+  if (f === null || f.state !== "pending") return;
+  const gesture = `fu-${id}-${f.comment}`;
+  let target: string | null = null;
+  if (f.addTo !== null) {
+    const t = await tickets.getTicket({ id: f.addTo }).catch(() => null);
+    if (t !== null && (await tickets.listComments({ ticket: t.id })).comments.some((c) => c.gesture === gesture)) target = t.id;
+  } else {
+    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture && ((t.dependsOn ?? []).length === 0 || (t.dependsOn ?? []).includes(id)));
+    // Créé, sa dépendance pas encore écrite : elle l'est avant la note (le ticket de suite attend son origine).
+    if (mine !== undefined && (mine.dependsOn ?? []).length === 0) await tickets.setTicketDependsOn?.({ id: mine.id, dependsOn: [id] });
+    target = mine?.id ?? null;
+  }
+  if (target !== null) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
+}
+
 // `follow-up-refuse` : rien n'est créé ; les points restent lisibles dans le rapport.
 async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
@@ -2009,7 +2030,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
 // lisent puis réécrivent.
 const lanes = new Map<string, Promise<void>>();
 const NEW_LANE = " new";
-async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
   if (key === null) return fn();
   const before = lanes.get(key) ?? Promise.resolve();
   let release!: () => void;

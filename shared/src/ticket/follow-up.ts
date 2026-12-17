@@ -63,7 +63,6 @@ export const withTargetTitle = (f: StoredFollowUp, title: string | null): Stored
 // Toutes les propositions du ticket, dans l'ordre, chacune avec ce que l'humain en a fait.
 export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
   const all: StoredFollowUp[] = [];
-  let last: StoredFollowUp | null = null;
   for (const c of comments) {
     if (c.author !== FOLLOW_UP_AUTHOR || c.kind !== "note") continue;
     const lines = c.text.split("\n");
@@ -72,21 +71,25 @@ export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
     if (m) {
       const f = parse(lines.slice(1).join("\n"));
       if (f !== null) {
-        last = { ...f, comment: c.id, at: c.at, event: m[1]!, state: "pending", ticket: null };
-        all.push(last);
+        all.push({ ...f, comment: c.id, at: c.at, event: m[1]!, state: "pending", ticket: null });
       }
       continue;
     }
+    // Une note nomme la proposition qu'elle décide (son commentaire), pas « la dernière » : une proposition
+    // écrite entre-temps ne prend pas la décision d'une autre.
     const a = ACCEPTED.exec(head);
-    if (a && last !== null && a[1] === last.comment && isTicketId(a[2])) {
-      last.state = "accepted";
-      last.ticket = a[2]!;
+    const ta = a === null ? undefined : all.find((f) => f.comment === a[1]);
+    if (a && ta !== undefined && isTicketId(a[2])) {
+      ta.state = "accepted";
+      ta.ticket = a[2]!;
       continue;
     }
     const r = REFUSED.exec(head);
-    if (r && last !== null && r[1] === last.comment && last.state === "pending") last.state = "refused";
+    const tr = r === null ? undefined : all.find((f) => f.comment === r[1]);
+    if (tr !== undefined && tr.state === "pending") tr.state = "refused";
     const w = WITHDRAWN.exec(head);
-    if (w && last !== null && w[1] === last.comment && last.state === "pending") last.state = "withdrawn";
+    const tw = w === null ? undefined : all.find((f) => f.comment === w[1]);
+    if (tw !== undefined && tw.state === "pending") tw.state = "withdrawn";
   }
   return all;
 }
