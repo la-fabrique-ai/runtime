@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, refusedText, FIXES_MAX, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, refusedText, FIXES_MAX, FIX_TITLE_MAX, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -175,7 +175,7 @@ const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
-const TITLE_MAX = 200;
+const TITLE_MAX = FIX_TITLE_MAX;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
 
@@ -1455,7 +1455,9 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
     const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
       // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas.
-      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
+      try {
+        await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
+      } catch {}
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };
