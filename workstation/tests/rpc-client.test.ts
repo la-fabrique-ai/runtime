@@ -129,7 +129,7 @@ test("an answer of another shape asks for an update only when the host's commit 
   const hello = (commit: string) => `{"v":1,"ok":true,"data":{"protocol":1,"commit":"${commit}","verbs":[]}}`;
   const asked = async (hostCommit: string) => {
     const ctx = fakeContext({ rules: [
-      { match: "rev-parse", stdout: "aaa\n" },
+      { match: "rev-parse", stdout: `${"a".repeat(40)}\n` },
       { match: RPC, input: '"verb":"hello"', stdout: `${hello(hostCommit)}\n` },
       { match: RPC, stdout: `${bad}\n` },
     ] });
@@ -137,6 +137,6 @@ test("an answer of another shape asks for an update only when the host's commit 
     assert.equal(r.ok, false);
     return r.ok ? "" : r.error.message;
   };
-  assert.match(await asked("bbb"), /update forge on both sides/);
-  assert.doesNotMatch(await asked("aaa"), /update forge on both sides/);
+  assert.match(await asked("b".repeat(40)), /update forge on both sides/);
+  assert.doesNotMatch(await asked("a".repeat(40)), /update forge on both sides/);
 });
