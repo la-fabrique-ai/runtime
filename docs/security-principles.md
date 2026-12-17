@@ -34,9 +34,13 @@ one of those places, it is said in the report and a human reviews it.
    *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
 
 4. **No credential goes where an agent is.** No GitHub credential, no
-   signing key, no forwarded SSH agent in a container. The host clones;
-   the human's machine signs and pushes. The Claude token is the one
-   exception, and is treated as the agent's own.
+   signing key, no forwarded SSH agent in a container. The host clones
+   with a read-only deploy key when the repository has one; otherwise the
+   human's machine reads GitHub with `gh`, its own credential, and hands
+   the host only git objects (level 2, `forge team receive`), or the
+   human brings the repository on demand (level 3). The human's machine
+   signs and pushes to GitHub. The Claude token is the one exception, and
+   is treated as the agent's own.
    *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
 
 5. **Text from an agent, or from a stranger, is data.** It is bounded,
@@ -76,7 +80,13 @@ one of those places, it is said in the report and a human reviews it.
 
 10. **The human publishes, and sees what is published.** A branch leaves
     the host only when the human fetches it, and reaches GitHub only when
-    the human ships it, signed with their key. Nothing written in a
+    the human ships it, signed with their key. The background pass
+    (`forge sync --watch`, `forge pilot`, `forge team up`) only reads
+    GitHub, with the human's `gh` credential, on their machine, and pushes
+    what it read to the host's mirror: it never writes to GitHub, it sends
+    the host no credential, it leaves out the `agent` branches, and it
+    runs git in the human's clone without its hooks, within a time bound.
+    Nothing written in a
     container is posted under the human's name without the human having
     seen it.
     *Held by:* `workstation/src/services/git/`.
