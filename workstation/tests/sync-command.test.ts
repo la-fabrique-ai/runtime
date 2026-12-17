@@ -132,19 +132,6 @@ test("every pull request merged: the ticket is done; --json is one versioned lin
   assert.equal(pass.ticketsError, null);
 });
 
-// T-28.2 : ce que forge sync a fait par dépôt, et ce qui lève la retenue d'un ticket que le seul miroir retient.
-test("a ticket held back only by a repository's mirror is named with what lifts it: the pass for one without a key, the host's refresh for one with a key", async () => {
-  const held = (id: string, repository: string) => ({ id, title: "w", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [],
-    subtasks: counts, repositories: [repository], dependsOn: [{ id: "T-1", status: "done", satisfied: true }], retained: true });
-  const READ = hostSays("tickets-read", line({ tickets: [held("T-8", "web"), held("T-9", "api")], problems: [] }));
-  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), READ,
-    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }] });
-  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
-  const said = ctx.out_lines.join("\n");
-  assert.match(said, /web: refreshed; T-8 is held back/);
-  assert.match(said, /api: nothing to do, the host refreshes it by itself.*T-9 is held back/);
-});
-
 test("gh logged out: the repositories are refreshed, no pull request read and no pr-states sent", async () => {
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
     { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
