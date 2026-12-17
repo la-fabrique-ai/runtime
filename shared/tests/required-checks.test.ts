@@ -77,9 +77,11 @@ test("la dispense et la preuve de la QA valent tant que le code n'a pas changé 
   assert.match(back.why, /dev run of T-1\.1/);
   // Ce qui compte est le moment de la réponse : ouverte avant le correctif, répondue après, elle vaut.
   assert.deepEqual(missingChecks(SPEC, [qa], [{ ...waived, at: "2026-01-02T00:00:00Z", answeredAt: "2026-01-07T00:00:00Z" }], fixed).map((x) => x.id), ["V2"]);
-  // Une pile rejouée par le programme est un changement de code.
+  // Une pile rejouée par le programme, sans conflit, ne change pas le code : la dispense reste ; une pile renvoyée à un agent le change.
   const replay = { ...c("orchestrator", "note", "[forge replay] agent/T-1.1 replayed by the program on origin/main (1 commit), then QA again.\n"), at: "2026-01-06T00:00:00Z" };
-  assert.deepEqual(missingChecks(SPEC, [qa, replay], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);
+  assert.deepEqual(missingChecks(SPEC, [qa, replay], [waived], RUNS).map((x) => x.id), []);
+  const sent = { ...c("orchestrator", "note", "[forge rebase] agent/T-1.1 sent back to an agent\n"), at: "2026-01-06T00:00:00Z" };
+  assert.deepEqual(missingChecks(SPEC, [qa, sent], [waived], RUNS).map((x) => x.id), ["V1", "V2"]);
   // Un simple « déjà posée » ne change rien.
   const current = { ...replay, text: "[forge replay] agent/T-1.1 already stands on origin/main (abc): nothing to replay.\n" };
   assert.deepEqual(missingChecks(SPEC, [qa, current], [waived], RUNS).map((x) => x.id), []);
@@ -182,10 +184,18 @@ test("le format se lit aussi en anglais : team, human, done", () => {
 });
 
 test("les vérifications dispensées que forge ship rappelle : celles de l'équipe et de la QA, jamais celles de l'humain, jamais une demande sans réponse", () => {
-  assert.deepEqual(dispensedChecks(SPEC, [asked("Dispense: V2, V3")]), ["V2 [QA] b"]);
-  assert.deepEqual(dispensedChecks(SPEC, [asked("Dispense: all")]), ["V1 [équipe] a", "V2 [QA] b"]);
-  assert.deepEqual(dispensedChecks(SPEC, [asked(null)]), []);
-  assert.deepEqual(dispensedChecks(null, [asked("Dispense: all")]), []);
+  assert.deepEqual(dispensedChecks(SPEC, [], [asked("Dispense: V2, V3")], []), ["V2 [QA] b"]);
+  assert.deepEqual(dispensedChecks(SPEC, [], [asked("Dispense: all")], []), ["V1 [équipe] a", "V2 [QA] b"]);
+  assert.deepEqual(dispensedChecks(SPEC, [], [asked(null)], []), []);
+  assert.deepEqual(dispensedChecks(null, [], [asked("Dispense: all")], []), []);
+});
+
+// Règle 3 (revue de l'humain) : une dispense ne survit pas à un changement de code.
+test("une dispense donnée avant un passage de développement ne se rappelle plus ; donnée après, oui", () => {
+  const dev = (startedAt: string): Run => ({ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "x", kind: "dev", startedAt, endedAt: null, outcome: null });
+  const early = asked("Dispense: all", { answeredAt: "2026-01-02T00:00:00Z" });
+  assert.deepEqual(dispensedChecks(SPEC, [], [early], [dev("2026-01-03T00:00:00Z")]), []);
+  assert.deepEqual(dispensedChecks(SPEC, [], [early], [dev("2026-01-01T00:00:00Z")]), ["V1 [équipe] a", "V2 [QA] b"]);
 });
 
 // Règle 3 (bug trouvé en revue de sécurité) : un cycle de correctifs né d'une revue de l'humain rouvre aussi les vérifications de l'équipe.

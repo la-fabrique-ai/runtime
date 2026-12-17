@@ -222,8 +222,11 @@ export function closedAt(comments: Comment[]): number {
 
 // Les vérifications de l'équipe ou de la QA que l'humain a dispensées, une ligne
 // chacune (`V1 [QA] texte`) : ce que `forge ship` lui rappelle avant de demander.
-export function dispensedChecks(spec: string | null, requests: Request[]): string[] {
-  const waived = dispensedBy(requests);
+// Une dispense ne survit pas à un changement de code : seule compte une réponse
+// donnée depuis le dernier (`codeChange`), comme pour `missingChecks`.
+export function dispensedChecks(spec: string | null, comments: Comment[], requests: Request[], runs: Run[]): string[] {
+  const from = codeChange(comments, runs)?.at ?? NaN;
+  const waived = dispensedBy(requests.filter((r) => after(r.answeredAt ?? r.at, from)));
   return requiredChecks(spec).filter((c) => c.who !== "humain" && (waived.all || waived.ids.has(c.id))).map((c) => `${c.id} [${c.who}] ${c.text}`);
 }
 
