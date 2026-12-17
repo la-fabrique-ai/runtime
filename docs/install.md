@@ -401,11 +401,12 @@ it only, and for 52 weeks.
 
 ## A second workstation
 
-A host that one computer installed is reached from another with `forge attach <address>`, not
-`forge install`: `install` on an address whose SSH key is certified by one of your agent's keys
-stops before any question and points here (a host without a certificate, installed before
-certificates, is not recognised: attach it anyway, `install` cannot tell). `forge install --remote <address> --reinstall`
-installs over it after a yes.
+A host that one computer installed is reached from another with `forge attach <address>`. `forge
+install` does not know which hosts are forges: it stops, before any question and pointing here,
+only when the address's SSH key is certified by one of your agent's keys. A host with no
+certificate (installed before certificates, or whose signing did not happen) is not recognised:
+`install` treats it as new, so use `attach` for it yourself. `forge install --remote <address>
+--reinstall` installs over a recognised host after a yes.
 
 `forge attach` needs the same SSH key as the first computer (in your agent): it asks the forge
 user and the name the host has on this computer, then trusts the host's key in this order:
