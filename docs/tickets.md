@@ -447,6 +447,30 @@ spec does not settle asks like a developer, `spec-reader` first, then you: the
 ticket stays in `qa` and waits for your answer, then the QA runs again with
 it.
 
+### Required checks
+
+A spec can list the checks that must run, in a section **Vérifications exigées**
+(the Pilot writes it when it prepares the ticket; no format is imposed on your
+repositories). One line each:
+
+```
+- V1 [équipe] pnpm test at the root
+- V2 [QA] the full integration run
+- V3 [humain] a real hardware key — à essayer : sign a commit with it
+```
+
+`équipe` is the developers' (during development), `QA` the expensive checks, run
+once on the whole stack, and `humain` a proof only you can make. The report of a
+developer or of a QA repeats the lines that are theirs, one by one, in the form
+`- V1: faite | <command> | <result seen> | <short commit>`: without a command and
+a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
+QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
+never a "not verified" line. A check left to the QA is not "not done" in a
+developer's report. A spec without the section requires nothing and passes as
+before. A check that is not required stays a free line of the report and blocks
+nothing. The connector does not change: the spec and the reports are text the
+base already keeps.
+
 ## Your review
 
 `forge tickets` lists the tickets under way and says which wait for you
