@@ -21,7 +21,15 @@ export async function prStatesCommand(ctx: Context, raw: string | undefined, std
     merged = (merged as { merged?: unknown }).merged;
   }
   if (!Array.isArray(merged)) throw new ForgeError("forge team pr-states reads a JSON array of sub-task ids on stdin");
-  const r = await humanClient(ctx, { op: "pr-states", id, merged, ...(commits === undefined ? {} : { commits }) });
+  // Un contrôle d'avant T-28 refuse le champ `commits` (« unknown field ») : l'hôte réessaie alors sans lui, les
+  // ids seuls (contrat, règle 2). Le message du premier refus n'est rendu que s'il n'a pas donné lieu à ce réessai.
+  const held: string[] = [];
+  let r = await humanClient(commits === undefined ? ctx : { ...ctx, err: (l: string) => void held.push(l) }, { op: "pr-states", id, merged, ...(commits === undefined ? {} : { commits }) });
+  if (commits !== undefined && r.code === 1 && /unknown field commits/.test(r.reply)) {
+    r = await humanClient(ctx, { op: "pr-states", id, merged });
+  } else {
+    for (const l of held) ctx.err(l);
+  }
   if (r.code !== 0) return r.code;
   let done: unknown;
   try {
