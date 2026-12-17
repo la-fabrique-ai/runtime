@@ -14,6 +14,7 @@ import { USAGE, type BriefsOptions, setName } from "../../services/briefs/local.
 import { push } from "./push.ts";
 import { pull } from "./pull.ts";
 import { show } from "./show.ts";
+import { entries } from "./entries.ts";
 import { remove } from "./remove.ts";
 import { listCommand } from "./list.ts";
 
@@ -23,6 +24,10 @@ export async function cmdBriefs(ctx: Context, args: string[], opts: BriefsOption
   if (sub === "show") {
     if (folder === undefined || args.length > 2) throw new ForgeError(USAGE);
     return show(ctx, folder, opts);
+  }
+  if (sub === "entries") {
+    if (folder === undefined || args.length > 2) throw new ForgeError(USAGE);
+    return entries(ctx, folder, opts);
   }
   if (sub === "remove") {
     if (folder === undefined || args.length > 2 || opts.name !== undefined) throw new ForgeError(USAGE);

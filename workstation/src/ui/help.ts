@@ -70,6 +70,8 @@ Work
   briefs [--host <name>]            The brief sets on the host
   briefs show <set>[/<path>] [--json] [--host <name>]
                                     A set's files, or one text file
+  briefs entries <set> [--host <name>]
+                                    The entries of a set (a file, or a folder) and where each stands
   briefs push [<folder>] [--name <set>] [--host <name>]
                                     Deposit a folder as a brief set (without .git nor what .gitignore ignores);
                                     without one, the briefs folder forge project set
