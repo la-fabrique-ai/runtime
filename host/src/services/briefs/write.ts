@@ -169,5 +169,6 @@ export function setLinksOnHost(store: string, ticket: unknown, briefs: unknown):
     return { path: p as string, hash, version: readVersions(store, split.set)[entryOf(split.path)] ?? 0 };
   });
   readable(() => writeLinks(store, ticket, links));
-  return links;
+  // La réponse garde sa forme d'avant (chemin, hash) : un contrôle plus ancien la lit comme avant ; le numéro est dans le fichier.
+  return links.map(({ path, hash }) => ({ path, hash }));
 }
