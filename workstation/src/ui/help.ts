@@ -72,9 +72,10 @@ Work
                                     A set's files, or one text file
   briefs entries <set> [--host <name>]
                                     The entries of a set (a file, or a folder) and where each stands
-  briefs push [<folder>] [--name <set>] [--host <name>]
-                                    Deposit a folder as a brief set (without .git nor what .gitignore ignores);
-                                    without one, the briefs folder forge project set
+  briefs push [<folder>] [--name <set>] [--brief <brief>] [--host <name>]
+                                    Send the briefs that changed here (or the one named) to the host, each replacing
+                                    its own copy; the host refuses a brief it changed since you last saw it, and a
+                                    push never removes a brief. Without a folder, the one forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
                                     Bring back the briefs the Pilot wrote, never over a file you changed
   briefs remove <set> [--host <name>]

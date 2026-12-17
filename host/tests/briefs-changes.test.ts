@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { receiveSet } from "../src/services/briefs/receive.ts";
+import { deposit as receiveSet } from "../../tests/lib/briefs-deposit.ts";
 import { writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
 import { hashBrief, readLinks, writeLinks } from "../../shared/src/ticket/brief-links.ts";
 
@@ -34,21 +34,23 @@ function deposit(files: Record<string, string>) {
 }
 const changeDir = (n: number) => join(store, ".forge", "changes", String(n));
 
-test("a deposit that changes a linked file and removes another writes change 1: both previous versions, the list, the links take the new hash and null", { skip: NEEDS_PROC }, () => {
-  deposit({ "s1.md": "one", "s2.md": "two", "free.md": "x" });
-  writeLinks(store, "T-1", [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }, { path: "shop/s2.md", hash: hashBrief(store, "shop/s2.md") }]);
+test("a deposit that changes a linked file and removes another from its brief writes change 1: both previous versions, the list, the links take the new hash and null", { skip: NEEDS_PROC }, () => {
+  deposit({ "s1.md": "one", "d/s2.md": "two", "d/keep.md": "k", "free.md": "x" });
+  writeLinks(store, "T-1", [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }, { path: "shop/d/s2.md", hash: hashBrief(store, "shop/d/s2.md") }]);
   writeLinks(store, "T-2", [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }]);
-  const r = deposit({ "s1.md": "one, changed", "free.md": "x" });
+  const r = deposit({ "s1.md": "one, changed", "d/keep.md": "k" });
   assert.deepEqual(r.change, { number: 1, tickets: ["T-1", "T-2"] });
   assert.equal(readFileSync(join(changeDir(1), "before", "shop", "s1.md"), "utf8"), "one");
-  assert.equal(readFileSync(join(changeDir(1), "before", "shop", "s2.md"), "utf8"), "two");
+  assert.equal(readFileSync(join(changeDir(1), "before", "shop", "d", "s2.md"), "utf8"), "two");
   const c = JSON.parse(readFileSync(join(changeDir(1), "change.json"), "utf8"));
   assert.deepEqual([c.version, c.set, typeof c.at], [1, "shop", "string"]);
   assert.deepEqual(c.tickets, [
-    { ticket: "T-1", paths: [{ path: "shop/s1.md", what: "changed" }, { path: "shop/s2.md", what: "removed" }] },
+    { ticket: "T-1", paths: [{ path: "shop/d/s2.md", what: "removed" }, { path: "shop/s1.md", what: "changed" }] },
     { ticket: "T-2", paths: [{ path: "shop/s1.md", what: "changed" }] },
   ]);
-  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }, { path: "shop/s2.md", hash: null }]);
+  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }, { path: "shop/d/s2.md", hash: null }]);
+  // The brief the deposit did not carry stays as it was.
+  assert.equal(readFileSync(join(store, "shop", "free.md"), "utf8"), "x");
 });
 
 test("a deposit that changes only unlinked files records nothing; the same deposit again records nothing; a second real change is change 2", { skip: NEEDS_PROC }, () => {
@@ -63,13 +65,13 @@ test("a deposit that changes only unlinked files records nothing; the same depos
 
 // Relecture de la PR 215, point 3 : un fichier lié retiré, puis remis, compte comme un changement.
 test("a linked file removed, then put back, takes its hash again at the next deposit and counts as a change", { skip: NEEDS_PROC }, () => {
-  deposit({ "s1.md": "one", "free.md": "x" });
-  writeLinks(store, "T-1", [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }]);
-  assert.equal(deposit({ "free.md": "x" }).change?.number, 1);
-  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: null }]);
-  const back = deposit({ "s1.md": "one again", "free.md": "x" });
+  deposit({ "d/s1.md": "one", "d/free.md": "x" });
+  writeLinks(store, "T-1", [{ path: "shop/d/s1.md", hash: hashBrief(store, "shop/d/s1.md") }]);
+  assert.equal(deposit({ "d/free.md": "x" }).change?.number, 1);
+  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/d/s1.md", hash: null }]);
+  const back = deposit({ "d/s1.md": "one again", "d/free.md": "x" });
   assert.deepEqual(back.change, { number: 2, tickets: ["T-1"] });
   const c = JSON.parse(readFileSync(join(changeDir(2), "change.json"), "utf8"));
-  assert.deepEqual(c.tickets, [{ ticket: "T-1", paths: [{ path: "shop/s1.md", what: "added" }] }]);
-  assert.equal(readLinks(store, "T-1")[0]!.hash, hashBrief(store, "shop/s1.md"));
+  assert.deepEqual(c.tickets, [{ ticket: "T-1", paths: [{ path: "shop/d/s1.md", what: "added" }] }]);
+  assert.equal(readLinks(store, "T-1")[0]!.hash, hashBrief(store, "shop/d/s1.md"));
 });

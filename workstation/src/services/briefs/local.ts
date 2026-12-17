@@ -5,12 +5,12 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { basename, dirname, join } from "node:path";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-links.ts";
-import { BRIEF_BOUNDS } from "../../../../shared/src/workstation-api/briefs-archive.ts";
+import { BRIEF_BOUNDS, hashFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { laptopDataDir } from "../install/paths.ts";
 
 export const USAGE = `Usage: forge briefs [--host <name>]
-       forge briefs push [<folder>] [--name <set>] [--host <name>]
+       forge briefs push [<folder>] [--name <set>] [--brief <brief>] [--host <name>]
        forge briefs pull [<folder>] [--name <set>] [--host <name>]
        forge briefs show <set>[/<path>] [--json] [--host <name>]
        forge briefs entries <set> [--host <name>]
@@ -24,11 +24,43 @@ export const RECORD = ".forge-briefs.json";
 
 export const recordPath = (host: string, set: string) => join(laptopDataDir(), "briefs", host, `${set}.json`);
 
-export type Record_ = { set: string; host: string; files: Record<string, string> };
+// `files` : the hash of every file of the briefs this machine last sent or pulled. `versions`: the version the
+// host gave each brief then (T-41); absent from a record an older forge wrote.
+export type Record_ = { set: string; host: string; files: Record<string, string>; versions?: Record<string, number> };
+
+/** The brief a path of the set belongs to: its first segment (the file itself at the root). */
+export const briefOf = (path: string): string => path.split("/")[0]!;
+
+/** The version this machine has seen of a brief, as the host's push wants it: a number, or null (never seen).
+ * A record from before versions holds files but no number: what it holds is version 0, the host's number for a brief it
+ * never numbered. */
+export function seenVersion(record: Record_ | null, brief: string): number | null {
+  if (record === null) return null;
+  if (record.versions !== undefined && Object.hasOwn(record.versions, brief)) return record.versions[brief]!;
+  return record.versions === undefined && Object.keys(record.files).some((p) => briefOf(p) === brief) ? 0 : null;
+}
+
+/** The versions of a record, a record from before versions giving each brief it holds version 0 (see seenVersion). */
+export function versionsOf(record: Record_ | null): Record<string, number> {
+  if (record === null) return Object.create(null) as Record<string, number>;
+  return Object.assign(Object.create(null) as Record<string, number>, record.versions ?? Object.fromEntries([...new Set(Object.keys(record.files).map(briefOf))].map((n) => [n, 0])));
+}
+
+/** The briefs of a folder that changed here since the record: a file added, changed or removed in them. A brief
+ * with no file left here is not one: a push never removes a brief. */
+export function changedBriefs(dir: string, paths: string[], record: Record_ | null): string[] {
+  const local = new Map(paths.map((p) => [p, hashFile(join(dir, p))]));
+  const names = [...new Set(paths.map(briefOf))].sort();
+  return names.filter((n) => {
+    const mine = paths.filter((p) => briefOf(p) === n);
+    if (mine.some((p) => local.get(p) !== record?.files[p])) return true;
+    return Object.keys(record?.files ?? {}).some((p) => briefOf(p) === n && !local.has(p));
+  });
+}
 
 export const MIB = 1024 * 1024;
 
-export type BriefsOptions = { host?: string; name?: string; json?: boolean };
+export type BriefsOptions = { host?: string; name?: string; json?: boolean; brief?: string };
 
 export function setName(dir: string, wanted: string | undefined): string {
   const name = wanted ?? basename(dir).toLowerCase();

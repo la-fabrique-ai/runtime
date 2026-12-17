@@ -47,7 +47,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     Read by forge fetch and forge ship
   team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
                                     Read by forge fetch, forge ship and forge comments
-  team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
+  team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change>
                                     Called by forge briefs: an archive on stdin or stdout
   team pr-states <ticket>           Called by forge sync: a JSON array of merged sub-tasks on stdin
   team repositories                 Called by forge sync and forge fetch: the project's repositories, one JSON line

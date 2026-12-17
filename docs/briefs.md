@@ -25,14 +25,19 @@ folder set, they ask for one, as above. Without the console, `forge init`
 writes your first brief there (`first-brief.md`, or `first-brief-2.md` when
 that one exists: never over a file), pushes it, and names it to the Pilot.
 
-`push` sends the folder as an archive over your SSH connection, without
-`.git` and without what a `.gitignore` at its root ignores (in a git work
-tree, what `git ls-files` lists). The set's name is `--name`, or the folder's
-own name in lower case; it is a repository-like name (`checkout-v2`). A push
-replaces the set's files with the folder's, and says what was added, changed
-and removed. It writes nothing in your folder: what it sent is recorded in
-forge's data on your machine (`~/.local/share/agent-forge/briefs/<host>/<set>.json`),
-which `pull` reads. The host checks every entry before it replaces anything: no
+`push` sends the briefs of the folder that changed since your last push or
+pull (or the one `--brief <brief>` names), as an archive over your SSH
+connection, without `.git` and without what a `.gitignore` at its root ignores
+(in a git work tree, what `git ls-files` lists). A **brief** is an entry of the
+set: a file at its root, or a sub-folder with its annexes. The set's name is
+`--name`, or the folder's own name in lower case; it is a repository-like name
+(`checkout-v2`). A push replaces the content of each brief it sends, exactly
+(a file you removed from a sub-folder is removed on the host), says what was
+added, changed and removed, and **never removes a brief**: one that is missing
+from your folder stays on the host. It writes nothing in your folder: what it
+sent, and the version the host gave each brief, is recorded in forge's data on
+your machine (`~/.local/share/agent-forge/briefs/<host>/<set>.json`), which
+`pull` reads. The host checks every entry before it replaces anything: no
 link, no path leaving the set, at most 5,000 files, 25 MiB per file, 200 MiB
 per set, paths of at most 400 bytes of letters, digits, spaces, `.`, `_` and
 `-`. The store is a folder of the host, `~/.local/share/agent-forge/briefs`
@@ -57,8 +62,26 @@ overwrites one you changed since your last push (it stops and names it).
 Commit it where you want. A push never removes a file the Pilot wrote that you
 have not pulled yet: it stops and names it.
 
+**The version of a brief.** Each brief has a number that the host gives: it
+goes up by one at each accepted write that changes the brief, whether it comes
+from a push, the Pilot or Le Studio. It is never written by hand, nor in the
+brief's name or text. Your machine keeps the version it last saw (a push, or a
+pull that left its folder holding what the host holds of that brief). A push
+sends that number with the brief, and **the host refuses the push when it
+holds another version of that brief** (another machine or the Pilot changed it
+since you last saw it), unless the content is the same: the message names the
+brief, and the remedy is `forge briefs pull`. The host decides, under a lock,
+so two pushes at once let one through and refuse the other; nothing of a
+refused push is written, the other briefs of that push included. A set that an
+earlier forge deposited needs no step: its briefs are version 0, which a
+record of that push says it saw. A machine from before versions has its push
+refused by a host that has them (`briefs-receive`, which replaced the whole set,
+is no longer taken), and a host from before versions is told by forge that it
+must be updated: neither ever replaces a set it cannot see.
+
 **A brief that changes.** Deposit the folder again after a change: forge
-compares the files each ticket comes from, keeps their previous version, and
+compares the files each ticket comes from (only for the briefs the push
+carries), keeps their previous version, and
 stops every ticket under way that points to them (a request on the ticket, as
 for a developer's question; the mission under way finishes). The push lists
 the tickets it touched, and the Pilot gets one line. The Pilot reads the

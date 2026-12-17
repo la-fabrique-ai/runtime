@@ -126,7 +126,7 @@ async function dispatch(
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, model: relay.model, effort: relay.effort });
-    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json });
+    case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: relay.json, brief: laptop.brief });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: relay.json });
     case "ticket": {
       // forge ticket <id> prs (lot 5), or one ticket whole.
@@ -251,7 +251,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values["bypass-permissions"] && ((cmd !== "pilot" && cmd !== "start") || !values.fresh)) {
     throw new ForgeError("--bypass-permissions only goes with pilot --fresh and start --fresh: forge start --fresh --bypass-permissions");
   }
-  if (values.brief !== undefined && cmd !== "pilot") throw new ForgeError("--brief only goes with pilot: forge pilot --brief <set>/<path>");
+  if (values.brief !== undefined && cmd !== "pilot" && cmd !== "briefs") throw new ForgeError("--brief only goes with pilot and briefs push: forge pilot --brief <set>/<path>, forge briefs push --brief <brief>");
   if (values.name !== undefined && cmd !== "briefs") throw new ForgeError("--name only goes with briefs: forge briefs push <folder> --name <set>");
   if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
     throw new ForgeError("--title and --body-file only go with relay, on the contributor's dev VM: forge-host relay pr <task> --title <text> --body-file <file>");

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdBriefs } from "../workstation/src/commands/briefs/index.ts";
 import { hashFile, writeArchive } from "../shared/src/workstation-api/briefs-archive.ts";
-import { receiveSet } from "../host/src/services/briefs/receive.ts";
+import { deposit as receiveSet } from "./lib/briefs-deposit.ts";
 import { saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
 import type { ExecOptions } from "../shared/src/system/context.ts";
 import { git, hybridContext } from "./lib/git-layout.ts";
@@ -57,36 +57,43 @@ function received(opts: ExecOptions | undefined): string[] {
 }
 // Le relevé de ce qu'un push a envoyé, dans les données de forge de cette machine.
 const recordOf = (host: string, set: string) => join(tmp, ".local", "share", "agent-forge", "briefs", host, `${set}.json`);
-const RECEIVED = JSON.stringify({ added: ["a.md"], changed: [], removed: [] });
+const RECEIVED = JSON.stringify({ added: ["a.md"], changed: [], removed: [], entries: { "a.md": { version: 1, outcome: "pushed" } } });
 
 test("a push of a git work tree sends the tracked and untracked files, never an ignored one nor .git, and records what it sent", async () => {
   const dir = folder("Specs", { "a.md": "a", "epics/e1.md": "e", ".gitignore": "*.log\n", "debug.log": "x" });
   git(dir, "init", "-q");
   git(dir, "add", "a.md", ".gitignore");
   let sent: string[] = [];
-  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
   assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
   assert.deepEqual(sent, [".gitignore", "a.md", "epics/e1.md"]);
-  // No path in the ssh argv: the set's name only.
+  // No path in the ssh argv: the set's name, and the brief names with the version seen of each (none: never seen).
   const ssh = ctx.calls.find((c) => c[0] === "ssh")!;
-  assert.ok(!ssh.join(" ").includes("a.md") && !ssh.join(" ").includes(dir), ssh.join(" "));
+  assert.ok(!ssh.join(" ").includes("e1.md") && !ssh.join(" ").includes(dir), ssh.join(" "));
+  assert.ok(ssh.join(" ").includes(`'{".gitignore":null,"a.md":null,"epics":null}'`), ssh.join(" "));
   // The record of what was sent lives in forge's data on this machine, per host and set, never in the folder:
   // a `git add .` there would commit it.
   const record = JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8"));
   assert.deepEqual([record.set, record.host, Object.keys(record.files).sort()], ["specs", "forge-local", [".gitignore", "a.md", "epics/e1.md"]]);
+  assert.deepEqual(record.versions, { "a.md": 1 }, "the version the host gave is kept");
   assert.ok(!existsSync(join(dir, ".forge-briefs.json")));
   assert.equal(git(dir, "status", "--porcelain", "--untracked-files=all").split("\n").filter((l) => l.includes(".forge")).length, 0);
   assert.ok(ctx.out_lines.some((l) => l.includes("1 added")), ctx.out_lines.join("\n"));
-  // Pushed again: the record itself is never sent.
-  const again = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
+  // Pushed again with nothing changed: nothing is sent. One brief changed: it alone goes, with the version seen.
+  const quiet = hybridContext();
+  assert.equal(await cmdBriefs(quiet, ["push", dir], { host: "forge-local" }), 0);
+  assert.ok(!quiet.calls.some((c) => c[0] === "ssh"), "nothing changed, nothing sent");
+  writeFileSync(join(dir, "a.md"), "a2");
+  const again = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
   assert.equal(await cmdBriefs(again, ["push", dir], { host: "forge-local" }), 0);
-  assert.ok(!sent.includes(".forge-briefs.json"));
+  assert.deepEqual(sent, ["a.md"]);
+  assert.ok(again.calls.find((c) => c[0] === "ssh")!.join(" ").includes(`'{"a.md":1}'`));
 });
 
 test("a missed Pilot notice leaves a usable receipt and tells the operator about the deposit", async () => {
   const dir = folder("specs", { "a.md": "a" });
   const reply = { ...JSON.parse(RECEIVED), tickets: [{ ticket: "T-3", outcome: "stopped" }], pilot: "not told" };
-  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: JSON.stringify(reply) }] });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: JSON.stringify(reply) }] });
   assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
   assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).files["a.md"], hashFile(join(dir, "a.md")));
   assert.match([...ctx.out_lines, ...ctx.err_lines].join("\n"), /Pilot.*(not|unconfirmed).*tell/i);
@@ -102,7 +109,8 @@ test("briefs distinguishes an inactive Pilot, a refusal and a lost acknowledgeme
     [{ pilot: "not running", pilotDelivery: "unconfirmed" }, /check.*conversation/i],
   ] as const) {
     const reply = { ...JSON.parse(RECEIVED), tickets: [{ ticket: "T-3", outcome: "stopped" }], ...notice };
-    const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: JSON.stringify(reply) }] });
+    rmSync(recordOf("forge-local", "specs"), { force: true });
+    const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: JSON.stringify(reply) }] });
     assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
     assert.match(ctx.err_lines.join(" "), /^pilot_notice_unconfirmed:/);
     assert.match(ctx.err_lines.join(" "), why);
@@ -111,8 +119,11 @@ test("briefs distinguishes an inactive Pilot, a refusal and a lost acknowledgeme
 
 test("a local receipt failure identifies the deposit already acknowledged by the host", async () => {
   const dir = folder("specs", { "a.md": "a" });
-  mkdirSync(recordOf("forge-local", "specs"), { recursive: true }); // cannot write a receipt over a directory
-  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'specs'", stdout: RECEIVED }] });
+  // Cannot write a receipt under a file: the host's folder in forge's data is one.
+  mkdirSync(join(recordOf("forge-local", "specs"), ".."), { recursive: true });
+  rmSync(join(recordOf("forge-local", "specs"), ".."), { recursive: true });
+  writeFileSync(join(recordOf("forge-local", "specs"), ".."), "not a folder");
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: RECEIVED }] });
   await assert.rejects(cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), /^Error: brief_receipt_failed:/);
 });
 
@@ -168,7 +179,7 @@ test("push without a folder uses the configured one and its set, and says so; wi
   const dir = folder("docs/briefs", { "a.md": "a" });
   saveHost({ ...host, briefs: { folder: dir, set: "product" } });
   let sent: string[] = [];
-  const ctx = hybridContext({ rules: [{ match: "'briefs-receive' 'product'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'product'", stdout: `${RECEIVED}\n`, respond: (o) => { sent = received(o); } }] });
   assert.equal(await cmdBriefs(ctx, ["push"], { host: "forge-local" }), 0);
   assert.deepEqual(sent, ["a.md"]);
   assert.ok(ctx.out_lines.some((l) => l.includes(dir) && l.includes("product")), ctx.out_lines.join("\n"));
@@ -190,4 +201,92 @@ test("a pull creates the missing folder, parents included, and fills it; a file 
   assert.equal(readFileSync(file, "utf8"), "x");
   await assert.rejects(cmdBriefs(hybridContext(), ["push", join(tmp, "missing")], { host: "forge-local", name: "specs" }), /is not a folder/);
   assert.ok(!existsSync(join(tmp, "missing")));
+});
+
+// --- T-41 : un brief à la fois, et la version vue.
+const sshOf = (ctx: { calls: string[][] }) => ctx.calls.find((c) => c[0] === "ssh")!.join(" ");
+const savedRecord = (dir: string, files: Record<string, string>, versions?: Record<string, number>) => {
+  mkdirSync(join(recordOf("forge-local", "specs"), ".."), { recursive: true });
+  writeFileSync(recordOf("forge-local", "specs"), JSON.stringify({ set: "specs", host: "forge-local", files: Object.fromEntries(Object.entries(files).map(([p, t]) => [p, hashFile(join(dir, t))])), ...(versions ? { versions } : {}) }));
+};
+
+test("a push sends only the briefs that changed here, never one that is missing here, and keeps the record of the others", async () => {
+  const dir = folder("specs", { "a.md": "a", "d/x.md": "x", "d/y.md": "y" });
+  // The host has a.md at 2, d at 4 and b.md (absent here) at 1; this machine saw them all.
+  mkdirSync(join(tmp, "rec"), { recursive: true });
+  writeFileSync(join(tmp, "rec", "b.md"), "b");
+  savedRecord(dir, { "a.md": "a.md", "d/x.md": "d/x.md", "d/y.md": "d/y.md", "b.md": "../rec/b.md" }, { "a.md": 2, d: 4, "b.md": 1 });
+  writeFileSync(join(dir, "d", "y.md"), "y2");
+  rmSync(join(dir, "d", "x.md"));
+  let sent: string[] = [];
+  const reply = JSON.stringify({ added: [], changed: ["d/y.md"], removed: ["d/x.md"], entries: { d: { version: 5, outcome: "pushed" } } });
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: reply, respond: (o) => { sent = received(o); } }] });
+  assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
+  assert.deepEqual(sent, ["d/y.md"], "d is sent whole as it is here; a.md did not change; b.md is missing here and goes nowhere");
+  assert.ok(sshOf(ctx).includes(`'{"d":4}'`), sshOf(ctx));
+  const record = JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8"));
+  assert.deepEqual(record.versions, { "a.md": 2, d: 5, "b.md": 1 });
+  assert.deepEqual(Object.keys(record.files).sort(), ["a.md", "b.md", "d/y.md"]);
+});
+
+test("--brief pushes the one brief named; one that is not in the folder is refused and nothing is sent", async () => {
+  const dir = folder("specs", { "a.md": "a", "b.md": "b" });
+  let sent: string[] = [];
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: RECEIVED, respond: (o) => { sent = received(o); } }] });
+  assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local", brief: "a.md" }), 0);
+  assert.deepEqual(sent, ["a.md"]);
+  const none = hybridContext();
+  for (const brief of ["nope.md", "../a.md", "a.md/x"]) await assert.rejects(cmdBriefs(none, ["push", dir], { host: "forge-local", brief }), /is not a brief of/);
+  assert.ok(!none.calls.some((c) => c[0] === "ssh"));
+  await assert.rejects(cmdBriefs(none, ["pull", dir], { host: "forge-local", brief: "a.md" }), /--brief only goes with push/);
+});
+
+test("a refusal by the host is said as it is, and the record keeps the version seen", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  savedRecord(dir, { "a.md": "a.md" }, { "a.md": 1 });
+  writeFileSync(join(dir, "a.md"), "mine");
+  const before = readFileSync(recordOf("forge-local", "specs"), "utf8");
+  const refused = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", code: 1, stderr: "Error: the deposit is refused: a.md is at version 2 on the host, you last saw 1: forge briefs pull first, then push again\n" }] });
+  await assert.rejects(cmdBriefs(refused, ["push", dir], { host: "forge-local" }), /refused the push: .*a\.md is at version 2 on the host, you last saw 1.*forge briefs pull first/);
+  assert.equal(readFileSync(recordOf("forge-local", "specs"), "utf8"), before);
+});
+
+test("a host from before versions answers its usage: the push says to update it, sends no whole set, and records nothing", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  const old = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", code: 1, stderr: "Usage: forge-host team converge | status | sync | briefs-receive <set>\n" }] });
+  await assert.rejects(cmdBriefs(old, ["push", dir], { host: "forge-local" }), /older forge, which does not know forge team briefs-push/);
+  assert.ok(!old.calls.some((c) => c.join(" ").includes("briefs-receive")), "the old verb, which replaces the whole set, is never called");
+  assert.ok(!existsSync(recordOf("forge-local", "specs")));
+});
+
+test("a record an older forge wrote (files, no versions) is read as version 0 of the briefs it holds, and a brief it does not hold is never seen", async () => {
+  const dir = folder("specs", { "a.md": "a", "b.md": "b" });
+  savedRecord(dir, { "a.md": "a.md" });
+  writeFileSync(join(dir, "a.md"), "a2");
+  const ctx = hybridContext({ rules: [{ match: "'briefs-push' 'specs'", stdout: RECEIVED }] });
+  assert.equal(await cmdBriefs(ctx, ["push", dir], { host: "forge-local" }), 0);
+  assert.ok(sshOf(ctx).includes(`'{"a.md":0,"b.md":null}'`), sshOf(ctx));
+});
+
+test("a pull keeps the versions of the record, and takes the host's version of a brief only when this folder holds exactly what the host holds of it", async () => {
+  const dir = folder("specs", { "a.md": "a", "d/x.md": "x" });
+  savedRecord(dir, { "a.md": "a.md", "d/x.md": "d/x.md" }, { "a.md": 1, d: 1 });
+  const pilot = folder("pilot", { "d/new.md": "new" });
+  const a = hashFile(join(dir, "a.md"));
+  const hosts = JSON.stringify({ entries: { "a.md": { version: 2, files: { "a.md": a } }, d: { version: 3, files: { "d/x.md": hashFile(join(dir, "d/x.md")), "d/new.md": hashFile(join(pilot, "d/new.md")) } } } });
+  const ctx = hybridContext({ rules: [
+    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/new.md"]) },
+    { match: "'briefs-versions' 'specs'", stdout: `${hosts}\n` },
+  ] });
+  assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);
+  // d now holds what the host holds of it: its version is seen. a.md here is what the host has of a.md: seen too.
+  assert.deepEqual(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions, { "a.md": 2, d: 3 });
+  // The host changed d/x.md since: the folder differs from the host's d, the number stays what it was.
+  writeFileSync(join(dir, "d", "x.md"), "mine");
+  const changed = hybridContext({ rules: [
+    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/new.md"]) },
+    { match: "'briefs-versions' 'specs'", stdout: `${JSON.stringify({ entries: { d: { version: 9, files: { "d/x.md": "0".repeat(64), "d/new.md": hashFile(join(pilot, "d/new.md")) } } } })}\n` },
+  ] });
+  await cmdBriefs(changed, ["pull", dir], { host: "forge-local" }).catch(() => {});
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions.d, 3);
 });
