@@ -15,7 +15,7 @@ import { hostPath, realPath, within } from "../config/host-paths.ts";
 import { briefsDir } from "../briefs/store.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
-import { BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
+import { markMemoryStopped, BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
   AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
   type Instance,
@@ -679,7 +679,11 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
       // mémoire en place compte, comme à l'attribution. Une VM en pause ne démarre jamais ici.
       const stopped = found.status === "Stopped" && !pauseMarked(found.config);
       const fit = stopped ? await vmFit(ctx, cfg, await listInstancesOrFail(ctx), m.name, (e) => e.inPlace) : { fits: true as const };
-      if (!fit.fits) ctx.out(`WAITING: ${missingMessage(m.name, "start", fit)}: it stays stopped; the host starts it once memory is free.`);
+      if (!fit.fits) {
+        ctx.out(`WAITING: ${missingMessage(m.name, "start", fit)}: it stays stopped; the host starts it once memory is free.`);
+        // Laissée arrêtée par la règle : marquée, le minuteur la réessaie (T-37).
+        await markMemoryStopped(ctx, m.name);
+      }
       await convergeVm(ctx, cfg, p, m.name, true, wait, false, !fit.fits);
       return fit.fits && vmPending(p, found, vmCpuKey(cfg, p)).length === 0 && wait.length === 0;
     }

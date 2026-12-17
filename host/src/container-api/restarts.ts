@@ -17,8 +17,8 @@
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import { configSet, listInstancesOrFail } from "../services/incus/incus.ts";
-import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
+import { configSet, configUnset, listInstancesOrFail } from "../services/incus/incus.ts";
+import { MEMORY_STOPPED_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import type { ProjectMember } from "../services/project/project.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { withMissionLock } from "./mission-lock.ts";
@@ -121,7 +121,7 @@ let lastRetryFailure = "";
 
 type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number };
 
-// Une VM qui tient une mission et reste arrêtée faute de place (T-37) : le même minuteur la démarre dès
+// Une VM qui tient une mission et que la règle a laissée arrêtée faute de place (T-37, MEMORY_STOPPED_KEY) : le même minuteur la démarre dès
 // que la règle de la mémoire le permet, avant toute création (elle reprend sa place d'abord). Chaque VM est
 // décidée sous le verrou des missions, sur l'état relu : une pause (forge team pause), une libération ou
 // une mission écrite entre-temps l'emportent. Une VM en pause n'est jamais démarrée ici : forge team resume.
@@ -135,7 +135,14 @@ export async function startMissionVms(d: RetryDeps): Promise<void> {
       await withMissionLock(async () => {
         const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
         const t = instances.find((i) => i.name === m.name);
-        if (t === undefined || t.type !== "virtual-machine" || t.status !== "Stopped") return;
+        if (t === undefined || t.type !== "virtual-machine") return;
+        // Une marque restée sur une VM qui tourne (démarrée par un autre chemin) : retirée.
+        if (t.status !== "Stopped") {
+          if (t.config[MEMORY_STOPPED_KEY] !== undefined) await configUnset(ctx, m.name, MEMORY_STOPPED_KEY, { timeoutMs: INCUS_MS });
+          return;
+        }
+        // Seule une VM que la règle de la mémoire a laissée arrêtée est réessayée : une VM arrêtée à la main reste arrêtée.
+        if (t.config[MEMORY_STOPPED_KEY] === undefined) return;
         if ((t.config[MISSION_KEY] ?? "").trim() === "" || pauseMarked(t.config)) return;
         if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.inPlace, d.hostMemory)).fits) return;
         // Le verrou reste tenu jusqu'à l'agent (comme `assign`) : une pause ou une mission ne s'écrit pas à mi-démarrage.

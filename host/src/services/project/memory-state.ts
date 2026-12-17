@@ -7,11 +7,12 @@ import { loadConfig, parseConfig, type ForgeConfig } from "../config/config.ts";
 import { configPath } from "../config/paths.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { ensureRunning } from "../incus/session.ts";
+import { MEMORY_STOPPED_KEY, markMemoryStopped } from "../incus/containers.ts";
 import { listInstances, listInstancesOrFail, type Instance } from "../incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { projectMembers } from "./project.ts";
 import { readRaw } from "./write.ts";
-import { bootDecision, bootLeftLine, fitsInPlace, hostReserveBytes, missionVmStoppedLine, memoryInputs, overbooking, overbookingLine, planMemory, waitingLines } from "./team-memory.ts";
+import { bootDecision, bootLeftLine, fitsInPlace, hostReserveBytes, missionVmStoppedLine, missionVmHandStoppedLine, memoryInputs, overbooking, overbookingLine, planMemory, waitingLines } from "./team-memory.ts";
 
 // Une VM qui tient une mission garde sa limite en place (la clé que missions.ts écrit).
 const holdsMission = (i: Instance) => (i.config["user.forge.mission"] ?? "").trim() !== "";
@@ -20,7 +21,8 @@ const holdsMission = (i: Instance) => (i.config["user.forge.mission"] ?? "").tri
 // projet, ou quand Incus ne répond pas (une lecture muette n'est pas un dépassement).
 export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number = totalmem()): Promise<string[]> {
   if (cfg.project === null) return [];
-  const { entries, outside, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), await listInstances(ctx), ram, holdsMission);
+  const instances = await listInstances(ctx);
+  const { entries, outside, outsideBytes } = memoryInputs(cfg, projectMembers(cfg.project), instances, ram, holdsMission);
   const reserve = await hostReserveBytes(ctx);
   const o = overbooking(entries, outside, ram, reserve);
   const problems = o === null ? [] : [overbookingLine(o)];
@@ -28,6 +30,8 @@ export async function memoryProblems(ctx: Context, cfg: ForgeConfig, ram: number
   // Une VM en pause n'en est pas une : elle attend `forge team resume`.
   for (const e of entries) {
     if (!e.vm || !e.exists || e.running || !e.held || e.paused === true) continue;
+    // Marquée : la règle l'a laissée arrêtée, l'hôte la réessaie. Sans marque : arrêtée à la main, l'hôte n'y touche pas.
+    if (instances.find((i) => i.name === e.name)?.config[MEMORY_STOPPED_KEY] === undefined) { problems.push(missionVmHandStoppedLine(e.name)); continue; }
     const f = fitsInPlace(entries, outsideBytes, ram, reserve, e.name, e.inPlace);
     if (!f.fits) problems.push(missionVmStoppedLine(e.name, f));
   }
@@ -119,6 +123,8 @@ export async function startAfterBoot(ctx: Context, cfg: ForgeConfig, opts: { upt
       const d = bootDecision(entries, outsideBytes, ram, await hostReserveBytes(ctx), m.name);
       if (!d.start) {
         if (d.paused) continue;
+        // Laissée arrêtée par la règle avec une mission : marquée, le minuteur la réessaie (T-37). Arrêtée à la main, jamais.
+        if (holdsMission(mine)) await markMemoryStopped(ctx, m.name);
         ctx.err(`forge api: ${bootLeftLine(m.name, d)}`);
         continue;
       }

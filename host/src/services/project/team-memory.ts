@@ -281,6 +281,11 @@ export function missionVmStoppedLine(name: string, f: Extract<MemoryFit, { fits:
     `free memory, or lower the executors' memory, then run forge team converge.`;
 }
 
+export function missionVmHandStoppedLine(name: string): string {
+  return `${name} holds a mission and is stopped, not by the memory rule: the host does not restart it. ` +
+    `Start it (forge team converge) or release its mission.`;
+}
+
 export function bootLeftLine(name: string, d: Extract<BootDecision, { needBytes: number }>): string {
   return `${name} was left stopped at the host's start: its ${gib(d.needBytes)} would pass the host by ${gib(d.missingBytes)} ` +
     `(the limits in place plus the host's reserve). The control container is never the one left stopped. ` +
