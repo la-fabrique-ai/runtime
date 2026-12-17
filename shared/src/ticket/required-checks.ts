@@ -23,7 +23,11 @@ const HEADING = /^#{1,6}\s/;
 const strip = (s: string): string => s.replace(/\*\*|__|`/g, "").trim();
 const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const SECTION_TITLE = /^(?:verifications?\s+(?:exigees?|requises?)|required\s+checks?)(?:\s*[:(\-–—].*)?$/;
-const LOOKS_LIKE_TITLE = /verifications?\s+(?:exig|requis|obligat|a\s+faire|necessaires?)|required\s+(?:check|verif)|(?:checks?|verifications?)\s+required/;
+// Un titre voisin commence par le nom de la section (ou une variante) et reste court :
+// une phrase qui contient ces mots (« Pourquoi une vérification exigée ? ») n'en est pas un.
+const LOOKS_LIKE_TITLE = /^(?:(?:les?|des?|d')\s*)?(?:verifications?\s+(?:exig|requis|obligat|a\s+faire|necessaires?)|required\s+(?:check|verif)|(?:checks?|verifications?)\s+required)/;
+const NEIGHBOUR_MAX_WORDS = 6;
+const looksLikeTitle = (title: string): boolean => title.split(/\s+/).length <= NEIGHBOUR_MAX_WORDS && LOOKS_LIKE_TITLE.test(title);
 const BULLET = /^(?:[-*+]|[0-9]+[.)])\s+/;
 const SPEC_LINE = /^(V[1-9][0-9]{0,3})\s*[.:)]?\s*[\[(]\s*([^\])\s]+)\s*[\])]\s*(.*)$/i;
 const WHO: Record<string, Who> = { equipe: "équipe", qa: "QA", humain: "humain" };
@@ -75,7 +79,7 @@ export function requiredChecksIssues(spec: string | null): string[] {
       if (inside && levelOf(line) > level && !isSection(line)) continue;
       inside = isSection(line);
       if (inside) { sections++; level = levelOf(line); }
-      else if (LOOKS_LIKE_TITLE.test(title)) out.push(`line ${i + 1}: the heading "${line.trim()}" looks like the required checks section but is not read: write exactly "## Vérifications exigées"`);
+      else if (looksLikeTitle(title)) out.push(`line ${i + 1}: the heading "${line.trim()}" looks like the required checks section but is not read: write exactly "## Vérifications exigées"`);
       continue;
     }
     const t = strip(line.trim());

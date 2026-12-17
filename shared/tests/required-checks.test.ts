@@ -100,6 +100,9 @@ test("ce qui ressemble à la liste sans se lire lève un problème", () => {
   assert.match(requiredChecksIssues("## Vérifications exigées\n- V1 équipe a")[0]!, /not a check/);
   assert.match(requiredChecksIssues("## Autre\n- V1 [équipe] a")[0]!, /outside/);
   assert.equal(requiredChecksIssues("## Autre\ntexte libre sur les vérifications").length, 0);
+  // Une phrase de titre qui contient les mots n'est pas un titre voisin (la spec de T-27 elle-même).
+  assert.equal(requiredChecksIssues("# T-27 — Une vérification exigée et non faite remonte à l'humain\n\n## Pourquoi une vérification exigée ?\ntexte\n").length, 0);
+  assert.match(requiredChecksIssues("## Les vérifications exigées\n- V1 [équipe] a")[0]!, /heading/);
 });
 
 test("sous-titre dans la section, détail indenté, titre sans rapport, doublon", () => {
