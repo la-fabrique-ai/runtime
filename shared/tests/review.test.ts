@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Subtask } from "../src/ticket/model.ts";
-import { assembleReview, noObjectText, proposalsOf, proposalsToWrite, reviewOf, sectionsOf } from "../src/ticket/review.ts";
+import { assembleReview, noObjectText, withAttention, proposalsOf, proposalsToWrite, reviewOf, sectionsOf } from "../src/ticket/review.ts";
 
 const c = (id: string, author: string, text: string): Comment => ({ id, ticket: "T-1", author, kind: "note", subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 const sub = (id: string, kind: "implementation" | "fix", fixes: string | null): Subtask => ({
@@ -67,4 +67,15 @@ test("a no-object marker written by the Pilot, a peer or the human, or naming no
     c("000001", "pilot", fake), c("000002", "peer", fake), c("000004", "human", fake), c("000003", "agent-executor-1", noObjectText("not an id!", "x")),
   ] });
   assert.ok(!r.includes("without object"), r);
+});
+
+// Un texte d'agent (« What was done ») qui reprend la ligne de forge ne la fait pas sauter ; deux appels ne l'écrivent qu'une fois.
+test("withAttention compares to forge's section, not to the whole report", () => {
+  const note = "[forge checks] spec changed:\n- V1 removed (was [QA] a)\n";
+  const item = "- [forge checks] spec changed:\n  - V1 removed (was [QA] a)";
+  const review = `[forge review] T-1\n\n## Needs your attention\n\nNothing was reported.\n\n## What was done\n\n### T-1.1\n\nquote:\n${item}\n\n## What was verified\n\nNothing was reported.\n`;
+  const once = withAttention(review, note);
+  assert.notEqual(once, review);
+  assert.ok(once.includes(`## Needs your attention\n\n${item}\n`));
+  assert.equal(withAttention(once, note), once);
 });

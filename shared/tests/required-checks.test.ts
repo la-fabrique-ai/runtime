@@ -160,6 +160,9 @@ test("une spec qui retire ou affaiblit une vérification se signale, un ajout ou
   assert.deepEqual(weakenedChecks(before, "## Vérifications exigées\n- V1 [humain] a\n- V3 [humain] c\n").map((l) => l.split(" ", 2).join(" ")), ["V1 weakened:", "V2 removed"]);
   assert.equal(weakenedChecks(before, "# Spec\n").length, 3);
   assert.deepEqual(weakenedChecks(null, before), []);
+  // [QA] to [équipe] and a text rewritten under the same id are traced too.
+  assert.deepEqual(weakenedChecks(before, "## Vérifications exigées\n- V1 [équipe] a\n- V2 [équipe] b\n- V3 [humain] c\n").map((l) => l.split(" ", 2).join(" ")), ["V2 weakened:"]);
+  assert.deepEqual(weakenedChecks(before, "## Vérifications exigées\n- V1 [équipe] a2\n- V2 [QA] b\n- V3 [humain] c\n").map((l) => l.split(" ", 2).join(" ")), ["V1 reworded:"]);
 });
 
 test("une section qui ne se lit comme aucune vérification, ou une ligne V<n> hors puce, est un problème", () => {

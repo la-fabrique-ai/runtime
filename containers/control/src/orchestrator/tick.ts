@@ -1410,8 +1410,8 @@ async function openOnce(tickets: Connector, ev: AskEvent, subtask: string): Prom
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
-  // changé, que seul l'orchestrateur écrit : elle reste une question.
-  const asked = ev.text.startsWith("[forge brief]") ? `Question: ${ev.text}` : ev.text;
+  // changé ni de vérifications non faites, que seul l'orchestrateur écrit : elle reste une question.
+  const asked = ev.text.startsWith("[forge brief]") || ev.text.startsWith("[forge checks]") ? `Question: ${ev.text}` : ev.text;
   const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
   const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {

@@ -238,8 +238,11 @@ export function withAttention(review: string, note: string): string {
   const item = `- ${indent(note.trim())}`;
   const head = "## Needs your attention\n\n";
   const at = review.indexOf(head);
-  if (at < 0 || review.includes(`${head}${item}\n`) || review.includes(`\n${item}\n`)) return review;
+  if (at < 0) return review;
   const rest = review.slice(at + head.length);
+  // Seule la part de forge compte : la section de l'attention, jusqu'au titre suivant.
+  const section = rest.split(/\n## /, 1)[0]!;
+  if (`\n${section}\n`.includes(`\n${item}\n`)) return review;
   const empty = "Nothing was reported.";
   return `${review.slice(0, at + head.length)}${item}${rest.startsWith(empty) ? rest.slice(empty.length) : `\n${rest}`}`;
 }

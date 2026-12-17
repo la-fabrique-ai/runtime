@@ -763,3 +763,16 @@ test("ship says the proofs left for the human and the waived checks before it as
   // The lines come from a container's notes: no control character reaches the terminal.
   assert.ok(!said.out_lines.some((l) => CONTROL.test(l) && l.includes("V3")));
 });
+
+// #380, security (a container's notes reach the terminal): the number of lines and their length are bounded.
+test("ship bounds the proofs it says: twenty lines of three hundred characters", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const many = Array.from({ length: 25 }, (_, i) => `V${i + 1}: ${"x".repeat(i === 0 ? 1000 : 5)}`);
+  const said = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")], proofsLeft: many }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await ship(said), 0);
+  const at = said.out_lines.indexOf("Proofs left for you (25):");
+  assert.ok(at >= 0);
+  assert.equal(said.out_lines[at + 1]!.length, 2 + 300);
+  assert.ok(!said.out_lines.some((l) => l.startsWith("  V21:")));
+  assert.ok(said.out_lines.some((l) => l.includes("and 5 more")));
+});

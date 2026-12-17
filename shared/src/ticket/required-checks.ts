@@ -274,7 +274,7 @@ export function proofsPlan(spec: string | null, comments: Comment[], runs: Run[]
 // La trace d'une spec écrite qui retire une vérification exigée ou l'affaiblit
 // (équipe ou QA vers humain) : forge ne refuse rien, il écrit au ticket une note
 // `[forge checks] spec changed:` aux lignes nommées, que le compte rendu de
-// relecture met en tête. Un ajout ou un durcissement ne se signale pas.
+// relecture met en tête. Un texte réécrit sous le même identifiant se signale aussi. Un ajout ou un durcissement ne se signale pas.
 export const SPEC_CHANGED_LINE = "[forge checks] spec changed:";
 export function weakenedChecks(before: string | null, after: string | null): string[] {
   const next = new Map(requiredChecks(after).map((c) => [c.id, c]));
@@ -283,6 +283,8 @@ export function weakenedChecks(before: string | null, after: string | null): str
     const n = next.get(c.id);
     if (n === undefined) out.push(`${c.id} removed (was [${c.who}] ${c.text})`);
     else if (c.who !== "humain" && n.who === "humain") out.push(`${c.id} weakened: [${c.who}] to [humain] (${c.text})`);
+    else if (c.who === "QA" && n.who === "équipe") out.push(`${c.id} weakened: [QA] to [équipe] (${c.text})`);
+    else if (c.text !== n.text) out.push(`${c.id} reworded: (was ${c.text}) (now ${n.text})`);
   }
   return out;
 }

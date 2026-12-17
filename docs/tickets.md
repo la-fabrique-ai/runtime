@@ -511,11 +511,11 @@ left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pil
 
 The Pilot may rewrite the spec after its approval, and forge refuses nothing
 there. When a written spec removes a required check or weakens it (`équipe` or
-`QA` to `humain`), the orchestrator writes a note `[forge checks] spec changed:`
+`QA` to `humain`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
 naming each line, and the review report puts it first under `Needs your attention`.
 Written while the ticket is already in `human-review` or `pr-review`, the note also
 rewrites the filed report with the line added there, so the report you read is never older than the spec.
-Adding a check or tightening one is not reported.
+Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.
 
 ## Your review
 
