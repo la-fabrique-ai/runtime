@@ -18,6 +18,7 @@ import { cmdPilot } from "../host/src/commands/pilot.ts";
 import { saveHost } from "../workstation/src/services/host/state.ts";
 import { pilotSend } from "../host/src/workstation-api/pilot.ts";
 import { hostPilotDeadline } from "../host/src/services/sessions/pilot-deadline.ts";
+import { PILOT_WORKING } from "../shared/src/workstation-api/pilot-diagnostics.ts";
 import { RpcError } from "../shared/src/workstation-api/envelope.ts";
 import { INSTANCE_CALL_MS } from "../host/src/services/incus/incus.ts";
 
@@ -106,14 +107,22 @@ test("Review Focus 4: a working session is left alone; fresh starts one anyway",
   assert.equal(await ensurePilot(ctx), "running");
   assert.deepEqual(runs(ctx), []);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes("hc kill")));
+  // The human's "clear" asks first when the Pilot works (T-31): without a yes nothing is cut (rule 4).
   const fresh = setup([state("working")]);
-  assert.equal(await ensurePilot(fresh, { fresh: true }), "started");
+  assert.equal(await ensurePilot(fresh, { fresh: true }), "working");
+  assert.deepEqual(runs(fresh), []);
+  assert.ok(!fresh.calls.some((c) => c.join(" ").includes("hc kill")), "a no does nothing");
+  assert.equal(await ensurePilot(fresh, { fresh: true, cut: true }), "started");
   assert.equal(runs(fresh).length, 1);
+  // At rest there is nothing to ask: it starts at once.
+  const rest = setup([state("idle")]);
+  assert.equal(await ensurePilot(rest, { fresh: true }), "started");
+  assert.equal(runs(rest).length, 1);
 });
 
 test("fresh with bypassPermissions starts the Pilot without auto mode's checker; without fresh it is refused", async () => {
   const fresh = setup([state("working")]);
-  assert.equal(await ensurePilot(fresh, { fresh: true, bypassPermissions: true }), "started");
+  assert.equal(await ensurePilot(fresh, { fresh: true, cut: true, bypassPermissions: true }), "started");
   const [run] = runs(fresh);
   assert.ok(run.endsWith("--permission-mode bypassPermissions"), run);
   const ctx = setup([state("working")]);
@@ -280,7 +289,7 @@ test("a failed implicit startup after hc run is unconfirmed", withProject(async 
 
 test("a fresh Pilot with an unconfirmed notice does not report a refused restart", withProject(async () => {
   const ctx = setup([state("working"), { match: " hc send", code: 10, stderr: "status mismatch" }]);
-  assert.equal(await cmdPilot(ctx, ["T-3"], { fresh: true }), 2);
+  assert.equal(await cmdPilot(ctx, ["T-3"], { fresh: true, yes: true }), 2);
   assert.equal(runs(ctx).length, 1);
   assert.equal(ctx.calls.filter(argv => argv.includes("send")).length, 1);
   assert.deepEqual(ctx.out_lines, []);
@@ -783,6 +792,21 @@ test("from the laptop, forge pilot without a ticket goes without the agent; a ru
   await assert.rejects(cmdPilotLaptop(busy, [], {}), /no ticket/);
 }));
 
+test("from the laptop, forge pilot --fresh on a working Pilot asks; a no does nothing, a yes repeats it with --yes (rule 4)", withProject(async () => {
+  saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
+  const rules = [{ match: "'--yes'", code: 0 }, { match: "'forge-host' 'pilot'", code: PILOT_WORKING }];
+  const no = fakeContext({ attachRules: rules, tty: true, answers: [false] });
+  assert.equal(await cmdPilotLaptop(no, [], { fresh: true }), 1);
+  assert.equal(lines(no).filter((c) => c.includes("'forge-host' 'pilot'")).length, 1, "asked once, nothing repeated");
+  assert.ok(!lines(no).some((c) => c.includes("'--yes'")));
+  const yes = fakeContext({ attachRules: rules, tty: true, answers: [true] });
+  assert.equal(await cmdPilotLaptop(yes, [], { fresh: true }), 0);
+  assert.equal(lines(yes).filter((c) => c.includes("'--yes'")).length, 1);
+  const given = fakeContext({ attachRules: rules });
+  assert.equal(await cmdPilotLaptop(given, [], { fresh: true, yes: true }), 0);
+  assert.equal(lines(given).filter((c) => c.includes("'forge-host' 'pilot'")).length, 1, "--yes asks nothing");
+}));
+
 test("the first brief only goes to a verified Pilot and an uncertain receipt is never retried", withProject(async () => {
   const opts = { brief: "product/first.md" };
   const blocked = setup([state("blocked"), SENT]);
@@ -900,6 +924,32 @@ test("update: a turn in progress is awaited, never cut; past the bound the Pilot
   assert.equal(runs(ends).length, 1);
 }));
 
+test("forge pilot --fresh on a working Pilot says what it cuts, cuts nothing, and --yes cuts", withProject(async () => {
+  const ctx = setup([state("working")]);
+  assert.equal(await cmdPilot(ctx, [], { fresh: true }), PILOT_WORKING);
+  assert.deepEqual(runs(ctx), []);
+  assert.ok(!lines(ctx).some((l) => l.includes("-- hc kill ")));
+  assert.ok(ctx.out_lines.some((l) => l.includes("--yes")), ctx.out_lines.join("\n"));
+  assert.equal(await cmdPilot(ctx, [], { fresh: true, yes: true }), 0);
+  assert.equal(runs(ctx).length, 1);
+}));
+
+test("a line sent during a human's restart is accepted and reaches the new session once (rule 3)", withProject(async () => {
+  const sends = (c: ReturnType<typeof fakeContext>) => lines(c).filter((l) => l.includes(" hc send "));
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  const inner = ctx.exec;
+  let told: unknown;
+  ctx.exec = async (argv, opts) => {
+    if (argv.join(" ").includes("-- hc kill ")) told = await tellPilot(ctx, "[forge] mid-restart");
+    return inner(argv, opts);
+  };
+  assert.equal(await ensurePilot(ctx, { fresh: true }), "started");
+  assert.equal(told, "told", "accepted: the caller is not invited to send it again");
+  assert.equal(sends(ctx).length, 1);
+  assert.ok(sends(ctx)[0].endsWith("[forge] mid-restart"), sends(ctx)[0]);
+  assert.ok(!lines(ctx).some((l) => l.includes("find /home/aiuser/.forge/messages")), "the Pilot's waiting messages are not cleared");
+}));
+
 test("a line for the Pilot that arrives during the restart reaches the new session once", withProject(async () => {
   markPilotInstructionsStale();
   const sends = (c: ReturnType<typeof fakeContext>) => lines(c).filter((l) => l.includes(" hc send "));
@@ -907,7 +957,7 @@ test("a line for the Pilot that arrives during the restart reaches the new sessi
   const inner = ctx.exec;
   ctx.exec = async (argv, opts) => {
     // The old session is gone, the new one not yet started: forge wants to type a line now.
-    if (argv.join(" ").includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] mid-restart"), "not told");
+    if (argv.join(" ").includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] mid-restart"), "told");
     return inner(argv, opts);
   };
   assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");

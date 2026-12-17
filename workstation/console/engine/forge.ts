@@ -164,12 +164,17 @@ export async function answer(
 
 /** Opening a ticket with the Pilot (the SSH agent forwarded, as forge pilot <ticket>). */
 export async function openPilot(forge: Forge, id: string, fresh: boolean): Promise<Warning[]> {
-  return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh } : {}) }, { pilot: true })).warnings;
+  // The console already asked the operator before a fresh conversation on a ticket: it says yes to the host's own question too.
+  return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh, cut: true } : {}) }, { pilot: true })).warnings;
 }
 
-/** The Pilot's session anew, on no ticket, with its setting. */
-export async function restartPilot(forge: Forge): Promise<Warning[]> {
-  return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
+/**
+ * The Pilot's session anew, on no ticket, with its setting: a "clear". When the Pilot works the host cuts nothing
+ * and answers `working`; the operator is asked, and `cut` is the yes.
+ */
+export async function restartPilot(forge: Forge, cut: boolean): Promise<{ working: boolean; warnings: Warning[] }> {
+  const { data, warnings } = await call(forge.host, "pilot.start", { fresh: true, ...(cut ? { cut: true } : {}) }, { pilot: true });
+  return { working: data.working === true, warnings };
 }
 
 const SYNC_TIMEOUT_MS = 170_000;

@@ -75,7 +75,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
-  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot <ticket> --fresh gives it a new one.");
+  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot --fresh (or the console's \"Relancer le Pilote\") gives it a new one.");
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");

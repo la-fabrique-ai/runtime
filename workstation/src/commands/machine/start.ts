@@ -27,7 +27,7 @@ export type StartDeps = {
   startVm(ctx: Context): Promise<number>;
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
-  pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; bypassPermissions?: boolean }): Promise<number>;
+  pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; yes?: boolean; bypassPermissions?: boolean }): Promise<number>;
   // Une passe du pont du Studio, attendue quelques secondes ; une raison quand elle n'a pas eu lieu.
   studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }>;
   // forge briefs pull dans le dossier des briefs de l'hôte.
@@ -37,7 +37,7 @@ export type StartDeps = {
 };
 
 // `fresh`: the Pilot in a new session, as if nothing ran before (a demo, a clean start).
-export type StartOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
+export type StartOptions = { host?: string; fresh?: boolean; yes?: boolean; bypassPermissions?: boolean; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
 
 const realDeps: StartDeps = {
   limaStatus: async (ctx) => (await limaInstance(ctx, LIMA_NAME))?.status ?? null,
@@ -139,7 +139,7 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   await syncStudio(ctx, deps, host);
 
   // 4. Le Pilote, puis la console ouverte sur lui.
-  const code = await deps.pilot(ctx, host, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions });
+  const code = await deps.pilot(ctx, host, { fresh: opts.fresh, yes: opts.yes, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
   if (platform === "darwin" && deps.consoleReady()) {
     const log = deps.openConsole();

@@ -101,7 +101,7 @@ async function dispatch(
       return cmdCall(ctx, a, { host: laptop.host, paramsFile: laptop.paramsFile, by: laptop.by });
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
     case "pilot":
-      return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
+      return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
     case "update": return cmdUpdate(ctx, { host: laptop.host });
@@ -123,7 +123,7 @@ async function dispatch(
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
-    case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
+    case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions });
     case "console":
       if (a !== undefined) throw new UsageError(`forge console takes nothing: forge console\n${usage()}`);
       return cmdConsole(ctx);
@@ -270,7 +270,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
-  if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
+  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
   if (values.main && cmd !== "preview") throw new ForgeError("--main only goes with preview: forge preview --main");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);

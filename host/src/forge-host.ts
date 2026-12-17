@@ -79,7 +79,7 @@ function dispatch(
     case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot":
       if (a === "send" || a === "messages") throw new UsageError(ON_THE_LAPTOP(a));
-      return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
+      return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b ?? (laptop.vm ? "--vm" : undefined));
     case "completion": return cmdCompletion(ctx, a);
     case "help": {
@@ -233,7 +233,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   if (values.session && cmd !== "rpc") throw new UsageError("--session only goes with rpc: forge-host rpc --session");
   if (values.vm && cmd !== "image") throw new ForgeError("--vm only goes with image: forge image build --vm");
-  if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
+  if (values.yes && !(cmd === "preview" || (cmd === "pilot" && values.fresh))) throw new ForgeError("--yes only goes with preview and pilot --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");

@@ -122,14 +122,15 @@ async function probe<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; bypassPermissions?: boolean };
+export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; cut?: boolean; bypassPermissions?: boolean };
 
 // Le cœur de forge pilot : la session du Pilote sur un ticket, sur un brief, ou sur
-// rien. `running` : une session tournait déjà et rien d'autre n'était demandé.
+// rien. `running` : une session tournait déjà et rien d'autre n'était demandé. `working` : avec `fresh`, le
+// Pilote travaillait et rien n'a été coupé (T-31) : l'appelant demande à l'humain, puis redit avec `cut`.
 // Les avertissements des miroirs et des clones vont à `warn`, chacun sous son code.
 export async function openPilot(
   ctx: Context, p: ProjectConfig, o: PilotOpening, expiresAt: number | undefined, warn: (w: Warning) => void,
-): Promise<{ running: true } | { running: false; session: "started" | "running" }> {
+): Promise<{ running: true; working?: true } | { running: false; session: "started" | "running" }> {
   if (o.brief !== undefined && !isBriefName(o.brief)) throw new RpcError("usage", `${o.brief} is not a brief, such as product/first-brief.md`);
   if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new RpcError("timeout", new PilotDeadlineExpired().message);
   const onlyStart = !o.id && !o.brief && !o.fresh;
@@ -138,14 +139,15 @@ export async function openPilot(
   await refreshPilotClones(ctx, Object.keys(p.repositories), warn);
   // Le geste en doute : l'ouverture d'un ticket, ou le démarrage (avec ou sans brief).
   const unconfirmed: ErrorCode = o.id ? "pilot-open-unconfirmed" : "pilot-start-unconfirmed";
-  let session: "started" | "running";
+  let session: "started" | "running" | "working";
   try {
-    session = await probe(() => ensurePilot(ctx, { fresh: o.fresh, bypassPermissions: o.bypassPermissions, expiresAt, confirmRunning: onlyStart }));
+    session = await probe(() => ensurePilot(ctx, { fresh: o.fresh, cut: o.cut, bypassPermissions: o.bypassPermissions, expiresAt, confirmRunning: onlyStart }));
   } catch (error) {
     if (!(error instanceof SessionStartUnconfirmed)) throw error;
     const retry = o.id ? "opening the ticket again" : "trying again";
     throw new RpcError(unconfirmed, `The Pilot session may have been replaced. Check its terminal before ${retry}. ${error.message}`);
   }
+  if (session === "working") return { running: true, working: true };
   if (onlyStart && session === "running") return { running: true };
   const notice = o.id ? `[forge] ticket ${o.id}: the human opens it with you`
     : o.brief ? `[forge] brief ${o.brief}: the human wrote what they want to build; read it and start with them` : undefined;
@@ -171,14 +173,14 @@ export async function openPilot(
 
 export async function pilotStart(ctx: Context, p: ProjectConfig, params: Params<"pilot.start">, expiresAt: number): Promise<Result<"pilot.start">> {
   const warnings: Warning[] = [];
-  const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh }, expiresAt, (w) => warnings.push(w));
-  return { running: r.running, ...(warnings.length > 0 ? { warnings } : {}) };
+  const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh, cut: params.cut }, expiresAt, (w) => warnings.push(w));
+  return { running: r.running, ...(r.running && r.working ? { working: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
 export async function pilotOpen(ctx: Context, p: ProjectConfig, params: Params<"pilot.open">, expiresAt: number): Promise<Result<"pilot.open">> {
   const warnings: Warning[] = [];
-  await openPilot(ctx, p, { id: params.id, fresh: params.fresh }, expiresAt, (w) => warnings.push(w));
-  return warnings.length > 0 ? { warnings } : {};
+  const r = await openPilot(ctx, p, { id: params.id, fresh: params.fresh, cut: params.cut }, expiresAt, (w) => warnings.push(w));
+  return { ...(r.running && r.working ? { working: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
 // Un message de l'humain, tapé dans la session du Pilote ; `conversation` : seulement

@@ -114,9 +114,10 @@ export const executorBranchResult = z.looseObject({
 });
 export const executorAbandonResult = z.looseObject({ executor: str, repository: str, branch: str, abandoned: z.number(), tip: str });
 
-export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
+// `working` : le Pilote travaillait, `fresh` n'a rien coupé (T-31) ; l'appelant demande, puis redit avec `cut`.
+export const pilotStartResult = z.looseObject({ running: z.boolean(), working: z.boolean().optional(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
-export const pilotOpenResult = z.looseObject({ warnings });
+export const pilotOpenResult = z.looseObject({ working: z.boolean().optional(), warnings });
 
 // Ce que rend agents.read (forge agents l'affiche ; l'hôte le compose, agent-settings.ts).
 export type AgentsRead = {

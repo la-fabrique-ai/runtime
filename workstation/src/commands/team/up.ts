@@ -81,7 +81,7 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
   if (pilotIsStale(status.stdout)) {
     (todo ?? mine).push({
       todo: "give the Pilot a new session",
-      command: `forge pilot <ticket> --fresh --host ${host.name}`,
+      command: `forge pilot --fresh --host ${host.name}`,
       why: ["its instructions changed, and its session keeps the old ones"],
       cost: "ends the Pilot's current conversation",
       canWait: true,

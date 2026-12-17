@@ -39,11 +39,11 @@ Start
                                     qa run the chosen agent from the first mission), the first brief; run again,
                                     it resumes at the first step not done (--json: each step's state). --agent
                                     chooses the agent that runs the forge and stores the choice on this machine
-  start [--fresh [--bypass-permissions]] [--host <name>]
+  start [--fresh [--yes] [--bypass-permissions]] [--host <name>]
                                     Back to your forge after closing everything: start the VM if it is stopped,
                                     bring the team up if it is not, sync Le Studio (tickets and briefs, the
                                     briefs pulled here), start the Pilot, open the console on it
-                                    (--fresh: the Pilot in a new session even if one runs)
+                                    (--fresh: the Pilot in a new session even if one runs; asks first when it works, --yes says yes)
   console                           Open the console that forge init set up (macOS); not set up, says how
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
                                     Install or update a forge host, its system included: the local Lima VM
@@ -86,9 +86,9 @@ Work
   briefs remove <set>[/<brief>] [--host <name>]
                                     Remove a brief, or a whole set, from the host, after a yes; never the
                                     Studio's, nor one that tickets under way come from
-  pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
+  pilot [<ticket>] [--fresh [--yes] [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
-                                    (--fresh: in a new session); without a ticket, start the Pilot on none
+                                    (--fresh: in a new session, asked first when it works); without a ticket, start the Pilot on none
                                     when its session is not running; --bypass-permissions: the new session
                                     runs without auto mode's checker, until its next restart
   tickets [<status>…] [--json] [--host <name>]

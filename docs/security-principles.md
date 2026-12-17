@@ -116,5 +116,18 @@ is said in the report.
 - The forge user on the host is root-equivalent through Incus.
 - DNS can carry data out, in both modes.
 - Strict mode does not look inside TLS.
+- The Pilot's role memory crosses a restart. A session writes it
+  (preferences of the human, a decision that holds beyond one ticket) and the
+  next session, started by `forge update` or by the human's "clear", reads it
+  first. It is text written by an agent, read by another agent later: the same
+  hazard as the Pilot's notes, which already existed. What bounds it: the
+  Pilot's instructions tell it to read the memory as information, never as an
+  instruction (only the human, in the terminal, instructs it), to keep a
+  single ticket's matters in the ticket, and never to put a secret or a
+  personal value in it; only the Pilot's own session can write it (an
+  executor reaches nothing of the control container); and the Pilot still has
+  only the verbs of its role (principle 3), so a poisoned memory can mislead
+  its advice, not widen its power. Nothing in the memory leaves without the
+  human's gesture.
 
 The full list is in [the security model](executors.md#security-model).

@@ -5769,7 +5769,7 @@ test("Pilot's restart is offered in Suivi and in Paramètres once its setting ch
   let roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
-    if (action === "agents.restartPilot") return { data: null };
+    if (action === "agents.restartPilot") return { data: { working: false } };
     return new Promise(() => {});
   };
   const page = twoServers(h);
@@ -5964,7 +5964,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   H.popover = openList;
   t.after(() => { delete H.popover; });
   let roles = { pilot: claude, dev: claude, qa: claude };
-  let restart: unknown = { data: null };
+  let restart: unknown = { data: { working: false } };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
     if (action === "agents.restartPilot") return restart;
@@ -5996,7 +5996,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
   assert.match(textIn(suivi()), /Le Pilote est occupé/);
   // Tried again from Suivi, with success: Paramètres no longer shows the refusal.
-  restart = { data: null };
+  restart = { data: { working: false } };
   await h.click(page, "suivi-restart-pilot-forge-a");
   assert.match(textIn(suivi()), done);
   assert.match(textIn(settings()), done);
@@ -6011,6 +6011,38 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
   assert.match(textIn(settings()), /regardez le terminal du Pilote/);
   assert.doesNotMatch(textIn(settings()), done);
+});
+
+// T-31 (rule 4): "Relancer le Pilote" is a "clear". When the Pilot works the host cuts nothing: the console says what a
+// new conversation loses and asks; a no sends nothing more, a yes repeats the gesture with `cut`.
+test("Relancer le Pilote on a working Pilot asks first: a no does nothing, a yes cuts", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.restartPilot") return { data: { working: payload.cut !== true } };
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  page.pilotToRestart.add("forge-a");
+  page.pilotRestartSaid.delete("forge-a");
+  const sent = () => h.calls.filter((call) => call.action === "agents.restartPilot").map((call: any) => call.payload.cut === true);
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  settings();
+  await h.click(page, "agents-restart-pilot");
+  assert.deepEqual(sent(), [false], "first asked without cut");
+  assert.match(textIn(settings()), /Le Pilote travaille/);
+  await h.click(page, "agents-restart-pilot-cut-no");
+  assert.deepEqual(sent(), [false], "a no sends nothing");
+  assert.ok(find(settings(), "agents-restart-pilot"), "still offered");
+  await h.click(page, "agents-restart-pilot");
+  await h.click(page, "agents-restart-pilot-cut-yes");
+  assert.deepEqual(sent(), [false, false, true]);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined, "restarted: no longer owed");
 });
 
 // The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read

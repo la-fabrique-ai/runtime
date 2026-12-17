@@ -42,3 +42,6 @@ export function noticeProblem(receipt: Receipt): string | undefined {
 // The exit code of the host's forge pilot without a ticket when a session already runs: the
 // workstation then offers the tickets.
 export const PILOT_RUNNING = 3;
+// The exit code of the host's forge pilot --fresh when the Pilot is working: nothing was done, the command said
+// what a new session would cut, and the workstation asks. --yes answers yes.
+export const PILOT_WORKING = 4;
