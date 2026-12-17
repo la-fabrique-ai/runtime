@@ -88,8 +88,11 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
 const DEAD_SESSION: ReadonlySet<string> = new Set(["exited", "lost", "none"]);
 
 // Un regard, sous le verrou : au repos, l'arrêt et la marque de pause ; sinon, ce qu'on attend.
-async function lookAndPause(ctx: Context, to: string, asked: PauseOwner): Promise<Look> {
+export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner): Promise<Look> {
   const inst = await instanceOf(ctx, to);
+  // Déjà en pause (une autre attente l'a posée entre-temps) : on ne réécrit rien, ni la marque, ni sa date, ni sa conversation.
+  const already = readPaused(inst.config[PAUSED_KEY]);
+  if (already !== null) return { paused: true, session: already.session };
   // L'humain a annulé (forge team resume) pendant l'attente.
   if ((inst.config[DRAIN_KEY] ?? "") === "") throw new ForgeError(`the pause of ${to} was cancelled`);
   let owner = asked;

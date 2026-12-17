@@ -13,7 +13,7 @@ import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
 import { pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
-import { humanPause, humanResume, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
+import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
 import { DRAIN_KEY, PAUSED_KEY, readDrain, readPaused } from "../host/src/container-api/pause-marks.ts";
 import type { HeldMission } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
@@ -354,4 +354,16 @@ test("a pause the human asked for keeps its owner when a preview looks at the ex
   keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
   await humanPause(ctx, p, journal, E1, { by: PREVIEW, sleep: async () => assert.fail("idle") });
   assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.by, "human");
+});
+
+test("a second pause looking at an executor already paused rewrites nothing: the mark and its date stay", async () => {
+  busy();
+  sessions[E1] = "exited";
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T09:59:00.000Z";
+  const first = JSON.stringify({ at: "2026-12-14T09:00:00.000Z", session: null, by: "human" });
+  keys(E1)[PAUSED_KEY] = first;
+  const again = await lookAndPause(ctx, E1, { by: "preview", pid: 4242 });
+  assert.equal(again.paused, true);
+  assert.equal(keys(E1)[PAUSED_KEY], first);
 });
