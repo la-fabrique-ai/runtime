@@ -181,3 +181,14 @@ test("a host key signature is checked: only the authority, forge's namespace, th
     assert.equal(await verifyHostKeySignature(ctx, { ...ok, signature: "" }), false);
   } finally { r.stop(); }
 });
+
+test("an address that ssh would read as a pattern or a list is never signed nor trusted", async () => {
+  const r = rig();
+  try {
+    for (const address of ["*", "a.example,*", "a b", "a\n@cert-authority * x", "!a.example"]) {
+      const host = hostOf(r, "login-ed25519", { address });
+      assert.equal((await ensureHostCertificate(createContext(), host, NOW)).status, "skipped");
+      assert.equal(trustAuthority(host), "no key");
+    }
+  } finally { r.stop(); }
+});

@@ -4,7 +4,6 @@
 // machines Herdr App. Une machine distante n'est jamais modifiée : ce que forge
 // y a installé est dit, pas défait. Rien n'est supprimé sans une question qui
 // montre ce qui le sera ; du travail rendu et pas récupéré bloque.
-import { distrustAuthority } from "../../services/install/host-cert.ts";
 import { existsSync, rmSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -15,6 +14,7 @@ import { readTickets, Unreachable } from "../../services/host/reading.ts";
 import { forgeSshConfigPath, rewriteForgeSshConfig } from "../../services/install/ssh-config.ts";
 import { forgetHost, hostDir, knownHostsPath, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { distrustAuthority } from "../../services/install/host-cert.ts";
 
 export const REMOVE_USAGE = "Usage: forge remove [--host <name>] [--force]";
 

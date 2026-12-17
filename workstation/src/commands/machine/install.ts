@@ -6,7 +6,6 @@
 // picks up after a failure; a re-run of a finished host is an update
 // (playbook, setup and image again; a cloud host's are OpenTofu, the
 // playbooks and the relay's setup).
-import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
 import {
   chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync,
   statSync, symlinkSync, writeFileSync,
@@ -50,6 +49,7 @@ import {
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
+import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).

@@ -48,6 +48,10 @@ export function certificateVarsPath(name: string): string {
 
 // Only a host reached over the network gets one: a Lima VM's address and key change with the VM,
 // and it exists on its own machine only.
+// A host name or an address, and nothing ssh would read as a pattern, a list or a second line:
+// the address goes into a principal list and into a known_hosts line.
+export const plainAddress = (a: string): boolean => /^[A-Za-z0-9._:-]+$/.test(a);
+
 export const takesCertificate = (host: LaptopHost): boolean => host.kind !== "lima";
 
 type Meta = { hostKey: string; authority: string; principals: string[]; validTo: string };
@@ -129,6 +133,7 @@ export type CertificateResult =
 // happen (no agent, a refused touch, a key the agent does not hold): the host then stays as it
 // was, with its plain key, and the reason is said.
 export async function ensureHostCertificate(ctx: Context, host: LaptopHost, now: Date): Promise<CertificateResult> {
+  if (!plainAddress(host.address)) return { status: "skipped", reason: `${host.address} is not a plain host name or address` };
   const authority = authorityKey(host);
   if (authority === null) return { status: "skipped", reason: `${forgeKeyPath(host.name)} holds no public key` };
   const hostKey = await pinnedHostKey(ctx, host);
@@ -184,7 +189,7 @@ const marker = (name: string): string => `forge-host-authority:${name}`;
 // host only: `@cert-authority *` would let the authority vouch for any machine.
 export function trustAuthority(host: LaptopHost): "written" | "unchanged" | "no key" {
   const authority = authorityKey(host);
-  if (authority === null) return "no key";
+  if (authority === null || !plainAddress(host.address)) return "no key";
   const patterns = [host.address, ...(host.port === 22 ? [] : [`[${host.address}]:${host.port}`])];
   const line = `@cert-authority ${patterns.join(",")} ${authority} ${marker(host.name)}`;
   const path = knownHostsPath();
