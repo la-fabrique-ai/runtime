@@ -84,13 +84,10 @@ test("ensurePr: reuses the open PR", async () => {
   assert.ok(!ctx.calls.some((c) => c.includes("create")));
 });
 
-test("ensurePr: one commit gives its subject and body", async () => {
-  branch("feat: add widget\n\nLonger explanation.");
-  const ctx = hybridContext({ rules: [
-    { match: "gh pr list", stdout: "[]" },
-    { match: "gh pr create", stdout: `Creating pull request...\n${url}\n` },
-  ] });
-  assert.deepEqual(await ensurePr(ctx, layout.clone, OR, "agent/t", "main"), { url, created: true });
+// Rule 1: no pull request is created with a text that was not shown and checked.
+test("ensurePr: the shown text is the pull request's title and body", async () => {
+  const ctx = fakeContext({ rules: [{ match: LIST, stdout: "[]" }, { match: "gh pr create", stdout: `Creating pull request...\n${url}\n` }] });
+  assert.deepEqual(await ensurePr(ctx, "/r", OR, "agent/t", "main", { title: "feat: add widget", body: "Longer explanation." }), { url, created: true });
   const create = ctx.calls.find((c) => c.includes("create"))!;
   assert.deepEqual(create, [
     "gh", "pr", "create", "--repo", OR, "--base", "main", "--head", "agent/t",
@@ -98,48 +95,19 @@ test("ensurePr: one commit gives its subject and body", async () => {
   ]);
 });
 
-test("ensurePr: one commit without body", async () => {
-  branch("fix: tiny");
-  const ctx = hybridContext({ rules: [{ match: "gh pr list", stdout: "[]" }, { match: "gh pr create", stdout: url }] });
-  await ensurePr(ctx, layout.clone, OR, "agent/t", "main");
-  const create = ctx.calls.find((c) => c.includes("create"))!;
-  assert.deepEqual(create.slice(-4), ["--title", "fix: tiny", "--body", ""]);
-});
-
-test("ensurePr: several commits give the task name and a list, oldest first", async () => {
-  branch("feat: one", "fix: two", "docs: three");
-  const ctx = hybridContext({ rules: [{ match: "gh pr list", stdout: "[]" }, { match: "gh pr create", stdout: url }] });
-  await ensurePr(ctx, layout.clone, OR, "agent/t", "main");
-  const create = ctx.calls.find((c) => c.includes("create"))!;
-  assert.deepEqual(create.slice(-4), ["--title", "t", "--body", "- feat: one\n- fix: two\n- docs: three"]);
-  assert.ok(!create.includes("--fill"));
-});
-
-test("ensurePr: a tag named like origin/<base> does not change the description", async () => {
-  branch("feat: add widget");
-  git(layout.clone, "tag", "origin/main", "refs/remotes/origin/agent/t");
-  const ctx = hybridContext({ rules: [{ match: "gh pr list", stdout: "[]" }, { match: "gh pr create", stdout: url }] });
-  await ensurePr(ctx, layout.clone, OR, "agent/t", "main");
-  const create = ctx.calls.find((c) => c.includes("create"))!;
-  assert.deepEqual(create.slice(-4), ["--title", "feat: add widget", "--body", ""]);
-});
-
-test("ensurePr: a base missing from the clone is an error, not a tag of that name", async () => {
-  branch("feat: add widget");
-  git(layout.clone, "tag", "refs/remotes/origin/gone", "refs/remotes/origin/agent/t");
-  const ctx = hybridContext({ rules: [{ match: "gh pr list", stdout: "[]" }, { match: "gh pr create", stdout: url }] });
-  await assert.rejects(ensurePr(ctx, layout.clone, OR, "agent/t", "gone"),
-    /is not in this clone/);
+test("ensurePr: without a shown text, or with a refused one, nothing is created", async () => {
+  const ctx = fakeContext({ rules: [{ match: LIST, stdout: "[]" }, { match: "gh pr create", stdout: url }] });
+  await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main"), /no text was shown/);
+  await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main", { title: "feat: api", body: "thanks @octocat" }), /refused/);
   assert.ok(!ctx.calls.some((c) => c.includes("create")));
 });
 
 test("ensurePr: a failing create carries gh's stderr", async () => {
-  branch("fix: tiny");
-  const ctx = hybridContext({ rules: [
-    { match: "gh pr list", stdout: "[]" },
+  const ctx = fakeContext({ rules: [
+    { match: LIST, stdout: "[]" },
     { match: "gh pr create", code: 1, stderr: "GraphQL: no commits between" },
   ] });
-  await assert.rejects(ensurePr(ctx, layout.clone, OR, "agent/t", "main"),
+  await assert.rejects(ensurePr(ctx, "/r", OR, "agent/t", "main", { title: "fix: tiny", body: "" }),
     (e: Error) => e instanceof ForgeError && /no commits between/.test(e.message));
 });
 

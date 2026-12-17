@@ -16,6 +16,7 @@
   - `src/services/project/agent-files.ts` — what forge puts into a container.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes.
+  - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
   - `src/services/briefs/receive.ts` — receiving an archive from outside, entry by entry.
   - `src/services/sessions/hc-session.ts` — driving a session through `incus exec`: an argv, never
     a shell.
@@ -40,7 +41,7 @@ A change to a critical file is said in the report and needs a human review.
   - `src/commands/pilot.ts`, `completion.ts`.
 - `src/container-api/`: what the host offers the containers. One Unix socket per container; the
   caller is the socket. The verbs of a mission (`assign`, `release`, `status`, `events`, `stack`,
-  `ask`, `done`…).
+  `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch.
 - `src/workstation-api/`: what the host offers the human's machine. `forge-host rpc` reads one
   request on stdin and writes one answer line.
 - `src/services/`: what the commands share, by what they talk to (`incus/`, `egress/`, `project/`,

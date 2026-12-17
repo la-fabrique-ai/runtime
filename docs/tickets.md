@@ -324,7 +324,7 @@ goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
-`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. Each implementation sub-task's agent also proposes the title and body of its pull request, following the rules of the target repository that it reads itself (its `CLAUDE.md`, its pull request template; without a rule, a plain text in the language of its commits). Runtime imposes no format. A fix updates the proposal of the pull request it corrects (a pull request per implementation sub-task, its fixes included), and the QA corrects a proposal it found false. A ticket without a proposal ships with the mechanical text. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
+`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. Each implementation sub-task's agent also proposes the title and body of its pull request, following the rules of the target repository that it reads itself (its `CLAUDE.md`, its pull request template; without a rule, a plain text in the language of its commits). Runtime imposes no format. A fix updates the proposal of the pull request it corrects (a pull request per implementation sub-task, its fixes included), and the QA corrects a proposal it found false. A sub-task without a proposal ships with the mechanical text, which `forge ship` shows and checks too. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
 at the second QA in a row that finds defects, no fix is created; the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
 `human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
@@ -414,11 +414,15 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   says so apart (`this text closes #12`) before it asks. A pull request that is
   already open: if the proposal differs from its title and body on GitHub,
   forge shows both and asks before replacing the text there; keeping GitHub's
-  text is the other answer. Without a proposal (an older host, or none
-  written), nothing is asked and the text is the mechanical one;
+  text is the other answer. Without a proposal (an older host, none written,
+  or a title that is only the name of a block such as `Tests`), a pull request
+  that is about to be created gets the mechanical text, **shown whole and
+  checked like a proposal**: you publish it, edit it or stop, and a stop
+  signs and publishes nothing. An open pull request without a proposal keeps
+  the text GitHub has;
 - opens one pull request per sub-task, or finds the one that exists: the
   bottom one against the ticket's base (`main`), each other against the
-  branch below. Without a proposal, the title is the sub-task's first line when
+  branch below. Without a proposal (the mechanical text you were shown), the title is the sub-task's first line when
   the branch has several commits, and the body says `Ticket T-3, pull request 2
   of 2, carrying 1 sub-task.` (a pull request carries its sub-task and its
   fixes);
@@ -491,12 +495,33 @@ case.
   stack with the tip of its base (in its own mirrors, without moving anything
   a container reads). A clean merge changes nothing: `forge tickets` says
   `(behind main)`. A conflict sends the ticket back to development, in `qa`,
-  `human-review` or `pr-review` alike: its lowest sub-task gets a rebase
-  mission (a ticket sent back after its QA, from `human-review` or
-  `pr-review`, says why in a `[forge rebase]` comment; one sent back from
-  `qa` gets none), the stack
-  above is rebased in cascade, the ticket goes through QA again and comes back
-  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile). Run
+  `human-review` or `pr-review` alike. No executor is needed for a branch
+  that replays without conflict: the host's program replays its own commits
+  one by one on the new base (same author, date and message, never signed,
+  nothing checked out), from the lowest branch up, and runs no test. Only the
+  first branch that does not replay as it is (a conflict, a commit that became
+  empty, a merge commit, a branch of more than 100 commits) is sent to an
+  agent, as a rebase mission, and the branches above it wait; once the agent
+  is done they are replayed by the program in the same way, or go to an agent
+  in their turn. The ticket then goes through QA again, always, and comes back
+  to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
+  The ticket says what happened in an `orchestrator` comment on each
+  sub-task: `[forge replay]` for a branch replayed by the program (on what,
+  how many commits), `[forge rebase]` for one that went to an agent (why).
+  `forge ticket <id>` gathers these notes under **Replacement**, one line per
+  branch (`by the program` or `by an agent`), and the console's **Rebase sur la
+  base** panel shows the same lines.
+  The QA runs the tests once, on the top of the stack; an agent that solved a
+  conflict only checks what it touched.
+  **An interrupted replacement resumes.** A crash or a stop of the host in the
+  middle of a stack leaves each branch either on its old tip or replayed whole:
+  the program writes the new commits first, then moves the branch with one
+  `update-ref` that only succeeds if the branch is still where it was read.
+  The ticket goes back to `qa` before any branch moves, so a stack put back
+  never sits in `human-review` without its QA. The next turn finds the first
+  branch not yet on its base and goes on from there; a branch whose tip had
+  moved but whose record had not is only brought up to date, and noted as
+  `already stands on`. Nothing is replayed twice. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull

@@ -67,6 +67,14 @@ export type HostEvent = DoneEvent | AskEvent;
 export type StackBranch = { repository: string; branch: string; base: string; top?: string | null };
 export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
+// Ce que rend le verbe `replace` (T-42) : la branche déjà posée sur sa base
+// (`current`), rejouée en entier par le programme de l'hôte (`replaced`), ou
+// laissée intacte parce qu'il faut un agent (`needs-agent`, avec la raison).
+export type ReplaceOutcome =
+  | { kind: "current"; onto: string }
+  | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
+  | { kind: "needs-agent"; reason: string; detail: string };
+
 // Ce qu'a consommé une session Claude Code, par modèle, le plus sollicité d'abord (verbe `usage`,
 // lu par l'hôte dans la transcription : host/src/services/sessions/agent-usage.ts, la même forme).
 export type ModelUsage = {

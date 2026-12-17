@@ -86,8 +86,8 @@ test("createTicket refuse un titre piégé ou un dépôt invalide, sans créer d
   assert.deepEqual(readdirSync(base), []);
 });
 
-async function withTicket(): Promise<{ base: string; c: ReturnType<typeof openMarkdownBase> }> {
-  const base = mkdtempSync(join(tmpdir(), "tickets-"));
+async function withTicket(parent: string = tmpdir()): Promise<{ base: string; c: ReturnType<typeof openMarkdownBase> }> {
+  const base = mkdtempSync(join(parent, "tickets-"));
   const c = openMarkdownBase(base, { prefix: "T", now: () => new Date("2026-01-02T03:04:05.000Z") });
   await c.createTicket({ title: "t", ...NEW });
   return { base, c };
@@ -122,8 +122,10 @@ test("writeMission écrit le fichier, relu par readMission, sans reste temporair
 });
 
 test("setTicketStatus refuse un id piégé sans toucher hors de la base", async () => {
-  const { base, c } = await withTicket();
-  const outside = join(base, "..", "x");
+  // un parent à ce test : « ../x » y atterrit, pas dans le dossier temporaire partagé
+  const parent = mkdtempSync(join(tmpdir(), "tickets-parent-"));
+  const { c } = await withTicket(parent);
+  const outside = join(parent, "x");
   await assert.rejects(c.setTicketStatus({ id: "../x", status: "dev" }), ConnectorError);
   assert.equal(existsSync(outside), false);
   assert.equal((await c.setTicketStatus({ id: "T-1", status: "dev" })).status, "dev");
