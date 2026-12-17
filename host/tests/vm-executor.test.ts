@@ -312,3 +312,32 @@ test("converge leaves a container executor to Incus's autostart, and lifts a fal
   assert.equal(inst.get(EXEC)!.config["boot.autostart"], undefined);
   assert.equal(inst.get("agent-control")!.config["boot.autostart"], "true");
 });
+
+// Raisons 1 et 3 : le marqueur de lieu ouvre `sudo` à un hook ; seul un exécuteur en VM le reçoit, à la
+// création comme au converge d'une VM d'avant ce marqueur. Ni un container, ni le contrôle.
+const placeWrites = (ctx: ReturnType<typeof fakeContext>) => flat(ctx).filter((c) => c.includes("forge-place"));
+test("only a VM executor gets the place marker, at creation and at the converge of an existing VM", async () => {
+  vmProject();
+  const created = vmHost();
+  const c1 = fakeContext({ incus: created, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(c1, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
+  assert.equal(placeWrites(c1).filter((c) => c.includes(`exec ${EXEC}`)).length, 1, flat(c1).join("\n"));
+  assert.equal(placeWrites(c1).length, 1);
+
+  const existing = vmHost();
+  existingVm(existing);
+  const c2 = fakeContext({ incus: existing, rules: RULES });
+  assert.equal(await cmdTeam(c2, ["converge"], { kvm: KVM, hostMemory: 2 ** 40 }), 0);
+  assert.equal(placeWrites(c2).filter((c) => c.includes(`exec ${EXEC}`)).length, 1, flat(c2).join("\n"));
+  assert.equal(placeWrites(c2).length, 1);
+});
+
+test("a container executor and the control never get the place marker", async () => {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
+  }));
+  const fake = FakeIncus.withRuntime();
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["converge"]), 0);
+  assert.deepEqual(placeWrites(ctx), []);
+});

@@ -189,6 +189,27 @@ expect_block_as supervised 'git config core.hooksPath /tmp'
 expect_block_as supervised 'git status && rm -rf /workspace'
 expect_block_as supervised 'git rebase origin/main; sudo ls'
 
+# --- sudo : accordé dans une VM d'exécuteur seulement (lieu vm ET supervised) ---
+PLACE_FILE=$(mktemp)
+trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG" "$PLACE_FILE"' EXIT
+expect_place() { # allow|block <lieu> <mode> <commande>
+  local want="$1" rc=0
+  printf '%s' "$2" > "$PLACE_FILE"
+  FORGE_PLACE_FILE="$PLACE_FILE" run_hook_as "$3" "$4" || rc=$?
+  if { [ "$want" = allow ] && [ "$rc" -eq 0 ]; } || { [ "$want" = block ] && [ "$rc" -eq 2 ]; }; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL (attendu $want, rc=$rc, lieu $2, mode $3): $4"
+  fi
+}
+expect_place allow vm supervised 'sudo apt-get install -y foo'
+expect_place block container supervised 'sudo ls'
+expect_place block '' supervised 'sudo ls'
+expect_place block vm autonomous 'sudo ls'
+expect_place block vm contributor 'sudo ls'
+expect_place block vm supervised 'git status && rm -rf /workspace'
+expect_place block vm supervised 'docker run -v /etc:/x img'
+
 # --- any other marker keeps every git rule ---
 expect_block_as contributor 'git rebase origin/main'
 expect_block_as contributor 'git merge agent/other'

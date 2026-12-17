@@ -331,6 +331,13 @@ async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: 
     execAsAgentArgv(ctx, name, ["node", "-e", TRUST_SCRIPT, CLAUDE_JSON, ...extra, ...trustedDirs(p)]));
 }
 
+// Le lieu : le hook accorde `sudo` dans une VM d'exécuteur seulement (pre-bash.sh).
+// Posé à la création et à chaque converge : une VM d'avant ce marqueur le reçoit sans être recréée.
+async function recordPlace(ctx: Context, name: string): Promise<void> {
+  await mustSucceed("record forge place marker",
+    execAsAgent(ctx, name, "echo vm > /home/aiuser/.claude/forge-place"));
+}
+
 // `workspace` : le marqueur du workspace a été posé au lancement (exécuteur).
 async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "container" | "vm" = "container"): Promise<void> {
   await refreshClaude(ctx, m.name, m.strict);
@@ -338,6 +345,7 @@ async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "co
   ctx.out("Recording forge mode marker...");
   await mustSucceed("record forge mode marker",
     execAsAgent(ctx, m.name, `echo '${MODE}' > /home/aiuser/.claude/forge-mode`));
+  if (kind === "vm") await recordPlace(ctx, m.name);
   await mustSucceed("record forge mode", configSet(ctx, m.name, "user.forge.mode", MODE));
   ctx.out(`Stamping the image build this ${kind === "vm" ? "VM" : "container"} came from...`);
   await mustSucceed("stamp image commit", configSet(ctx, m.name, "user.forge.image_commit", await latestImageCommit(ctx, kind)));
@@ -462,6 +470,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   const member = agentFiles(p, m);
   // Une connexion arrivée sur l'hôte depuis la création du container.
   await pushAgentState(ctx, m.name, { converge: true });
+  if (vm) await recordPlace(ctx, m.name);
   await trustClones(ctx, repos, m.name);
   // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
   let failure: unknown = null;
