@@ -258,7 +258,7 @@ async function resume(ctx: Context, cfg: ForgeConfig, to: string, opts: PauseOpt
   // La fin d'un preview ne lève que ses propres marques : la pause que l'humain a reprise reste.
   const mark = paused ?? readDrain(inst.config[DRAIN_KEY]);
   if (opts.by?.by === "preview" && mark !== null && !(mark.by === "preview" && mark.pid === opts.by.pid)) {
-    return `${to} stays paused: the pause is the human's. forge team resume ${to} resumes it.`;
+    return `${to} stays paused: the pause is ${mark.by === "human" ? "the human's" : "another preview's"}. forge team resume ${to} resumes it.`;
   }
   const stopped = inst.status === "Stopped";
   if (paused === null && !stopped) {
