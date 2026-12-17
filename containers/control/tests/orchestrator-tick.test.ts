@@ -1,3 +1,4 @@
+import { askedByLive } from "../src/orchestrator/rule.ts";
 import { test } from "node:test";
 import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
 import assert from "node:assert/strict";
@@ -693,6 +694,24 @@ test("no-object: the reason is written in the ticket, the sub-task closed, the e
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 1);
 });
 
+// T-48.18, règle 3 : un `cancel-subtask` dont la libération a échoué laisse l'exécuteur sur une sous-tâche annulée.
+test("a cancelled sub-task still held by an executor: released next turn, tried again every turn while it is held", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const failing = host.release.bind(host);
+  host.release = async () => { throw new HostError("a is busy"); };
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(r.problems.some((p) => p.text.includes("T-2.1 is cancelled")), JSON.stringify(r.problems));
+  assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask, "T-2.1");
+  host.release = failing;
+  await turn({ tickets, host, cursor });
+  assert.ok(host.calls.includes("release a"));
+  assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask ?? null, null);
+});
+
 // T-48.6, règle 3 : la question ouverte d'une sous-tâche rendue sans objet ne retient plus le ticket.
 test("no-object: the sub-task's open request is answered, so the ticket is no longer waiting and goes to qa", async () => {
   const { tickets } = await setup();
@@ -1344,6 +1363,51 @@ test("a ticket whose middle sub-task is cancelled and the others done goes to qa
   await tickets.setSubtaskStatus({ id: "T-2.3", status: "done" });
   const r = await turn({ tickets, host: new FakeHost([]), cursor: memCursor() });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", texts(r).join("\n"));
+});
+
+// T-48.12 : la question ouverte d'une sous-tâche annulée ne retient plus le ticket.
+test("an open question of a cancelled sub-task does not hold the ticket: the next sub-task is handed out", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "Is this still needed?" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.at(-1)?.mission.subtask, "T-2.2", texts(r).join("\n"));
+});
+
+// T-48.17 : une demande de l'orchestrateur ne part pas avec la sous-tâche qui la porte.
+test("a changed-brief request on a cancelled sub-task still holds the ticket and stays readable", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const r0 = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "[forge brief] change 1\nbrief.md\nRead it\n" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0, "the next sub-task is not handed out");
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).some((r) => r.id === r0.id), true);
+  assert.equal(askedByLive(await tickets.listSubtasks({ ticket: "T-2" }), await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
+});
+
+test("a [forge wait] cancelled request on a cancelled sub-task still holds the ticket", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", context: "T-9 is cancelled", text: "[forge wait] cancelled T-9\nDecide.\n" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0, "the next sub-task is not handed out");
+  assert.equal(askedByLive(await tickets.listSubtasks({ ticket: "T-2" }), await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
+});
+
+test("a live fix of a cancelled sub-task goes with it: no rule error, the ticket goes on", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 0, kind: "fix", title: "A fix", text: "f", fixes: "T-2.1" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.at(-1)?.mission.subtask, "T-2.2", texts(r).join("\n"));
 });
 
 // Plan c des briefs, tâche 3 : une demande de brief changé arrête le ticket ;

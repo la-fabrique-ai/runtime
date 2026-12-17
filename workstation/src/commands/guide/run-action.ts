@@ -61,6 +61,9 @@ export async function runAction(ctx: Context, host: LaptopHost, id: string, a: H
   }
   if (plan.confirm && (await ctx.prompt.confirm(`${label}?`)) !== true) return nothing(ctx);
   const keys = new Set((describeParams(a.verb) ?? []).map((k) => k.key));
+  // What the host only tells the label (the sub-tasks stacked on the one to cancel) is not sent. Only for this verb:
+  // the other verbs send their action's params as the host gave them.
+  if (a.verb === "ticket.cancel-subtask") for (const k of Object.keys(params)) if (!keys.has(k)) delete params[k];
   if (keys.has("id")) params.id = id;
   if (keys.has("gesture")) params.gesture = randomUUID();
   // A gesture that hands the ticket over, taken or of unknown outcome: the loop waits for what comes back.

@@ -256,6 +256,11 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
+      "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
+        const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
       // What a ticket waits for, added or removed by the human (T-12); forge refuses what the rule refuses, said as it says it.
       "tickets.depend": async ({ issueKey, on }) => {
         const { warnings } = await gesture(forge, "ticket.depends-add", { id: id(issueKey), on: id(on) });

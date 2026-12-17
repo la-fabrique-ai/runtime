@@ -65,6 +65,7 @@ export function said(verb: VerbName, r: Record<string, unknown>): string {
   const again = r.already === true;
   if (verb === "ticket.new") return `${r.ticket}: ${again ? "already created by this gesture" : "created, todo"}.`;
   if (verb === "ticket.cancel") return `${r.ticket}: ${again ? "already cancelled" : "cancelled"}.`;
+  if (verb === "ticket.cancel-subtask") return `${r.ticket}: ${again ? "that sub-task was already cancelled" : "sub-task cancelled, its executor released, the ticket goes on"}.`;
   if (verb === "ticket.retry") return `${r.ticket}: ${again ? "nothing was waiting" : "the orchestrator tries again at its next turn"}.`;
   const pilot = r.pilot === "told" ? "; the Pilot was told" : r.pilot === "started" ? "; the Pilot's session was started and told" : "";
   return `${r.ticket}: ${again ? "already done" : "done"}, phase ${typeof r.phase === "string" ? r.phase : "none"}${pilot}.`;

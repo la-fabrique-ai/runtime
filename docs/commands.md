@@ -19,7 +19,7 @@ Esc or Ctrl-C goes back one level; at the home, it quits:
 A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
 and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
-retry what is stuck, cancel the ticket…), then what runs on this machine
+retry what is stuck, cancel the ticket, **Cancel sub-task** for a ticket in development…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
 when you set a review command, **Set up a review command** otherwise; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
@@ -205,6 +205,10 @@ link):
 A command that leaves something for you to do ends on a separate final block: a blank line, a title, then one action per command (what to do and why, its cost, whether it can wait), the full command alone on its line, the host named. Several reasons for one command are one action; nothing to do, no block. `forge update`, `forge install`, `forge project`, `forge team up` (a VM that waits for a restart because it holds a mission), `forge fetch <ticket>` (how to review the stack), `forge ship` (when the host did not mark the ticket shipped) and `forge sync` (a repository not refreshed, a host to update) write it. It is coloured only on a terminal, never when piped, with `NO_COLOR` or with `--json`; with `--json` it goes to standard error, so what a program reads does not change.
 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
+
+Cancelling a sub-task under way (**Cancel sub-task** in the menu of a ticket in `dev`) asks which one, why, and a yes that
+names the sub-tasks stacked on it; they go on without it. When a fix is under way (the one cancelled, or one that goes with its target), the yes also says that the commits it already made stay on the branch it fixes: nothing is undone, and the ticket keeps a note saying so. If the executor could not be released, the next turn of the orchestrator releases it, again each turn while it still holds the cancelled sub-task. It is not a command of its own either; a script sends
+`forge call ticket.cancel-subtask` (see [Reading from your machine](reading.md)).
 
 Answering, cancelling, retrying and the gestures of a screen (preparing a
 ticket, a note, telling the Pilot, asking for the spec, a change or an

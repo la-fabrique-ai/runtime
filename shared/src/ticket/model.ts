@@ -350,9 +350,11 @@ export function parseProblem(raw: unknown): Problem {
 }
 
 // Les sous-tâches vivantes : celles qui ne sont pas annulées. Une sous-tâche
-// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46).
+// annulée sort de tout : sa pile, la sous-tâche active, la QA (décision 46). Un correctif de
+// la sous-tâche annulée n'a plus rien à corriger : il sort avec elle (T-48.12).
 export function live(subtasks: Subtask[]): Subtask[] {
-  return subtasks.filter((s) => s.status !== "cancelled");
+  const gone = new Set(subtasks.filter((s) => s.status === "cancelled").map((s) => s.id));
+  return subtasks.filter((s) => s.status !== "cancelled" && !(s.kind === "fix" && s.fixes !== null && gone.has(s.fixes)));
 }
 
 // La pile d'un dépôt : ses sous-tâches d'implémentation vivantes, par

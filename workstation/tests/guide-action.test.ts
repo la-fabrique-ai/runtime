@@ -43,3 +43,17 @@ test("the same verb twice, two labels", () => {
     labelOf({ verb: "ticket.request-change", params: { file: "spec", revision: 3 } }),
     labelOf({ verb: "ticket.request-change", params: { file: "split", revision: 1 } }));
 });
+
+// T-48.18: what the yes covers says that a fix's commits already on the fixed branch stay there.
+test("the confirmation of a cancelled fix under way says its commits stay on the fixed branch", async () => {
+  const { labelOf } = await import("../src/services/host/action.ts");
+  const one = labelOf({ verb: "ticket.cancel-subtask", params: { subtask: "T-1.5", partial: "T-1.5" } });
+  assert.ok(one.includes("stay on the branch it fixes"), one);
+  const both = labelOf({ verb: "ticket.cancel-subtask", params: { subtask: "T-1.1", stacked: "T-1.5", partial: "T-1.5" } });
+  assert.ok(both.includes("T-1.5 are stacked") && both.includes("stay on the branch"), both);
+  assert.ok(!labelOf({ verb: "ticket.cancel-subtask", params: { subtask: "T-1.2" } }).includes("stay on"));
+});
+
+test("a sub-task cancelled asks its reason, then a yes, whatever the reason", () => {
+  assert.deepEqual(plan("ticket.cancel-subtask", { subtask: "T-1.2" }), { kind: "run", questions: [{ key: "reason", kind: "text" }], confirm: true });
+});

@@ -16,7 +16,7 @@ import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, M
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
-import { branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
+import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
 import { decide, VERDICT_AUTHOR, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
@@ -646,7 +646,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Un ticket dont une demande attend l'humain ne reçoit aucune mission, et sa
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
   await askAboutCancelledBases(d, picture, report);
-  const waiting = new Set(picture.filter((p) => p.requests.some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
+  const waiting = new Set(picture.filter((p) => askedByLive(p.subtasks, p.requests).some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
 
   // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
   // ses correctifs est arrêté. L'agent de QA tenu est prévenu une fois et garde QA_STOP_GRACE_MS
@@ -742,10 +742,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
     const s = picture.find((p) => p.ticket.id === m.ticket)?.subtasks.find((x) => x.id === m.subtask);
     if (!s) continue;
-    if (s.status === "done") {
-      // Sous-tâche finie, exécuteur jamais libéré (release perdu) : on le libère.
-      await releaseRun(tickets, host, report, ex.name, m.ticket);
-      ex.mission = null;
+    if (s.status === "done" || s.status === "cancelled") {
+      // Sous-tâche finie, ou annulée par l'humain dont la libération a échoué (`cancel-subtask`),
+      // exécuteur jamais libéré (release perdu) : on le libère, à chaque tour tant qu'il la tient.
+      try {
+        await releaseRun(tickets, host, report, ex.name, m.ticket);
+        ex.mission = null;
+      } catch (e) {
+        if (!local(e) && !(e instanceof HostError)) throw e;
+        say(report, e instanceof HostError ? "host-error" : codeOf(e), `${m.ticket}: ${s.id} is ${s.status}, ${ex.name} not released: ${message(e)}`);
+      }
     } else if (s.status === "ready") {
       // Tenue mais `ready` : l'hôte a accepté un assign dont la réponse s'est perdue.
       try {
@@ -1125,7 +1131,7 @@ async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: 
   // Pas de `qa` tant qu'une demande du ticket attend l'humain.
   if (finished(subtasks)) {
     const ticket = await tickets.getTicket({ id: ev.ticket });
-    const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
+    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
   }
 }
@@ -1176,7 +1182,7 @@ async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, 
   }
   await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null);
   if (finished(subtasks)) {
-    const waits = (await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
+    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
   }
 }
@@ -1609,8 +1615,8 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         touched.add(ticket.id);
         continue;
       }
-      if ((await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      if (askedByLive(subtasks, await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       merged = mergedOf(comments);
     } catch (e) {
       if (!local(e)) throw e;
