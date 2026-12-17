@@ -11,7 +11,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
@@ -61,8 +61,10 @@ class FakeHost implements HostApi {
     if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
     return this.cleared === null ? undefined : { cleared: this.cleared };
   }
-  async release(to: string): Promise<void> {
-    this.calls.push(`release ${to}`);
+  failRelease = false;
+  async release(to: string, opts?: { publish?: boolean }): Promise<void> {
+    this.calls.push(`release ${to}${opts?.publish ? " publish" : ""}`);
+    if (this.failRelease) throw new HostError("hôte, release : refusé");
     const e = this.executors.find((x) => x.name === to)!;
     e.mission = null;
     e.session = "idle";
@@ -124,9 +126,11 @@ class FakeHost implements HostApi {
   }
   // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
-  async notify(to: string, what: "qa-stopped" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
+  // Faux : la ligne n'est pas tapée (`told` faux) tant que `typed` est faux.
+  typed = true;
+  async notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
     this.notices.push({ to, what, ticket, subtasks });
-    return true;
+    return this.typed;
   }
   // Aucune branche vue, par défaut (cancel-subtasks).
   async seen(branches: { repository: string; branch: string }[]): Promise<{ branch: string; seen: boolean }[]> {
@@ -2703,4 +2707,159 @@ test("l'hôte dit les verrous levés : une note dans le ticket, sur la sous-tâc
   await turn({ tickets, host, cursor: memCursor() });
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.ok(comments.some((c) => c.text.startsWith("[forge host] a: removed an orphan git lock") && c.text.includes(".git/index.lock")), JSON.stringify(comments));
+});
+
+// T-48.3, les deux cas du 17 décembre (une session `done`, la mission tenue, ni `done` ni `ask`
+// ni sans-objet venus) : sans la relance et le retrait, la mission restait tenue sans fin.
+test("T-48: a turn ended without handing in is nudged once, then the mission is released and given again once, then set aside with a problem", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, refusals, why, now: () => t });
+  await go();
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  for (let round = 1; round <= 2; round++) {
+    host.executors[0].session = "done";
+    t += 1_000;
+    await go();
+    t += UNRETURNED_GRACE_MS - 1;
+    await go();
+    assert.equal(host.notices.length, round - 1, "not before the grace period");
+    t += 1;
+    await go();
+    assert.deepEqual(host.notices.at(-1), { to: "a", what: "unreturned", ticket: "T-2", subtasks: [] });
+    // Une seule ligne, tant que le tour reste fini.
+    t += UNRETURNED_AFTER_MS - 1;
+    assert.deepEqual((await go()).problems.filter((p) => p.code === "agent-silent"), []);
+    assert.equal(host.notices.length, round);
+    assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+    t += 1;
+    const r = await go();
+    const p = r.problems.find((x) => x.code === "agent-silent");
+    assert.deepEqual([p?.ticket, p?.subtask], ["T-2", "T-2.1"], JSON.stringify(r.problems));
+    assert.match(p?.text ?? "", /agent-executor|\ba\b/);
+    const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("ended without handing in"));
+    assert.equal(notes.length, round);
+    // Le retrait copie d'abord le travail commité non rendu : il n'est jamais perdu avec le clone.
+    assert.equal(host.calls.filter((c) => c === "release a publish").length, round);
+    if (round === 1) {
+      // La sous-tâche est redonnée, à une session neuve.
+      assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 2);
+      assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+    }
+  }
+  // Seconde fois : libérée, T-2.1 n'est plus donnée, et le problème se redit à chaque tour.
+  assert.equal(host.executors[0].mission, null);
+  assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 2);
+  for (let i = 0; i < 3; i++) {
+    t += UNRETURNED_AFTER_MS * 10;
+    const r = await go();
+    assert.deepEqual(r.problems.filter((x) => x.code === "agent-silent").map((x) => x.subtask), ["T-2.1"]);
+    assert.equal(host.notices.length, 2);
+    assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 2);
+  }
+  // Retry what is stuck : la sous-tâche est redonnée.
+  assert.ok(clearWaits(refusals, why, "T-2", new Map(), unreturned) >= 1);
+  await go();
+  assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 3);
+});
+
+test("T-48: a line that was not typed is no nudge: tried again next turn, the mission is never released without one", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  host.typed = false;
+  t += 1_000;
+  await go();
+  // Bien au-delà du délai de retrait : sans relance faite, la mission reste tenue.
+  for (let i = 0; i < 3; i++) {
+    t += UNRETURNED_GRACE_MS + UNRETURNED_AFTER_MS;
+    const r = await go();
+    assert.deepEqual(r.problems.filter((p) => p.code === "agent-silent"), []);
+    assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  }
+  assert.equal(host.notices.length, 3, "tried again each turn");
+  assert.equal(unreturned.get("T-2.1")?.nudgedAt, null);
+  // Une fois tapée, la relance compte, et le retrait suit après le délai.
+  host.typed = true;
+  t += 1_000;
+  await go();
+  assert.equal(host.notices.length, 4);
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  t += UNRETURNED_AFTER_MS;
+  const r = await go();
+  assert.ok(r.problems.some((p) => p.code === "agent-silent"));
+});
+
+test("T-48: an agent that works after the nudge, or that hands in, is left alone; its next finished turn is not nudged again", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  await go();
+  t += UNRETURNED_GRACE_MS;
+  await go();
+  assert.equal(host.notices.length, 1);
+  // Il se remet au travail, puis finit encore : le délai repart de cette fin.
+  host.executors[0].session = "working";
+  t += UNRETURNED_AFTER_MS * 5;
+  await go();
+  host.executors[0].session = "done";
+  await go();
+  t += UNRETURNED_AFTER_MS - 1;
+  const r = await go();
+  assert.deepEqual(r.problems.filter((p) => p.code === "agent-silent"), []);
+  assert.equal(host.notices.length, 1);
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  // Il rend : rien n'est retiré, le compte s'oublie.
+  host.finish("a");
+  await go();
+  assert.equal(await status(tickets, "T-2.1"), "done");
+  assert.equal(unreturned.has("T-2.1"), false);
+});
+
+// T-48.10 : une libération refusée (la copie du travail commité a échoué) laisse la mission tenue, sans note ni problème « released ».
+test("T-48: a refused release of a silent mission keeps it held and writes no note", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  host.failRelease = true;
+  t += 1_000;
+  await go();
+  t += UNRETURNED_GRACE_MS;
+  await go();
+  assert.equal(host.notices.length, 1);
+  t += UNRETURNED_AFTER_MS;
+  for (let i = 0; i < 2; i++) {
+    const r = await go();
+    assert.deepEqual(r.problems.filter((p) => p.code === "agent-silent"), []);
+    t += 1_000;
+  }
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 2, "the refusal is retried each turn");
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
+  assert.equal(notes.length, 0);
+  host.failRelease = false;
+  await go();
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 3);
+  const after = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
+  assert.equal(after.length, 1);
 });

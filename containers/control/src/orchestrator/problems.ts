@@ -16,6 +16,7 @@ export const PROBLEM_CODES = [
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
   "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
+  "agent-silent", // un tour fini sans rendre la mission, relancé une fois : lire son écran, puis Retry what is stuck dans la boucle de forge
   "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire

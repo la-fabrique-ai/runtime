@@ -84,7 +84,8 @@ export const MISSION_KEY = "user.forge.mission";
 export type MissionRequest =
   | { op: "status" }
   | { op: "assign"; to: string; mission: MissionSpec }
-  | { op: "release"; to: string }
+  // `publish` (T-48.10) : avant de libérer, les commits de la mission tenue que le miroir d'équipe n'a pas y sont copiés (comme `ask`) : la sous-tâche redonnée à un autre exécuteur repart d'eux.
+  | { op: "release"; to: string; publish?: true }
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
@@ -117,7 +118,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -129,7 +130,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -377,7 +378,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     case "assign":
       return { op: "assign", to: to(), mission: parseMission(json.mission, secrets) };
     case "release":
-      return { op: "release", to: to() };
+      if (json.publish !== undefined && json.publish !== true) throw new ForgeError("release: publish must be true when present");
+      return json.publish === true ? { op: "release", to: to(), publish: true } : { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
     case "replace": {
@@ -421,9 +423,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "fixes-created" && what !== "returned") throw new ForgeError("tell: what must be qa-stopped, fixes-created or returned");
-      if (what === "qa-stopped" ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
-        throw new ForgeError(`tell: ${what} goes to ${what === "qa-stopped" ? "an executor (agent-executor-<n>)" : "the pilot"}`);
+      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "returned") {
+        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created or returned");
+      }
+      const toExecutor = what === "qa-stopped" || what === "unreturned";
+      if (toExecutor ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
+        throw new ForgeError(`tell: ${what} goes to ${toExecutor ? "an executor (agent-executor-<n>)" : "the pilot"}`);
       }
       if (!isTicketId(ticket)) throw new ForgeError("tell: ticket must be a ticket id");
       if (!Array.isArray(subtasks) || subtasks.length > 50 || !subtasks.every(isSubtaskId)) throw new ForgeError("tell: subtasks must be up to 50 sub-task ids");
@@ -615,6 +620,9 @@ function notifyPilot(ctx: Context, line: string): void {
 export const qaStoppedNotice = (ticket: string): string =>
   `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
   "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
+export const unreturnedNotice = (ticket: string): string =>
+  `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
+  "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
@@ -654,7 +662,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "release": {
       requireExecutor(req.to);
       const { to } = req;
-      await exclusive(() => withMissionLock(() => release(bounded(d.ctx), to), { target: to }));
+      await exclusive(() => withMissionLock(async () => {
+        if (req.publish) await publishHeldWork(bounded(d.ctx), to);
+        await release(bounded(d.ctx), to);
+      }, { target: to }));
       // Libre, elle repart redémarrer si elle attendait (au mieux, sans attendre).
       restartAfterRelease(restarter(d), member(p, to));
       return { reply: () => ({ ok: true }) };
@@ -680,10 +691,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           told = true;
         } else {
           requireExecutor(req.to);
-          // Seule la session qui tient la QA de ce ticket est prévenue.
+          // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
+          // tient une mission de développement ou de replacement de ce ticket, de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
-          if (held === "unreadable" || held === null || held.kind !== "qa" || held.ticket !== req.ticket) throw new ForgeError(`${req.to} does not hold the QA of ${req.ticket}`);
-          await typeNotice(bounded(d.ctx), req.to, qaStoppedNotice(req.ticket));
+          const stop = req.what === "qa-stopped";
+          if (held === "unreadable" || held === null || (held.kind === "qa") !== stop || held.ticket !== req.ticket) {
+            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a development mission"} of ${req.ticket}`);
+          }
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket));
           told = true;
         }
       } catch (e) {
@@ -1439,6 +1454,28 @@ async function release(ctx: Context, to: string): Promise<void> {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(`WARNING: could not empty ${to}'s mission files: the next assign replaces them.`);
   }
+}
+
+// Un retrait par l'orchestrateur (T-48.10) ne perd jamais un travail commité : les commits de la
+// mission tenue (dev ou rebase) que le miroir d'équipe n'a pas y sont copiés avant la libération,
+// comme le fait `ask`. L'exécuteur suivant, ce même exécuteur ou un autre, repart de cette
+// branche (prepareBranch). Un refus ici (copie impossible) empêche la libération : la mission
+// reste tenue et l'orchestrateur le dit, plutôt que de laisser des commits que seul ce clone a.
+// Les changements suivis non commités ne sont pas copiés : ils restent dans le clone, qui est
+// alors `unknown` pour tout nouvel assign tant que quelqu'un ne les a pas commités ou défaits.
+async function publishHeldWork(ctx: Context, to: string): Promise<void> {
+  const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
+  if (m === null || m.kind === "qa") return;
+  const git = gitIn(ctx, to, m.repository);
+  const stacked = m.base.startsWith("agent/");
+  // Le fetch ne sert qu'à compter ; son échec ne fait pas renoncer à la copie, qui est la protection.
+  const fetched = (await git(FETCH_MS, "fetch", stacked ? "team" : "origin")).code === 0;
+  const from = stacked ? `team/${m.base}` : m.base;
+  const count = await git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`);
+  if (fetched && count.code === 0 && !(Number.parseInt(count.stdout.trim(), 10) > 0)) return;
+  await copyToTeamMirror(ctx, to, m.repository, m.branch);
+  await recordPublished(ctx, git, m);
 }
 
 // Le contrat de `session` (orchestrator/host.ts) : `none` seulement pour un

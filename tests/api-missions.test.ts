@@ -963,6 +963,33 @@ test("ask on a dirty clone, without a mission, from the control, or holding a se
   assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
 });
 
+// T-48.10, règle 3 : un retrait par l'orchestrateur (`release` avec `publish`) ne perd pas un travail commité.
+test("release with publish copies the unreturned commits to the team mirror first; an ordinary release copies nothing", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1, publish: true }), { ok: true });
+  assert.ok(mirrorFetch());
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  // Rien de commité : rien n'est copié, et la mission part.
+  hold(E2, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E2, publish: true }), { ok: true });
+  assert.ok(!mirrorFetch());
+  // Un `release` ordinaire ne copie rien.
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.ok(!mirrorFetch());
+  refused(await call(CONTROL, { op: "release", to: E1, publish: "yes" }), /publish must be true/);
+  // Une copie refusée : la mission reste tenue, rien n'est libéré.
+  hold(E1, held());
+  hangs = ["fetch --no-tags src"];
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.equal((await call(CONTROL, { op: "release", to: E1, publish: true })).ok, false);
+  assert.notEqual(keys(E1)[MISSION_KEY], undefined);
+  hangs = [];
+});
+
 // --------------------------------------------------------------- no-object : rien à changer (T-48)
 
 // Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la
@@ -1821,6 +1848,24 @@ test("tell: only the control has it, and only with ids; the executor's session g
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+// T-48.3 : la relance d'un tour fini sans rendre ne va qu'à l'exécuteur qui tient une mission de
+// développement ou de replacement de ce ticket, jamais à une QA ni à un autre ticket.
+test("tell unreturned: only the session that holds a development mission of that ticket gets the host's line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("forge-team no-object"), String(sent));
+  // Ni le Pilote ni un exécuteur n'ont ce verbe.
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
 });
 
 test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {

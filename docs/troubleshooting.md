@@ -53,6 +53,20 @@ a row is set aside for 15 minutes and signalled by one line under its own name; 
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
 and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
 
+A sub-task whose agent finished its turn without handing in the mission
+(`agent-silent`): after 2 minutes forge types one reminder line in the
+session (hand in with `forge-team done`, ask with `forge-team ask`, or return
+the sub-task with `forge-team no-object` and its reason). Ten minutes after,
+with no answer, the mission is released and a note in the ticket says so; the
+commits already made are first copied to the team mirror and the sub-task is
+given again once. If a second mission ends the same way, forge sets the
+sub-task aside and the problem repeats each turn: read the screen
+(`hc read <machine>/agent`), fix what stopped the agent, then open the ticket in
+`forge` and choose **Retry what is stuck**. Tracked changes the agent left
+uncommitted stay in the old clone, which takes no new mission until they are
+committed or discarded. The counts are in the orchestrator's memory: restarting
+it starts them again.
+
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
 of `forge tickets`.
