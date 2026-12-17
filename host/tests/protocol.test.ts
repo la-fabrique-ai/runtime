@@ -457,12 +457,6 @@ test("pilot.start with fresh starts a new session even when one runs", async () 
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: false });
   assert.equal(f.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 1);
 });
-test("pilot.start with fresh and atRest cuts nothing: the restart waits for the Pilot's pause", async () => {
-  const f = pilotUp();
-  assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true, atRest: true } })).data, { running: false, waiting: true });
-  assert.equal(f.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 0);
-  assert.equal((await rpc(pilotUp(), { v: 1, verb: "pilot.start", params: { atRest: true } })).error?.code, "usage", "atRest goes with fresh");
-});
 test("agents.write: a settings file that cannot be written is internal, not usage", async () => {
   mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });
   const a = await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "dev", profile: { agent: "claude", model: null, effort: null } } });

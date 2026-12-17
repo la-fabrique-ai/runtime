@@ -122,14 +122,14 @@ async function probe<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; atRest?: boolean; bypassPermissions?: boolean };
+export type PilotOpening = { id?: string; brief?: string; fresh?: boolean; bypassPermissions?: boolean };
 
 // Le cœur de forge pilot : la session du Pilote sur un ticket, sur un brief, ou sur
 // rien. `running` : une session tournait déjà et rien d'autre n'était demandé.
 // Les avertissements des miroirs et des clones vont à `warn`, chacun sous son code.
 export async function openPilot(
   ctx: Context, p: ProjectConfig, o: PilotOpening, expiresAt: number | undefined, warn: (w: Warning) => void,
-): Promise<{ running: true } | { running: false; session: "started" | "running" | "waiting"; cut?: SessionState }> {
+): Promise<{ running: true } | { running: false; session: "started" | "running" }> {
   if (o.brief !== undefined && !isBriefName(o.brief)) throw new RpcError("usage", `${o.brief} is not a brief, such as product/first-brief.md`);
   if (expiresAt !== undefined && hostUptimeMs() >= expiresAt) throw new RpcError("timeout", new PilotDeadlineExpired().message);
   const onlyStart = !o.id && !o.brief && !o.fresh;
@@ -138,17 +138,15 @@ export async function openPilot(
   await refreshPilotClones(ctx, Object.keys(p.repositories), warn);
   // Le geste en doute : l'ouverture d'un ticket, ou le démarrage (avec ou sans brief).
   const unconfirmed: ErrorCode = o.id ? "pilot-open-unconfirmed" : "pilot-start-unconfirmed";
-  let session: "started" | "running" | "waiting";
-  let cut: SessionState | undefined;
+  let session: "started" | "running";
   try {
-    session = await probe(() => ensurePilot(ctx, { fresh: o.fresh, atRest: o.atRest, bypassPermissions: o.bypassPermissions, expiresAt, confirmRunning: onlyStart, cut: (state) => { cut = state; } }));
+    session = await probe(() => ensurePilot(ctx, { fresh: o.fresh, bypassPermissions: o.bypassPermissions, expiresAt, confirmRunning: onlyStart }));
   } catch (error) {
     if (!(error instanceof SessionStartUnconfirmed)) throw error;
     const retry = o.id ? "opening the ticket again" : "trying again";
     throw new RpcError(unconfirmed, `The Pilot session may have been replaced. Check its terminal before ${retry}. ${error.message}`);
   }
   if (onlyStart && session === "running") return { running: true };
-  if (session === "waiting") return { running: false, session };
   const notice = o.id ? `[forge] ticket ${o.id}: the human opens it with you`
     : o.brief ? `[forge] brief ${o.brief}: the human wrote what they want to build; read it and start with them` : undefined;
   if (notice !== undefined) {
@@ -168,15 +166,13 @@ export async function openPilot(
         : "Brief delivery unconfirmed. Check the Pilot terminal before sending it again.");
     }
   }
-  return { running: false, session, ...(cut !== undefined ? { cut } : {}) };
+  return { running: false, session };
 }
 
 export async function pilotStart(ctx: Context, p: ProjectConfig, params: Params<"pilot.start">, expiresAt: number): Promise<Result<"pilot.start">> {
   const warnings: Warning[] = [];
-  if (params.atRest && (!params.fresh || params.brief !== undefined)) throw new RpcError("usage", "atRest goes with fresh, and with no brief: it asks for the new session at the Pilot's next pause");
-  const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh, atRest: params.atRest }, expiresAt, (w) => warnings.push(w));
-  const waiting = !r.running && r.session === "waiting";
-  return { running: r.running, ...(waiting ? { waiting: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
+  const r = await openPilot(ctx, p, { brief: params.brief, fresh: params.fresh }, expiresAt, (w) => warnings.push(w));
+  return { running: r.running, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 
 export async function pilotOpen(ctx: Context, p: ProjectConfig, params: Params<"pilot.open">, expiresAt: number): Promise<Result<"pilot.open">> {

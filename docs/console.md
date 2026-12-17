@@ -217,15 +217,8 @@ its mission, or **Libre**. Click a ticket to open it.
 
 **Restart the Pilot.** A change to the Pilot's own setting applies when its
 session starts again. Suivi then shows **Relancer le Pilote maintenant** beside
-the note of the change and **Relancer le Pilote**: it asks the host to start the
-Pilot on a new session at its next pause (`agents.restartPilot`, which is
-`pilot.start` with `fresh` and `atRest`), the same rule as after an update, and
-the page says that it waits; nothing is cut, and a message waiting for the Pilot
-is kept for the new session. **Couper tout de suite…** (`agents.restartPilot`
-with `now`, which is `pilot.start` with `fresh` alone) first asks, saying what
-is lost: the conversation under way, even an exchange or a preparation half
-done (what the Pilot knows of a ticket is in the ticket); the waiting messages
-are kept here too. A refusal
+the note of the change: it restarts the Pilot (`agents.restartPilot`, which is
+`pilot.start` with `fresh`), whose conversation starts from nothing. A refusal
 shows its reason. When forge does not confirm, the page says to look at the
 Pilot's terminal.
 
@@ -564,11 +557,6 @@ and `outcome_unknown`. A pending paste may still arrive. Once the lock is
 released, another conditional send or `--fresh` can proceed while that paste
 is waiting. Read the conversation and check the terminal draft before
 resending or restarting.
-
-`pilot.start { fresh: true, atRest: true }` (no brief) asks for the new session at the Pilot's
-next pause and answers `{ running: false, waiting: true }`; where no session runs it starts one
-(`waiting` absent). Without `atRest`, `fresh` cuts at once. `atRest` is optional: a host that does
-not know it refuses the field (`usage`), and the engine reports the refusal.
 
 The only successful `pilot.send` reply is `{ data: null }`. A refused
 condition is a code of the protocol; the engine supplies a French
