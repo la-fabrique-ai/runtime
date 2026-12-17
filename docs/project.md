@@ -306,9 +306,11 @@ When `project.tickets.studio` names an organisation, the control checks the
 token against it (`GET /api/v1/me`) before the bridge sends anything with it.
 A token of another organisation sends nothing: `forge tickets` reports that it
 belongs to another organisation, and you reconnect with a token of the right
-one (`forge connect studio`). A Studio that gives no organisation (one from
-before organisations) is not checked, and neither is a bridge without
-`organisation`. To disable the bridge, run it again and choose
+one (`forge connect studio`). Once written, the organisation stays required:
+a token for which the Studio names no organisation sends nothing either, and
+`forge tickets` reports it. A bridge without `organisation` (connected to a
+Studio from before organisations, or by an older forge) is not checked; run
+`forge connect studio` again to record it. To disable the bridge, run it again and choose
 disconnect: this removes the `studio` member, the token file and the control
 container's credential.
 

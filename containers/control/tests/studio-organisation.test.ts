@@ -1,6 +1,6 @@
 // Le garde de l'organisation du jeton (organisation.ts) : un jeton d'une autre
-// organisation que celle de la config n'envoie rien au Studio ; un Studio
-// d'avant les organisations, qui n'en donne pas, laisse tout passer.
+// organisation que celle de la config n'envoie rien au Studio, ni un jeton dont
+// /me ne donne aucune organisation quand la config en nomme une.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { organisationGuard } from "../src/studio/organisation.ts";
@@ -39,10 +39,11 @@ test("a token of the configured organisation goes through, /me read once per tok
   assert.deepEqual(seen, ["/api/v1/me", "/api/v1/items", "/api/v1/items", "/api/v1/me", "/api/v1/items"]);
 });
 
-test("a Studio from before organisations gives none: the token is taken, as before", async () => {
+test("an organisation in the settings stays required: a /me that names none is refused, nothing else sent", async () => {
   const { send, seen } = studio({ user: { name: "Alice" }, token: { scope: "write" } });
-  await items(organisationGuard({ ...SETTINGS, organisation: "acme" }, send));
-  assert.deepEqual(seen, ["/api/v1/me", "/api/v1/items"]);
+  await assert.rejects(items(organisationGuard({ ...SETTINGS, organisation: "acme" }, send)),
+    (e: Error) => e instanceof StudioError && /no organisation/.test(e.message));
+  assert.deepEqual(seen, ["/api/v1/me"]);
 });
 
 test("without an organisation in the settings, nothing is checked", async () => {
