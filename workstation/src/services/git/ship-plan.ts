@@ -111,6 +111,10 @@ export async function planTask(
   const last = shipped ? await resolveRef(ctx, root, shippedRef(task)) : null;
   const isAncestor = async (a: string, b: string) =>
     (await ctx.exec(["git", "merge-base", "--is-ancestor", a, b], { cwd: root })).code === 0;
+  const mergeBase = async (a: string, b: string): Promise<string | null> => {
+    const r = await ctx.exec(["git", "merge-base", a, b], { cwd: root });
+    return r.code === 0 ? r.stdout.trim() : null;
+  };
   // A commit of forge's spec (its trailer, that file alone) is forge's own: it
   // is made again after a rewrite.
   const spec = opts.spec;
@@ -120,7 +124,7 @@ export async function planTask(
     if (trailer.trim() !== spec.ticket) return false;
     return (await git("diff-tree", "--no-commit-id", "--name-only", "-r", c)) === spec.path;
   };
-  if (shipped && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn)) {
+  if (shipped && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase)) {
     // Every own commit of the task, onto the branch below as this ship leaves
     // it (the bottom: onto the merge base of its base and its tip).
     const list = await git("rev-list", "--reverse", tip, `^${limit}`);
@@ -159,6 +163,8 @@ export async function planTask(
 // this ship leaves it is still under it, and (b) every commit GitHub has beyond
 // what the branch stands on, and that an earlier ship of this clone pushed,
 // has a patch-equivalent among the task's own commits in the team mirror.
+// (c) for a branch on the default branch, its base did not move: the team's
+// base is still under GitHub's branch.
 // Otherwise the cascade rewrote it. A commit someone else pushed on GitHub
 // (never pushed by this clone) does not make a rewrite: the replay goes on
 // top of it, as before. Without a record of the last ship (another clone),
@@ -170,6 +176,7 @@ async function needsRewrite(
     below?: { merged: boolean; changes?: boolean } },
   isAncestor: (a: string, b: string) => Promise<boolean>,
   forgeOwn: (c: string) => Promise<boolean>,
+  mergeBase: (a: string, b: string) => Promise<string | null>,
 ): Promise<boolean> {
   if (p.base.kind === "task" && p.below && !p.below.merged) {
     if (p.below.changes) return true;
@@ -178,6 +185,14 @@ async function needsRewrite(
       const r = await git("merge-base", p.own, under);
       if (r !== (await git("rev-parse", under))) return true;
     }
+  }
+  // A branch on top of the default branch: its base moved when the common
+  // point of the team's branch and its base is no longer under GitHub's branch
+  // (the team replaced it on a newer base). Same changes on another base are
+  // still a rewrite: the branch above is replayed onto what this one becomes.
+  if (p.base.kind === "branch") {
+    const r = await exists(p.limit) ? await mergeBase(p.limit, p.tip) : null;
+    if (r !== null && !(await isAncestor(r, p.own))) return true;
   }
   const cherry = await git("cherry", p.tip, p.own, p.limit);
   const missing: string[] = [];

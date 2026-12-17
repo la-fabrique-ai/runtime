@@ -278,3 +278,79 @@ test("a base that is gone from GitHub is reported by task and branch", async () 
     /base feature-x is gone from GitHub/,
   );
 });
+
+// T-60.2. La pile livrée, puis replacée par l'équipe sur un socle qui a avancé.
+// Ce que ce clone a livré est enregistré : bail. `moveBase` fait avancer main
+// sur GitHub ; `restack` rejoue la branche de l'équipe dessus.
+function shipFirst(task: string, file: string) {
+  layout.commit(layout.container, `agent/${task}`, file);
+  pushSignedCopies(`agent/${task}`);
+  const signed = git(layout.container, "rev-parse", "signed");
+  publishSigned(task);
+  sync();
+  git(layout.clone, "update-ref", `refs/forge/shipped/agent/${task}`, signed);
+}
+function moveBase(file: string) {
+  layout.commit(layout.container, "newer", file);
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--ff-only", "newer");
+  git(layout.container, "push", "-q", layout.github, "main");
+}
+const restack = (branch: string, onto: string) => {
+  git(layout.container, "checkout", "-q", branch);
+  git(layout.container, "rebase", "-q", onto);
+  git(layout.container, "checkout", "-q", "main");
+};
+
+// Règle 3, raisons 4 et 6 (T-49) : mêmes changements, socle qui a bougé.
+test("a first branch replaced on a moved base, with identical changes, is a rewrite under a lease", async () => {
+  shipFirst("t", "a.txt");
+  moveBase("n.txt");
+  restack("agent/t", "main");
+  const p = await plan("t", main);
+  assert.deepEqual([p.shipped, p.rewrite], [true, true]);
+  assert.deepEqual(subjects(p.commits), ["add a.txt"]);
+  assert.equal(p.onto, sha("origin/main"));
+  assert.equal(p.lease, sha("origin/agent/t"));
+});
+
+test("a first branch replaced on a moved base is a rewrite that names the commits of someone else", async () => {
+  shipFirst("t", "a.txt");
+  git(layout.container, "checkout", "-q", "signed");
+  layout.commit(layout.container, "signed", "z.txt");
+  publishSigned("t");
+  moveBase("n.txt");
+  restack("agent/t", "main");
+  const p = await plan("t", main);
+  assert.deepEqual([p.rewrite, p.lease], [true, null]);
+  assert.ok(subjects(p.foreign).includes("add z.txt"));
+});
+
+// Raison 3 : une branche qui n'a pas à bouger ne bouge pas.
+test("a first branch whose base did not move is not rewritten, though main moved on", async () => {
+  shipFirst("t", "a.txt");
+  moveBase("n.txt");
+  const p = await plan("t", main);
+  assert.deepEqual([p.rewrite, p.commits], [false, []]);
+});
+
+test("the branch above a replaced first branch is replayed onto the new first branch", async () => {
+  shipFirst("a", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/a");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  git(layout.container, "branch", "-q", "-D", "signed");
+  git(layout.container, "checkout", "-q", "-b", "signed", "refs/heads/agent/a");
+  git(layout.container, "-c", "user.name=Maintainer", "-c", "user.email=m@example.com", "cherry-pick", "agent/b");
+  const signedB = git(layout.container, "rev-parse", "signed");
+  publishSigned("b");
+  moveBase("n.txt");
+  restack("agent/a", "main");
+  restack("agent/b", "agent/a");
+  sync();
+  git(layout.clone, "update-ref", "refs/forge/shipped/agent/b", signedB);
+  const first = await planTask(hybridContext(), layout.clone, C, "a", main);
+  assert.equal(first.rewrite, true);
+  const second = await planTask(hybridContext(), layout.clone, C, "b", { kind: "task", task: "a" },
+    { prBase: "agent/a", merged: false, changes: first.commits.length > 0 || first.rewrite });
+  assert.deepEqual([second.rewrite, second.onto], [true, "refs/remotes/origin/agent/a"]);
+});
