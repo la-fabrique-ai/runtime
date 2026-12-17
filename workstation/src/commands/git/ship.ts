@@ -88,7 +88,7 @@ export async function cmdShip(
     ctx.out(`${what} (${list.length}):`);
     // The lines come from notes a container wrote: their number and length are bounded.
     for (const l of list.slice(0, SAID_LINES)) ctx.out(`  ${printable(l).slice(0, SAID_WIDTH)}`);
-    if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more (forge tickets)`);
+    if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more`);
   }
   // The bound of the QA loop: a ticket held for the human after two failed
   // QAs ships only once the human says so.

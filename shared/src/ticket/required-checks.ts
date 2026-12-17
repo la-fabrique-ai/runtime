@@ -272,7 +272,7 @@ export function proofsPlan(spec: string | null, comments: Comment[], runs: Run[]
 }
 
 // La trace d'une spec écrite qui retire une vérification exigée ou l'affaiblit
-// (équipe ou QA vers humain) : forge ne refuse rien, il écrit au ticket une note
+// (équipe ou QA vers humain, QA vers équipe) : forge ne refuse rien, il écrit au ticket une note
 // `[forge checks] spec changed:` aux lignes nommées, que le compte rendu de
 // relecture met en tête. Un texte réécrit sous le même identifiant se signale aussi. Un ajout ou un durcissement ne se signale pas.
 export const SPEC_CHANGED_LINE = "[forge checks] spec changed:";
