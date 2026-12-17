@@ -504,8 +504,20 @@ case.
   The ticket says what happened in an `orchestrator` comment on each
   sub-task: `[forge replay]` for a branch replayed by the program (on what,
   how many commits), `[forge rebase]` for one that went to an agent (why).
+  `forge ticket <id>` gathers these notes under **Replacement**, one line per
+  branch (`by the program` or `by an agent`), and the console's **Rebase sur la
+  base** panel shows the same lines.
   The QA runs the tests once, on the top of the stack; an agent that solved a
-  conflict only checks what it touched. Run
+  conflict only checks what it touched.
+  **An interrupted replacement resumes.** A crash or a stop of the host in the
+  middle of a stack leaves each branch either on its old tip or replayed whole:
+  the program writes the new commits first, then moves the branch with one
+  `update-ref` that only succeeds if the branch is still where it was read.
+  The ticket goes back to `qa` before any branch moves, so a stack put back
+  never sits in `human-review` without its QA. The next turn finds the first
+  branch not yet on its base and goes on from there; a branch whose tip had
+  moved but whose record had not is only brought up to date, and noted as
+  `already stands on`. Nothing is replayed twice. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull

@@ -257,3 +257,44 @@ test("une branche qui ne contient plus la base de sa fiche va à un agent", asyn
   assert.equal(r.kind === "needs-agent" && r.reason, "base-not-ancestor");
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
 });
+
+// T-42.3 : un replacement interrompu se reprend, une branche n'est jamais à moitié.
+test("interrompu au milieu des commits : la branche reste à l'ancien état, la reprise la replace en entier", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("crash", { file: "k.txt", text: "k\n" }, [
+    { file: "k1.txt", text: "1\n", msg: "feat: un" }, { file: "k2.txt", text: "2\n", msg: "feat: deux" },
+  ]);
+  setBuilt(s.branch, main1);
+  const team = repoTeamMirror(REPO);
+  let seen = 0;
+  const dying: typeof ctx = {
+    ...ctx,
+    exec: async (argv, opts) => {
+      // L'hôte s'arrête au second commit écrit : des objets existent, aucune réf n'a bougé.
+      if (argv.includes("commit-tree") && ++seen === 2) throw new Error("host stopped");
+      return ctx.exec(argv, opts);
+    },
+  };
+  await assert.rejects(replayBranch(dying, REPO, s.branch, "origin/main"), /host stopped/);
+  assert.equal(bare(team, "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+  assert.equal(branchRecord(REPO, s.branch)?.builtOn, main1);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "replaced" && r.commits, 2);
+  assert.equal(bare(team, "merge-base", `refs/heads/${s.branch}`, s.newMain), s.newMain);
+  assert.equal(branchRecord(REPO, s.branch)?.builtOn, s.newMain);
+});
+
+test("interrompu entre la réf et la fiche : la reprise ne rejoue rien et met la fiche à jour", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("crash2", { file: "m.txt", text: "m\n" }, [{ file: "m1.txt", text: "1\n", msg: "feat: un" }]);
+  setBuilt(s.branch, main1);
+  const team = repoTeamMirror(REPO);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "replaced");
+  const tip = bare(team, "rev-parse", `refs/heads/${s.branch}`);
+  // Le crash : la réf a avancé, la fiche dit encore l'ancienne base.
+  setBuilt(s.branch, main1);
+  assert.deepEqual(await replayBranch(ctx, REPO, s.branch, "origin/main"), { kind: "current", onto: s.newMain });
+  assert.equal(bare(team, "rev-parse", `refs/heads/${s.branch}`), tip);
+  assert.equal(branchRecord(REPO, s.branch)?.builtOn, s.newMain);
+});

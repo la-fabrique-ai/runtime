@@ -131,10 +131,12 @@ class FakeHost implements HostApi {
   // `replacedBranches` : les branches que le programme a replacées.
   replies = new Map<string, ReplaceOutcome>();
   failReplace: HostError | null = null;
+  // Si posé, `failReplace` ne touche que cette branche (l'hôte s'arrête au milieu d'une pile).
+  failReplaceOn: string | null = null;
   replacedBranches: string[] = [];
   async replace(b: StackBranch): Promise<ReplaceOutcome> {
     this.calls.push(`replace ${b.branch}`);
-    if (this.failReplace) throw this.failReplace;
+    if (this.failReplace && (this.failReplaceOn === null || this.failReplaceOn === b.branch)) throw this.failReplace;
     const out = this.replies.get(b.branch) ?? { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" };
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
@@ -1457,6 +1459,39 @@ test("a ticket in human-review whose replacement is interrupted is already back 
   assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
 });
 
+test("a replacement stopped in the middle of a stack resumes at the branch left behind, and the replaced one is not replayed again", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", replayedOut(1));
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  host.failReplaceOn = "agent/T-2.2";
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1"]);
+  // No mission was handed out for the stack, and no branch went to an agent half done.
+  assert.deepEqual(missionKinds(host), []);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  // The host is back: the bottom branch is on its base now, the next turn takes the other one alone.
+  host.failReplace = null;
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "new", behind: false });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+});
+
+test("a branch the program finds already on its base after an interruption is noted as such, the stack goes on", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", { kind: "current", onto: "d".repeat(40) });
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.2"]);
+  const notes = await replayNotes(tickets);
+  assert.ok(notes[0]!.text.startsWith("[forge replay] agent/T-2.1 already stands on origin/main (dddddddddddd): nothing to replay"), notes[0]!.text);
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+});
+
 test("an unanswered replace changes nothing; a refusal of the host sends the branch to an agent, with its reason in the note", async () => {
   const { tickets, host, cursor } = await finished("qa");
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
@@ -1474,14 +1509,14 @@ test("an unanswered replace changes nothing; a refusal of the host sends the bra
   assert.ok(note!.text.includes("the program could not replace it on origin/main"), note!.text);
 });
 
-test("a branch already on its base is current: no note, no mission, and the QA starts", async () => {
+test("a branch already on its base is current: one note each, no mission, and the QA starts", async () => {
   const { tickets, host, cursor } = await finished("qa");
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
   host.replies.set("agent/T-2.1", { kind: "current", onto: "a".repeat(40) });
   host.replies.set("agent/T-2.2", { kind: "current", onto: "a".repeat(40) });
   await turn({ tickets, host, cursor });
   assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
-  assert.equal((await replayNotes(tickets)).length, 0);
+  assert.equal((await replayNotes(tickets)).length, 2);
 });
 
 // Décision 51 : le tour demande d'abord à l'hôte de rafraîchir ; un échec est

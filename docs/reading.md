@@ -374,11 +374,12 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   answer); the orchestrator's QA verdicts are notes whose first line starts
   with `[forge qa]`, followed by the sub-task tested, the fixes created, what
   the QA ran and the defects; `qa` gives the same, already read.
+- Replacement notes: when a stack is put back on its base, the orchestrator writes one note per branch, whose first line is `[forge replay] <branch> replayed by the program on <base> (<n> commits, <old> to <new>), …` (or `already stands on <base>`) for a branch the host's program replayed, and `[forge rebase] <branch> goes to an agent: <why> …` for one sent to an agent. `forge ticket` and the console read these first lines, with the note's author (`orchestrator`) and kind (`note`), to show how the stack was replaced; a host from before leaves them out and nothing is shown. No field is added to the protocol.
 - A comment's `subtask`: the sub-task it is about, or `null` for one about
   the whole ticket, as its ticket manager keeps it. The orchestrator gives it
   when it writes the comment, never from the comment's text: a developer's
   report (the sub-task handed in), the QA's `qa-report` and its verdict (the
-  sub-task tested), a rebase note (the sub-task sent back), a merge note on one
+  sub-task tested), a rebase note (the sub-task sent back), a replay note (the sub-task the program put back on its base), a merge note on one
   sub-task (one on several has `null`), a member's comment on a sub-task's
   pull request. The Pilot's notes, a brief change and the shipping note have
   `null`, and so does every comment written before forge kept it. Absent from
