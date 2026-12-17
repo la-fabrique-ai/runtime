@@ -222,6 +222,8 @@ export async function pushBriefs(forge: Forge, folder: string, name?: string): P
     if (result.timedOut || result.code !== 1) throw unknown;
     const reason = result.stderr.split("\n").filter(line => !line.startsWith("pilot_notice_unconfirmed:")).join("\n").trimStart().replace(/^Error: /, "");
     if (!result.stdout && reason.startsWith("brief_push_refused:")) {
+      // Lit le texte du refus de l'hôte (`forge briefs pull first`, `<brief> is at version N on the host`), que
+      // host/src/services/briefs/receive.ts écrit : le tester (console-engine.test.ts) si on le reformule.
       // L'hôte tient une version que ce poste n'a pas vue (T-41) : le même remède que le terminal, rapatrier d'abord.
       if (/forge briefs pull first/.test(reason)) {
         const named = [...reason.matchAll(/(?:^|[;:] )([A-Za-z0-9._ -]+) is at version \d+ on the host/g)].map((m) => m[1]!);
