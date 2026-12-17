@@ -89,6 +89,10 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Une sous-tâche annulée avec sa raison (T-48) ; `confirm` : l'écran a montré celles qui sont posées dessus.
+  "ticket.cancel-subtask": write(30_000, z.strictObject({
+    id: ticketId, subtask: z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}\.[A-Za-z0-9.-]{1,30}$/, "a sub-task such as T-12.3"), reason: text, confirm: z.literal(true).optional(),
+  }), r.gestureResult, GESTURE),
   // Un ticket attendu de plus ou de moins (T-12), tant que `id` n'est pas lancé.
   "ticket.depends-add": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
   "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),

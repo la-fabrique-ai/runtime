@@ -43,3 +43,7 @@ test("the same verb twice, two labels", () => {
     labelOf({ verb: "ticket.request-change", params: { file: "spec", revision: 3 } }),
     labelOf({ verb: "ticket.request-change", params: { file: "split", revision: 1 } }));
 });
+
+test("a sub-task cancelled asks its reason, then a yes, whatever the reason", () => {
+  assert.deepEqual(plan("ticket.cancel-subtask", { subtask: "T-1.2" }), { kind: "run", questions: [{ key: "reason", kind: "text" }], confirm: true });
+});

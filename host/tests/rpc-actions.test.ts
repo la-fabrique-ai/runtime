@@ -52,3 +52,15 @@ test("a ticket with a problem can be retried", () => {
   assert.ok(verbs(reading({ status: "dev", problems: [{ code: "mission-refused", text: "x", retryAt: null }] })).includes("ticket.retry"));
 });
 test("a done ticket accepts nothing", () => assert.deepEqual(actionsOf(reading({ status: "done" })), []));
+
+test("a ticket in dev offers to cancel each live sub-task not done; the ones stacked on it ask for the confirmation", () => {
+  const sub = (id: string, position: number, status: string) => ({ id, status, kind: "implementation", repository: "web", position, fixes: null });
+  const t = reading({ status: "dev", subtasks: [sub("T-1.1", 1, "in-dev"), sub("T-1.2", 2, "ready"), sub("T-1.3", 3, "cancelled"), sub("T-1.0", 0, "done")] });
+  const cancels = actionsOf(t).filter((a) => a.verb === "ticket.cancel-subtask");
+  assert.deepEqual(cancels, [
+    { verb: "ticket.cancel-subtask", params: { subtask: "T-1.1", confirm: true, stacked: "T-1.2" } },
+    { verb: "ticket.cancel-subtask", params: { subtask: "T-1.2" } },
+  ]);
+  // Not in dev: nothing to cancel by sub-task.
+  assert.equal(verbs(reading({ status: "qa", subtasks: [sub("T-1.1", 1, "in-dev")] })).includes("ticket.cancel-subtask"), false);
+});

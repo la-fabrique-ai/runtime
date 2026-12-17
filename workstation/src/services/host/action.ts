@@ -22,9 +22,12 @@ const LABELS: Record<string, string> = {
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
   "ticket.cancel": "Cancel the ticket",
+  "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
   "ticket.retry": "Retry what is stuck",
 };
 const NO_CONFIRMATION = new Set(["ticket.retry"]);
+// Asked a yes even though a text (its reason) is asked first: it stops work under way.
+const ALWAYS_CONFIRM = new Set(["ticket.cancel-subtask"]);
 // Ce que la boucle remplit elle-même : le ticket, et un identifiant de geste neuf.
 const FILLED = new Set(["id", "gesture"]);
 
@@ -41,7 +44,7 @@ export function planAction(a: HostAction): ActionPlan {
   const questions: Question[] = missing.map((p) => (p.kind === "choice"
     ? { key: p.key, kind: "choice", choices: p.choices ?? [] }
     : { key: p.key, kind: p.kind as "text" | "boolean" }));
-  const confirm = kindOf(a.verb) === "write" && !questions.some((q) => q.kind === "text") && !NO_CONFIRMATION.has(a.verb);
+  const confirm = kindOf(a.verb) === "write" && (ALWAYS_CONFIRM.has(a.verb) || !questions.some((q) => q.kind === "text")) && !NO_CONFIRMATION.has(a.verb);
   return { kind: "run", questions, confirm };
 }
 
@@ -51,6 +54,10 @@ export function labelOf(a: HostAction): string {
     return typeof a.params.revision === "number" ? `Answer question ${String(a.params.request)}` : `Answer request ${String(a.params.request)}`;
   }
   const template = LABELS[a.verb];
+  // The sub-tasks stacked on the one to cancel are named in the question the human answers with a yes.
+  if (a.verb === "ticket.cancel-subtask" && typeof a.params.stacked === "string") {
+    return `Cancel sub-task ${String(a.params.subtask)} (${a.params.stacked} are stacked on it and go on without it), its executor is released`;
+  }
   if (template !== undefined) return template.replace(/\{(\w+)\}/g, (_m, key: string) => String(a.params[key] ?? "?"));
   const shown = Object.entries(a.params).filter(([k]) => k !== "id").map(([k, v]) => `${k}: ${String(v)}`);
   return shown.length > 0 ? `${a.verb} (${shown.join(", ")})` : a.verb;
