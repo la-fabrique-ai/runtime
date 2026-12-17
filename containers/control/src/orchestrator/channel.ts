@@ -1148,12 +1148,12 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   if (!already) {
     if (cancelledReasonOf(comments, s.id) !== reason) {
       await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: "note", subtask: s.id, text: cancelledText(s.id, reason) });
-      // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
-      // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain).
-      const started = subtasks.filter((x) => x.kind === "fix" && x.status === "in-dev" && fixesOf.has(x.id)).map((x) => x.id);
-      if (started.length > 0) {
-        await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: `${KEPT_COMMITS_MARK} ${s.id}\n\n${keptCommitsText(started)}` });
-      }
+    }
+    // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
+    // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain), une fois.
+    const started = subtasks.filter((x) => x.kind === "fix" && x.status === "in-dev" && fixesOf.has(x.id)).map((x) => x.id);
+    if (started.length > 0 && !comments.some((c) => c.text.startsWith(`${KEPT_COMMITS_MARK} ${s.id}\n`))) {
+      await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: `${KEPT_COMMITS_MARK} ${s.id}\n\n${keptCommitsText(started)}` });
     }
     try {
       for (const r of await tickets.listRuns({ ticket: id })) if (r.endedAt === null && fixesOf.has(r.subtask ?? "")) await tickets.closeRun({ ticket: id, id: r.id, outcome: "released" });
