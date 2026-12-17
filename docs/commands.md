@@ -212,6 +212,12 @@ approval, a new ticket, writing to the Pilot or reading it) are entries of
 the loop: no command of their own. A script sends them with `forge call
 <verb>`, `--by <name>` naming who acted.
 
+**Retry what is stuck** (`ticket.retry`) also lifts `agent-silent`: when an
+agent's turn ended twice without handing in the mission (no `forge-team done`,
+`ask` or `no-object`), forge releases it, gives the sub-task out once more, then
+sets it aside and gives it out no more until this gesture
+([reading](reading.md#the-codes-of-a-problem)).
+
 ### Your review command
 
 Between `forge fetch` and `forge ship`, you read the agents' work. `forge
