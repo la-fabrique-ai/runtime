@@ -47,7 +47,7 @@ export function certificateVarsPath(name: string): string {
 // and it exists on its own machine only.
 // A host name or an address, and nothing ssh would read as a pattern, a list or a second line:
 // the address goes into a principal list and into a known_hosts line.
-export const plainAddress = (a: string): boolean => /^[A-Za-z0-9._:-]+$/.test(a);
+export const plainAddress = (a: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(a);
 
 export const takesCertificate = (host: LaptopHost): boolean => host.kind !== "lima";
 

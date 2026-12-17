@@ -3,7 +3,7 @@
 // rien), et un appel fait ou non : attach n'envoie à l'hôte aucun verbe d'écriture.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdAttach } from "../src/commands/machine/attach.ts";
@@ -132,4 +132,20 @@ test("--reinstall asks first: a no leaves the host as it is", async () => {
   await assert.rejects(cmdInstall(ctx, { remote: ADDRESS, reinstall: true }), /left as it is/);
   assert.ok(!ctx.calls.some((c) => c[0] === "ansible-playbook" || c[0] === "ansible-galaxy"));
   assert.equal(written(), false);
+});
+
+test("attach writes a host's brief files only under the folder: a path that climbs is refused, a file that exists is kept", async () => {
+  const folder = join(home, "briefs-here");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "keep.md"), "mine");
+  const sets = rpcAnswers("briefs.list", { sets: [{ set: "plan", files: 3, bytes: 3, modified: "2026-12-01T00:00:00Z", pilot: 0 }] });
+  const files = rpcAnswers("brief.read", { set: "plan", files: [
+    { path: "../escape.md", bytes: 1, text: true }, { path: "keep.md", bytes: 1, text: true }, { path: "ok.md", bytes: 1, text: true }] });
+  const one = (path: string): ExecRule => ({ match: RPC, input: `"path":"plan/${path}"`, stdout: `${JSON.stringify({ v: 1, ok: true, data: { path: `plan/${path}`, bytes: 3, text: `from host ${path}` } })}\n` });
+  const ctx = fakeContext({ rules: [AGENT, CERTIFIED, HELLO, PROJECT, sets, one("keep.md"), one("ok.md"), files], answers: [...ANSWERS, folder] });
+  assert.equal(await cmdAttach(ctx, ADDRESS, { platform: "linux" }), 0);
+  assert.equal(readFileSync(join(folder, "keep.md"), "utf8"), "mine");
+  assert.equal(readFileSync(join(folder, "ok.md"), "utf8"), "from host ok.md");
+  assert.equal(existsSync(join(home, "escape.md")), false);
+  assert.equal(existsSync(join(folder, "..", "escape.md")), false);
 });

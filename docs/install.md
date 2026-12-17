@@ -401,7 +401,8 @@ it only, and for 52 weeks.
 
 A host that one computer installed is reached from another with `forge attach <address>`, not
 `forge install`: `install` on an address whose SSH key is certified by one of your agent's keys
-stops before any question and points here. `forge install --remote <address> --reinstall`
+stops before any question and points here (a host without a certificate, installed before
+certificates, is not recognised: attach it anyway, `install` cannot tell). `forge install --remote <address> --reinstall`
 installs over it after a yes.
 
 `forge attach` needs the same SSH key as the first computer (in your agent): it asks the forge

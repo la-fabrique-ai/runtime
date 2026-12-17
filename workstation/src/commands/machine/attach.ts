@@ -48,7 +48,8 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
   if (LOOPBACK.test(address)) {
     throw new ForgeError(`${address} is this machine: a Lima VM (forge-local) exists only on the machine that created it, another machine cannot reach it.`);
   }
-  const known = loadHosts().find((h) => h.address === address);
+  if (!plainAddress(address)) throw new ForgeError(`${address} is not a plain host name or address`);
+  const known = loadHosts().find((h) => h.address.toLowerCase() === address.toLowerCase());
   if (known) throw new ForgeError(`${address} is already ${known.name} on this machine: forge detach ${known.name} first to attach it again.`);
 
   // 1. The questions. Nothing is written yet.
@@ -62,7 +63,6 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
     name, kind: "remote", address, port: 22, user: forgeUser, admin: "", adminKey: forgeKeyPath(name), exposure: "public",
     ...(agent ? { identityAgent: agent } : {}), attached: true, done: [],
   };
-  if (!plainAddress(address)) throw new ForgeError(`${address} is not a plain host name or address`);
 
   // 2. Trust in the host's key, before anything is written.
   const authority = key.trim().split(/\s+/).slice(0, 2).join(" ");
@@ -193,7 +193,8 @@ async function briefs(ctx: Context, host: LaptopHost): Promise<void> {
     if (existsSync(local) || lstatSync(local, { throwIfNoEntry: false })?.isSymbolicLink()) { ctx.out(`  ${printable(f.path)}: already there, kept.`); continue; }
     mkdirSync(dirname(local), { recursive: true });
     const tmp = `${local}.forge-attach`;
-    writeFileSync(tmp, file.text);
+    // wx: never through a file or a link that is already there.
+    writeFileSync(tmp, file.text, { flag: "wx" });
     renameSync(tmp, local);
     written[f.path] = hashFile(local);
     ctx.out(`  ${printable(f.path)}`);
