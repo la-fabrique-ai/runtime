@@ -3057,6 +3057,9 @@ for (const failing of ["review", "status"] as const) {
     if (failing === "review") c.tickets.addComment = async (a) => { if (broken && a.text.startsWith("[forge review]")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return addComment.call(c.tickets, a); };
     else c.tickets.setTicketStatus = async (a) => { if (broken && a.status === "human-review") throw Object.assign(new Error("write failed"), { code: "ticket-invalid" }); return setTicketStatus.call(c.tickets, a); };
     try { await turn(c); } catch { /* l'écriture échoue : le tour s'arrête ou signale un problème */ }
+    const closedNotes = async () => (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge checks] closed")).length;
+    // La note de clôture s'écrit en dernier : absente si une écriture d'avant échoue.
+    assert.equal(await closedNotes(), failing === "review" ? 0 : 1);
     assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
     broken = false;
     const r = await turn(c);
@@ -3065,5 +3068,11 @@ for (const failing of ["review", "status"] as const) {
     assert.deepEqual(c.host.assigned.filter((a) => a.mission.kind === "qa"), []);
     assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
     assert.equal((await c.tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
+    assert.equal(await closedNotes(), 1);
+    // Un onQaDone rejoué après la clôture : ni seconde demande ni retour en qa.
+    c.cursor.value = 0;
+    await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+    assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
   });
 }

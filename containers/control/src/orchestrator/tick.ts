@@ -863,9 +863,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       const { comments } = await tickets.listComments({ ticket: ticket.id });
       // Un tour rejoué après la note de clôture (le statut a échoué) : le cycle est
       // clos, la dispense ne se recompte pas.
-      const since = closedAt(comments);
-      const closed = !Number.isNaN(since) && (await tickets.listRequests({ ticket: ticket.id })).every((r) => !isChecksRequest(r) || Date.parse(r.at) <= since);
-      if (!closed && (await missingOf(tickets, ticket.id)).length > 0) continue;
+      if (!closedSinceVerdict(comments) && (await missingOf(tickets, ticket.id)).length > 0) continue;
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
       await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, []);
       ticket.status = "human-review";
@@ -1266,7 +1264,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   } else {
     // Une vérification exigée de l'équipe ou de la QA que rien ne dit faite (#380) :
     // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
-    const missing = await missingOf(tickets, ev.ticket);
+    const missing = closedSinceVerdict((await tickets.listComments({ ticket: ev.ticket })).comments) ? [] : await missingOf(tickets, ev.ticket);
     if (missing.length > 0) {
       const request = checksRequestText(missing);
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
@@ -1291,6 +1289,15 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+}
+
+// Le cycle des vérifications est clos depuis le dernier verdict de la QA : une
+// entrée en human-review déjà commencée que l'on rejoue (le statut a échoué).
+// Un nouveau verdict (une QA de plus) rouvre le compte.
+function closedSinceVerdict(comments: Comment[]): boolean {
+  const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
+  const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
+  return last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE) > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
 }
 
 // Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;
