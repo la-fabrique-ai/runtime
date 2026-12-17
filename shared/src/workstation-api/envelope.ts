@@ -44,8 +44,10 @@ export class RpcError extends Error {
 // pilot-not-told : le geste est appliqué, le Pilote n'a pas été prévenu ;
 // pilot-clone-stale : un clone du Pilote est resté en arrière ; pilot-mirror-empty :
 // un dépôt vide ; pilot-mirror-lfs : des objets LFS manquent ; pilot-mirror-base : la
-// branche par défaut d'un dépôt n'a pas pu être lue, l'ancienne est gardée.
-export const WARNING_CODES = ["pilot-not-told", "pilot-clone-stale", "pilot-mirror-empty", "pilot-mirror-lfs", "pilot-mirror-base"] as const;
+// branche par défaut d'un dépôt n'a pas pu être lue, l'ancienne est gardée ;
+// pilot-mirror-stale : le miroir d'un dépôt n'est pas à jour (le message dit le dépôt, pourquoi, et quand il l'a
+// été pour la dernière fois).
+export const WARNING_CODES = ["pilot-not-told", "pilot-clone-stale", "pilot-mirror-empty", "pilot-mirror-lfs", "pilot-mirror-base", "pilot-mirror-stale"] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 export type Warning = { code: WarningCode; message: string };
 

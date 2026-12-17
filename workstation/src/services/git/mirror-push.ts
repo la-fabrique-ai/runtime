@@ -18,7 +18,7 @@ export type Level = 1 | 2 | 3;
 
 // Ce que l'hôte dit d'un dépôt (`forge team repositories`) ; `lfs` et `pushed` sont facultatifs : un hôte qui
 // ne les connaît pas est un hôte d'avant le niveau 2.
-export type DeclaredRepository = { name: string; repo: string; deployKey: boolean; lfs?: boolean; pushed?: boolean };
+export type DeclaredRepository = { name: string; repo: string; deployKey: boolean; lfs?: boolean; pushed?: boolean; pushedAt?: string | null };
 
 // Le choix, par dépôt : une clé de déploiement, niveau 1 ; sinon `gh` connecté et un clone de travail connu
 // (jamais pour un hôte cloud, ni pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;

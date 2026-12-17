@@ -753,6 +753,18 @@ concurrent pushes lose no date.
 takes. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
 that is too large is stopped by the machine that sends it (or fills the host's disk), not by the host.
 
+### The Pilot's opening and the mirrors (`pilot.open`, `forge pilot <ticket>`)
+
+Opening a ticket brings the origin mirrors up to date by level before the Pilot starts: your machine pushes the
+level 2 repositories (`forge team receive`, no agent), the host reads the level 1 ones with their deploy key, and
+your SSH agent is forwarded (the verb is marked `forwardAgent`) only when a repository has no other way (level 3),
+never to a cloud host. A repository that cannot be brought up to date no longer refuses the opening: the answer's
+`warnings` gets `{"code": "pilot-mirror-stale", "message": "web is not up to date: <why>; last refreshed <ISO date | never>"}`
+for each one (an optional code: a reader that does not know it shows the message as any other warning). The opening is
+refused (`refused`) only for a repository with no mirror at all: none on the host, or a level 2 repository of which
+nothing was ever pushed. The date comes from the mirror's last read of GitHub or, for a level 2 repository, the last push
+the host received.
+
 ### `forge init --json`
 
 ```json

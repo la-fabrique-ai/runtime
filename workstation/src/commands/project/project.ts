@@ -23,6 +23,7 @@ import { readTickets } from "../../services/host/reading.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
+import { prepareMirrors } from "../../services/git/mirror-levels.ts";
 import { hostLine } from "../../services/host/host-line.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
@@ -530,15 +531,31 @@ async function write(ctx: Context, host: LaptopHost, p: Project, written: () => 
 // arrête le guide avant l'équipe, avec ce qu'il faut vérifier.
 // Un appel pour les dépôts lus avec l'agent, un pour ceux qui ont une clé.
 // Rend les dépôts que l'hôte ne lit pas.
-async function checkAll(ctx: Context, host: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+async function checkAll(ctx: Context, stale: LaptopHost, p: Project, publicKeys: Record<string, string> = {}): Promise<Set<string>> {
+  // The clones are recorded on disk after `host` was read: read the host again, or a repository just added
+  // has no known clone and is not seen at level 2 (the agent would be asked for it).
+  const host = loadHosts().find((h) => h.name === stale.name) ?? stale;
   const unread = new Set<string>();
   const entries = Object.entries(p.repositories);
+  // A repository without a deploy key is first pushed by this machine when it can (level 2: gh and a known
+  // clone, the first copy too): the host then reads nothing, and the agent is forwarded only for the ones
+  // that have no other way.
+  const noKey = entries.filter(([, r]) => r.deployKey === false).map(([n]) => n);
+  const prepared = noKey.length === 0 ? null : await prepareMirrors(ctx, host, noKey);
+  const late = new Map((prepared?.late ?? []).map((l) => [l.name, l]));
+  const viaAgent = noKey.filter((n) => prepared?.levels.get(n) !== 2);
   const checks = {
-    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey === false).map(([n]) => n), false)),
-    ...(await repoChecks(ctx, host, entries.filter(([, r]) => r.deployKey !== false).map(([n]) => n), true)),
+    ...(await repoChecks(ctx, host, viaAgent, false)),
+    ...(await repoChecks(ctx, host, entries.map(([n]) => n).filter((n) => !viaAgent.includes(n) && !late.has(n)), true)),
   };
   for (const [name, r] of entries) {
-    const c = checks[name];
+    const l = late.get(name);
+    if (l !== undefined) {
+      unread.add(name);
+      ctx.err(`${name} (${r.repo}) could not be pushed to ${host.name} from this machine: ${l.why}`);
+      continue;
+    }
+    const c = checks[name]!;
     if (!c.readable) {
       unread.add(name);
       ctx.err(`${host.name} cannot read ${r.repo}: ${c.error ?? "no reason given"}`);

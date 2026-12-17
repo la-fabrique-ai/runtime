@@ -4,7 +4,8 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { checkLocalHc } from "../../services/herdr/hc.ts";
 import { missingMachines, syncMachines } from "../../services/herdr/machines.ts";
-import { answered, banHint, HostUnreachable, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
+import { prepareMirrors, staleMessage } from "../../services/git/mirror-levels.ts";
+import { answered, banHint, HostUnreachable, remoteAttach, remoteAttachForwarding, remoteExec, TEAM_USAGE, type TeamLaptopOptions } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
@@ -61,7 +62,13 @@ export async function up(ctx: Context, host: LaptopHost, todo?: NextAction[]): P
   // Which containers exist before the host converges: the ones that appear were
   // created by this `team up`, and their machines (if any) hold an old core.
   const before = await presentContainers(ctx, host);
-  const converged = await remoteAttachForwarding(ctx, host, ["forge-host", "team", "converge"]);
+  // The mirrors this machine pushes (level 2) first, with no agent and no touch; the agent is forwarded only
+  // when a repository has no other way (level 3). A level 2 repository this machine cannot push is said, and
+  // the host converges with the mirror it has.
+  const prepared = await prepareMirrors(ctx, host);
+  for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
+  const converge = ["forge-host", "team", "converge"];
+  const converged = await (prepared.needAgent ? remoteAttachForwarding(ctx, host, converge) : remoteAttach(ctx, host, converge));
   if (converged === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
   if (converged !== 0) return converged;
   const status = await remoteExec(ctx, host, STATUS);

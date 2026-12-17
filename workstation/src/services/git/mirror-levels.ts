@@ -1,0 +1,118 @@
+// Le niveau de chaque dépôt, et ce qui le rafraîchit sans l'agent (clé matérielle, partie 2) : forge sync,
+// l'ouverture du Pilote, `forge team up`, `forge team sync` et `forge project` passent par ici avant de
+// transmettre l'agent SSH. L'agent n'est transmis que pour un dépôt qui n'a aucune autre voie (niveau 3),
+// et pour un geste que l'humain a lancé.
+import { homedir } from "node:os";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { VersionMismatch } from "../../ui/diagnostic.ts";
+import { remoteExec } from "../host/remote.ts";
+import { Unreachable } from "../host/reading.ts";
+import type { LaptopHost } from "../host/state.ts";
+import { chooseLevel, endPushed, knownClone, pushRepository, type DeclaredRepository, type Level } from "./mirror-push.ts";
+
+const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
+
+// null when gh can read GitHub; the reason otherwise.
+export async function ghReady(ctx: Context): Promise<string | null> {
+  if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
+  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
+  // Logged out, or GitHub out of reach: gh says which.
+  if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
+  return null;
+}
+
+// What the host declares (`forge team repositories`); a host that does not answer is Unreachable.
+export async function readDeclared(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
+  if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
+  if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
+  let v: unknown;
+  try {
+    v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "");
+  } catch {
+    v = null;
+  }
+  const list = (v as { version?: unknown; repositories?: unknown } | null)?.repositories;
+  const version = (v as { version?: unknown } | null)?.version;
+  if (typeof version === "number" && version !== 1) {
+    throw new VersionMismatch(`${host.name} answers version ${version} of a list of repositories, not 1: update forge on this machine or on ${host.name}`, 1, version);
+  }
+  if (version !== 1 || !Array.isArray(list) ||
+    !list.every((x) => typeof x === "object" && x !== null && typeof x.name === "string" && typeof x.repo === "string" && typeof x.deployKey === "boolean")) {
+    throw new ForgeError(`${host.name} answered something that is not a list of repositories: update forge on this machine or on ${host.name}`);
+  }
+  return list as DeclaredRepository[];
+}
+
+// The level of each declared repository, and the working clone of those at level 2. `gh` is the reason gh
+// cannot be used, or null when it can.
+export async function planLevels(
+  ctx: Context, host: LaptopHost, declared: DeclaredRepository[], gh: string | null,
+): Promise<{ levels: Map<string, Level>; clones: Map<string, string | null> }> {
+  const levels = new Map<string, Level>();
+  const clones = new Map<string, string | null>();
+  for (const r of declared) {
+    const clone = r.deployKey || gh !== null ? null : await knownClone(ctx, host, r);
+    levels.set(r.name, chooseLevel(r, { ghReady: gh === null, clone: clone !== null, cloud: host.kind === "cloud" }));
+    clones.set(r.name, clone);
+  }
+  return { levels, clones };
+}
+
+// A repository the host cannot bring up to date, and when it last was (an ISO date, null when never).
+export type Late = { name: string; why: string; at: string | null };
+export const staleMessage = (l: Late): string =>
+  printableText(`${l.name} is not up to date: ${l.why}; last refreshed ${typeof l.at === "string" ? l.at : "never"}`);
+
+export type Prepared = {
+  // The level of each repository the host declared (empty when it could not be read).
+  levels: Map<string, Level>;
+  // Whether a repository has no other way than the agent (level 3), or the host could not say.
+  needAgent: boolean;
+  // Level 2 repositories this pass could not push.
+  late: Late[];
+};
+
+// The same context, whose commands share one budget: past it, a command is not started and answers as a
+// timeout (code 124), and one running is cut at what is left.
+function withinBudget(ctx: Context, budgetMs: number): Context {
+  const end = Date.now() + budgetMs;
+  const bounded = Object.create(ctx) as Context;
+  bounded.exec = async (argv, opts = {}) => {
+    const left = end - Date.now();
+    if (left <= 0) return { code: 124, stdout: "", stderr: "the time given to push the mirrors is spent\n", timedOut: true };
+    return ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? left, left) });
+  };
+  return bounded;
+}
+
+// Pushes every level 2 repository (or the `only` ones) from this machine, with no agent. A host that cannot
+// say what it declares is not an error here: the command goes on as before, with the agent.
+// `budgetMs`: all the pushes together take no longer (what is not pushed by then is said late).
+export async function prepareMirrors(ctx: Context, host: LaptopHost, only?: string[], budgetMs?: number): Promise<Prepared> {
+  if (budgetMs !== undefined) ctx = withinBudget(ctx, budgetMs);
+  let declared: DeclaredRepository[];
+  try {
+    declared = (await readDeclared(ctx, host)).filter((r) => only === undefined || only.includes(r.name));
+  } catch (e) {
+    if (!(e instanceof ForgeError) && !(e instanceof Unreachable)) throw e;
+    return { levels: new Map(), needAgent: true, late: [] };
+  }
+  const gh = await ghReady(ctx);
+  const { levels, clones } = await planLevels(ctx, host, declared, gh);
+  const late: Late[] = [];
+  let needAgent = false;
+  for (const r of declared) {
+    const level = levels.get(r.name)!;
+    if (level === 3) {
+      needAgent = true;
+      // A note that this machine pushes it no longer holds: the host reads it again by itself.
+      if (r.pushed === true) await endPushed(ctx, host, r.name);
+    } else if (level === 2) {
+      const error = await pushRepository(ctx, host, r, clones.get(r.name)!);
+      if (error !== null) late.push({ name: r.name, why: error, at: r.pushedAt ?? null });
+    }
+  }
+  return { levels, needAgent, late };
+}
