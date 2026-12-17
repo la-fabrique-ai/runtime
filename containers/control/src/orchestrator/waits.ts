@@ -48,6 +48,7 @@ export async function mirrorStale(ticket: Ticket, host: HostApi, since: number):
 //    annulé, il ne retient plus rien : l'humain tranche (voir `cancelledWait`) ;
 //  - déjà commencé : il reste posé sur cette branche, quel que soit le statut du ticket attendu
 //    (renvoyé par l'humain, correctifs) ; la cascade le replace au besoin, comme une sous-tâche.
+// (Ce que `ticket.read` annonce est autre chose : voir `candidateBranch`, la candidate sans ces limites.)
 export const PASSED_QA: readonly string[] = ["human-review", "pr-review", "done"];
 
 export function startsFrom(
