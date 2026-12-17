@@ -42,7 +42,7 @@ forge project
   what a VM costs (minutes to start, its memory held, a restart for a change
   of memory, CPU, disk or repositories). The question opens on the kind in
   place; keeping it asks nothing more. Going to VMs asks each VM's disk (a number of GiB, like the memory; the
-  profile's size, 50 GiB unless the host's config says another, by default,
+  profile's size, the host's `limits.rootDisk` read from the host (50 GiB by default), by default,
   shown as a number too), its CPUs (see below) and the apt packages installed
   in it, with an example and the reminder that the agent installs what is missing
   itself (see [VM executors](executors.md#vm-executors));
