@@ -183,3 +183,14 @@ test("les vérifications dispensées que forge ship rappelle : celles de l'équi
   assert.deepEqual(dispensedChecks(SPEC, [asked(null)]), []);
   assert.deepEqual(dispensedChecks(null, [asked("Dispense: all")]), []);
 });
+
+// Règle 3 (bug trouvé en revue de sécurité) : un cycle de correctifs né d'une revue de l'humain rouvre aussi les vérifications de l'équipe.
+test("après des correctifs créés depuis une revue, une ligne « faite » d'avant ne compte plus", () => {
+  const dev = c("b", "note", "- V1: faite | t | r | abc1234");
+  const created = c("orchestrator", "note", "[forge fixes] created R-1: T-1.3\n");
+  const qa = c("a", "qa-report", "- V2: faite | t | r | abc1234");
+  assert.deepEqual(missingChecks(SPEC, [dev, created, qa], [], RUNS).map((x) => x.id), ["V1"]);
+  assert.deepEqual(missingChecks(SPEC, [dev, created, c("b", "note", "- V1: faite | t | r | def5678"), qa], [], RUNS).map((x) => x.id), []);
+  // le même texte écrit par un autre auteur ne rouvre rien
+  assert.deepEqual(missingChecks(SPEC, [dev, c("b", "note", "[forge fixes] created R-1: T-1.3\n"), qa], [], RUNS).map((x) => x.id), []);
+});

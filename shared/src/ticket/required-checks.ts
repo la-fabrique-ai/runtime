@@ -178,7 +178,14 @@ export function missingChecks(spec: string | null, comments: Comment[], requests
   const team = new Set<string>();
   // Un cycle de correctifs rouvre les vérifications de l'équipe : seules comptent
   // les lignes « faite » écrites après le dernier verdict `fixes`.
-  const fixed = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && /: fixes$/.test(c.text.split("\n", 1)[0] ?? "") && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
+  // Un cycle de correctifs né d'une revue de l'humain (note `[forge fixes] created`
+  // de l'orchestrateur) le rouvre de même : sans verdict `fixes`, une ancienne ligne
+  // « faite » ne couvrirait pas le code corrigé.
+  const fixed = comments.reduce((n, c, i) => {
+    if (c.author !== VERDICT_AUTHOR || c.kind !== "note") return n;
+    const first = c.text.split("\n", 1)[0] ?? "";
+    return (/: fixes$/.test(first) && VERDICT_LINE.test(first)) || first.startsWith("[forge fixes] created ") ? i : n;
+  }, -1);
   for (const [i, c] of comments.entries()) {
     if (i < fixed) continue;
     // Seul le compte rendu d'un exécuteur d'une mission du ticket compte (la QA
