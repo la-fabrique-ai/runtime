@@ -226,6 +226,10 @@ need root on the host (the admin account's `sudo`).
   it names the cause (memory, a mark that could not be cleared) and the executor
   stays stopped and marked: run `forge team resume agent-executor-<n>` again.
   The API journal (`pause` and `resume` lines) tells who paused and resumed it.
+  Two gestures you launch yourself can still start a paused executor without
+  `resume` (and so without its memory check): your `git fetch` of its clone, and
+  a package change applied to a free VM (`forge team apply`). Resume it first, or
+  expect it to run until you pause it again.
 
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
