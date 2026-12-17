@@ -88,3 +88,7 @@ export type SessionUsage = { sessionId: string; models: ModelUsage[] };
 
 // Le plafond d'une consigne de mission, en octets UTF-8 : l'API de l'hôte le tient, la machine de dev le vérifie avant d'envoyer.
 export const INSTRUCTION_MAX = 65536;
+
+// Les commits qu'une demande `base` peut porter dans `contains` (T-28) : l'hôte refuse au-delà, le client
+// de l'orchestrateur découpe sa liste en demandes de cette taille.
+export const BASE_CONTAINS_MAX = 256;

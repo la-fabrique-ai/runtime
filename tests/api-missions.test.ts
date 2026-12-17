@@ -21,6 +21,7 @@ import { markPushed, markPushReceived } from "../host/src/services/project/pushe
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
@@ -1654,6 +1655,16 @@ test("base with contains says which of the merge commits the mirror's branch hol
   assert.equal((await call(CONTROL, { op: "base", repository: "web", contains: ["main"] })).ok, false);
   await withHost(async (host) => assert.deepEqual(await host.base("web", "main", [HELD, LACKING]),
     { base: "main", present: true, fetchedAt: null, contains: [HELD] }));
+});
+
+// T-28 : une pile de plus de BASE_CONTAINS_MAX commits se demande par morceaux, que l'hôte accepte chacun.
+test("base with more commits than the host's limit is asked in chunks and the answers are joined", async () => {
+  const ids = Array.from({ length: BASE_CONTAINS_MAX + 5 }, (_, i) => i.toString(16).padStart(40, "0"));
+  const anc = (oid: string): ExecRule => ({ match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor ${oid} refs/heads/main`, code: 0 });
+  recordBase("web", "main");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), ...ids.map(anc)]);
+  assert.equal((await call(CONTROL, { op: "base", repository: "web", contains: [...ids, ids[0]!] })).ok, false);
+  await withHost(async (host) => assert.deepEqual((await host.base("web", "main", ids)).contains, ids));
 });
 
 test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {

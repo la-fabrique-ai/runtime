@@ -50,7 +50,7 @@ import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
-import { INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
@@ -394,8 +394,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       const branch = json.branch ?? null;
       if (branch !== null && !isGitRef(branch)) throw new ForgeError("base: branch must be a branch name");
       const contains = json.contains ?? null;
-      if (contains !== null && (!Array.isArray(contains) || contains.length > 256 || !contains.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o)))) {
-        throw new ForgeError("base: contains must be a list of at most 256 commit ids");
+      if (contains !== null && (!Array.isArray(contains) || contains.length > BASE_CONTAINS_MAX || !contains.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o)))) {
+        throw new ForgeError(`base: contains must be a list of at most ${BASE_CONTAINS_MAX} commit ids`);
       }
       return { op: "base", repository: json.repository, branch: branch as string | null, contains: contains as string[] | null };
     }

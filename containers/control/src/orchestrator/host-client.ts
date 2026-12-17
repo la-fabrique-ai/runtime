@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
+import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
   ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -344,8 +345,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
-      const ask = async (withContains: boolean) => run({
-        op: "base", repository, ...(branch === undefined ? {} : { branch }), ...(withContains ? { contains } : {}),
+      const ask = async (withContains: boolean, ids = contains) => run({
+        op: "base", repository, ...(branch === undefined ? {} : { branch }), ...(withContains ? { contains: ids } : {}),
       }, (r) => {
         if (!(r.base === null || isStr(r.base)) || typeof r.present !== "boolean") throw new Error("base invalide");
         if (r.fetchedAt !== undefined && r.fetchedAt !== null && typeof r.fetchedAt !== "number") throw new Error("base invalide");
@@ -360,7 +361,15 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       });
       if (contains === undefined || contains.length === 0) return ask(false);
       try {
-        return await ask(true);
+        // Une liste plus longue que la limite de l'hôte se demande par morceaux, les réponses réunies.
+        let first: Awaited<ReturnType<typeof ask>> | undefined;
+        const held: string[] = [];
+        for (let i = 0; i < contains.length; i += BASE_CONTAINS_MAX) {
+          const r = await ask(true, contains.slice(i, i + BASE_CONTAINS_MAX));
+          first ??= r;
+          held.push(...(r.contains ?? []));
+        }
+        return { ...first!, ...(first!.contains !== undefined && { contains: held }) };
       } catch (e) {
         // Un hôte d'avant T-28 refuse le champ : il répond comme avant, sans `contains`.
         if (e instanceof HostError && /base: unknown field/.test(e.message)) return ask(false);
