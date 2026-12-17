@@ -68,7 +68,10 @@ class PauseCancelledError extends ForgeError {}
 
 // Un geste de pause ou de reprise laisse sa ligne au journal, avec qui l'a fait : l'humain, ou le preview (l'hôte).
 function trace(journal: Journal, op: "pause" | "resume", to: string, owner: PauseOwner, outcome: "ok" | "refused", text: string, error: string | null = null): void {
-  journal.append({ caller: owner.by === "human" ? "human" : "host", op, to, task: null, summary: null, text: `${text} (by ${ownerText(owner)})`, outcome, error }, new Date(), 0);
+  // La trace ne change pas l'issue du geste : un journal qui ne s'écrit pas ne défait ni ne dément une pause faite.
+  try {
+    journal.append({ caller: owner.by === "human" ? "human" : "host", op, to, task: null, summary: null, text: `${text} (by ${ownerText(owner)})`, outcome, error }, new Date(), 0);
+  } catch { /* le journal est sur le disque de l'hôte : le geste a eu lieu */ }
 }
 
 // La fin du terminal pendant l'attente : un signal, qui arrête d'attendre sans défaire la marque.
