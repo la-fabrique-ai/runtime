@@ -336,9 +336,9 @@ private key). `roles/forge_users/tasks/host_certificate.yml` (tag `forge-deploy`
 `forge update` brings it to an installed host) writes it beside the ed25519 host key and puts
 `HostCertificate` first in `sshd_config` (checked with `sshd -t`); `roles/hardening` carries the same line
 in `sshd_custom_options`, so that devsec's template keeps it. sshd is reloaded, not restarted.
-Without the variable, nothing changes; a full `forge install` run where forge could not sign
-rewrites `sshd_config` without the line, and the next `forge update` puts it back (the plain pinned
-key works meanwhile). The certificate is written aside and checked against the key sshd serves first.
+Without the variable, nothing changes: a full `forge install` run where forge could not sign keeps
+the line when the certificate file is already on the host (`roles/hardening` looks for it), so a
+workstation attached by certificate alone stays in. The certificate is written aside and checked against the key sshd serves first.
 
 ## Hardening choices
 

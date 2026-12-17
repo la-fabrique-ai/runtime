@@ -40,3 +40,19 @@
       ansible.builtin.assert:
         that:
           - hardening_ignore_users == ['vagrant', 'kitchen', 'ubuntu']
+
+    # T-40 : la ligne HostCertificate survit à une passe complète où forge n'a rien signé, si le
+    # fichier est déjà posé ; sans fichier ni variable, rien n'est offert.
+    - name: Check the host certificate line is kept when the file is installed
+      ansible.builtin.assert:
+        that:
+          - hardening_sshd_certificate_options == ['HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub']
+      vars:
+        hardening_host_certificate_stat: {stat: {exists: true}}
+
+    - name: Check no host certificate line is offered without a file or a certificate
+      ansible.builtin.assert:
+        that:
+          - hardening_sshd_certificate_options == []
+      vars:
+        hardening_host_certificate_stat: {stat: {exists: false}}

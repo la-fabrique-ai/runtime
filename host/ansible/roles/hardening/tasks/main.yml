@@ -50,6 +50,14 @@
   when: hardening_suid_dumpable.stdout != '0'
   changed_when: true
 
+# A certificate already on the host (forge update put it) stays offered when this run has none to
+# install (forge could not sign this time): dropping the line would put a workstation attached by
+# certificate alone outside, where the plain pinned key only covers one pinned by key.
+- name: Look for an installed host certificate
+  ansible.builtin.stat:
+    path: "{{ hardening_host_certificate_file }}"
+  register: hardening_host_certificate_stat
+
 - name: Harden sshd with devsec.hardening.ssh_hardening
   ansible.builtin.import_role:
     name: devsec.hardening.ssh_hardening

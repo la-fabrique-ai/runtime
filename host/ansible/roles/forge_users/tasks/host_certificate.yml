@@ -24,6 +24,8 @@
     owner: root
     group: root
     mode: "0644"
+  # A scratch file, rewritten and removed on every pass: only the install below reports a change.
+  changed_when: false
   when: forge_host_certificate is defined
 
 - name: Read the certificate's key
