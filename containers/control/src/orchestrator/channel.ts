@@ -741,7 +741,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const p = prepOf[i]!;
           let awaits = awaitsOf(t.status, waiting[i]!, more[i]!.held);
           let since = waitingSince(awaits, open[i]!, comments);
-          if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, p.requests, p.revisions, comments));
+          // Les demandes d'une sous-tâche annulée n'attendent plus (T-55) : la lecture du ticket préparé les écarte aussi.
+          if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, askedByLive(subsOf.get(t.id) ?? [], p.requests), p.revisions, comments));
           return {
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
@@ -1185,7 +1186,14 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     }
     // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
     // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain), une fois.
-    const started = subtasks.filter((x) => x.kind === "fix" && x.status === "in-dev" && fixesOf.has(x.id)).map((x) => x.id);
+    // Un correctif rendu par `ask` (remis `ready`) a copié ses commits dans le miroir d'équipe : il compte aussi (T-55).
+    let asked = new Set<string>();
+    try {
+      asked = new Set((await tickets.listRuns({ ticket: id })).filter((r) => r.outcome === "asked").map((r) => r.subtask));
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+    }
+    const started = subtasks.filter((x) => x.kind === "fix" && fixesOf.has(x.id) && (x.status === "in-dev" || (x.status === "ready" && asked.has(x.id)))).map((x) => x.id);
     if (started.length > 0 && !comments.some((c) => c.text.startsWith(`${KEPT_COMMITS_MARK} ${s.id}\n`))) {
       await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: `${KEPT_COMMITS_MARK} ${s.id}\n\n${keptCommitsText(started)}` });
     }

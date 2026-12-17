@@ -1248,6 +1248,19 @@ test("cancel-subtask: a sub-task under way is closed with its reason, its execut
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled]")).length, 1);
 });
 
+// T-55, règle 3 : la lecture d'un ticket préparé sur un écran ne garde pas « awaits answer » pour la
+// question d'une sous-tâche que l'humain a annulée.
+test("tickets: a prepared ticket no longer awaits an answer once the sub-task that asked is cancelled by the human", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setPreparation({ ticket: "T-1", phase: "launched" });
+  await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "Which limit?" });
+  const awaits = async () => ((await ask(d, { op: "tickets" })) as unknown as { tickets: { id: string; awaits: unknown }[] }).tickets.find((t) => t.id === "T-1")!.awaits;
+  assert.equal(await awaits(), "answer");
+  const r = await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Its target is gone.", by: "console", confirm: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(await awaits(), null);
+});
+
 test("cancel-subtask: the last sub-task left to do cancelled sends the ticket to qa; a done sub-task, another ticket's sub-task and a ticket not in dev are refused", async () => {
   const { d, tickets } = await underway();
   await tickets.setSubtaskStatus({ id: "T-1.2", status: "done" });
@@ -1306,6 +1319,18 @@ test("cancel-subtask: the question the cancelled sub-task left open holds nothin
 });
 
 // T-48.18, règle 3 : un correctif commencé a pu laisser des commits sur la branche corrigée ; l'annuler les laisse, et le ticket le dit.
+// T-55, règle 3 : un correctif rendu par `ask` (remis `ready`) a déjà copié ses commits : la note le nomme aussi.
+test("cancel-subtask: a fix handed back by ask, with its commits already copied, is named in the note that they stay", async () => {
+  const { d, tickets } = await underway();
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
+  const run = await tickets.openRun({ ticket: "T-1", subtask: fix.id, executor: "exec-2", kind: "dev" });
+  await tickets.closeRun({ ticket: "T-1", id: run.id, outcome: "asked" });
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Its target is gone.", confirm: true })).ok, true);
+  const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled-kept]"));
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0]!.text.includes(fix.id), notes[0]!.text);
+});
+
 test("cancel-subtask: a fix under way, cancelled alone or with its target, leaves a note that its commits stay; a fix not started leaves none", async () => {
   const { d, tickets } = await underway();
   const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
