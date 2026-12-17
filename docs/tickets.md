@@ -345,6 +345,20 @@ ticket for what does not hold this one), and creates them only once you
 agree. Any fix sends the ticket through development, the rebases and the QA
 again before it comes back to you.
 
+Your review is written in the ticket as soon as the Pilot files its fixes
+(`[forge fixes] received`), so it is never lost: a new Pilot session, `forge ticket`
+and the console find it. A ticket that is busy (a rebase after another ticket was merged,
+or a QA running) takes the fixes too: forge keeps them in the ticket and creates them
+at the first safe moment, once, without a further gesture from you or the Pilot (the
+ticket is then in review: `[forge fixes] created`). Until then `forge tickets`,
+`forge ticket`, `forge team status` and the console say how many fixes are deposited and
+not yet created, with what they wait for: the end of a replacement, of the current
+development, the QA delay, your answer to a request, or the next orchestrator turn. A review
+still deposited when the ticket is cancelled or done is closed: `forge ticket` and `forge tickets` show it as closed, never as
+deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
+the whole list is the key, so the same list sent twice is one review.
+The review comment is at most 262144 bytes; a larger one, or one the ticket base does not keep as written, is refused with its cause, never deposited silently.
+
 ## Get the work back
 
 On your machine, in your own clone of the ticket's repository (not in the VM).

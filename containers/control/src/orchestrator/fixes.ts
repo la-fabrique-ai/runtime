@@ -4,6 +4,7 @@
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
+import { createdText, itemsOf, itemText, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`
 // lui-même, ou celle qu'il corrige quand `id` est un correctif (un correctif
@@ -55,4 +56,38 @@ export async function addFix(tickets: Connector, ticket: Ticket, a: { fixes: str
 export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
   if (fixed === null) return `Fix of ${ticket.id}`;
   return fixed.title === null ? `Fix of ${fixed.id}` : `Fix of ${fixed.id}: ${fixed.title}`;
+}
+
+// Créer les correctifs d'une revue déposée (T-26) : un addFix par élément, dans
+// l'ordre, le ticket en `dev`, puis la revue marquée créée. Chaque sous-tâche
+// créée est liée à sa revue par un commentaire `item` : une reprise après un
+// arrêt au milieu (ou avant la marque) rend celles-là, finies comprises, et ne
+// crée que ce qui manque. Un élément dont la sous-tâche visée a été annulée
+// depuis le dépôt devient une sous-tâche d'implémentation (décision 46) : le
+// ticket le dit. Renvoie les sous-tâches.
+export async function applyReview(tickets: Connector, ticket: Ticket, review: Review): Promise<string[]> {
+  const ids: string[] = [];
+  const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+  const made = itemsOf(comments, review.id);
+  for (const [i, item] of review.fixes.entries()) {
+    const n = i + 1;
+    const known = made.get(n);
+    if (known !== undefined) { ids.push(known); continue; }
+    if (item.fixes !== null) {
+      const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      if (subtasks.some((s) => s.id === item.fixes) && resolveFixed(subtasks, item.fixes) === null) {
+        await tickets.addComment({
+          ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note",
+          text: `[forge fixes] note: fix ${n} of review ${review.id} names ${item.fixes}, which is cancelled; created as a new implementation sub-task at the top of the stack\n`,
+        });
+      }
+    }
+    const id = (await addFix(tickets, ticket, item)).id;
+    await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: itemText(review.id, n, id) });
+    ids.push(id);
+  }
+  // Arrêté en `dev`, il y reste ; en `qa` ou en revue, il repasse `dev`.
+  if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
+  await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: createdText(review.id, ids) });
+  return ids;
 }

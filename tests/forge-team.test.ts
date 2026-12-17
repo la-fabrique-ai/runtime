@@ -216,12 +216,17 @@ test("control: create-fixes sends the stdin array, create-ticket the stdin objec
   assert.deepEqual([r.code, r.stdout], [0, "ok T-1.3\n"]);
   assert.equal(received[0], JSON.stringify({ op: "create-fixes", id: "T-1", fixes }));
   assert.equal((await control(["create-fixes", "T-1"], '{"fixes":null}')).code, 64);
+  // Deposited, not created: the Pilot must tell it from zero sub-tasks created.
+  answer = '{"ok":true,"subtasks":[],"pending":true}';
+  const p = await control(["create-fixes", "T-1"], JSON.stringify(fixes));
+  assert.match(p.stdout, /^ok pending/);
+  answer = '{"ok":true,"subtasks":["T-1.3"]}';
   answer = '{"ok":true,"id":"T-2"}';
   const t = await control(["create-ticket", "T-1"], JSON.stringify({ title: "Spinner", text: "Show it." }));
   assert.deepEqual([t.code, t.stdout], [0, "ok T-2\n"]);
-  assert.equal(received[1], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
+  assert.equal(received[2], JSON.stringify({ op: "create-ticket", from: "T-1", title: "Spinner", text: "Show it." }));
   assert.equal((await control(["create-ticket", "T-1"], "[]")).code, 64);
-  assert.equal(received.length, 2);
+  assert.equal(received.length, 3);
 });
 
 // Plan b des briefs, tâche 2 : l'importation et les liens, par stdin.

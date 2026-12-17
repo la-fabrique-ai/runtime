@@ -204,28 +204,71 @@ async function inReview(): Promise<{ d: ChannelDeps; tickets: Connector; logs: s
   return { d: { tickets, problems: () => [], log: (l) => void logs.push(l) }, tickets, logs };
 }
 
-test("create-fixes: a fix of A and a new sub-task, the ticket to dev; sent again after a reset, the same ids and nothing new", async () => {
+test("create-fixes: a fix of A and a new sub-task, the ticket to dev; given again once created, a new review creates new fixes", async () => {
   const { d, tickets, logs } = await inReview();
   const fixes = [{ fixes: "T-1.1", title: "T the list is empty", text: "the list is empty" }, { fixes: null, title: "T add a counter", text: "add a counter" }];
   const r = await ask(d, { op: "create-fixes", id: "T-1", fixes });
-  assert.deepEqual(r, { ok: true, subtasks: ["T-1.3", "T-1.4"] });
+  assert.deepEqual(r, { ok: true, subtasks: ["T-1.3", "T-1.4"], pending: false });
   const subs = await tickets.listSubtasks({ ticket: "T-1" });
   assert.deepEqual(subs.slice(2).map((s) => [s.kind, s.fixes, s.position, s.title]), [["fix", "T-1.1", 1, "T the list is empty"], ["implementation", null, 3, "T add a counter"]]);
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
   assert.deepEqual(logs, ["create-fixes T-1: 2 sub-tasks, ticket to dev"]);
-  // Remis en revue à la main : la même liste ne crée rien de plus.
+  // Revue déjà créée, redonnée : une revue neuve, de nouveaux correctifs (la clé ne couvre que les revues pas encore créées).
+  for (const id of ["T-1.3", "T-1.4"]) await tickets.setSubtaskStatus({ id, status: "done" });
   await tickets.setTicketStatus({ id: "T-1", status: "qa" });
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
-  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: ["T-1.3", "T-1.4"] });
-  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 4);
+  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: ["T-1.5", "T-1.6"], pending: false });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 6);
 });
 
-test("create-fixes: refused on a ticket not in review, and as a whole when one item names another ticket's sub-task", async () => {
+test("create-fixes: refused as a whole when one item names another ticket's sub-task, and on a ticket that is not under way", async () => {
   const { d, tickets } = await inReview();
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: "T-1.1", title: "T x", text: "x" }, { fixes: "T-9.1", title: "T y", text: "y" }] }), "refused", /fix 2 names T-9\.1/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+  await tickets.setTicketStatus({ id: "T-1", status: "done" });
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }), "refused", /deposited only for a ticket under way/);
+});
+
+// The bug of T-26: a ticket in human-review that a replacement put back in dev refused the
+// review; now it is written in the ticket and waits, once, for the first safe moment.
+test("create-fixes on a ticket a replacement put back in dev is deposited, not refused; sent twice, it is one review", async () => {
+  const { d, tickets } = await inReview();
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
-  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] }), "refused", /fixes are created only for a ticket in review/);
+  const fixes = [{ fixes: "T-1.1", title: "T the list is empty", text: "the list is empty" }];
+  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: [], pending: true });
+  assert.deepEqual(await ask(d, { op: "create-fixes", id: "T-1", fixes }), { ok: true, subtasks: [], pending: true });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+  const { pendingReviews } = await import("../shared/src/ticket/deposit.ts");
+  assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-1" })).comments).length, 1);
+  // The read says what waits.
+  const read = async () => (await ask(d, { op: "tickets" }) as unknown as { tickets: { id: string; pendingFixes: number; pendingWait: string | null }[] }).tickets.find((t) => t.id === "T-1");
+  assert.deepEqual([(await read())?.pendingFixes, (await read())?.pendingWait], [1, "development"]);
+  // What it waits for follows the ticket: a replacement, a QA, a human answer.
+  const [s1] = await tickets.listSubtasks({ ticket: "T-1" });
+  await tickets.setSubtaskStatus({ id: s1!.id, status: "ready", reason: "rebase" });
+  assert.equal((await read())?.pendingWait, "replacement");
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  assert.equal((await read())?.pendingWait, "qa");
+  // A ticket cancelled or done closes the review: nothing is deposited any more.
+  await tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const closed = (await ask(d, { op: "tickets", status: ["cancelled"] }) as unknown as { tickets: { id: string; pendingFixes: number; pendingWait: string | null }[] }).tickets.find((t) => t.id === "T-1");
+  assert.deepEqual([closed?.pendingFixes, closed?.pendingWait], [0, "closed"]);
+});
+
+// docs/connector.md: an adapter that does not keep a comment as written loses the deposit; forge says so, never `pending`.
+test("create-fixes: a ticket base that alters the review comment refuses the deposit; a review too large is refused", async () => {
+  const { d, tickets } = await inReview();
+  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
+  const fixes = [{ fixes: "T-1.1", title: "T x", text: "x" }];
+  const lossy: Connector = Object.create(tickets);
+  lossy.listComments = async (a) => {
+    const r = await tickets.listComments(a);
+    return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
+  };
+  refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+  const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /at most 262144/);
 });
 
 test("create-ticket: a todo ticket with the repositories of its origin, its text kept verbatim", async () => {
@@ -663,13 +706,12 @@ test("on a ticket in dev stopped by a changed brief, write-mission and create-fi
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
 });
 
-test("on a ticket in dev with no brief-change request, write-mission and create-fixes are refused as today", async () => {
+test("on a ticket in dev with no brief-change request, write-mission is refused as today and create-fixes deposits", async () => {
   const { d } = await setup();
   const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
   refusal(w, "refused", /mission files are written only while/);
   const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] });
-  assert.equal(f.ok, false);
-  assert.match((f as { error: string }).error, /or stopped by a changed brief/);
+  assert.deepEqual(f, { ok: true, subtasks: [], pending: true });
 });
 
 test("cancel-subtasks cancels ready sub-tasks never handed out; one in-dev, held, or whose branch the host saw refuses the whole list", async () => {

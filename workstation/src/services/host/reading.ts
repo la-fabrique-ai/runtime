@@ -20,6 +20,8 @@ export type TicketLine = {
   problems?: Stuck[];
   // What the ticket waits for from the human, and who works on it (#240).
   heldReason?: HeldReason | null;
+  // How many fixes of a human review are deposited and not yet created (T-26); absent from an older host.
+  pendingFixes?: number; pendingWait?: string | null;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
   awaits?: string | null;
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
@@ -70,6 +72,8 @@ export type TicketWhole = {
   dependsOn?: WaitLine[]; retained?: boolean;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
+  // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
+  pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   briefs: { path: string; hash: string | null; present: boolean }[];
@@ -293,6 +297,19 @@ export function dependsNote(t: { dependsOn?: WaitLine[]; retained?: boolean }): 
   if (on.length === 0) return null;
   const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
+}
+
+// What a deposited review waits for (T-26), as `forge ticket` and `forge tickets` say it.
+export const FIXES_WAITS: Record<string, string> = {
+  replacement: "the end of the replacement", development: "the end of the current development", qa: "the QA delay",
+  answer: "your answer to a request", creation: "the next orchestrator turn", closed: "closed: the ticket is over",
+};
+export const waitOf = (w: string | null | undefined): string => (w === null || w === undefined ? "the first safe moment" : (FIXES_WAITS[w] ?? w));
+
+// Fixes of a human review deposited and not yet created (T-26), and what they wait for; null: none wait.
+export function pendingNote(n: number | undefined, wait?: string | null): string | null {
+  if (wait === "closed") return "review fixes deposited, never created: closed with the ticket";
+  return n === undefined || n === 0 ? null : `${n} review ${n === 1 ? "fix" : "fixes"} deposited, waits for ${waitOf(wait)}`;
 }
 
 // Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.

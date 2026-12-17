@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1333,6 +1334,23 @@ for (const status of ["human-review", "pr-review"] as const) {
     await tickets.setTicketStatus({ id: "T-2", status });
     await turn({ tickets, host, cursor });
     assert.equal((await rebaseNotes(tickets)).length, 1);
+  });
+}
+
+// T-26: a review deposited while the ticket was busy is created once, when the ticket is in review.
+for (const status of ["human-review", "pr-review"] as const) {
+  test(`a review deposited on a ticket now in ${status} is created at that turn, once, and the ticket goes to dev`, async () => {
+    const { tickets, host, cursor } = await finished(status);
+    await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText([{ fixes: "T-2.1", title: "T fix it", text: "fix it" }]) });
+    await turn({ tickets, host, cursor });
+    const subs = await tickets.listSubtasks({ ticket: "T-2" });
+    assert.deepEqual(subs.filter((s) => s.kind === "fix").map((s) => [s.fixes, s.title]), [["T-2.1", "T fix it"]]);
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+    assert.equal(pendingReviews((await tickets.listComments({ ticket: "T-2" })).comments).length, 0);
+    // Back in review by hand, the turn replayed creates nothing more.
+    await tickets.setTicketStatus({ id: "T-2", status });
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).filter((s) => s.kind === "fix").length, 1);
   });
 }
 

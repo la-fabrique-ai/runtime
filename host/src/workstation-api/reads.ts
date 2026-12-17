@@ -16,6 +16,7 @@ import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
+import { fixesWait, pendingReviews } from "../../../shared/src/ticket/deposit.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { proposalsOf, reviewOf } from "../../../shared/src/ticket/review.ts";
@@ -177,6 +178,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const bottom = repo === undefined ? undefined : stackOf(reply.subtasks, repo.name, mergedOf(comments))[0];
   const stack = repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base };
   const rebasing = reply.subtasks.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
+  // Ce que attend une revue déposée : un ticket annulé ou terminé la clôt (T-26).
+  const pendingWait = fixesWait(tk.status, { rebasing, waiting: (reply.requests ?? []).filter((x) => x.answer === null || x.answer === undefined).length });
   const { base, baseBranch, repository } = await baseState(ctx, p, stack, rebasing);
   // Depuis quand il attend l'humain (#240, lot 3), par la règle de la liste.
   const held = heldForHuman(tk, comments);
@@ -192,6 +195,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),
+    // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.
+    pendingFixes: pendingReviews(comments).map((r) => ({ review: r.id, wait: pendingWait, fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     awaits, waitingSince,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
