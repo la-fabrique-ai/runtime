@@ -1132,6 +1132,21 @@ test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la propos
   assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
 });
 
+test("followUp: null retire la proposition qui attend l'humain, pas une proposition décidée", async () => {
+  for (const decided of [false, true]) {
+    const { tickets, host, cursor } = await inQa();
+    host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+    await turn({ tickets, host, cursor });
+    const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+    if (decided) await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: refusedText(first.comment) });
+    await backInQa(tickets, host);
+    host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: null });
+    await turn({ tickets, host, cursor });
+    const { comments } = await tickets.listComments({ ticket: "T-2" });
+    assert.equal(followUpOf(comments)?.state, decided ? "refused" : undefined, String(decided));
+  }
+});
+
 test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {
   for (const decision of ["refused", "accepted"]) {
     const { tickets, host, cursor } = await inQa();
