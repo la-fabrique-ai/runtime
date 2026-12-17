@@ -1,3 +1,4 @@
+import { askedByLive } from "../src/orchestrator/rule.ts";
 import { test } from "node:test";
 import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
 import assert from "node:assert/strict";
@@ -1355,6 +1356,30 @@ test("an open question of a cancelled sub-task does not hold the ticket: the nex
   const host = new FakeHost(["a"]);
   const r = await turn({ tickets, host, cursor: memCursor() });
   assert.equal(host.assigned.at(-1)?.mission.subtask, "T-2.2", texts(r).join("\n"));
+});
+
+// T-48.17 : une demande de l'orchestrateur ne part pas avec la sous-tâche qui la porte.
+test("a changed-brief request on a cancelled sub-task still holds the ticket and stays readable", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  const r0 = await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "[forge brief] change 1\nbrief.md\nRead it\n" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0, "the next sub-task is not handed out");
+  assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).some((r) => r.id === r0.id), true);
+  assert.equal(askedByLive(await tickets.listSubtasks({ ticket: "T-2" }), await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
+});
+
+test("a [forge wait] cancelled request on a cancelled sub-task still holds the ticket", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", context: "T-9 is cancelled", text: "[forge wait] cancelled T-9\nDecide.\n" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.length, 0, "the next sub-task is not handed out");
+  assert.equal(askedByLive(await tickets.listSubtasks({ ticket: "T-2" }), await tickets.listRequests({ ticket: "T-2", open: true })).length, 1);
 });
 
 test("a live fix of a cancelled sub-task goes with it: no rule error, the ticket goes on", async () => {
