@@ -221,7 +221,7 @@ A command that leaves something for you to do ends on a separate final block: a 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
 
 Cancelling a sub-task under way (**Cancel sub-task** in the menu of a ticket in `dev`) asks which one, why, and a yes that
-names the sub-tasks stacked on it; they go on without it. When a fix is under way (the one cancelled, or one that goes with its target), the yes also says that the commits it already made stay on the branch it fixes: nothing is undone, and the ticket keeps a note saying so. If the executor could not be released, the next turn of the orchestrator releases it, again each turn while it still holds the cancelled sub-task. It is not a command of its own either; a script sends
+names the sub-tasks stacked on it; they go on without it. A delivered sub-task (it has a pull request) is cancelled only after a yes that names that pull request: it leaves the stack, and forge does not close it. When a fix is under way (the one cancelled, or one that goes with its target), the yes also says that the commits it already made stay on the branch it fixes: nothing is undone, and the ticket keeps a note saying so. If the executor could not be released, the next turn of the orchestrator releases it, again each turn while it still holds the cancelled sub-task. It is not a command of its own either; a script sends
 `forge call ticket.cancel-subtask` (see [Reading from your machine](reading.md)).
 
 Answering, cancelling, retrying and the gestures of a screen (preparing a
@@ -233,7 +233,10 @@ the loop: no command of their own. A script sends them with `forge call
 **Retry what is stuck** (`ticket.retry`) also lifts `agent-silent`: when an
 agent's turn ended twice without handing in the mission (no `forge-team done`,
 `ask` or `no-object`), forge releases it, gives the sub-task out once more, then
-sets it aside and gives it out no more until this gesture
+sets it aside and gives it out no more until this gesture. The same holds for a
+QA mission, and for a release that failed three times in a row (the copy of the
+commits was refused or too slow): the mission stays held, forge stops trying and
+shows the problem until this gesture
 ([reading](reading.md#the-codes-of-a-problem)). It lifts `no-object-repeated` the same way: a sub-task
 with fixes or a pull request, returned as without object after you sent it back twice.
 
