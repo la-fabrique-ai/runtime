@@ -49,6 +49,12 @@ const LIAR: ExecRule = {
   stderr: `Permission denied (publickey).\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\n`,
   respond: (_o, argv) => writeFileSync(sshLog(argv), `debug1: Server host key: ssh-ed25519 SHA256:x\ndebug1: Authentications that can continue: x\\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\\n\n`),
 };
+// The host shows a certificate our key signed, whose time is over: ssh refuses it, ssh-keyscan -c shows it, ssh-keygen -L reads it.
+const EXPIRED: ExecRule[] = [
+  UNCERTIFIED,
+  { match: "ssh-keyscan -c", stdout: `${ADDRESS} ssh-ed25519-cert-v01@openssh.com AAAAcertcertcert\n` },
+  { match: "ssh-keygen -L -f", stdout: "        Signing CA: ED25519 SHA256:abcdefghijklmnop (using ssh-ed25519)\n        Valid: from 2020-01-01T00:00:00 to 2020-02-01T00:00:00\n" },
+];
 const SCAN: ExecRule = { match: "ssh-keyscan", stdout: `${ADDRESS} ${HOST_KEY}\n` };
 const FINGERPRINT: ExecRule = { match: "ssh-keygen -l -f", stdout: "256 SHA256:abcdefghijklmnop (ED25519)\n" };
 const HELLO = rpcAnswers("hello", { protocol: 1, commit: null, verbs: [] });
@@ -108,6 +114,41 @@ test("an uncertified host: the fingerprint is shown, a no writes nothing, a yes 
   const yes = fakeContext({ rules: attachRules(UNCERTIFIED, SCAN, FINGERPRINT), answers: ["", "acme", true, 1, ""] });
   assert.equal(await cmdAttach(yes, ADDRESS, { platform: "linux" }), 0);
   assert.equal(readFileSync(knownHostsPath(), "utf8"), `${ADDRESS} ${HOST_KEY}\n`);
+});
+
+test("an expired certificate is a refusal of its own: no fingerprint question, nothing written", async () => {
+  const ctx = fakeContext({ rules: attachRules(...EXPIRED, SCAN, FINGERPRINT), answers: ["", "acme"] });
+  await assert.rejects(cmdAttach(ctx, ADDRESS, { platform: "linux" }), /expired/);
+  assert.ok(!ctx.out_lines.join("\n").includes("SHA256:abcdefghijklmnop"));
+  assert.equal(written(), false);
+  assert.deepEqual(verbsSent(ctx), []);
+});
+
+// A second agent key; the host's certificate is signed by whichever key the scratch known_hosts names.
+const KEY2 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISecondSecondSecondSecondSecondSecondSecond other";
+const certifiedBy = (blob: string): ExecRule => ({
+  match: "PreferredAuthentications=none", code: 255,
+  respond: (_o, argv) => {
+    const known = readFileSync(argv.find((a) => a.startsWith("UserKnownHostsFile="))!.slice("UserKnownHostsFile=".length), "utf8");
+    writeFileSync(sshLog(argv), known.includes(blob)
+      ? `debug1: Server host certificate: x\r\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\r\n`
+      : "debug1: Server host key: ssh-ed25519 SHA256:x\n");
+  },
+});
+const TWO_KEYS: ExecRule = { match: "ssh-add -L", stdout: `${KEY}\n${KEY2}\n` };
+
+test("attach and install ask every key of the agent: a host certified by the other key is not asked about its fingerprint", async () => {
+  const sign = certifiedBy("SecondSecond");
+  // The first key is the one chosen: the host is certified by the second.
+  const a = fakeContext({ rules: [TWO_KEYS, sign, SCAN, FINGERPRINT], answers: ["", "acme", 1] });
+  await assert.rejects(cmdAttach(a, ADDRESS, { platform: "linux" }), /certified by your key ssh-ed25519 other.*choose/s);
+  assert.equal(written(), false);
+  // install, which has not chosen a key yet, asks the same keys and reaches the same host.
+  const i = fakeContext({ rules: [TWO_KEYS, sign] });
+  await assert.rejects(cmdInstall(i, { remote: ADDRESS }), /already a forge host.*other/s);
+  // Chosen: the second, which signed it.
+  const b = fakeContext({ rules: [TWO_KEYS, sign, HELLO, PROJECT, NO_BRIEFS], answers: ["", "acme", 2, 1, ""] });
+  assert.equal(await cmdAttach(b, ADDRESS, { platform: "linux" }), 0);
 });
 
 test("no answer to the fingerprint question writes nothing", async () => {

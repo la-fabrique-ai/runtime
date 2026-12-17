@@ -50,7 +50,7 @@ import {
 import { hasProject } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
-import { probeCertificate } from "../../services/install/host-key.ts";
+import { certifyingKey } from "../../services/install/host-key.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
@@ -296,18 +296,16 @@ async function refuseExistingForge(ctx: Context, address: string, reinstall: boo
   const probe = { name: "forge-probe", address, port: 22, user: userInfo().username } as LaptopHost;
   let keys: string[] = [];
   try { keys = await listAgentKeys(ctx, await githubAgent(ctx)); } catch { /* no agent: the install says so later */ }
-  for (const line of keys) {
-    const authority = line.trim().split(/\s+/).slice(0, 2).join(" ");
-    if ((await probeCertificate(ctx, probe, authority)) !== "holds") continue;
-    const how = `${address} is already a forge host: its SSH key is certified by your key ${keyLabel(line)}. ` +
-      `forge attach ${address} attaches this machine to it, without installing anything. ` +
-      `forge install --remote ${address} --reinstall installs over it.`;
-    if (!reinstall) throw new ForgeError(how);
-    const yes = await ctx.prompt.confirm(`${address} is already a forge host. Install over it, and run its playbook again?`);
-    if (yes === null) throw new ForgeError(`nothing was changed: forge asks before it installs over a forge host, and got no answer.\n${how}`);
-    if (!yes) throw new ForgeError(`${address} is left as it is.`);
-    return;
-  }
+  const certified = await certifyingKey(ctx, probe, keys);
+  if (certified === null) return;
+  const how = `${address} is already a forge host: its SSH key is certified by your key ${keyLabel(certified.key)}` +
+    `${certified.state === "expired" ? " (the certificate has expired: forge update renews it)" : ""}. ` +
+    `forge attach ${address} attaches this machine to it, without installing anything. ` +
+    `forge install --remote ${address} --reinstall installs over it.`;
+  if (!reinstall) throw new ForgeError(how);
+  const yes = await ctx.prompt.confirm(`${address} is already a forge host. Install over it, and run its playbook again?`);
+  if (yes === null) throw new ForgeError(`nothing was changed: forge asks before it installs over a forge host, and got no answer.\n${how}`);
+  if (!yes) throw new ForgeError(`${address} is left as it is.`);
 }
 
 const QUESTION_LABELS: [Question, string][] = [

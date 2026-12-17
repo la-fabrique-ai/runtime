@@ -14,7 +14,7 @@ import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-link
 import { hashFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../../services/install/keys.ts";
-import { fingerprintOf, pinKey, probeCertificate, scanHostKey } from "../../services/install/host-key.ts";
+import { certifyingKey, fingerprintOf, pinKey, scanHostKey } from "../../services/install/host-key.ts";
 import { plainAddress, trustAuthority } from "../../services/install/host-cert.ts";
 import { forgeHome } from "../../services/install/paths.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
@@ -58,7 +58,8 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
   const name = await askHostName(ctx);
   if (!validHostName(name)) throw new ForgeError(`${name} is not a valid host name`);
   const agent = await githubAgent(ctx);
-  const key = await chooseKey(ctx, await listAgentKeys(ctx, agent));
+  const keys = await listAgentKeys(ctx, agent);
+  const key = await chooseKey(ctx, keys);
   const host: LaptopHost = {
     name, kind: "remote", address, port: 22, user: forgeUser, admin: "", adminKey: forgeKeyPath(name), exposure: "public",
     ...(agent ? { identityAgent: agent } : {}), attached: true, done: [],
@@ -66,7 +67,7 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
 
   // 2. Trust in the host's key, before anything is written.
   const authority = key.trim().split(/\s+/).slice(0, 2).join(" ");
-  const basis = await trustBasis(ctx, host, authority);
+  const basis = await trustBasis(ctx, host, key, keys);
   if (basis === null) return 1;
 
   // 3. What this machine keeps: the key, the record, the pinned key or the authority, the alias.
@@ -102,14 +103,26 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
 type Basis = { kind: "certificate" } | { kind: "fingerprint"; key: string };
 
 // A certificate OpenSSH accepts, else the fingerprint and a yes (a no, or no answer, writes nothing).
-async function trustBasis(ctx: Context, host: LaptopHost, authority: string): Promise<Basis | null> {
-  const probe = await probeCertificate(ctx, host, authority);
-  if (probe === "holds") return { kind: "certificate" };
-  const key = await scanHostKey(ctx, host);
-  if (key === null) {
+async function trustBasis(ctx: Context, host: LaptopHost, key: string, keys: string[]): Promise<Basis | null> {
+  // Every key of the agent is asked, as forge install does; the one that certified the host must be the key chosen.
+  const certified = await certifyingKey(ctx, host, keys);
+  if (certified !== null) {
+    const same = certified.key.trim().split(/\s+/).slice(0, 2).join(" ") === key.trim().split(/\s+/).slice(0, 2).join(" ");
+    if (!same) {
+      throw new ForgeError(`${host.address}'s key is certified by your key ${keyLabel(certified.key)}, not by ${keyLabel(key)}: ` +
+        `run forge attach again and choose ${keyLabel(certified.key)}. Nothing was written.`);
+    }
+    if (certified.state === "expired") {
+      throw new ForgeError(`${host.address}'s key is certified by your key ${keyLabel(key)}, but the certificate has expired. ` +
+        `forge update on the machine that installed it signs a new one; run forge attach again after. Nothing was written.`);
+    }
+    return { kind: "certificate" };
+  }
+  const hostKey = await scanHostKey(ctx, host);
+  if (hostKey === null) {
     throw new ForgeError(`${host.address} did not show an ed25519 host key: check the address, that the host is up, and that its SSH port is open from here.`);
   }
-  const fingerprint = await fingerprintOf(ctx, key);
+  const fingerprint = await fingerprintOf(ctx, hostKey);
   if (fingerprint === null) throw new ForgeError(`forge could not compute the fingerprint of ${host.address}'s key (ssh-keygen -l failed).`);
   ctx.out(`${host.address} has no certificate your key signed: its key cannot be checked here.`);
   ctx.out(`Its fingerprint is ${fingerprint}.`);
@@ -120,7 +133,7 @@ async function trustBasis(ctx: Context, host: LaptopHost, authority: string): Pr
     ctx.out("Nothing was written.");
     return null;
   }
-  return { kind: "fingerprint", key };
+  return { kind: "fingerprint", key: hostKey };
 }
 
 // hello, by the protocol: the host answers, or this key is refused, or it is no forge.

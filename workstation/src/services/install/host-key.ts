@@ -22,7 +22,9 @@ const KEY_TYPE = "ssh-ed25519";
 export const hostPattern = (host: { address: string; port: number }): string =>
   host.port === 22 ? host.address : `[${host.address}]:${host.port}`;
 
-export type CertificateProbe = "holds" | "refused" | "unreachable";
+// "expired": the host shows a certificate this authority signed, whose time is over (a refusal of its own, never a
+// reason to ask for the fingerprint).
+export type CertificateProbe = "holds" | "expired" | "refused" | "unreachable";
 
 // Would OpenSSH accept this host on the strength of a certificate signed by `authority`? Asked on a
 // scratch known_hosts that holds the `@cert-authority` line and nothing else (no pinned key: a host
@@ -34,7 +36,7 @@ export type CertificateProbe = "holds" | "refused" | "unreachable";
 // logs when the host key check passes on a certificate, `Host '<address>' is known and matches the
 // ED25519-CERT host certificate.`: it holds nothing the peer sends, ssh logs it during the key exchange (before the peer is asked
 // anything that could carry text into the log), and the only known_hosts line it can match is our authority.
-export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string): Promise<CertificateProbe> {
+export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string, now: Date = new Date()): Promise<CertificateProbe> {
   const line = authorityLine(host, authority);
   if (line === null) return "refused";
   const dir = mkdtempSync(join(tmpdir(), "forge-probe-"));
@@ -56,11 +58,52 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
     const shown = lines.findIndex((l) => l.startsWith("debug1: Server host certificate: "));
     if (shown !== -1 && lines.indexOf(proof, shown + 1) !== -1) return "holds";
     // Refused: ssh got as far as the host key and turned it down. Only the log says so, as well.
-    if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) return "refused";
+    if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) {
+      return (await signedAndOver(ctx, host, authority, now)) ? "expired" : "refused";
+    }
     return "unreachable";
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// Does the host show a certificate that `authority` signed and whose time is over? ssh-keyscan -c reads the
+// certificate before any authentication; only ssh-keygen -L reads it (it checks the CA's signature while parsing, so
+// a "Signing CA" that is ours was signed by our key), and the peer's text decides nothing else.
+async function signedAndOver(ctx: Context, host: LaptopHost, authority: string, now: Date): Promise<boolean> {
+  if (!plainAddress(host.address)) return false;
+  const want = await fingerprintOf(ctx, authority);
+  if (want === null) return false;
+  const scan = await ctx.exec(["ssh-keyscan", "-c", "-t", "ed25519", "-T", "10", "-p", String(host.port), host.address], { timeoutMs: 30_000 });
+  const dir = mkdtempSync(join(tmpdir(), "forge-cert-"));
+  try {
+    for (const l of scan.stdout.split("\n")) {
+      const [, type, blob] = l.trim().split(/\s+/);
+      if (type !== "ssh-ed25519-cert-v01@openssh.com" || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
+      const file = join(dir, "cert.pub");
+      writeFileSync(file, `${type} ${blob}\n`);
+      const r = await ctx.exec(["ssh-keygen", "-L", "-f", file]);
+      const ca = /^\s*Signing CA: \S+ (SHA256:\S+)/m.exec(r.stdout)?.[1];
+      const end = /^\s*Valid: from \S+ to (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\s*$/m.exec(r.stdout)?.[1];
+      // ssh-keygen prints local time.
+      if (r.code === 0 && ca === want.split(/\s/)[0] && end !== undefined && Date.parse(end) < now.getTime()) return true;
+    }
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// One rule for attach and install: every key the agent holds is asked, because the human may sign with any of them.
+// The first whose certificate the host shows (valid, or expired) is the answer; none is null.
+export async function certifyingKey(
+  ctx: Context, host: LaptopHost, keys: string[],
+): Promise<{ key: string; state: "holds" | "expired" } | null> {
+  for (const key of keys) {
+    const state = await probeCertificate(ctx, host, key.trim().split(/\s+/).slice(0, 2).join(" "));
+    if (state === "holds" || state === "expired") return { key, state };
+  }
+  return null;
 }
 
 // The key the host presents, `ssh-ed25519 <base64>`: what ssh-keyscan reads before any authentication.
