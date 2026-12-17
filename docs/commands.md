@@ -222,6 +222,13 @@ agent's turn ended twice without handing in the mission (no `forge-team done`,
 sets it aside and gives it out no more until this gesture
 ([reading](reading.md#the-codes-of-a-problem)).
 
+**Cancel a sub-task** is one of them, in the menu of a ticket in development
+(`ticket.cancel-subtask`): choose a sub-task that is not done, give a reason,
+say yes. The reason is written on the ticket, the executor holding the sub-task
+is released and the ticket goes on. The sub-tasks stacked on it are named
+before the yes and go on without it; the last live sub-task is refused (cancel the ticket). Only you can do this: the Pilot, asked to
+cancel a sub-task under way, tells you this gesture and applies nothing.
+
 ### Your review command
 
 Between `forge fetch` and `forge ship`, you read the agents' work. `forge

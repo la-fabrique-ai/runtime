@@ -379,6 +379,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   replaced and the ticket is still in `dev` or `qa`, the QA checks the stack again;
   a `ready` sub-task with no reason and no run was never started. The ticket's own
   line says which branch is replaced, which is next, and that it waits for an executor.
+- A sub-task returned as without object (by its agent, or by forge because its commits were already in its base) is `cancelled`, its reason in a note `[forge no-object] <sub-task>` among the ticket's comments; one you cancelled has its reason in a note `[forge cancelled] <sub-task>`. No field is new.
 - A sub-task's `runs`, oldest first: each mission an executor held on it,
   from the orchestrator's records. `kind` is `dev`, `rebase` or `qa` (a QA
   run is on the sub-task at the top of the stack it tested); `startedAt` when
