@@ -282,7 +282,7 @@ test("memoryInputs marks a stopped executor with a pause mark as paused, and a r
   const cfg = parseConfig("/c.json", { limits: { memory: "2GiB" },
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2, kind: "vm", memory: "2GiB" } } });
   const inst = (name: string, status: string, config: Record<string, string>) =>
-    ({ name, status, type: "virtual-machine", config }) as unknown as Instance;
+    ({ name, status, type: "virtual-machine", config, expandedConfig: config }) as unknown as Instance;
   const { entries } = memoryInputs(cfg, projectMembers(cfg.project!), [
     inst("agent-executor-1", "Stopped", { "user.forge.drain": "2026-01-01T00:00:00Z" }),
     inst("agent-executor-2", "Running", { "user.forge.drain": "2026-01-01T00:00:00Z" })], 8 * GIB, () => false);
