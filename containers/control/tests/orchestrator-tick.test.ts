@@ -2701,6 +2701,7 @@ test("a ticket that comes back to human-review after a first review wakes the Pi
   // Replayed, it is not told twice.
   await turn({ tickets, host, cursor });
   assert.equal(host.notices.length, 1);
+});
 
 // #380 : les vérifications exigées de la spec (règle 3 et 6 : une machine à états, un bug arrivé).
 const SPEC = "# Spec\n\n## Vérifications exigées\n- V1 [équipe] pnpm test\n- V2 [QA] the full run\n- V3 [humain] a real key — à essayer : sign a commit\n\n## Autre\n";

@@ -33,7 +33,7 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
-import { isChecksRequest, proofsLeft, requiredChecksIssues } from "../../../../shared/src/ticket/required-checks.ts";
+import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
