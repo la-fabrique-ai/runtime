@@ -33,6 +33,8 @@ const text = (v: unknown): boolean => typeof v === "string";
 const textOrNull = (v: unknown): boolean => v === null || v === undefined || typeof v === "string";
 function requestsOf(id: string, t: unknown): Request[] {
   const list = (t as { requests?: unknown }).requests;
+  // Un contrôle d'avant ne dit pas `requests` : aucune dispense, comme avant.
+  if (list === undefined) return [];
   const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null &&
     text(r.text) && text(r.at) && textOrNull(r.answer) && textOrNull(r.answeredAt) && textOrNull(r.context) && textOrNull(r.subtask));
   if (!readable) throw new ForgeError(`${id}: the control's reply has no readable requests: the waived checks cannot be read`);
