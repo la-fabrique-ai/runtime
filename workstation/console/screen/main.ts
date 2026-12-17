@@ -307,6 +307,34 @@ export function hostsToRead(projects: readonly Project[] | null, failed: boolean
   return projects.length ? projects.map((project) => project.host) : [undefined];
 }
 
+/** A list older than this (ms) says so on its lines: the missions are read every 3 s, so a minute is a missed run. */
+export const LIST_OLD_AFTER = 60_000;
+
+/**
+ * Whether the rows of a host's list are to be shown as old, and since when: its last reading failed (the rows are the
+ * last ones read), or it dates from more than `maxAge` ago. Nothing for a list never read (it has no rows to mislabel).
+ */
+export function listAge(lists: Pick<HostLists, "missions" | "missionsError" | "missionsAt"> | undefined, now: number, maxAge = LIST_OLD_AFTER): { since: number; failed: boolean } | null {
+  if (!lists || lists.missions === null || lists.missionsAt === undefined) return null;
+  const failed = lists.missionsError !== "";
+  return failed || now - lists.missionsAt > maxAge ? { since: lists.missionsAt, failed } : null;
+}
+
+/** The line an old list puts on its rows: that it is old (or could not be read again), and since when. */
+export function oldLine(old: { since: number; failed: boolean }, now: number): string {
+  const since = shortSince(new Date(old.since).toISOString(), now);
+  return `${old.failed ? "non relu" : "ancien"} · lu il y a ${since === "à l’instant" ? "moins d’1 min" : since}`;
+}
+
+/**
+ * Which ticks read a host again. A host that answers is read at each tick; one that does not (a dead connection, a
+ * host down) every `RETRY_TICKS`: nothing is relaunched at each turn into the void.
+ */
+export const RETRY_TICKS = 5;
+export function readsThisTick(ticks: number, up: boolean | undefined): boolean {
+  return up !== false || ticks % RETRY_TICKS === 0;
+}
+
 /** What the page says when no executor is seen at work: nobody, or that the team could not be read at all. */
 export function nobodyAtWork(team: MissionDetail["team"]): string {
   return team === "unavailable" ? "L’équipe n’a pas pu être lue" : "Aucun exécuteur au travail";
@@ -327,6 +355,8 @@ export interface HostLists {
   missions: Mission[] | null;
   missionsError: string;
   missionsProblems: string[];
+  /** When (ms) the missions list was last read, and when it last failed (absent when the last reading answered). */
+  missionsAt?: number;
   /** Its last reading answered; absent before the first one. */
   up?: boolean;
   /** Its last reading said the host runs another forge. */
@@ -2604,7 +2634,7 @@ export interface ConsoleState {
   requested: string;
   requestedHost: string | undefined;
   missions: Mission[] | null;
-  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean }][];
+  hosts: [string, { up?: boolean; outdated?: boolean; missionsError: string; read?: boolean; old?: { since: number; failed: boolean } }][];
   pilotHost: string | undefined;
   pilotName: string;
   /** The tickets of the project on screen, for the "+" menu of Pilot's composer. */
@@ -3359,9 +3389,11 @@ export default class Console extends View {
       this.follow(cx);
       this.ticks++;
       // The missions at each tick; the issues and the projects less often, a host that failed at each tick.
-      if (this.ticks % 10 === 0 || this.projectsError) this.loadProjects(cx);
-      this.relist(cx);
-      for (const host of this.hosts()) if (this.ticks % 5 === 0 || this.hostLists.get(host ?? "")?.up === false) this.readIssues(host, cx);
+      // A host or an inventory that fails is tried again every RETRY_TICKS, not at each turn.
+      if (this.ticks % 10 === 0 || (this.projectsError && this.ticks % RETRY_TICKS === 0)) this.loadProjects(cx);
+      this.relist(cx, this.ticks);
+      for (const host of this.hosts()) if (this.ticks % 5 === 0) this.readIssues(host, cx);
+      this.tellNow(); // a list that grew old since the last reading is told as such, though no page was drawn
       // The teams, while Suivi shows them: each executor's mission moves at every turn of the orchestrator.
       if (this.page === "development") for (const host of this.hosts()) { this.readTeam(host, cx); this.readFacts(host, cx); }
       else if (this.page === "request") this.readTeam(this.requestedHost, cx); // the Plan's header names every executor
@@ -3719,6 +3751,7 @@ export default class Console extends View {
         for (const host of this.hosts()) this.readIssues(host, cx);
         this.relist(cx);
       }
+      this.tellNow();
       cx.notify();
     });
   }
@@ -3738,6 +3771,7 @@ export default class Console extends View {
     this.missionsError = all.length && all.every((lists) => lists.missionsError) ? all.map((lists) => lists.missionsError).join(" · ") : "";
     this.issuesProblems = all.flatMap((lists) => lists.issuesProblems);
     this.missionsProblems = all.flatMap((lists) => lists.missionsProblems);
+    this.tellNow();
   }
 
   readIssues(host: string | undefined, cx: Spawner) {
@@ -3761,8 +3795,8 @@ export default class Console extends View {
   }
 
   /** Reads the missions of every host again, each on its own. */
-  relist(cx: Spawner) {
-    for (const host of this.hosts()) this.readMissions(host, cx);
+  relist(cx: Spawner, ticks?: number) {
+    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) this.readMissions(host, cx);
   }
 
   readMissions(host: string | undefined, cx: Spawner) {
@@ -3777,6 +3811,7 @@ export default class Console extends View {
       const lists = this.listsOf(host);
       ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
       lists.missionsError = "error" in reply ? reply.error.message : "";
+      if ("data" in reply) lists.missionsAt = Date.now();
       // A mission whose stage was given by a later answer keeps it: this list was read before.
       if ("data" in reply) {
         lists.missionsProblems = reply.problems ?? [];
@@ -4745,6 +4780,7 @@ export default class Console extends View {
             const current = open && !pilotShown && !browserShown;
             const situation = situationOf(mission);
             const since = situation.since ? shortSince(situation.since, Date.now()) : "";
+            const old = this.part === "nav" || this.part === "rail" ? this.oldBy.get(mission.host ?? "") : (() => { const age = listAge(this.hostLists.get(mission.host ?? ""), Date.now()); return age ?? undefined; })();
             return v_flex().id(`menu-mission-${mission.host ?? ""}-${mission.issueKey}`).flex_none().ml(12).px(10).py(7).gap(4).rounded(8).border_1()
               .border_color(current ? "#6B6CF5" : CLEAR).bg(current ? "#2A2B5E" : CLEAR)
               .cursor_pointer().hover((style) => style.bg(current ? "#2A2B5E" : "#20242D"))
@@ -4757,7 +4793,9 @@ export default class Console extends View {
                 .child(div().flex_1().min_w_0().truncate().text_size(12.5).text_color(open ? "#ffffff" : "#C0C6CF").when(open, (el) => el.font_semibold()).child(mission.title)))
               .child(h_flex().min_w_0().gap(6).items_center()
                 .child(this.situationPill(situation))
-                .when(since !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#9AA2AD").child(since))));
+                .when(since !== "", (el) => el.child(div().flex_none().text_size(11.5).text_color("#9AA2AD").child(since))))
+              // A list not read again, or too old: its rows say so, and since when, never a state shown as current.
+              .when(old !== undefined, (el) => el.child(div().id(`menu-old-${mission.host ?? ""}-${mission.issueKey}`).truncate().text_size(11).text_color("#F1C25B").child(oldLine(old!, Date.now()))));
           }),
         ];
       }))));
@@ -4868,12 +4906,20 @@ export default class Console extends View {
     else if (!(this.page === "request" && ticketId(command.host, command.key) === this.here())) this.open(command.key, cx, command.host);
   }
 
+  /** The side menu's copy: which hosts' lists the page copy told as old. */
+  oldBy = new Map<string, { since: number; failed: boolean }>();
+
+  /** The page copy's lists, told to the side menu now, whichever page is in front (a hidden page draws nothing). */
+  tellNow() {
+    if (this.part === "page") this.tell();
+  }
+
   /** What the side menu and the tab strip draw from, told once each time it changes. */
   tell() {
     const state: ConsoleState = {
       projects: this.projects, projectsStale: this.projectsStale, projectsError: this.projectsError, project: this.project, page: this.page, requested: this.requested,
       requestedHost: this.requestedHost, missions: this.missions,
-      hosts: [...this.hostLists.entries()].map(([host, lists]) => [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null }]),
+      hosts: [...this.hostLists.entries()].map(([host, lists]) => { const old = listAge(lists, Date.now()); return [host, { up: lists.up, outdated: lists.outdated, missionsError: lists.missionsError, read: lists.missions !== null, ...(old ? { old } : {}) }]; }),
       server: this.server, opened: this.opened, scope: this.scope, ...(this.freshHosts ? { servers: this.freshHosts } : {}), inbox: this.inbox().map(({ id, host }) => ({ id, host })),
       pilotHost: this.hostOnScreen(), pilotName: this.projectName(this.hostOnScreen()),
       pilotIssues: (this.hostLists.get(this.hostOnScreen() ?? "")?.issues ?? []).map(({ key, title, missionStage }) => ({ key, title, ...(missionStage ? { missionStage } : {}) })),
@@ -4903,6 +4949,7 @@ export default class Console extends View {
     this.scope = state.scope ?? "all";
     this.freshHosts = state.servers ?? null;
     this.inboxTold = state.inbox ?? [];
+    this.oldBy = new Map(state.hosts.flatMap(([host, one]) => one.old ? [[host, one.old] as const] : []));
     this.hostLists = new Map(state.hosts.map(([host, one]) => [host, { issues: null, issuesError: "", issuesProblems: [], missions: one.read ? [] : null, missionsError: one.missionsError, missionsProblems: [], up: one.up, outdated: one.outdated }]));
   }
 

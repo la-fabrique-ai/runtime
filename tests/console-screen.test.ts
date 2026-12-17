@@ -22,7 +22,7 @@ registerHooks({
 interface Said { from: "agent" | "me"; text?: string; sent?: true; title?: string; context?: string; proposal?: { label: string; text: string; state: string }; waiting?: true }
 // A computed path: the root type check never reads the screen, which only Herdr App's types describe.
 const screen = new URL("../workstation/console/screen/main.ts", import.meta.url).href;
-const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, nobodyAtWork, unconfirmedLine, projectsState, hostAnswer, splitBlocks, tableCells, codeMarkdown, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, messageKey, activity, mergeActions, ...rest } = await import(screen) as {
+const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pilotOfHost, consoleLayout, browserStart, browserState, browserWatch, browserKey, pagesAsked, pageArg, browserTarget, browsersInLayout, tabOf, pilotInLayout, pilotLine, pilotTabClick, modeInLayout, fallbackInLayout, hostInLayout, nextPollTicks, sessionLine, resolvePending, chatDrawing, chatState, sendDecision, pilotSendOutcome, deliveredIn, pilotMenu, briefOutcome, answerRecorded, isSetName, setNameFrom, freshTickets, pilotMode, withPilotMode, executorsAtWork, qaStatus, stageOpens, deliveryStart, isOnScreen, canShip, canRead, canPreview, shownCommand, windowOpens, terminalWindow, withoutPlan, fixesOf, fixTarget, subtaskState, implementationsOf, listProblems, ticketId, projectLine, projectList, hostsToRead, engineTimeout, mergeProjects, withoutInventory, gestureOutcome, TIMED_OUT, requestOnScreen, askedAfterAnswer, draftDestination, bannerActions, pageView, defaultTab, branchesLine, followsMission, countLine, nobodyAtWork, unconfirmedLine, projectsState, hostAnswer, listAge, readsThisTick, LIST_OLD_AFTER, splitBlocks, tableCells, codeMarkdown, timeSeparator, threadEntries, scrolledAway, messageKeys, distanceFromEnd, endMark, backFrom, messageKey, activity, mergeActions, ...rest } = await import(screen) as {
   mergeActions: (before: Map<string, { kind: string; path?: string }[]>, messages: { at: string; text: string }[], actions: { kind: string }[][] | undefined) => { groups: { kind: string }[][] | undefined; kept: Map<string, { kind: string }[]> };
   activity: (session: string | undefined, messages: number, actions: { kind: string; path?: string }[][] | undefined) => { last: { kind: string; path?: string }; count: number } | null;
   backFrom: (seen: { at: string; key: string; when: number } | undefined, messages: { who: string; at: string; text: string; pending?: true }[], now: number, truncated?: boolean) => { first: string; count: number; away: number } | null;
@@ -1340,6 +1340,81 @@ test("journey (8b): a host without forge rpc reaches the side menu as a forge to
   nav.adopt();
   assert.match(textIn(h.draw(nav)), /forge à mettre à jour · a/);
   assert.doesNotMatch(textIn(h.draw(nav)), /missions illisibles · a/);
+});
+
+const oneMission = { issueKey: "T-1", host: "a", title: "Un", stage: "prepare" };
+
+test("journey (8c): a list read while the page is hidden reaches the side menu without any redraw of the page", async () => {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  const nav = h.view({ part: "nav" });
+  let missions: unknown = { data: [] };
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? missions : failed;
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  // No `render` of the page from here on: Pilot is in front. The reading alone tells the menu.
+  missions = { data: [oneMission] };
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  nav.adopt();
+  assert.deepEqual(nav.missions.map((one: { issueKey: string }) => one.issueKey), ["T-1"]);
+  missions = { data: [{ ...oneMission, stage: "develop" }] };
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  nav.adopt();
+  assert.equal(nav.missions[0].stage, "develop");
+});
+
+test("journey (8d): a list that could not be read again keeps its rows and the side menu says since when", async () => {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  const nav = h.view({ part: "nav" });
+  let missions: unknown = { data: [oneMission] };
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? missions : failed;
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  nav.adopt();
+  assert.equal(nav.oldBy.size, 0); // a fresh list says nothing
+  missions = { error: { code: "failed", message: "délai dépassé" } };
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  nav.adopt();
+  assert.equal(nav.missions.length, 1); // the rows stay
+  assert.equal(nav.oldBy.get("a")?.failed, true);
+  assert.match(textIn(h.draw(nav)), /non relu/);
+  assert.equal(typeof nav.oldBy.get("a")?.since, "number");
+  // The reading that comes back clears it.
+  missions = { data: [oneMission] };
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  nav.adopt();
+  assert.equal(nav.oldBy.size, 0);
+});
+
+test("a list too old is told as old by the page's tick, whatever drew", async () => {
+  const h = harness();
+  const page = h.view({ part: "page" });
+  const nav = h.view({ part: "nav" });
+  h.state.engine = (action) => action === "projects.list" ? { data: [{ host: "a", name: "A", reachable: true }] } : action === "missions.list" ? { data: [oneMission] } : failed;
+  h.act(page, () => page.loadProjects(h.cx));
+  await flush();
+  h.act(page, () => page.readMissions("a", h.cx));
+  await flush();
+  page.hostLists.get("a").missionsAt = Date.now() - LIST_OLD_AFTER - 1000;
+  page.tellNow();
+  nav.adopt();
+  assert.equal(nav.oldBy.get("a")?.failed, false);
+  assert.ok(listAge({ missions: [], missionsError: "", missionsAt: Date.now() }, Date.now()) === null);
+  assert.equal(listAge({ missions: null, missionsError: "x" }, Date.now()), null); // never read: no rows to mislabel
+});
+
+test("a host that does not answer is read again every few ticks, not at each one", () => {
+  assert.equal(readsThisTick(1, true), true);
+  assert.equal(readsThisTick(1, undefined), true);
+  assert.equal(readsThisTick(1, false), false);
+  assert.equal(readsThisTick(5, false), true);
 });
 
 test("(9) the arrow is off when the last reading already says accepts: false", () => {
