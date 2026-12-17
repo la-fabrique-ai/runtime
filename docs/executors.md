@@ -99,7 +99,7 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   and again at each `forge team up` (only what is missing; a name taken off
   the list is not uninstalled). What the agent installs itself lasts as long
   as its VM.
-- What the agent is told: the instructions forge pushes end with a section
+- What the agent is told: the instructions forge pushes carry, after the common instructions and before the role's prompt, a section
   for the executor's kind (`agent-place-vm.md` or `agent-place-container.md`
   in `containers/common/`), so a container never receives what only a VM
   allows. A VM's section lists the project's `packages` as installed in that

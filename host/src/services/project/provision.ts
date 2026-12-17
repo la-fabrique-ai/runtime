@@ -689,9 +689,13 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   if (scope.restart) await convergeVm(ctx, cfg, p, m.name, false);
   else await startVm(ctx, m.name);
   if (scope.install) {
-    await installPackages(ctx, m.name, p.executors.packages);
+    // Comme la création et la convergence : un échec d'installation n'empêche pas les consignes (elles disent ce qui est
+    // vraiment installé), puis l'échec remonte.
+    let failure: unknown = null;
+    await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
     // La liste change : les consignes de la session suivante la disent.
     await installAgentFiles(ctx, await withPackages(ctx, p, agentFiles(p, m)), vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)), trustedDirs(p));
+    if (failure !== null) throw failure;
   }
   return true;
 }
