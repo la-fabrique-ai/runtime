@@ -94,7 +94,7 @@ export const isProposalId = isCommentId;
 // ligne du rapport ou de la description, où elle imiterait un titre de section (`## Needs your attention`).
 const oneLine = (t: string): string => t.replace(/\s+/g, " ").trim();
 // Le titre est seul sur sa ligne : un `#` en tête en ferait un titre de section.
-const titleLine = (t: string): string => oneLine(t).replace(/^[#>\-\s]+/, "");
+export const titleLine = (t: string): string => oneLine(t).replace(/^[#>\-\s]+/, "");
 const pointLine = (p: { file: string; text: string }): string => `- ${oneLine(p.file)}: ${oneLine(p.text)}`;
 
 // Le texte lisible : pour le compte rendu de relecture et `forge ticket`. Un texte d'agent, cité.

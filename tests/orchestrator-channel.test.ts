@@ -1478,6 +1478,13 @@ test("follow-up: accepting a new ticket is refused when the adapter does not kee
   assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
 });
 
+test("follow-up: a multi-line title of the proposal is accepted as the one line the human was shown", async () => {
+  const { d, tickets } = await setup();
+  const id = await proposed(tickets, { ...PROPOSAL, title: "Tidy\n## the pager" });
+  await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).title, "Tidy ## the pager");
+});
+
 test("follow-up: points go to a ticket not yet started, and to no other", async () => {
   const { d, tickets } = await setup();
   const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });

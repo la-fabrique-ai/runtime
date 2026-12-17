@@ -45,7 +45,7 @@ import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { REPORT_AUTHOR } from "../../../../shared/src/ticket/review.ts";
-import { acceptedText, followUpDescription, followUpOf, refusedText } from "../../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, followUpDescription, followUpOf, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -1652,7 +1652,7 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
   if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
   const gesture = `fu-${f.comment}`;
-  const title = req.title === undefined ? f.title : req.title;
+  const title = req.title === undefined ? titleLine(f.title) : req.title;
   if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
     throw new ChannelError(`follow-up-accept: title must be one line of at most ${TITLE_MAX} bytes`);
   }
