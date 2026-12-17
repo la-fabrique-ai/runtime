@@ -83,7 +83,7 @@ rebase mission, in order:
 | a clone with tracked changes, or a missing/unreadable clone | `:1502-1511` | commit or discard, converge (host), retry; the agent can act |
 | report file older than the mission | `containers/common/forge-team:241-258` | write it again in a fresh folder |
 | **nothing committed beyond the base** | `:1527` | **none.** `ask` is the only call accepted without a commit (`:1527` tests `op === "done"` only), and it hands the sub-task to the human as a question; that is not "nothing to do" |
-| rebase not standing on its base | `:1537` | the agent rebases again; but a rebase whose commits were all skipped fails the previous row first |
+| rebase not standing on its base | `:1529-1535` | the agent rebases again; but a rebase whose commits were all skipped fails the previous row first |
 | **a fix with no commit beyond the team mirror's branch** | `:1545` | **none**, same as above ("a fix adds its own commits") |
 
 So two refusals leave no exit: "nothing committed" (a development whose
@@ -149,7 +149,7 @@ commits are in the team mirror (`handBack` copies the branch when `ahead`,
   line that names only the ticket). Nothing the Pilot says is applied
   without the human's yes in `forge` or the console.
 - Executors: the "return as without object" gesture is an **executor verb**
-  of the host API (`VERBS.executor`, `missions.ts:121`), like `done` and
+  of the host API (`VERBS.executor`, `missions.ts:122`), like `done` and
   `ask`: the host reads the caller's own held mission (`:1485`), so an
   executor can only end the mission it holds, never another sub-task or
   ticket. No new boundary: it goes through the same journal and cursor as
