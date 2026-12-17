@@ -132,6 +132,18 @@ test("every pull request merged: the ticket is done; --json is one versioned lin
   assert.equal(pass.ticketsError, null);
 });
 
+// T-28.2, round two: a ticket on two repositories, one behind, is named once, beside that one.
+test("a ticket on two repositories is named only beside the one that is behind", async () => {
+  const t = { id: "T-8", title: "w", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+    repositories: ["web", "api"], dependsOn: [{ id: "T-1", status: "done", satisfied: true }], retained: true, mirrorWait: "api: its mirror is behind" };
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), hostSays("tickets-read", line({ tickets: [t], problems: [] })),
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  const said = ctx.out_lines.join("\n");
+  assert.equal(said.match(/T-8/g)?.length, 1);
+  assert.match(said, /api: nothing to do.*T-8 is held back/);
+});
+
 test("gh logged out: the repositories are refreshed, no pull request read and no pr-states sent", async () => {
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
     { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });

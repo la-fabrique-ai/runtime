@@ -250,7 +250,10 @@ async function heldBack(ctx: Context, host: LaptopHost): Promise<Map<string, str
     for (const t of reply.tickets) {
       // Only a ticket the mirror alone holds: one that still waits for another ticket is not lifted by a refresh.
       if (t.retained !== true || !(t.dependsOn ?? []).every((x) => x.satisfied)) continue;
-      for (const name of t.repositories ?? []) out.set(name, [...(out.get(name) ?? []), t.id]);
+      // Named only beside the repository that is behind: the host's `mirrorWait` begins with its name.
+      for (const name of t.repositories ?? []) {
+        if (t.mirrorWait?.startsWith(`${name}:`)) out.set(name, [...(out.get(name) ?? []), t.id]);
+      }
     }
   } catch {}
   return out;
