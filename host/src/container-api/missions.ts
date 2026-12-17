@@ -1074,6 +1074,8 @@ export const GUARD_LOOK = { looks: 10, everyMs: 1_000 };
 export async function clearStaleLocks(
   ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number } = GUARD_LOOK,
 ): Promise<string[]> {
+  // Un `ps` lent ne rallonge pas l'attente : passé ce délai, le regard en cours est le dernier.
+  const until = Date.now() + look.looks * look.everyMs * 1.5;
   for (let i = 0; ; i++) {
     const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "etimes=", "-o", "comm="], { timeoutMs: STATUS_MS });
     if (ps.timedOut || ps.code !== 0) {
@@ -1089,7 +1091,7 @@ export async function clearStaleLocks(
       throw new CloneFault(`a git is still running in ${to} (${names}) and has been for more than ${READ_GIT_MAX_S} s, longer than a read by forge lasts: nothing is touched; ` +
         `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
     }
-    if (i + 1 >= look.looks) {
+    if (i + 1 >= look.looks || Date.now() >= until) {
       throw new CloneFault(`${PROBABLY_A_READ}: a git (${names}) started less than ${READ_GIT_MAX_S} s ago keeps running in ${to}, ` +
         `seen ${look.looks} times in ${Math.round(look.looks * look.everyMs / 1000)} s: nothing is touched, the next try looks again`);
     }
