@@ -719,17 +719,25 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (current.fields["studio-id"] !== uuid || current.fields["studio-origin"] !== origin) {
         throw new StudioBaseError("Studio key: the ticket's provenance changed.");
       }
-      if (current.fields["studio-key"] === key && current.fields["studio-backlog"] === backlog) return false;
       const next = { "studio-key": key, "studio-backlog": backlog };
-      replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
-      // Le reçu garde la même identité : sans cela, une restauration du ticket
-      // redonnerait l'ancienne clé.
+      let changed = false;
+      // Le reçu d'abord : un arrêt entre les deux écritures laisse le ticket à
+      // l'ancienne clé, et la passe suivante reprend. Le reçu garde la même
+      // identité, sans quoi une restauration du ticket redonnerait l'ancienne clé.
       const receipt = join(receipts(origin), uuid + ".md");
       if (existsSync(receipt)) {
         const r = readDocument(receipt);
-        if (r.fields["studio-id"] === uuid && r.fields.id === ticket) replaceFile(receipt, formatDocument({ ...r.fields, ...next }, r.body));
+        if (r.fields["studio-id"] === uuid && r.fields.id === ticket &&
+            Object.entries(next).some(([k, v]) => r.fields[k] !== v)) {
+          replaceFile(receipt, formatDocument({ ...r.fields, ...next }, r.body));
+          changed = true;
+        }
       }
-      return true;
+      if (Object.entries(next).some(([k, v]) => current.fields[k] !== v)) {
+        replaceFile(path, formatDocument({ ...current.fields, ...next }, current.body));
+        changed = true;
+      }
+      return changed;
     },
     recoverStudioImports(origin) {
       try {
