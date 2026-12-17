@@ -1970,6 +1970,13 @@ test("tell: an accepted tell is journaled like the other verbs that act (who, wh
 const lockScripts = () => ctx.calls.filter((c) => c.includes("-e") && c.some((a) => a.includes("index.lock")));
 const prepareCalls = () => joined().filter((c) => c.includes(`${GIT} fetch`) || c.includes(`${GIT} switch`));
 
+test("pilot-rest: a verb of the control only, and busy is a boolean", async () => {
+  setup([]);
+  assert.deepEqual(await call(E1, { op: "pilot-rest", busy: false }), { ok: false, error: "pilot-rest is not a verb of the executor container" });
+  assert.equal((await call(CONTROL, { op: "pilot-rest", busy: "no" })).ok, false);
+  assert.equal((await call(CONTROL, { op: "pilot-rest", busy: false, extra: 1 })).ok, false);
+});
+
 test("an orphan git lock is cleared before the clone is prepared, the mission starts, the host says what it removed", async () => {
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   locksRemoved[E1] = [".git/index.lock"];

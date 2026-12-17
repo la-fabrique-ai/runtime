@@ -22,7 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
-import { clearRestState, hasQueued, pendingRestart, queueNotice, restDecision, restedFor, restarting, setPendingRestart, setRestarting, takeQueued, type RestReason } from "./pilot-rest.ts";
+import { clearRestState, hasQueued, noteTold, toldRecently, pendingRestart, queueNotice, restDecision, restedFor, restarting, setPendingRestart, setRestarting, takeQueued, type RestReason } from "./pilot-rest.ts";
 
 export { PilotRefusal };
 
@@ -166,13 +166,13 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
 export type RestOutcome = "none" | "waiting" | "restarted";
 export async function restPilot(ctx: Context, busy: boolean, now: number = Date.now()): Promise<{ outcome: RestOutcome; due: RestReason | null }> {
   const info = await sessionInfo(ctx, CONTROL, 7_000);
-  const resting = info.state === "idle" || info.state === "done";
+  const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now);
   if (pilotSessionAbsent(info.state) || info.state === "unknown") return { outcome: "none", due: pendingRestart() };
   if (resting && hasQueued()) await drainQueued(ctx);
   const { due, go } = restDecision({
     stale: pilotInstructionsStale(),
     ageMs: info.createdMs === undefined ? undefined : now - info.createdMs,
-    state: info.state, restedForMs: restedFor(resting, now), busy,
+    state: resting ? info.state : "working", restedForMs: restedFor(resting, now), busy,
   });
   setPendingRestart(due);
   if (due === null) return { outcome: "none", due };
@@ -255,6 +255,7 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
   }
   async function deliver(): Promise<SendResult | "changed"> {
     try {
+      noteTold();
       await typeNotice(sessionCtx, CONTROL, notice, destination, budget?.remaining);
       return "told";
     } catch (error) {

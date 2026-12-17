@@ -924,3 +924,12 @@ test("a line for the Pilot that arrives during the restart reaches the new sessi
   assert.equal(sends(ctx).length, 1, "never twice");
   setRestarting(false);
 }));
+
+test("a line forge just typed delays the restart: the tool's idle state lags behind it", withProject(async () => {
+  markPilotInstructionsStale();
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  await restPilot(ctx, false, 0); // at rest since 0: long enough
+  await tellPilot(ctx, "[forge] hello");
+  assert.equal((await restPilot(ctx, false, Date.now())).outcome, "waiting", "the line was typed less than a minute ago");
+  assert.deepEqual(runs(ctx), []);
+}));

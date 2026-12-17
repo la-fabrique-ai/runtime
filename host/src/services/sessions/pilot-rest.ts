@@ -1,7 +1,7 @@
 // La reprise du Pilote « au repos » (T-31) : ce que l'hôte lit pour décider qu'il repart sur une
 // session neuve, sans se fier à ce que le Pilote affirme. Seul le code décide ; rien ici ne parle au
 // Pilote. Les fichiers sont dans le dossier de données de l'API, à côté du marqueur des consignes.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { apiDataDir } from "../config/paths.ts";
 import type { SessionState } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
@@ -94,9 +94,14 @@ export function queueNotice(line: string): void {
 }
 // Rend les lignes gardées et vide le fichier : ce qui n'est pas tapé se remet par `queueNotice`.
 export function takeQueued(): string[] {
+  // Renommé d'abord : une ligne gardée pendant la lecture va dans un fichier neuf, jamais perdue.
+  const taken = file(PENDING) + ".taking";
   let text: string;
-  try { text = readFileSync(file(PENDING), "utf8"); } catch { return []; }
-  rmSync(file(PENDING), { force: true });
+  try {
+    renameSync(file(PENDING), taken);
+    text = readFileSync(taken, "utf8");
+  } catch { return []; }
+  rmSync(taken, { force: true });
   const lines: string[] = [];
   for (const l of text.split("\n")) {
     if (l === "") continue;
@@ -108,3 +113,20 @@ export function takeQueued(): string[] {
   return lines;
 }
 export const hasQueued = (): boolean => existsSync(file(PENDING));
+
+// Le dernier instant où forge a tapé une ligne au Pilote : l'état `idle` d'hc se met à jour par les
+// hooks de l'outil, un instant après la ligne ; un départ trop proche d'une ligne n'a pas lieu.
+const TOLD = "pilot-last-told";
+export const TELL_SETTLE_MS = 60_000;
+export function noteTold(now: number = Date.now()): void {
+  mkdirSync(apiDataDir(), { recursive: true });
+  writeFileSync(file(TOLD), String(now));
+}
+export function toldRecently(now: number): boolean {
+  try {
+    const at = Number(readFileSync(file(TOLD), "utf8"));
+    return Number.isFinite(at) && now - at < TELL_SETTLE_MS;
+  } catch {
+    return false;
+  }
+}
