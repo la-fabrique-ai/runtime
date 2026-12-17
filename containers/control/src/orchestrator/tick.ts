@@ -742,10 +742,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
     const s = picture.find((p) => p.ticket.id === m.ticket)?.subtasks.find((x) => x.id === m.subtask);
     if (!s) continue;
-    if (s.status === "done") {
-      // Sous-tâche finie, exécuteur jamais libéré (release perdu) : on le libère.
-      await releaseRun(tickets, host, report, ex.name, m.ticket);
-      ex.mission = null;
+    if (s.status === "done" || s.status === "cancelled") {
+      // Sous-tâche finie, ou annulée par l'humain dont la libération a échoué (`cancel-subtask`),
+      // exécuteur jamais libéré (release perdu) : on le libère, à chaque tour tant qu'il la tient.
+      try {
+        await releaseRun(tickets, host, report, ex.name, m.ticket);
+        ex.mission = null;
+      } catch (e) {
+        if (!local(e) && !(e instanceof HostError)) throw e;
+        say(report, e instanceof HostError ? "host-error" : codeOf(e), `${m.ticket}: ${s.id} is ${s.status}, ${ex.name} not released: ${message(e)}`);
+      }
     } else if (s.status === "ready") {
       // Tenue mais `ready` : l'hôte a accepté un assign dont la réponse s'est perdue.
       try {

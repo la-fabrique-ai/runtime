@@ -694,6 +694,24 @@ test("no-object: the reason is written in the ticket, the sub-task closed, the e
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 1);
 });
 
+// T-48.18, règle 3 : un `cancel-subtask` dont la libération a échoué laisse l'exécuteur sur une sous-tâche annulée.
+test("a cancelled sub-task still held by an executor: released next turn, tried again every turn while it is held", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const failing = host.release.bind(host);
+  host.release = async () => { throw new HostError("a is busy"); };
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(r.problems.some((p) => p.text.includes("T-2.1 is cancelled")), JSON.stringify(r.problems));
+  assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask, "T-2.1");
+  host.release = failing;
+  await turn({ tickets, host, cursor });
+  assert.ok(host.calls.includes("release a"));
+  assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask ?? null, null);
+});
+
 // T-48.6, règle 3 : la question ouverte d'une sous-tâche rendue sans objet ne retient plus le ticket.
 test("no-object: the sub-task's open request is answered, so the ticket is no longer waiting and goes to qa", async () => {
   const { tickets } = await setup();
