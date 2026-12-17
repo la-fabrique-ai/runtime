@@ -19,7 +19,7 @@ An executor has four verbs, through the command `forge-team`:
 
 | Command | What it does |
 |---|---|
-| `forge-team done` | The mission is finished: the host checks that `agent/<sub-task>` has commits beyond its base, copies it to the agents' mirror and records it. A QA's `done` takes `--qa-report-file <json>` (verdict, defects, what it ran) and, for an ok, `--pr-texts-file <json>`: `[{"subtask","title","body"}]`, the title and body of the pull request of each sub-task to ship, one each, none for a fix; only the QA of the ticket gives them, a ko gives none, and an ok without the text of a sub-task still to ship is refused (the QA runs again) |
+| `forge-team done` | The mission is finished: the host checks that `agent/<sub-task>` has commits beyond its base, copies it to the agents' mirror and records it. A QA's `done` takes `--qa-report-file <json>` (verdict, defects, what it ran, and the stack review with its optional fields: `review`, `required`, `attention`, `followUp`; see [reading](reading.md#the-qa-report)) and, for an ok, `--pr-texts-file <json>`: `[{"subtask","title","body"}]`, the title and body of the pull request of each sub-task to ship, one each, none for a fix; only the QA of the ticket gives them, a ko gives none, and an ok without the text of a sub-task still to ship is refused (the QA runs again) |
 | `forge-team ask` | A question for you (on stdin): the work in progress is handed back with it, the executor is released and the sub-task resumes with your answer |
 | `forge-team no-object` | The sub-task has nothing left to change (its target is already in its base, the code a fix was to change is gone, a rebase kept no commit). The reason is on stdin; the host refuses a clone with uncommitted tracked changes, and any mission but the one the executor holds. The orchestrator writes the reason on the ticket, closes the sub-task as without object and releases the executor; the ticket goes on. A QA mission cannot use it. The refusal of `done` for "nothing committed" names it |
 | `forge-team status` | The mission the executor holds, or none |
@@ -128,6 +128,10 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   `forge team up` refuses them, named. Remove each with
   `forge team remove <executor>` (its workspace stays), then run
   `forge team up` again.
+
+### What the QA's stack review costs
+
+The QA reads the whole stack with a sub-agent inside its own mission: no second executor and no second assignment. Measured on the largest real stack of the team mirror (12 commits, 48 files, a 259 KB diff), one read took about two minutes, 127,000 tokens, and added about 14 MiB to the executor's memory: it reads files and runs nothing, so it does not compete with the checks the QA runs one at a time. A stack too large for one reader is read one sub-task at a time. The review runs under the QA role's model (`forge agents set qa …`; [project](project.md#choose-the-agent-claude-code-codex-or-opencode)): choose your most capable one, since this is the step where a mistake costs the most.
 
 ### What a VM costs
 
