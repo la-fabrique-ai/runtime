@@ -14,6 +14,7 @@ import { recordBase } from "../src/services/git/repo-base.ts";
 import { home, inControl, project, PROJECT, RULES, useHome } from "../../tests/lib/control-fixture.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import { answerLine } from "../src/workstation-api/server.ts";
+import { forgetCloneStates } from "../src/container-api/missions.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
 
@@ -206,6 +207,8 @@ test("status: the orchestrator of a control that does not answer in time is unkn
 });
 
 test("status warns of a free executor whose clone has tracked changes, naming it and the clone; a busy one is not looked at", async () => {
+  // Un état gardé par un test précédent pour le même exécuteur ne doit pas masquer la lecture de celui-ci.
+  forgetCloneStates("agent-executor-1");
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
