@@ -74,7 +74,10 @@ export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"
 # programme tourne sans. Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris tel quel : il serait
 # un dossier que ce contrôle n'a pas vu.
 cache_dir_safe() {
-  local start="$1" dir="$1" info owner mode
+  local start dir info owner mode
+  # le chemin réel : un lien dans la chaîne ne cache pas les parents de sa cible
+  start="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
+  dir="$start"
   while :; do
     info="$(stat -c '%u %a' -- "$dir" 2>/dev/null)" || return 1
     owner="${info% *}"
