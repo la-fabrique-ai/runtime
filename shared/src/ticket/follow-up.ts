@@ -42,8 +42,9 @@ function parse(body: string): QaFollowUp | null {
 export type FollowUpState = "pending" | "accepted" | "refused";
 export type StoredFollowUp = QaFollowUp & { comment: string; at: string; event: string; state: FollowUpState; ticket: string | null };
 
-// La dernière proposition du ticket et ce que l'humain en a fait, ou null.
-export function followUpOf(comments: Comment[]): StoredFollowUp | null {
+// Toutes les propositions du ticket, dans l'ordre, chacune avec ce que l'humain en a fait.
+export function allFollowUps(comments: Comment[]): StoredFollowUp[] {
+  const all: StoredFollowUp[] = [];
   let last: StoredFollowUp | null = null;
   for (const c of comments) {
     if (c.author !== FOLLOW_UP_AUTHOR || c.kind !== "note") continue;
@@ -52,7 +53,10 @@ export function followUpOf(comments: Comment[]): StoredFollowUp | null {
     const m = PROPOSED.exec(head);
     if (m) {
       const f = parse(lines.slice(1).join("\n"));
-      if (f !== null) last = { ...f, comment: c.id, at: c.at, event: m[1]!, state: "pending", ticket: null };
+      if (f !== null) {
+        last = { ...f, comment: c.id, at: c.at, event: m[1]!, state: "pending", ticket: null };
+        all.push(last);
+      }
       continue;
     }
     const a = ACCEPTED.exec(head);
@@ -64,7 +68,17 @@ export function followUpOf(comments: Comment[]): StoredFollowUp | null {
     const r = REFUSED.exec(head);
     if (r && last !== null && r[1] === last.comment && last.state === "pending") last.state = "refused";
   }
-  return last;
+  return all;
+}
+
+// La dernière proposition du ticket et ce que l'humain en a fait, ou null.
+export const followUpOf = (comments: Comment[]): StoredFollowUp | null => allFollowUps(comments).at(-1) ?? null;
+
+// Les fichiers déjà portés par une proposition que l'humain a décidée (acceptée ou refusée) : une
+// QA suivante qui reformule ces points ne les propose pas une seconde fois (un accord créerait un
+// second ticket, un refus ne revient pas). Le fichier est la clé : une reformulation change le texte.
+export function decidedFiles(comments: Comment[]): Set<string> {
+  return new Set(allFollowUps(comments).filter((f) => f.state !== "pending").flatMap((f) => f.points.map((p) => p.file)));
 }
 
 // Le corps de la proposition tel que la dernière note le porte : une QA rejouée ou refaite

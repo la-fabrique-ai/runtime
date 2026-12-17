@@ -541,6 +541,9 @@ ticket and shown in the review report, in `forge ticket <id>` and in the console
 is created until you accept it (`forge ticket <id> follow-up accept`, or the console). Accepted, it becomes a `todo`
 ticket of the same repositories that waits for this one, so it starts from it; or, when the proposal names a `todo`
 ticket not yet started, the points are added to it. Refused, nothing is created and the points stay in the report.
+A QA that says ko keeps its proposal too (the fixes are created, the minor points are not lost); the next QA is given the
+last proposal and what became of it, and takes it up, completes it or withdraws it. A later QA that proposes again points
+of a file already in an accepted or refused proposal does not get them proposed a second time.
 
 ## Your review
 

@@ -13,7 +13,7 @@ import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/p
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
-import { followUpOf, lastProposedBody, proposedText } from "../../../../shared/src/ticket/follow-up.ts";
+import { decidedFiles, followUpOf, lastProposedBody, proposedText } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -1272,10 +1272,16 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
 // La proposition de ticket de suite de la QA (T-52), gardée en note `[forge follow-up]` de l'orchestrateur :
 // un texte d'agent que seul l'humain transforme en ticket, jamais l'orchestrateur. La même proposition que la
 // dernière écrite (une QA rejouée, ou refaite après un « non ») n'est pas réécrite. Une QA qui repasse
-// sans proposition garde la précédente : l'humain l'a peut-être sous les yeux.
-async function writeFollowUp(tickets: Connector, ticket: string, event: string, f: QaFollowUp): Promise<void> {
-  const text = proposedText(event, f);
+// sans proposition garde la précédente : l'humain l'a peut-être sous les yeux. Écrite aussi quand le
+// verdict est ko (les correctifs sont créés, les points mineurs ne se perdent pas). Les points d'un
+// fichier déjà porté par une proposition acceptée ou refusée sont retirés (un doublon reformulé) ;
+// s'il n'en reste aucun, rien n'est écrit.
+async function writeFollowUp(tickets: Connector, ticket: string, event: string, f0: QaFollowUp): Promise<void> {
   const { comments } = await tickets.listComments({ ticket });
+  const done = decidedFiles(comments);
+  const f = { ...f0, points: f0.points.filter((p) => !done.has(p.file)) };
+  if (f.points.length === 0) return;
+  const text = proposedText(event, f);
   if (lastProposedBody(comments) === text.split("\n").slice(1).join("\n")) return;
   await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
 }
@@ -1478,7 +1484,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
-  if (qa.followUp !== undefined && outcome !== "fixes") await writeFollowUp(tickets, ev.ticket, String(ev.id), qa.followUp);
+  if (qa.followUp !== undefined) await writeFollowUp(tickets, ev.ticket, String(ev.id), qa.followUp);
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   let entered = false;
   if (outcome === "fixes") {
@@ -2037,7 +2043,7 @@ async function launchQa(
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
     const noObject = noObjectsOf(comments);
     const ships = toShip(subtasks, mergedOf(comments));
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject }), files, briefs, ships };
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, followUp: followUpOf(comments) }), files, briefs, ships };
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);

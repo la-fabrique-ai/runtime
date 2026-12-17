@@ -17,7 +17,7 @@ import { clearWaits, fileCursor, MAX_RELEASE_FAILURES, PREPARE_ASIDE_MS, PREPARE
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
-import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, followUpOf, refusedText } from "../../../shared/src/ticket/follow-up.ts";
 import { reviewOf } from "../../../shared/src/ticket/review.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -1113,11 +1113,38 @@ test("QA ok avec une proposition de suite : gardée une fois, montrée au rappor
   assert.equal((await tickets.listTickets({})).tickets.some((t) => t.title === "Minor points"), false);
 });
 
-test("QA ko qui crée des correctifs : la proposition de suite n'est pas écrite", async () => {
+const allTexts = async (tickets: Connector) => (await tickets.listSubtasks({ ticket: "T-2" })).filter((x) => x.status !== "cancelled").map((x) => ({ subtask: x.id, title: `feat: ${x.id}`, body: `Body of ${x.id}` }));
+test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la proposition reste en attente et visible", async () => {
   const { tickets, host, cursor } = await inQa();
   host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
   await turn({ tickets, host, cursor });
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments), null);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)?.state, "pending");
+  await backInQa(tickets, host);
+  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets) });
+  await turn({ tickets, host, cursor });
+  const { comments } = await tickets.listComments({ ticket: "T-2" });
+  assert.equal(followUpOf(comments)?.state, "pending");
+  assert.match(reviewOf(comments)!.text, /## Follow-up proposal[\s\S]*docs\/a\.md: align/);
+});
+
+test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {
+  for (const decision of ["refused", "accepted"]) {
+    const { tickets, host, cursor } = await inQa();
+    host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+    await turn({ tickets, host, cursor });
+    const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+    await tickets.addComment({
+      ticket: "T-2", author: "orchestrator", kind: "note",
+      text: decision === "refused" ? refusedText(first.comment) : acceptedText(first.comment, "T-9"),
+    });
+    await backInQa(tickets, host);
+    host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: { ...FOLLOW, title: "Same, reworded", points: [{ file: "docs/a.md", text: "make it consistent" }] } });
+    await turn({ tickets, host, cursor });
+    const { comments } = await tickets.listComments({ ticket: "T-2" });
+    assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1, decision);
+    assert.equal(followUpOf(comments)?.state, decision);
+  }
 });
 
 test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne change rien", async () => {
