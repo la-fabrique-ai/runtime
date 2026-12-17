@@ -20,12 +20,15 @@ export type MissionSpec = {
   // Les fichiers de brief du ticket (`<jeu>/<chemin>`, 50 au plus), que l'hôte
   // copie de son propre dossier des briefs dans l'exécuteur (spec des briefs, §6.5).
   briefs: string[];
+  // Une QA seulement (T-49) : les sous-tâches à livrer, dont elle dépose le texte de PR ; l'hôte
+  // refuse au `done` un ok qui n'en nomme pas une. Absent : l'hôte ne vérifie pas la pile.
+  ships?: string[];
 };
 
 // Les fichiers de mission du ticket, copiés tels quels (null : absent).
 export type MissionFiles = { spec: string | null; answers: string | null; split: string | null };
 
-export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs">;
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
 // `paused` : un exécuteur que l'humain a mis en pause (forge team pause), son

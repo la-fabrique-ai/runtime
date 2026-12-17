@@ -80,6 +80,10 @@ export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 
 // La mission tenue par un exécuteur : le JSON d'une HeldMission, absent quand il est libre.
 export const MISSION_KEY = "user.forge.mission";
+// La pile à livrer d'une mission de QA (T-49) : les sous-tâches dont la QA doit déposer le
+// texte de la pull request, en JSON ; posée à l'assign, retirée avec la mission. L'hôte ne
+// tient pas la pile des tickets : c'est l'orchestrateur qui la donne, et `done` la lit.
+export const QA_SHIPS_KEY = "user.forge.qa-ships";
 
 export type MissionRequest =
   | { op: "status" }
@@ -212,7 +216,7 @@ function parseSeenBranches(v: unknown): { repository: string; branch: string }[]
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
   // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs"]);
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -238,8 +242,19 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
   return {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
-    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs),
+    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs), ships: parseShips(v.ships, m.kind, m.ticket),
   };
+}
+
+// La pile à livrer d'une QA : des sous-tâches du ticket, une fois chacune ; seule une QA en a.
+function parseShips(v: unknown, kind: string, ticket: string): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (kind !== "qa") throw new ForgeError("assign: mission.ships goes with a QA mission only");
+  if (!Array.isArray(v) || v.length > PR_TEXTS_MAX || new Set(v).size !== v.length ||
+    !v.every((x) => isSubtaskId(x) && x.slice(0, x.indexOf(".")) === ticket)) {
+    throw new ForgeError(`assign: mission.ships must be a list of at most ${PR_TEXTS_MAX} different sub-tasks of ${ticket}`);
+  }
+  return v as string[];
 }
 
 // Les chemins des briefs d'une mission : 0 à 50, chacun `<jeu>/<chemin>`.
@@ -550,6 +565,8 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (seen.has(subtask)) throw new ForgeError(`done: ${where}: ${subtask} has two texts: the QA of the ticket gives one`);
     seen.add(subtask);
     if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
+    if (/^\s*(#|title:)/i.test(title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
     if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
     checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
     if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
@@ -961,6 +978,12 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   }
   await mustSucceed("record the mission",
     inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
+  if (m.kind === "qa" && m.ships !== undefined) {
+    await mustSucceed("record the stack of the QA",
+      inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
+  } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+  }
   // Claude Code reçoit l'id de sa conversation ; une autre session (Codex, OpenCode) laisse sa
   // marque sans id, pour qu'un passage ne prenne jamais la consommation d'une session d'avant.
   const sessionId = profile.agent === "claude" ? randomUUID() : null;
@@ -976,6 +999,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
     await resetMissionFiles(ctx, to).catch(() => {});
     throw e;
   }
@@ -1463,6 +1487,9 @@ async function release(ctx: Context, to: string): Promise<void> {
     await mustSucceed("clear the mission",
       inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
   }
+  if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+  }
   // Un exécuteur en pause est arrêté : sa session n'est plus à reprendre (sa
   // mission vient de partir), et il n'y a rien à arrêter ni à vider dedans ;
   // le prochain assign remplace ses fichiers de mission.
@@ -1739,6 +1766,18 @@ async function handBack(
   if (req.op === "done" && m.kind === "qa") {
     if (req.qa === null) throw new ForgeError("a QA mission ends with forge-team done --qa-report-file <file>");
     qa = parseQaReport(req.qa, m.ticket, d.secrets);
+    // Un ok sans le texte d'une sous-tâche de la pile est refusé ici, avec la sous-tâche nommée :
+    // l'agent complète et redépose, sans que la QA soit rejouée.
+    if (qa.verdict === "ok") {
+      let ships: unknown;
+      try { ships = JSON.parse(await configRead(d.ctx, caller.name, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { ships = null; }
+      if (Array.isArray(ships) && ships.every((x) => typeof x === "string")) {
+        const missing = (ships as string[]).filter((id) => !(qa!.prs ?? []).some((t) => t.subtask === id));
+        if (missing.length > 0) {
+          throw new ForgeError(`done: qa.prs: the pull request text of ${missing.join(", ")} is missing: give its title and description (forge-team done --pr-texts-file), then report done again`);
+        }
+      }
+    }
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }

@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -1254,6 +1254,9 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.throws(ok([text({ body: "x".repeat(20_001) })]), /body is longer than 20000/);
   assert.throws(ok([text({ body: " " })]), /qa\.prs\[0\]\.body must be a non-empty string/);
   assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
+  // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
+  assert.throws(ok([text({ title: "# feat: x" })]), /qa\.prs\[0\]\.title must be the title itself.*starts with #/);
+  assert.throws(ok([text({ title: "Title: feat: x" })]), /qa\.prs\[0\]\.title must be the title itself/);
   assert.throws(ok([text({ extra: 1 })]), /unknown field: "extra"/);
   assert.throws(ok(Array.from({ length: 51 }, (_, i) => text({ subtask: `T-1.${i + 1}` }))), /at most 50 texts/);
   assert.deepEqual(ok([text()])().prs, [text()]);
@@ -1268,6 +1271,23 @@ test("a dev done cannot carry pull request texts: only the QA of a ticket deposi
   assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), { ok: false, error: "this is not a QA mission" });
   hold(E1, held({ kind: "qa", ticket: "T-2", subtask: "T-2.2", branch: "agent/T-2.2", base: "agent/T-2.1" }));
   refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
+});
+
+// T-49 (règle 2) : la pile de la mission de QA est tenue par l'hôte, qui refuse au done un ok sans
+// le texte d'une de ses sous-tâches, en la nommant ; un ok complet passe.
+test("a QA ok without the text of a sub-task of its stack is refused at done, naming it; a complete ok passes", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  keys(E1)[QA_SHIPS_KEY] = JSON.stringify(["T-1.1", "T-1.2"]);
+  setup([]);
+  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs });
+  refused(await call(E1, { op: "done", qa: ok([PRS[0]]) }), /qa\.prs: the pull request text of T-1\.2 is missing/);
+  assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
+});
+
+test("a QA assign records its stack, and one that is not a QA's or not the ticket's is refused", () => {
+  const assign = (m: unknown) => () => parseMissionRequest(JSON.stringify({ op: "assign", to: E1, mission: m }), "control", []);
+  assert.throws(assign(spec({ ships: ["T-1.1"] })), /ships goes with a QA mission only/);
+  assert.throws(assign(spec({ kind: "qa", ships: ["T-2.1"] })), /mission\.ships must be a list/);
 });
 
 const qaHeld = () => held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });

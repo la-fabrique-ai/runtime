@@ -1825,11 +1825,14 @@ async function launchQa(
     const briefs = briefsOf(store, q.ticket.id);
     // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
     // Sauf celles d'une sous-tâche rendue sans objet : leur réponse est celle de forge, pas une décision de l'humain.
-    const cancelled = new Set((await tickets.listSubtasks({ ticket: q.ticket.id })).filter((x) => x.status === "cancelled").map((x) => x.id));
+    const subtasks = await tickets.listSubtasks({ ticket: q.ticket.id });
+    const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !cancelled.has(r.subtask!));
     // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
-    const noObject = noObjectsOf((await tickets.listComments({ ticket: q.ticket.id })).comments);
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject }), files, briefs };
+    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+    const noObject = noObjectsOf(comments);
+    const ships = toShip(subtasks, mergedOf(comments));
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject }), files, briefs, ships };
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
