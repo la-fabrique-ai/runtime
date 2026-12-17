@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { clearStaleLocks, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -21,6 +21,7 @@ import { markPushed, markPushReceived } from "../host/src/services/project/pushe
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
+import { isReadRefusal, PROBABLY_A_READ } from "../shared/src/ticket/prepare-messages.ts";
 import { BASE_CONTAINS_MAX } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
@@ -69,6 +70,8 @@ let hangs: string[];
 // Avant de préparer un clone, l'hôte regarde si un git tourne (`ps`) puis lève les verrous orphelins
 // (un script dans la VM) : par container, les processus que `ps` rend et les verrous que le script retire.
 let processes: Record<string, string>;
+// Des réponses de `ps` servies une à une avant `processes` : l'exécuteur change d'un regard à l'autre.
+let psQueue: Record<string, string[]>;
 let locksRemoved: Record<string, string[]>;
 
 function setup(rules: ExecRule[] = []): void {
@@ -84,7 +87,8 @@ function setup(rules: ExecRule[] = []): void {
     const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
     if (argv.includes("comm=")) {
       ctx.calls.push(argv);
-      return processes[container] === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: processes[container] ?? "bash\nps\n", stderr: "" };
+      const out = psQueue[container]?.shift() ?? processes[container];
+      return out === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: out ?? "bash\nps\n", stderr: "" };
     }
     if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
       ctx.calls.push(argv);
@@ -131,6 +135,7 @@ beforeEach(() => {
   lsOut = {};
   hangs = [];
   processes = {};
+  psQueue = {};
   locksRemoved = {};
   setup();
 });
@@ -1960,13 +1965,48 @@ test("an orphan git lock is cleared before the clone is prepared, the mission st
 
 test("a git still running in the executor: no lock touched, nothing prepared, the refusal says so and the key stays empty", async () => {
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
-  processes[E1] = "bash\ngit\nps\n";
+  processes[E1] = "    1 bash\n  300 git\n    0 ps\n";
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
   assert.equal(r.ok, false);
   assert.match(r.error, /cannot prepare the clone of web: a git is still running in agent-executor-1/);
+  assert.equal(isReadRefusal(r.error), false, "a git older than any read is a real git: it counts against the executor");
+  assert.equal(psCalls(), 1, "an old git is refused at once, no waiting");
   assert.equal(lockScripts().length, 0);
   assert.equal(prepareCalls().length, 0);
   assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+// T-58.2 : le bug arrivé. Un `git status` de forge (jeune, court) en cours au moment de la préparation
+// ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
+const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
+const QUICK = { looks: 4, everyMs: 1 };
+
+test("a read by forge running while the guard looks does not stop the preparation: it looks again, then clears", async () => {
+  setup();
+  psQueue[E1] = ["    1 bash\n    1 git\n", "    2 git\n", "    0 ps\n"];
+  locksRemoved[E1] = [".git/index.lock"];
+  assert.deepEqual(await clearStaleLocks(ctx, E1, "web", QUICK), [".git/index.lock"]);
+  assert.equal(psCalls(), 3);
+});
+
+// Frontière : un git qui reste là n'est jamais passé sous silence, et aucun verrou n'est retiré sous lui.
+test("a young git still there at the last look: refused as probably a read, nothing cleared, bounded looks; an old one is refused at the first", async () => {
+  setup();
+  processes[E1] = "    1 git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
+  assert.equal(psCalls(), QUICK.looks);
+  assert.equal(lockScripts().length, 0);
+  // Un git jeune au premier regard, vieux au suivant (l'agent en a un qui dure) : un vrai git.
+  setup();
+  psQueue[E1] = ["    1 git\n"];
+  processes[E1] = "   99 git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
+  assert.equal(lockScripts().length, 0);
+  // Un git sans âge lisible compte pour vieux.
+  setup();
+  processes[E1] = "git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
+  assert.equal(psCalls(), 1);
 });
 
 test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {

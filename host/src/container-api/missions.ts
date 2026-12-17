@@ -13,7 +13,7 @@
 import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
-import { prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
+import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
 import { pushedNote } from "../services/project/pushed.ts";
 import { randomUUID } from "node:crypto";
@@ -1057,15 +1057,43 @@ export function boundedNames(names: string[]): string[] {
 // précédente est finie, et un `ps` le vérifie juste avant), donc un verrou de git est orphelin et se retire. Un git
 // qui tourne, ou une sonde sans réponse, ne retire rien : la préparation échoue
 // avec ce motif, et la mission va à un autre exécuteur.
-export async function clearStaleLocks(ctx: Context, to: string, repository: string): Promise<string[]> {
-  const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "comm="], { timeoutMs: STATUS_MS });
-  if (ps.timedOut || ps.code !== 0) {
-    throw new CloneFault(`${to}: cannot tell whether a git runs there (ps failed or did not answer), so no git lock is cleared: look at ${to} with forge team status, then retry`);
-  }
-  const running = ps.stdout.split("\n").map((l) => l.trim()).filter((c) => /^git(-|$)/.test(c));
-  if (running.length > 0) {
-    throw new CloneFault(`a git is still running in ${to} (${[...new Set(running)].join(", ")}): nothing is touched; ` +
-      `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
+//
+// Les lectures de forge (`cloneStates`) lancent un `git status` dans l'exécuteur, depuis
+// plusieurs programmes de l'hôte : le garde ne les connaît ni par un nom ni par un argument
+// (l'agent les imiterait), ni par une mémoire d'un seul programme. Il se fonde sur ce qu'une
+// lecture ne peut pas faire : durer. Chaque git porte son âge (`etimes`, lu par `ps` dans
+// l'exécuteur, que l'agent ne règle pas) ; une lecture est coupée au plus tard à
+// STATUS_MS, donc un git plus vieux que READ_GIT_MAX_S est un vrai git : refus tout de suite,
+// compté contre l'exécuteur, conseil d'attendre ou d'arrêter. Un git plus jeune peut être
+// une lecture, ou le git d'un agent : rien n'est retiré tant qu'il tourne, mais le garde
+// regarde de nouveau, `looks` fois à `everyMs`, et ne conclut qu'à un instant sans git.
+// Toujours un git jeune au bout : refus « sans doute une lecture de forge », qui ne met
+// pas l'exécuteur de côté. L'attente est bornée (looks × everyMs) ; un verrou n'est jamais
+// retiré sous un git vu.
+export const GUARD_LOOK = { looks: 10, everyMs: 1_000 };
+export async function clearStaleLocks(
+  ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number } = GUARD_LOOK,
+): Promise<string[]> {
+  for (let i = 0; ; i++) {
+    const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "etimes=", "-o", "comm="], { timeoutMs: STATUS_MS });
+    if (ps.timedOut || ps.code !== 0) {
+      throw new CloneFault(`${to}: cannot tell whether a git runs there (ps failed or did not answer), so no git lock is cleared: look at ${to} with forge team status, then retry`);
+    }
+    // Un git sans âge lisible compte pour vieux : dans le doute, un vrai git.
+    const gits = ps.stdout.split("\n").map((l) => /^\s*(\d+)\s+(.*?)\s*$/.exec(l) ?? [l, "", l.trim()])
+      .map((m) => ({ age: m[1] === "" ? Infinity : Number(m[1]), comm: m[2] ?? "" }))
+      .filter((g) => /^git(-|$)/.test(g.comm));
+    if (gits.length === 0) break;
+    const names = [...new Set(gits.map((g) => g.comm))].join(", ");
+    if (gits.some((g) => g.age > READ_GIT_MAX_S)) {
+      throw new CloneFault(`a git is still running in ${to} (${names}) and has been for more than ${READ_GIT_MAX_S} s, longer than a read by forge lasts: nothing is touched; ` +
+        `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
+    }
+    if (i + 1 >= look.looks) {
+      throw new CloneFault(`${PROBABLY_A_READ}: a git (${names}) started less than ${READ_GIT_MAX_S} s ago keeps running in ${to}, ` +
+        `seen ${look.looks} times in ${Math.round(look.looks * look.everyMs / 1000)} s: nothing is touched, the next try looks again`);
+    }
+    await new Promise((res) => setTimeout(res, look.everyMs));
   }
   const dir = cloneDir(repository);
   const r = await execAsAgentArgv(ctx, to, ["node", "-e", LOCK_SCRIPT, dir], { timeoutMs: STATUS_MS });
@@ -1105,6 +1133,8 @@ export const INCUS_MS = 30_000;
 // (host-client.ts), le reste de l'assign doit y tenir.
 export const VM_START_MS = 60_000;
 export const STATUS_MS = 8_000;
+// Un git de lecture vit au plus STATUS_MS (`timeout` le coupe avant) : au-delà, ce n'est pas une lecture.
+export const READ_GIT_MAX_S = Math.ceil(STATUS_MS / 1000) + 2;
 // La liste des instances de `status` : un hôte chargé la sert lentement, et le
 // reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
 const LIST_MS = 20_000;

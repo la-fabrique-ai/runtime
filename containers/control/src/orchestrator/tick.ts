@@ -9,7 +9,7 @@ import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
 import type { Comment, Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
-import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
+import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, NoObjectEvent, HeldMission, MissionSpec, PrText, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
@@ -1598,7 +1598,8 @@ async function launch(
   } catch (e) {
     failed.add(s.id);
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    if (e instanceof HostError && isReadRefusal(e.message)) failed.add(unansweredBy(to)); // sans doute une lecture de forge : ni compté, ni signalé, ce tour-ci seulement hors du choix
+    else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
     else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     if (stillHeld) return false;
     try {
@@ -1843,7 +1844,8 @@ async function launchQa(
     cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    if (e instanceof HostError && isReadRefusal(e.message)) failed.add(unansweredBy(to)); // voir l'assign d'une sous-tâche
+    else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
     else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }

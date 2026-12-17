@@ -13,6 +13,7 @@ import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
@@ -2896,6 +2897,23 @@ test("trois préparations de suite en échec : a est mis de côté et signalé, 
   fail = false;
   t += PREPARE_ASIDE_MS;
   assert.equal((await tryA()).assigns, 1);
+  assert.equal(prep.has("a"), false);
+});
+
+// T-58.2 : un refus « sans doute une lecture de forge » ne met jamais l'exécuteur de côté, tant de fois soit-il répété ;
+// la mission reste donnée à un autre tour, et un vrai git qui traîne se compte toujours.
+test("un refus qui peut être une lecture de forge n'est pas compté : a reste essayé bien après trois refus", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = () => new HostError(`a: cannot prepare the clone of web: ${PROBABLY_A_READ}: a git (git) started less than 10 s ago keeps running in a`);
+  const prep = new Map();
+  const cursor = memCursor();
+  for (let i = 0; i < PREPARE_FAILURES_ASIDE + 2; i++) {
+    host.calls = [];
+    const r = await turn({ tickets, host, cursor, prep, refusals: new Map() });
+    assert.equal(host.calls.filter((c) => c.startsWith("assign a")).length, 1, `tour ${i + 1}`);
+    assert.equal(r.problems.some((p) => p.code === "executor-failing"), false);
+  }
   assert.equal(prep.has("a"), false);
 });
 
