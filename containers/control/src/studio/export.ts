@@ -108,8 +108,11 @@ export async function exportToStudio(settings: StudioSettings, db: MarkdownBase,
       backoff.set(ticket, { failures, until: now() + backoffDelay(failures) });
     }
   };
-  // D'abord les créations déjà commencées, avec leur commande gardée.
-  for (const pending of db.pendingStudioExports(settings.origin)) {
+  // D'abord les créations déjà commencées, avec leur commande gardée. Un recul
+  // dont la commande a disparu (refus, 409, fichier retiré à la main) s'oublie.
+  const pendings = db.pendingStudioExports(settings.origin);
+  for (const ticket of [...backoff.keys()]) if (!pendings.some((p) => p.ticket === ticket)) backoff.delete(ticket);
+  for (const pending of pendings) {
     const wait = backoff.get(pending.ticket);
     if (wait !== undefined && wait.until > now()) continue;
     try {
@@ -119,8 +122,8 @@ export async function exportToStudio(settings: StudioSettings, db: MarkdownBase,
       failed(pending.ticket, error);
     }
   }
-  // Une création qui attend son recul ou vient d'échouer ne bloque pas les
-  // suivantes ; les tickets neufs repartent à la passe suivante.
+  // Tant qu'une création incertaine attend son recul (jusqu'à une heure), les
+  // tickets neufs ne partent pas : son état est inconnu. L'import, lui, continue.
   if (uncertain || [...backoff.values()].some((w) => w.until > now())) return { problems };
 
   const candidates = db.studioExportCandidates(settings.origin, settings.repository).slice(0, MAX_PER_PASS);
