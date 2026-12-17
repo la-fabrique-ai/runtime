@@ -1155,15 +1155,19 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       const stale = states.findIndex((x) => !x.current);
       if (stale < 0) continue;
       touched.add(q.ticket.id);
-      // Tout replacé par le programme : la QA repasse toujours, le ticket y retourne.
-      if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
+      // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
+      // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
+      // Interrompu, le tour suivant retrouve le ticket en `qa` et la pile à finir de replacer ;
+      // si une branche va à un agent, `sendBack` le remet en `dev`.
       try {
         await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
         q.ticket.status = "qa";
       } catch (e) {
         if (!local(e)) throw e;
         say(report, codeOf(e), `${q.ticket.id}: to qa: ${message(e)}`);
+        continue;
       }
+      await replaceFrom(tickets, host, q, stale, report, held);
     }
   }
 }

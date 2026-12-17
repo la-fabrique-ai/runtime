@@ -1438,7 +1438,23 @@ test("a branch an executor holds is never replaced under it", async () => {
   host.executors[0].session = "working";
   await turn({ tickets, host, cursor });
   assert.deepEqual(host.replacedBranches, ["agent/T-2.1"]);
-  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // Back in qa already: a stop here never leaves a replaced stack in human-review without its QA.
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(host.assigned, []);
+});
+
+test("a ticket in human-review whose replacement is interrupted is already back in qa, and the next turn finishes it", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  host.failReplace = null;
+  host.replies.set("agent/T-2.1", replayedOut(1));
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
 });
 
 test("an unanswered replace changes nothing; a refusal of the host sends the branch to an agent, with its reason in the note", async () => {
