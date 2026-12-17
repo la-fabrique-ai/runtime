@@ -298,3 +298,19 @@ test("interrompu entre la réf et la fiche : la reprise ne rejoue rien et met la
   assert.equal(bare(team, "rev-parse", `refs/heads/${s.branch}`), tip);
   assert.equal(branchRecord(REPO, s.branch)?.builtOn, s.newMain);
 });
+
+test("hostile : un commit à en-tête inconnu (gpgsig, mergetag…) ne se rejoue pas, rien ne se perdrait en silence", async () => {
+  g(work, "checkout", "-q", "-B", "hd", main1);
+  write("hd.txt", "1\n");
+  const real = commit("feat: hd");
+  const raw = g(work, "cat-file", "commit", real);
+  const [head, ...msg] = raw.split("\n\n");
+  const forged = `${head}\nx-extra not replayed\n\n${msg.join("\n\n")}\n`;
+  const sha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: work, env: ENV, input: forged, encoding: "utf8" }).trim();
+  g(work, "push", "-q", "-f", repoTeamMirror(REPO), `${sha}:refs/heads/agent/hd`);
+  recordBranch({ branch: "agent/hd", repository: REPO, ticket: "T-1", subtask: "hd", base: "origin/main", executor: null });
+  setBuilt("agent/hd", main1);
+  const r = await replayBranch(ctx, REPO, "agent/hd", "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", "refs/heads/agent/hd"), sha);
+});

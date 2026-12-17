@@ -32,7 +32,7 @@ The ticket goes on.**
 | Environment | `GIT_DIR`, `GIT_EXEC_PATH`, `GIT_CONFIG_*`… inherited | removed from each child (`unsetEnv`) |
 | Commit text | a header or a name turned into an option, a path, a command | identity goes in environment variables, the message on stdin, ids are checked as hex before use; a name is never an argument |
 | Odd commits | merge commits, another encoding, a header that is not plain | not replayed: handed to an agent, branch untouched |
-| Size and time | a huge branch, a slow merge | 100 commits, 20 s per git call, 5 min in all; beyond, an agent |
+| Size and time | a huge branch, a slow merge | 100 commits, 20 s per git call, 1 min in all; beyond, an agent |
 | Signature, credential | a key or signature added | none: commits are unsigned, no credential, no network (the only fetch is local, from forge's own origin mirror) |
 
 ## What a hostile agent gains
