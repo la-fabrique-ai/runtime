@@ -283,6 +283,8 @@ Host forge-local
   ControlMaster auto
   ControlPath ~/.ssh/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 ```
 
 - forge writes your home's full path where this shows `~`.
@@ -298,6 +300,10 @@ Host forge-local
   time `ControlPersist` says (`forge install --ssh-persist` sets it). While it
   lives, a program running under your account can open sessions on the host
   without a touch. Signatures with your forwarded agent still ask for one each.
+- `ServerAliveInterval`, `ServerAliveCountMax`: a shared connection that died (a
+  sleep, another network) is seen after 15 seconds, not 45: the reads of Herdr App
+  fail at once and the console says the list is old. The probes ride inside the
+  encrypted session and open nothing.
 - `ForwardAgent no`: the alias never hands your agent to the host, and the
   shared connection is opened without it (OpenSSH gives a session through a
   connection only the agent the connection was opened with: none). The commands

@@ -33,6 +33,10 @@ export function sshOption(name: string, v: string): string {
   return `${name}=${value(v)}`;
 }
 
+// Seconds between two probes of a silent connection, and how many go unanswered before ssh drops it.
+export const ALIVE_INTERVAL = 5;
+export const ALIVE_COUNT = 3;
+
 // ControlPersist when a host sets none.
 export const DEFAULT_PERSIST = "8h";
 
@@ -71,6 +75,10 @@ function settings(h: LaptopHost, o: SshPaths): [string, string][] {
   // (DX 5, decision 18): one touch of the hardware key opens a master that
   // the others reuse until ControlPersist ends.
   s.push(["ControlMaster", "auto"], ["ControlPath", join(controlDir(), "%C")], ["ControlPersist", h.sshPersist ?? DEFAULT_PERSIST]);
+  // A shared connection that died (sleep, another network) is seen in ALIVE_INTERVAL x ALIVE_COUNT seconds (15)
+  // instead of waiting for the TCP timeout: every read through the alias fails at once, and the console says so.
+  // Probes travel inside the encrypted session: no new exposure, and no right opened.
+  s.push(["ServerAliveInterval", String(ALIVE_INTERVAL)], ["ServerAliveCountMax", String(ALIVE_COUNT)]);
   return s;
 }
 

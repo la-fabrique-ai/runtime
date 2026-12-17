@@ -57,6 +57,8 @@ Host forge-local
   ControlMaster auto
   ControlPath ${dir}/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 
 Host forge-acme
   HostName 203.0.113.10
@@ -70,7 +72,15 @@ Host forge-acme
   ControlMaster auto
   ControlPath ${dir}/forge-cm/%C
   ControlPersist 8h
+  ServerAliveInterval 5
+  ServerAliveCountMax 3
 `);
+}));
+
+test("the alias detects a dead shared connection within 15 seconds", () => withSshDir(() => {
+  const text = renderForgeSshConfig([lima], o);
+  const seconds = (key: string) => Number(new RegExp(`^ {2}${key} (\\d+)$`, "m").exec(text)?.[1]);
+  assert.ok(seconds("ServerAliveInterval") * seconds("ServerAliveCountMax") <= 15);
 }));
 
 test("a host's sshPersist sets ControlPersist, and the control directory is private", () => withSshDir((dir) => {
@@ -261,7 +271,7 @@ const inEffect = [
   "user forge", "hostname 127.0.0.1", "port 60022", "identitiesonly yes", "stricthostkeychecking accept-new",
   "hostkeyalias forge-local", "identityagent /run/agent.sock", `identityfile ${KEY_PATH}`,
   "identityfile ~/.ssh/id_ed25519", "userknownhostsfile /state/known_hosts /home/a/.ssh/known_hosts2",
-  "forwardagent no", "controlmaster auto", "controlpersist 28800",
+  "forwardagent no", "controlmaster auto", "controlpersist 28800", "serveraliveinterval 5", "serveralivecountmax 3",
 ].join("\n") + "\n";
 // ssh -G prints %C expanded to a 40-hex hash.
 const hash = "0123456789abcdef0123456789abcdef01234567";
@@ -273,7 +283,7 @@ test("overriddenSettings is empty when forge's values are in effect", () => with
   // A host name compares without case.
   const upper = fakeContext({ rules: [{ match: "ssh -G forge-acme", stdout: "hostname host.example\nport 22\nuser forge\n" +
     "userknownhostsfile /state/known_hosts\nidentityfile /state/forge-acme/forge-key.pub\nidentitiesonly yes\nforwardagent no\n" +
-    `controlmaster auto\ncontrolpath ${dir}/forge-cm/${hash}\ncontrolpersist 28800\n` }] });
+    `controlmaster auto\ncontrolpath ${dir}/forge-cm/${hash}\ncontrolpersist 28800\nserveraliveinterval 5\nserveralivecountmax 3\n` }] });
   assert.deepEqual(await overriddenSettings(upper, { ...remote, address: "Host.Example", identityAgent: undefined }, o), []);
 }));
 
@@ -292,7 +302,7 @@ test("overriddenSettings names each setting of the developer's that wins over fo
     "user me", "hostname 127.0.0.1", "port 60022", "identitiesonly yes", "stricthostkeychecking yes",
     "hostkeyalias forge-local", "identityagent /run/other.sock", "identityfile ~/.ssh/id1", "identityfile ~/.ssh/id2",
     `identityfile ${KEY_PATH}`, "userknownhostsfile /home/a/.ssh/other /state/known_hosts", "forwardagent yes",
-    "controlmaster auto", `controlpath ${dir}/forge-cm/${hash}`, "controlpersist 28800",
+    "controlmaster auto", `controlpath ${dir}/forge-cm/${hash}`, "controlpersist 28800", "serveraliveinterval 5", "serveralivecountmax 3",
   ].join("\n") + "\n";
   const ctx = fakeContext({ rules: [{ match: "ssh -G forge-local", stdout: probe }] });
   assert.deepEqual(await overriddenSettings(ctx, withAgent, o), [

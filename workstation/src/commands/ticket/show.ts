@@ -8,7 +8,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { replacementsOf } from "../../../../shared/src/ticket/replacement.ts";
+import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
 
@@ -101,12 +101,18 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   }
   ctx.out("");
   ctx.out("Sub-tasks:");
+  const { waits, replacement } = replacementOf(t.status, reply.subtasks);
+  const replacing = replacementLine(replacement);
+  if (replacing !== null) ctx.out(`  ${p(replacing)}`);
   if (reply.subtasks.length === 0) ctx.out("  none yet");
   for (const s of [...reply.subtasks].sort((a, b) => a.rank - b.rank)) {
     const kind = s.kind === "fix" ? `fix of ${s.fixes ?? "?"}` : s.kind;
     // Its title (lot 3), else the first line of its text (a host from before).
     const title = s.title ?? s.text.split("\n", 1)[0] ?? "";
     ctx.out(`  ${s.id}  ${s.status}  ${kind}  ${s.branch ?? "-"}  ${p(title)}`);
+    // What it waits for while the ticket is replaced on its base: a ready sub-task is not always work to do.
+    const w = waits.get(s.id);
+    if (w !== undefined) ctx.out(`      ${waitsLine(w, p([...(s.runs ?? [])].reverse().find((r) => r.endedAt === null)?.executor ?? "") || undefined)}`);
     if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
   }
   if ((reply.prProposals ?? []).length > 0) {

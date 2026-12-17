@@ -365,6 +365,16 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   the fix, or by forge for a fix from a QA defect (`Fix of T-3.2: …`); `null`
   for a sub-task created before titles existed. `text` is the Pilot's text,
   never a title.
+- **What a sub-task waits for while its ticket is replaced on its base** needs no
+  field of its own: `forge ticket` and the console read it from `status`, `reason`,
+  `position` and `runs` (`shared/src/ticket/replacement.ts`), so that an older host
+  works too. The replacement goes branch by branch, lowest first. A `ready`
+  sub-task with `reason` `"rebase"` waits for an executor to replace its branch (a
+  ready sub-task is then not work to do); `in-dev` with that reason is being
+  replaced; a `done` sub-task above it waits for its turn; once every branch is
+  replaced and the ticket is still in `dev` or `qa`, the QA checks the stack again;
+  a `ready` sub-task with no reason and no run was never started. The ticket's own
+  line says which branch is replaced, which is next, and that it waits for an executor.
 - A sub-task's `runs`, oldest first: each mission an executor held on it,
   from the orchestrator's records. `kind` is `dev`, `rebase` or `qa` (a QA
   run is on the sub-task at the top of the stack it tested); `startedAt` when

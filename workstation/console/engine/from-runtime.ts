@@ -3,6 +3,7 @@
 // sub-task to an executor, its QA tests the stack. Nothing is invented here;
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
+import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
@@ -298,6 +299,10 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
       detail.spec = { version: 1, note: "", sections: sections(mission.spec, "Pilot"), requests: [], ...(subtasks.length || stage !== "prepare" ? { validated: true } : {}) };
     }
     if (subtasks.length) detail.plan = planOf(subtasks);
+    // What each sub-task waits for while the ticket is replaced on its base, from the fields `ticket.read` already gives.
+    const { waits, replacement } = replacementOf(ticket.status, whole.subtasks);
+    if (detail.plan) for (const t of detail.plan.tickets) { const w = waits.get(t.id); if (w) t.waits = w; }
+    if (replacement.state !== "none") detail.replacement = replacement;
     if (stage === "prepare" && control?.session === "working" && !subtasks.length) detail.pilotBusy = mission.spec === null ? "questions" : mission.split === null ? "spec" : "split";
   }
   if (subtasks.length && (stage !== "prepare" || subtasks.some((s) => s.status !== "ready"))) {

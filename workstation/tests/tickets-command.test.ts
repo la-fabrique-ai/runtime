@@ -113,6 +113,16 @@ test("forge ticket says how its stack was put back on its base: by the program o
   assert.match(out, /T-3\.2 {2}by an agent {2}agent\/T-3\.2 goes to an agent/);
 });
 
+test("forge ticket says what a sub-task waits for while the ticket is replaced, and where the replacement stands", async () => {
+  const w = JSON.parse(WHOLE);
+  const st = (id: string, position: number, status: string, reason: string | null) => ({ ...w.subtasks[0], id, position, rank: position, status, reason, branch: `agent/${id}`, runs: [{ id: "1", executor: "e1", kind: "dev", startedAt: "2026-12-16T09:00:00Z", endedAt: status === "in-dev" ? null : "2026-12-16T10:00:00Z", outcome: status === "in-dev" ? null : "done" }] });
+  const replaced = line({ ...w, subtasks: [st("T-3.1", 1, "done", "rebase"), st("T-3.2", 2, "in-dev", "rebase"), st("T-3.3", 3, "done", null)] });
+  const ctx = fakeContext({ rules: [hostSays("ticket-read", replaced)] });
+  assert.equal(await cmdTicket(ctx, "T-3", { host: "forge-local" }), 0);
+  const out = ctx.out_lines.join("\n");
+  assert.match(out, /replacing T-3\.2 · done: T-3\.1 · next: T-3\.3/);
+});
+
 // #262 : ce qu'un adaptateur externe peut donner passe par le filtre.
 test("forge ticket filters a request's id and sub-task and a comment's kind", async () => {
   const w = JSON.parse(WHOLE);
