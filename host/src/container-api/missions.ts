@@ -616,7 +616,8 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
     });
   }
   if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
-  if (v.followUp !== undefined) {
+  if (v.followUp === null) out.followUp = null;
+  else if (v.followUp !== undefined) {
     const f = v.followUp;
     if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object");
     unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
@@ -625,6 +626,8 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
       if (typeof t !== "string" || t.trim() === "" || /[\r\n]/.test(t)) throw new ForgeError(`done: qa.followUp.${k} must be one non-empty line`);
       checkText(t, QA_LINE_MAX * 4, `qa.followUp.${k}`, secrets);
     }
+    // Un titre qui commence par un dièse se lirait comme un titre markdown dans le ticket (et un titre de dièses seuls n'est rien).
+    if ((f.title as string).trimStart().startsWith("#")) throw new ForgeError("done: qa.followUp.title must not start with #");
     // Le titre devient celui d'un ticket : le canal le refuse au-delà de TICKET_TITLE_MAX octets, l'hôte aussi.
     if (Buffer.byteLength(f.title as string, "utf8") > TICKET_TITLE_MAX) throw new ForgeError(`done: qa.followUp.title is longer than ${TICKET_TITLE_MAX} bytes: the ticket channel refuses a longer title`);
     const prio = f.priority ?? null;

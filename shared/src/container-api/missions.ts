@@ -51,14 +51,15 @@ export type PrText = { subtask: string; title: string; body: string };
 // relectures que le dépôt exige, chacun avec le commit qu'il couvre (une valeur que
 // l'hôte compare au sommet, jamais une phrase) ; `attention` les points pour l'humain,
 // le plus important d'abord ; `followUp` la proposition de ticket de suite, un texte
-// d'agent que seul l'humain transforme en ticket.
+// d'agent que seul l'humain transforme en ticket. `followUp: null` retire explicitement la
+// proposition en attente ; un champ absent ne retire rien.
 export type QaFinding = { subtask: string | null; file: string; line: number; text: string };
 export type QaReview = { commit: string; findings: QaFinding[]; notRead: string[]; deduced: string[] };
 export type QaRequired = { name: string; commit: string; verdict: "ok" | "ko"; findings: QaFinding[] };
 export type QaFollowUp = { title: string; priority: number | null; why: string; points: { file: string; text: string }[]; addTo: string | null };
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
-  review?: QaReview; required?: QaRequired[]; attention?: string[]; followUp?: QaFollowUp;
+  review?: QaReview; required?: QaRequired[]; attention?: string[]; followUp?: QaFollowUp | null;
 };
 
 // Les défauts d'un rapport : ceux qu'elle a trouvés en lançant, puis les constats prouvés

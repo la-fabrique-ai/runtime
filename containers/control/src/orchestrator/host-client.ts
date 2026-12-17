@@ -238,7 +238,8 @@ function parseQa(v: unknown): QaReport {
     });
   }
   if (r.attention !== undefined) out.attention = parseStrings(r.attention);
-  if (r.followUp !== undefined) {
+  if (r.followUp === null) out.followUp = null;
+  else if (r.followUp !== undefined) {
     const f = r.followUp;
     if (!exact(f, ["title", "priority", "why", "points", "addTo"]) || !isStr(f.title) || !(f.priority === null || typeof f.priority === "number") || !isStr(f.why) ||
       !(f.addTo === null || isStr(f.addTo)) || !Array.isArray(f.points)) bad();
