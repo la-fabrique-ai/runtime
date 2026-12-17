@@ -240,7 +240,18 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
     name: m.name, strict: executor && e.strict, plugins: executor ? e.plugins : [],
     prompt: executor ? executorPrompt() : controlPrompt(), env: executor && e.env !== null ? hostPath(e.env) : null,
     reference: executor ? executorKit() : controlKit(),
+    place: executor ? (e.kind === "vm" ? { role: "executor", kind: "vm", installed: [], pending: e.packages } : { role: "executor", kind: "container" })
+      : { role: "control", executors: e.kind },
   };
+}
+
+// Les paquets du projet d'une VM, tels que l'hôte les a installés (PACKAGES_KEY) et ceux qui attendent :
+// lus sur l'instance, à relire après chaque installation, pour que les consignes disent le vrai.
+async function withPackages(ctx: Context, p: ProjectConfig, m: AgentFiles): Promise<AgentFiles> {
+  if (p.executors.kind !== "vm") return m;
+  const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+  const installed = (found?.config[PACKAGES_KEY] ?? "").split(" ").filter((n) => n !== "");
+  return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)) } };
 }
 
 async function launch(ctx: Context, name: string, keys: string[], strictArgs: string[]): Promise<void> {
@@ -410,8 +421,12 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name);
   // Une instance neuve, un secret neuf (spec 5.6).
-  await installAgentFiles(ctx, member, vm ? vmAccess(cfg, newSecret(m.name)) : AIUSER_SOCKET, trustedDirs(p));
-  if (vm) await installPackages(ctx, m.name, p.executors.packages);
+  // Les paquets d'abord : les consignes donnent ce qui est installé.
+  // Un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte.
+  let failure: unknown = null;
+  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+  await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, newSecret(m.name)) : AIUSER_SOCKET, trustedDirs(p));
+  if (failure !== null) throw failure;
   await finish(ctx, member, true, vm ? "vm" : "container");
 }
 
@@ -448,8 +463,11 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   // Une connexion arrivée sur l'hôte depuis la création du container.
   await pushAgentState(ctx, m.name, { converge: true });
   await trustClones(ctx, repos, m.name);
-  const r = await installAgentFiles(ctx, member, vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
-  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages);
+  // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
+  let failure: unknown = null;
+  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+  const r = await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
+  if (failure !== null) throw failure;
   return r;
 }
 
@@ -670,7 +688,15 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   }
   if (scope.restart) await convergeVm(ctx, cfg, p, m.name, false);
   else await startVm(ctx, m.name);
-  if (scope.install) await installPackages(ctx, m.name, p.executors.packages);
+  if (scope.install) {
+    // Comme la création et la convergence : un échec d'installation n'empêche pas les consignes (elles disent ce qui est
+    // vraiment installé), puis l'échec remonte.
+    let failure: unknown = null;
+    await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+    // La liste change : les consignes de la session suivante la disent.
+    await installAgentFiles(ctx, await withPackages(ctx, p, agentFiles(p, m)), vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)), trustedDirs(p));
+    if (failure !== null) throw failure;
+  }
   return true;
 }
 

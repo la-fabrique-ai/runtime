@@ -99,6 +99,18 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   and again at each `forge team up` (only what is missing; a name taken off
   the list is not uninstalled). What the agent installs itself lasts as long
   as its VM.
+- What the agent is told: the instructions forge pushes carry, after the common instructions and before the role's prompt, a section
+  for the executor's kind (`agent-place-vm.md` or `agent-place-container.md`
+  in `containers/common/`), so a container never receives what only a VM
+  allows. A VM's section lists the project's `packages` as installed in that
+  VM (read from the instance, so a list that changed, or an install still
+  waiting on a VM holding a mission, shows in the next session's
+  instructions) and tells the agent to prepare anything else its work needs
+  itself and say so in its report; a group added to `aiuser` is used at once
+  with `sg <group> -c '<command>'`, no VM restart. The image gives `aiuser`
+  passwordless `sudo` in a VM, but the text does not promise it: a rule of
+  the repository (a hook refusing `sudo`) still holds. The Pilot's
+  instructions say whether the executors are VMs or containers.
 - `disk`: the size of each VM's root disk; the profile's otherwise.
 - `cpu`: the CPUs of each VM. Without it, forge uses the host's `limits.cpu`
   if the profile has one, else, from 4 host CPUs, the range `1-(N-1)` (`1-7` on 8

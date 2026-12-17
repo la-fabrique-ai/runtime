@@ -195,6 +195,16 @@ test("apply installs the packages in a free VM, and only marks a busy one: no ap
   assert.ok(waits.includes("packages") && waits.includes("memory"), JSON.stringify(vm.config));
 });
 
+// Raison 6 : une installation de paquets ratée par apply repousse quand même les consignes, puis l'échec remonte.
+test("apply install pushes the instructions even when the package install fails, then fails", async () => {
+  vmProject({ packages: ["git"] });
+  const fake = vmHost();
+  existingVm(fake);
+  const ctx = fakeContext({ incus: fake, rules: [{ match: "apt-get install", code: 100, stderr: "offline" }, ...RULES] });
+  await assert.rejects(() => cmdTeam(ctx, ["apply", "install"], { kvm: KVM }), /installing git failed: offline/);
+  assert.ok(flat(ctx).some((c) => c.includes("CLAUDE.md")), flat(ctx).join("\n"));
+});
+
 // Revue de sécurité, raison 3 : forge project (apply install restart) ne démarre pas une VM en pause ; elle est
 // marquée, forge team resume la démarre, et l'hôte la redémarre à la libération suivante.
 test("apply marks a paused, stopped VM and never starts it", async () => {

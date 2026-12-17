@@ -16,8 +16,7 @@ A change to a critical file is said in the report and needs a human review.
 - `forge-agent`: reads the Claude token (a file of mode 600), exports it to the agent's process
   only, and applies the agent's settings (Claude Code, Codex or OpenCode).
 - `forge-team`: one JSON line to the container API's socket, one answer back.
-- `agent-instructions.md`: the instructions of every session; the role's prompt
-  (`containers/control/pilot-prompt.md`, `containers/executor/executor-prompt.md`) is added after it.
+- `agent-instructions.md`: the instructions of every session. forge adds after them, in this order, the section it generates for the kind of instance (`agent-place-container.md`, `agent-place-vm.md` with the VM's packages, or the control's note on its executors' kind), then the role's prompt (`containers/control/pilot-prompt.md`, `containers/executor/executor-prompt.md`).
 - `roles.json`, `skills/`, `agents/`: the reference kit, what each role receives besides its prompt.
 - `settings.json`, `claude.json`, `opencode-status.js`: the tools' settings.
 - `pre-bash.sh`: the hook of the sessions on the developer's machine and on the contributor's dev
