@@ -1346,6 +1346,27 @@ test("a ticket whose middle sub-task is cancelled and the others done goes to qa
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", texts(r).join("\n"));
 });
 
+// T-48.12 : la question ouverte d'une sous-tâche annulée ne retient plus le ticket.
+test("an open question of a cancelled sub-task does not hold the ticket: the next sub-task is handed out", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "Is this still needed?" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.at(-1)?.mission.subtask, "T-2.2", texts(r).join("\n"));
+});
+
+test("a live fix of a cancelled sub-task goes with it: no rule error, the ticket goes on", async () => {
+  const { tickets } = await setup();
+  await tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 0, kind: "fix", title: "A fix", text: "f", fixes: "T-2.1" });
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
+  const host = new FakeHost(["a"]);
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.equal(host.assigned.at(-1)?.mission.subtask, "T-2.2", texts(r).join("\n"));
+});
+
 // Plan c des briefs, tâche 3 : une demande de brief changé arrête le ticket ;
 // répondue, la sous-tâche part en mission neuve, la réponse parmi les questions répondues.
 test("a ticket with an open brief-change request gets no mission; answered, its sub-task is a new mission with the answer", async () => {

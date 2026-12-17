@@ -1,6 +1,6 @@
 // La règle de l'orchestrateur : quelle sous-tâche lancer, sur quelle base.
 // Fonctions pures, sans entrée-sortie.
-import { live, stackOf, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { live, stackOf, type Request, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
 import type { StackBranch } from "../../../../shared/src/container-api/missions.ts";
 
 export class RuleError extends Error {}
@@ -37,6 +37,13 @@ function fixedBy(subtasks: Subtask[], fix: Subtask, merged: Set<string> = new Se
 // La branche d'une sous-tâche : celle de la sous-tâche corrigée pour un correctif.
 export function branchOf(subtasks: Subtask[], s: Subtask, merged: Set<string> = new Set()): string {
   return s.kind === "fix" ? `agent/${fixedBy(subtasks, s, merged).id}` : `agent/${s.id}`;
+}
+
+// Les demandes qui retiennent encore le ticket : celles d'une sous-tâche annulée (ou d'un correctif
+// d'elle) ne sont plus à répondre, la sous-tâche n'existe plus (T-48.12).
+export function askedByLive(subtasks: Subtask[], requests: Request[]): Request[] {
+  const ids = new Set(live(subtasks).map((s) => s.id));
+  return requests.filter((r) => r.subtask === null || ids.has(r.subtask) || !subtasks.some((s) => s.id === r.subtask));
 }
 
 // La sous-tâche active : le plus petit rang parmi les vivantes qui ne sont pas `done`.

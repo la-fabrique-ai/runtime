@@ -35,7 +35,7 @@ import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
-import { activeSubtask, finished, RuleError } from "./rule.ts";
+import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
@@ -622,7 +622,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Les demandes ouvertes elles-mêmes : la plus ancienne dit depuis quand il attend.
       const open = await Promise.all(r.tickets.map(async (t) => {
         try {
-          return (await tickets.listRequests({ ticket: t.id, open: true })).filter(fromDeveloper);
+          const asked = (await tickets.listRequests({ ticket: t.id, open: true })).filter(fromDeveloper);
+          return asked.length === 0 ? asked : askedByLive(await tickets.listSubtasks({ ticket: t.id }), asked);
         } catch (e) {
           if (!(e instanceof ConnectorError)) throw e;
           problems.push(e.message.startsWith(`${t.id}:`) ? e.message : `${t.id}: ${e.message}`);
@@ -778,7 +779,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Retenu : ce que le tick décide (`stackedOn`) ; un ticket posé sur la pile attendue n'est plus retenu.
       const mirrorWait = ticket.status === "dev" && !begun ? (d.mirrorWaits?.().get(id) ?? null) : null;
       const retained = (await stackedOn(tickets, ticket, begun)) === null && (isRetained(ticket, waits, begun) || mirrorWait !== null);
-      return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
+      return { ok: true, ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
         questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
         startsFrom: from === null ? null : { ticket: ticket.dependsOn![0]!, branch: from } };
     }
@@ -1134,7 +1135,8 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer", "refused");
   let holder: string | undefined;
   try {
-    holder = (await d.host.status()).find((e) => e.mission?.subtask === s.id)?.name;
+    const mine = new Set([s.id, ...subtasks.filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
+    holder = (await d.host.status()).find((e) => mine.has(e.mission?.subtask ?? ""))?.name;
   } catch (e) {
     throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`, "refused");
   }
@@ -1160,8 +1162,7 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   }
   // Il ne reste rien à faire : le ticket va en QA, comme quand la dernière sous-tâche finit.
   if (finished(subtasks)) {
-    const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
-    const waits = (await tickets.listRequests({ ticket: id, open: true })).some((r) => fromDeveloper(r) && !cancelled.has(r.subtask ?? ""));
+    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: id, open: true })).some(fromDeveloper);
     if (!waits) await tickets.setTicketStatus({ id, status: "qa" });
   }
   d.log(`cancel-subtask ${id}: ${s.id}${already ? " (already)" : ""}`);
