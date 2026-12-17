@@ -30,11 +30,10 @@ export type CertificateProbe = "holds" | "refused" | "unreachable";
 // so the agent is never touched.
 //
 // What decides is never text the peer can write. ssh's own debug log goes to a file of ours (-E): ssh
-// writes there, with every control character of what it logs escaped (so no one line can be forged), and
-// the peer's pre-auth banner and error text go to stderr, which is not read. The proof is the one line ssh
+// writes there, and the peer's pre-auth banner and error text go to stderr, which is not read. The proof is the one line ssh
 // logs when the host key check passes on a certificate, `Host '<address>' is known and matches the
-// ED25519-CERT host certificate.`: it holds nothing the peer sends, and the only known_hosts line it can
-// match is our authority.
+// ED25519-CERT host certificate.`: it holds nothing the peer sends, ssh logs it during the key exchange (before the peer is asked
+// anything that could carry text into the log), and the only known_hosts line it can match is our authority.
 export async function probeCertificate(ctx: Context, host: LaptopHost, authority: string): Promise<CertificateProbe> {
   const line = authorityLine(host, authority);
   if (line === null) return "refused";
@@ -51,7 +50,11 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
     if (r.timedOut) return "unreachable";
     const text = existsSync(log) ? readFileSync(log, "utf8") : "";
     const proof = `debug1: Host '${hostPattern(host)}' is known and matches the ED25519-CERT host certificate.`;
-    if (text.split("\n").includes(proof)) return "holds";
+    // ssh ends its log lines with CR LF. The proof counts after the line that names the certificate ssh
+    // was shown, and as a whole line: a substring of something else the log keeps is not it.
+    const lines = text.split(/\r?\n/);
+    const shown = lines.findIndex((l) => l.startsWith("debug1: Server host certificate: "));
+    if (shown !== -1 && lines.indexOf(proof, shown + 1) !== -1) return "holds";
     // Refused: ssh got as far as the host key and turned it down. Only the log says so, as well.
     if (/^debug1: (?:Server host (?:key|certificate)|kex: host key algorithm)/m.test(text)) return "refused";
     return "unreachable";

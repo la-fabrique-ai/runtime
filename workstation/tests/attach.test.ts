@@ -36,7 +36,7 @@ const AGENT: ExecRule = { match: "ssh-add -L", stdout: `${KEY}\n` };
 const sshLog = (argv: string[]): string => argv[argv.indexOf("-E") + 1];
 const CERTIFIED: ExecRule = {
   match: "PreferredAuthentications=none", code: 255, stderr: "forge@203.0.113.10: Permission denied (publickey).\n",
-  respond: (_o, argv) => writeFileSync(sshLog(argv), `debug1: Server host certificate: ssh-ed25519-cert-v01@openssh.com SHA256:x\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\n`),
+  respond: (_o, argv) => writeFileSync(sshLog(argv), `debug1: Server host certificate: ssh-ed25519-cert-v01@openssh.com SHA256:x\r\ndebug1: Host '${ADDRESS}' is known and matches the ED25519-CERT host certificate.\r\n`),
 };
 const UNCERTIFIED: ExecRule = {
   match: "PreferredAuthentications=none", code: 255, stderr: "No ED25519 host key is known for 203.0.113.10 and you have requested strict checking.\nHost key verification failed.\n",
