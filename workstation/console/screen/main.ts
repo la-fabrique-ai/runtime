@@ -9754,15 +9754,16 @@ export default class Console extends View {
     const detail = this.detail;
     if (!detail || detail.issueKey !== key || !detail.plan) return [];
     const all = detail.plan.tickets;
+    // As the channel counts them (cancelSubtask in orchestrator/channel.ts): for an implementation, those after it in its
+    // repository's stack (the plan lists them by position) and the fixes written on it; for a fix, none. Not the fixes of
+    // the ones above it: the channel does not name them, so the yes would name more than it confirms.
     return all.filter((t) => t.status === "ready" || t.status === "in-dev").map((t) => {
-      const stacked = new Set<string>();
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const x of all) {
-          if (!stacked.has(x.id) && (x.fixes === t.id || stacked.has(x.fixes ?? "") || x.after.some((a) => a === t.id || stacked.has(a)))) { stacked.add(x.id); grew = true; }
-        }
-      }
-      return { id: t.id, status: t.status ?? "ready", stacked: [...stacked] };
+      const index = all.indexOf(t);
+      const stacked = t.kind === "fix" ? [] : [
+        ...all.filter((x, i) => i > index && x.kind !== "fix" && x.repository === t.repository),
+        ...all.filter((x) => x.kind === "fix" && x.fixes === t.id),
+      ].map((x) => x.id);
+      return { id: t.id, status: t.status ?? "ready", stacked };
     });
   }
 
