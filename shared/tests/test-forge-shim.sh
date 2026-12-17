@@ -108,7 +108,7 @@ mkdir -p "$cache_home"
 chmod 755 "$cache_home" "$tmp"
 run_host() { env -u NODE_COMPILE_CACHE HOME="$tmp/nohome" XDG_CACHE_HOME="$cache_home" "$tmp/usr/forge" list; }
 assert_eq "forge-host gets a private compile cache" "$(run_host)" "$cache_home/agent-forge/node-compile"
-assert_eq "the cache is not readable by others" "$(stat -c %a "$cache_home/agent-forge/node-compile")" "700"
+assert_eq "the cache is not readable by others" "$(stat -c %a "$cache_home/agent-forge/node-compile" 2>/dev/null || stat -f %Lp "$cache_home/agent-forge/node-compile")" "700"
 chmod 777 "$cache_home/agent-forge/node-compile"
 assert_eq "a cache others can write is not used" "$(run_host)" "none"
 chmod 700 "$cache_home/agent-forge/node-compile"

@@ -79,7 +79,8 @@ cache_dir_safe() {
   start="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
   dir="$start"
   while :; do
-    info="$(stat -c '%u %a' -- "$dir" 2>/dev/null)" || return 1
+    # stat GNU d'abord (sous BSD/macOS, -c est refusé), puis la forme BSD
+    info="$(stat -c '%u %a' -- "$dir" 2>/dev/null || stat -f '%u %Lp' -- "$dir" 2>/dev/null)" || return 1
     owner="${info% *}"
     mode="${info#* }"
     case "$owner" in '' | *[!0-9]*) return 1 ;; esac
