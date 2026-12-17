@@ -31,7 +31,7 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaReport, SessionState, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
@@ -50,7 +50,7 @@ import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
-import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { FROM_HOST_ENV, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
@@ -497,7 +497,7 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "followUp"]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -509,9 +509,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!Array.isArray(v.defects)) throw new ForgeError("done: qa.defects must be a list");
   const list = v.defects as unknown[];
   if (v.verdict === "ok" && list.length > 0) throw new ForgeError("done: qa.defects: an ok report has no defect");
-  if (v.verdict === "ko" && (list.length === 0 || list.length > QA_DEFECTS_MAX)) {
-    throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects`);
-  }
+  if (list.length > QA_DEFECTS_MAX) throw new ForgeError(`done: qa.defects: at most ${QA_DEFECTS_MAX} defects`);
   const defects = list.map((d, i) => {
     const where = `qa.defects[${i}]`;
     if (!isObj(d)) throw new ForgeError(`done: ${where} must be an object`);
@@ -536,7 +534,136 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
-  return { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+  const out: QaReport = { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+  parseStackReview(v, out, ticket, secrets);
+  // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
+  const found = allDefects(out).length;
+  if (v.verdict === "ko" && (found === 0 || found > QA_DEFECTS_MAX)) {
+    throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects (review findings count)`);
+  }
+  if (v.verdict === "ok" && found > 0) throw new ForgeError("done: qa: an ok report has no defect and no review finding");
+  return out;
+}
+
+// La relecture de la pile entière et ce qui s'y rattache (T-52), champs optionnels : un
+// rapport d'avant n'en a pas. Un ok porte la relecture (comme `ran`) : sans elle il est
+// refusé. Le commit qu'elle et les relectures exigées couvrent est une valeur (40 chiffres
+// hexadécimaux), que `checkCovered` compare au sommet de la pile ; l'hôte ne juge ni le
+// nom d'une relecture ni la langue. Un constat prouvé donne fichier, ligne et scénario ;
+// une déduction non vérifiée est une ligne de `deduced`, jamais un constat.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+const QA_LIST_MAX = 30;
+const QA_LINE_MAX = 500;
+const FOLLOW_UP_POINTS_MAX = 30;
+function oneLines(v: unknown, where: string, secrets: readonly string[], max = QA_LIST_MAX): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list of one-line entries`);
+  if (v.length > max) throw new ForgeError(`done: ${where} holds at most ${max} entries`);
+  return v.map((line, i) => {
+    if (typeof line !== "string" || line.trim() === "" || /[\r\n]/.test(line)) throw new ForgeError(`done: ${where}[${i}] must be one line of text`);
+    checkText(line, QA_LINE_MAX * 4, `${where}[${i}]`, secrets);
+    return line;
+  });
+}
+function parseFindings(v: unknown, where: string, ticket: string, secrets: readonly string[]): QaFinding[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list`);
+  if (v.length > QA_DEFECTS_MAX) throw new ForgeError(`done: ${where} holds at most ${QA_DEFECTS_MAX} findings`);
+  return v.map((f, i) => {
+    const at = `${where}[${i}]`;
+    if (!isObj(f)) throw new ForgeError(`done: ${at} must be an object`);
+    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text"]);
+    const sub = f.subtask;
+    if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) throw new ForgeError(`done: ${at}.subtask is not a sub-task of ${ticket}`);
+    // Un constat se prouve : le fichier et la ligne, puis le scénario qui échoue.
+    if (typeof f.file !== "string" || f.file.trim() === "" || /[\r\n]/.test(f.file)) throw new ForgeError(`done: ${at}.file must be one line: a finding names its file`);
+    if (typeof f.line !== "number" || !Number.isInteger(f.line) || f.line < 1) throw new ForgeError(`done: ${at}.line must be a line number: a finding names its line`);
+    if (typeof f.text !== "string" || f.text.trim() === "") throw new ForgeError(`done: ${at}.text must be the failing scenario`);
+    checkText(f.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
+    checkText(f.text, QA_DEFECT_MAX, `${at}.text`, secrets);
+    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text };
+  });
+}
+function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: string, secrets: readonly string[]): void {
+  if (v.review !== undefined) {
+    if (!isObj(v.review)) throw new ForgeError("done: qa.review must be an object");
+    const r = v.review;
+    unknownFields("done: qa.review", r, ["commit", "findings", "notRead", "deduced"]);
+    if (typeof r.commit !== "string" || !FULL_SHA.test(r.commit)) throw new ForgeError("done: qa.review.commit must be the full sha (40 hex digits) of the commit the review covers");
+    out.review = {
+      commit: r.commit, findings: parseFindings(r.findings, "qa.review.findings", ticket, secrets),
+      notRead: oneLines(r.notRead, "qa.review.notRead", secrets), deduced: oneLines(r.deduced, "qa.review.deduced", secrets),
+    };
+  } else if (out.verdict === "ok") {
+    throw new ForgeError("done: qa.review: an ok verdict carries the review of the whole stack (the qa skill): an ok without it is not accepted; " +
+      "read the whole stack diff against the brief and the spec with the stack reviewer, then report it");
+  }
+  if (v.required !== undefined) {
+    if (!Array.isArray(v.required)) throw new ForgeError("done: qa.required must be a list");
+    if (v.required.length > QA_LIST_MAX) throw new ForgeError(`done: qa.required holds at most ${QA_LIST_MAX} reviews`);
+    out.required = v.required.map((x: unknown, i: number) => {
+      const at = `qa.required[${i}]`;
+      if (!isObj(x)) throw new ForgeError(`done: ${at} must be an object`);
+      unknownFields(`done: ${at}`, x, ["name", "commit", "verdict", "findings"]);
+      if (typeof x.name !== "string" || x.name.trim() === "" || /[\r\n]/.test(x.name)) throw new ForgeError(`done: ${at}.name must be one line`);
+      checkText(x.name, QA_LINE_MAX * 4, `${at}.name`, secrets);
+      if (typeof x.commit !== "string" || !FULL_SHA.test(x.commit)) throw new ForgeError(`done: ${at}.commit must be the full sha (40 hex digits) of the commit the review covers`);
+      if (x.verdict !== "ok" && x.verdict !== "ko") throw new ForgeError(`done: ${at}.verdict must be "ok" or "ko"`);
+      const findings = parseFindings(x.findings, `${at}.findings`, ticket, secrets);
+      if (x.verdict === "ok" && findings.length > 0) throw new ForgeError(`done: ${at}: an ok review has no finding`);
+      if (x.verdict === "ko" && findings.length === 0) throw new ForgeError(`done: ${at}: a ko review gives its findings`);
+      return { name: x.name, commit: x.commit, verdict: x.verdict, findings };
+    });
+  }
+  if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
+  if (v.followUp !== undefined) {
+    const f = v.followUp;
+    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object");
+    unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
+    for (const k of ["title", "why"] as const) {
+      const t = f[k];
+      if (typeof t !== "string" || t.trim() === "" || /[\r\n]/.test(t)) throw new ForgeError(`done: qa.followUp.${k} must be one non-empty line`);
+      checkText(t, QA_LINE_MAX * 4, `qa.followUp.${k}`, secrets);
+    }
+    const prio = f.priority ?? null;
+    if (prio !== null && (typeof prio !== "number" || !Number.isInteger(prio) || prio < 0 || prio > 4)) throw new ForgeError("done: qa.followUp.priority is 0 to 4, or null");
+    // Rien d'autre qu'un ticket existant et non commencé n'est visé : l'hôte ne le sait pas, l'humain le lit.
+    const addTo = f.addTo ?? null;
+    if (addTo !== null && (typeof addTo !== "string" || !isTicketId(addTo))) throw new ForgeError("done: qa.followUp.addTo is a ticket id, or null");
+    if (!Array.isArray(f.points) || f.points.length === 0 || f.points.length > FOLLOW_UP_POINTS_MAX) {
+      throw new ForgeError(`done: qa.followUp.points lists 1 to ${FOLLOW_UP_POINTS_MAX} points, each with its file and what it asks`);
+    }
+    const points = f.points.map((p: unknown, i: number) => {
+      const at = `qa.followUp.points[${i}]`;
+      if (!isObj(p)) throw new ForgeError(`done: ${at} must be an object`);
+      unknownFields(`done: ${at}`, p, ["file", "text"]);
+      if (typeof p.file !== "string" || p.file.trim() === "" || /[\r\n]/.test(p.file)) throw new ForgeError(`done: ${at}.file must be one line`);
+      if (typeof p.text !== "string" || p.text.trim() === "") throw new ForgeError(`done: ${at}.text must say what the point asks`);
+      checkText(p.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
+      checkText(p.text, QA_DEFECT_MAX, `${at}.text`, secrets);
+      return { file: p.file, text: p.text };
+    });
+    out.followUp = { title: f.title as string, priority: prio, why: f.why as string, points, addTo };
+  }
+}
+
+// Un ok se tient sur l'état final : la relecture de la pile et chaque relecture exigée
+// couvrent le sommet de la pile tel que le miroir d'équipe le porte (`tip`). Une valeur
+// d'un autre commit ne vaut pas : l'hôte refuse le `done`, la QA relit et recommence.
+// Un ko garde ses constats, quel que soit le commit qu'ils couvrent.
+export function checkCovered(qa: QaReport, tip: string | null, branch: string): void {
+  if (qa.verdict !== "ok") return;
+  if (tip === null || !FULL_SHA.test(tip)) throw new ForgeError(`done: qa: ${branch} is not in the team mirror: the top of the stack cannot be told`);
+  const covers: { name: string; commit: string }[] = [
+    ...(qa.review === undefined ? [] : [{ name: "qa.review", commit: qa.review.commit }]),
+    ...(qa.required ?? []).map((r) => ({ name: `qa.required "${r.name}"`, commit: r.commit })),
+  ];
+  for (const c of covers) {
+    if (c.commit !== tip) {
+      throw new ForgeError(`done: ${c.name} covers ${c.commit.slice(0, 12)}, not the top of the stack (${tip.slice(0, 12)}, ${branch}): ` +
+        "a review of an earlier commit does not count; run it again on the top, then report done again");
+    }
+  }
 }
 
 // Les textes de pull request d'une QA réussie (T-49) : un titre d'une ligne et
@@ -1899,6 +2026,8 @@ async function handBack(
         }
       }
     }
+    // Un ok couvre le sommet de la pile : le miroir d'équipe le porte, l'hôte compare (T-52).
+    if (qa.verdict === "ok") checkCovered(qa, await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`), m.branch);
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }

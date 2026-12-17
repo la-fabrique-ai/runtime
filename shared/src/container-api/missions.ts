@@ -45,7 +45,29 @@ export type QaDefect = { subtask: string | null; text: string };
 // `prs` (T-49) : le titre (une ligne) et la description de la pull request de chaque
 // sous-tâche à livrer, que seule une QA réussie dépose ; vide pour un ko.
 export type PrText = { subtask: string; title: string; body: string };
-export type QaReport = { verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[] };
+//
+// La relecture de la pile entière (T-52), tous ces champs optionnels (un rapport d'avant
+// n'en a pas) : `review` est la relecture du sommet, `required` les verdicts des
+// relectures que le dépôt exige, chacun avec le commit qu'il couvre (une valeur que
+// l'hôte compare au sommet, jamais une phrase) ; `attention` les points pour l'humain,
+// le plus important d'abord ; `followUp` la proposition de ticket de suite, un texte
+// d'agent que seul l'humain transforme en ticket.
+export type QaFinding = { subtask: string | null; file: string; line: number; text: string };
+export type QaReview = { commit: string; findings: QaFinding[]; notRead: string[]; deduced: string[] };
+export type QaRequired = { name: string; commit: string; verdict: "ok" | "ko"; findings: QaFinding[] };
+export type QaFollowUp = { title: string; priority: number | null; why: string; points: { file: string; text: string }[]; addTo: string | null };
+export type QaReport = {
+  verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
+  review?: QaReview; required?: QaRequired[]; attention?: string[]; followUp?: QaFollowUp;
+};
+
+// Les défauts d'un rapport : ceux qu'elle a trouvés en lançant, puis les constats prouvés
+// de la relecture de la pile et des relectures exigées. Un constat est un défaut, au même
+// titre qu'un test qui échoue : même chemin, même correctif.
+export function allDefects(qa: QaReport): QaDefect[] {
+  const found = [...(qa.review?.findings ?? []), ...(qa.required ?? []).flatMap((r) => r.findings)];
+  return [...qa.defects, ...found.map((f) => ({ subtask: f.subtask, text: `${f.file}:${f.line}: ${f.text}` }))];
+}
 
 // `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre
 // de la mission rendue ; `qa` : null sauf pour une mission `qa`.

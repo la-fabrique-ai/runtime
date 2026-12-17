@@ -1077,6 +1077,26 @@ test("QA ko : un correctif à la position de A, une sous-tâche en haut, le tick
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 2);
 });
 
+// T-52 (règle 3) : un constat prouvé de la relecture de la pile, ou d'une relecture exigée par le
+// dépôt, suit le chemin d'un défaut : un correctif à la sous-tâche qui l'a introduite, le ticket en dev.
+test("QA ko : un constat de la relecture de la pile, sans défaut lancé, crée un correctif comme un défaut", async () => {
+  const { tickets, host, cursor } = await inQa();
+  const sha = "a".repeat(40);
+  host.qaDone("a", {
+    verdict: "ko", defects: [],
+    review: { commit: sha, findings: [{ subtask: "T-2.1", file: "src/a.ts", line: 12, text: "the promise has no code behind it" }], notRead: [], deduced: ["a race, not proven"] },
+    required: [{ name: "security", commit: sha, verdict: "ko", findings: [{ subtask: null, file: "src/b.ts", line: 3, text: "a secret is logged" }] }],
+  });
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "ko" }]);
+  const subs = await tickets.listSubtasks({ ticket: "T-2" });
+  assert.deepEqual(subs.slice(2).map((s) => [s.kind, s.fixes, s.text.trimEnd()]), [
+    ["fix", "T-2.1", "src/a.ts:12: the promise has no code behind it"],
+    ["implementation", null, "src/b.ts:3: a secret is logged"],
+  ]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+});
+
 test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne change rien", async () => {
   const { tickets, host, cursor } = await inQa();
   host.qaDone("a", { verdict: "ok", defects: [] });
