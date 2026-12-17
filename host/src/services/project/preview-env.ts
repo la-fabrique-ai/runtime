@@ -138,4 +138,3 @@ export function describeEnv(env: PreviewEnv | null): string | null {
   if (env === null || (env.files.length === 0 && env.vars.length === 0)) return null;
   return `settings variables: ${env.files.length} file${env.files.length === 1 ? "" : "s"}, ${env.vars.length} without a file`;
 }
-
