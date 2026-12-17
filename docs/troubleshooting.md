@@ -103,6 +103,14 @@ what waited. If it did not, run `forge team up` again.
 
 The limits in place of the instances that run, plus the host's reserve, pass
 the host's RAM, and at least one VM is among them: the host can stop answering.
+The line says what the total is made of: one limit per running instance (the
+`limits.memory` Incus gives it, its own key or else its profile's, as
+`incus list -f json` shows in `expanded_config`) and the reserve apart, so a
+total can be redone by hand. Before 2026-12-17 the egress proxy, whose 512 MiB
+come from its profile only, was counted at the host profile's limit (75 % of
+the RAM): a host at 26.5 GiB of limits read 49.1 GiB and the line, and the
+memory rule, were wrong. If a total still looks wrong, compare the line's
+per-instance figures with `incus list -f json` (`expanded_config`).
 A host that runs containers only never shows this problem (its overbooking
 stays the warning of `forge project` and `forge team up`). Nothing stops by itself. End the
 mission of the biggest instance named, stop it (`incus stop <name>`) or lower

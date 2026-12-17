@@ -98,7 +98,7 @@ test("the control never waits", () => {
 test("the inputs read the limit in place (instance key, else the profile's) and the mission as held", () => {
   const c = cfg({ memory: "2GiB" });
   const inst = (name: string, config: Record<string, string>, status = "Running"): Instance =>
-    ({ name, status, type: "virtual-machine", config, devices: {}, expandedDevices: {}, ipv4: [] });
+    ({ name, status, type: "virtual-machine", config, expandedConfig: config, devices: {}, expandedDevices: {}, ipv4: [] });
   const members = [{ name: "control", kind: "control" as const, index: null }, { name: "exec-1", kind: "executor" as const, index: 1 }];
   const { entries, outsideBytes } = memoryInputs(c, members,
     [inst("exec-1", { "limits.memory": "6GiB", mission: "x" }), inst("exec-9", {}, "Running")], 8 * GIB, (i) => i.config.mission !== undefined);

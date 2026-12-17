@@ -94,3 +94,20 @@ test("forge team project-waits answers one line, refuses what is not a project, 
   }
   assert.equal((await import("node:fs")).readFileSync(path, "utf8"), text);
 });
+
+// Règle 6 : l'hôte du 17 décembre 2026. Le proxy n'a sa limite (512 MiB) que dans son profil ; lue de la seule
+// config locale, elle devenait celle du profil de l'hôte (75 % de 30,8 GiB = 23,1) : 26,0 + 23,1 = 49,1 au lieu de 26,5.
+test("the proxy's limit comes from its profile: 26.5 GiB of limits on 30.8 GiB is no overbooking", async () => {
+  const real = parseConfig("/c.json", {
+    limits: { memory: "75%" },
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 3, memory: "8GiB" }, control: { memory: "2GiB" } },
+  });
+  const fake = host({ "agent-executor-1": { status: "Running" }, "agent-executor-2": { status: "Running" }, "agent-executor-3": { status: "Running" } });
+  fake.addProfile("agent-forge", "forge-proxy", { config: { "limits.memory": "512MiB" } });
+  fake.addInstance("agent-forge", "forge-proxy", { status: "Running", profiles: ["forge-proxy"], config: {} });
+  const ram = Math.round(30.8 * GIB);
+  assert.deepEqual(await memoryProblems(fakeContext({ incus: fake }), real, ram), []);
+  // A real overrun is still said, with what the total is made of (the proxy at 0.5, not 23.1).
+  const [line] = await memoryProblems(fakeContext({ incus: fake }), real, 20 * GIB);
+  assert.ok(line.includes("add up to 26.5 GiB") && line.includes("forge-proxy 0.5 GiB"), line);
+});

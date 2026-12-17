@@ -110,9 +110,12 @@ export function memberLimitBytes(cfg: ForgeConfig, kind: "control" | "executor",
   return limitBytes(set ?? cfg.limits.memory, ramBytes);
 }
 
-// La limite en place d'une instance : sa clé locale, sinon celle du profil.
-export function inPlaceBytes(cfg: ForgeConfig, config: Record<string, string>, ramBytes: number): number {
-  return limitBytes(config["limits.memory"] || cfg.limits.memory, ramBytes);
+// La limite en place d'une instance : celle qu'Incus lui donne (sa clé locale, sinon celle de SES profils :
+// `expanded_config`). Le proxy d'egress n'a que celle de son profil (512 MiB) : lire la seule config locale
+// lui prêtait la limite du profil de l'hôte (75 % de la RAM), d'où un total de 49,1 GiB pour 26,5 (T-44.2).
+// Sans aucune limite lue, la limite du profil de forge.
+export function inPlaceBytes(cfg: ForgeConfig, i: Pick<Instance, "config" | "expandedConfig">, ramBytes: number): number {
+  return limitBytes(i.expandedConfig["limits.memory"] || i.config["limits.memory"] || cfg.limits.memory, ramBytes);
 }
 
 // `outsideBytes` : les instances qui tournent hors de la config (un exécuteur en trop).
@@ -181,14 +184,14 @@ export function memoryInputs(cfg: ForgeConfig, members: ProjectMember[], instanc
     return {
       name: m.name, kind: m.kind === "executor" ? "executor" : "control",
       exists: i !== undefined, running: i !== undefined && i.status !== "Stopped",
-      inPlace: i === undefined ? 0 : inPlaceBytes(cfg, i.config, ramBytes),
+      inPlace: i === undefined ? 0 : inPlaceBytes(cfg, i, ramBytes),
       target: memberLimitBytes(cfg, m.kind === "executor" ? "executor" : "control", ramBytes),
       vm: m.kind === "executor" && (i === undefined ? cfg.project?.executors.kind === "vm" : i.type === "virtual-machine"),
       held: i !== undefined && i.type === "virtual-machine" && m.kind === "executor" && busy(i),
     };
   });
   const outside = instances.filter((i) => !declared.has(i.name) && i.status !== "Stopped")
-    .map((i) => ({ name: i.name, bytes: inPlaceBytes(cfg, i.config, ramBytes), vm: i.type === "virtual-machine" }));
+    .map((i) => ({ name: i.name, bytes: inPlaceBytes(cfg, i, ramBytes), vm: i.type === "virtual-machine" }));
   return { entries, outsideBytes: outside.reduce((sum, o) => sum + o.bytes, 0), outside };
 }
 
@@ -221,7 +224,9 @@ export function overbooking(entries: MemoryEntry[], outside: { name: string; byt
 // une VM qui tient une mission ne se coupe pas sous l'humain.
 export function overbookingLine(o: Overbooking): string {
   const biggest = o.running.find((r) => r.kind === "executor" && r.vm) ?? o.running.find((r) => r.vm)!;
-  return `memory: the running instances' limits add up to ${gib(o.promisedBytes)}, ${gib(o.overBytes)} more than the ${gib(o.roomBytes)} ` +
+  // De quoi le total est fait : une limite par instance qui tourne (celle d'`incus list`), la réserve à part.
+  const parts = o.running.map((r) => `${r.name} ${gib(r.bytes)}`).join(", ");
+  return `memory: the running instances' limits add up to ${gib(o.promisedBytes)} (${parts}), ${gib(o.overBytes)} more than the ${gib(o.roomBytes)} ` +
     `this host has for them (${gib(o.ramBytes)} of RAM, ${gib(o.reserveBytes)} kept for the host): the host can run out of memory. ` +
     `Free some by ending the mission of ${biggest.name} (${gib(biggest.bytes)}, the biggest) and stopping it (incus stop ${biggest.name}), ` +
     `or lower project.executors.memory or executors.count; then run forge team converge, which starts only what fits.`;

@@ -46,8 +46,8 @@ test("FORGE_INCUS_PROJECT points every call at another project", async () => {
 test("listInstances parses incus list -f json without jq", async () => {
   const ctx = fakeContext({ rules: [{ match: "incus --project agent-forge list", stdout: LIST_JSON }] });
   assert.deepEqual(await listInstances(ctx), [
-    { name: "agent-alice-project", status: "Running", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
-    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-alice-project", status: "Running", type: "container", config: {}, expandedConfig: {}, devices: {}, expandedDevices: {}, ipv4: [] },
+    { name: "agent-acme-widgets", status: "Stopped", type: "container", config: {}, expandedConfig: {}, devices: {}, expandedDevices: {}, ipv4: [] },
   ]);
   assert.ok(!ctx.calls.some((c) => c.includes("jq")), "must not shell out to jq");
 });
