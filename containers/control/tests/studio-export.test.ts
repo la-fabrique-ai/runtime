@@ -47,9 +47,11 @@ function fixture(t: TestContext, onPost: (post: Post, n: number) => Response) {
       if (url.searchParams.get("type") === "epic") return json({ items: [epic], nextCursor: null });
       // The epic's tasks: the items the export created, under the epic.
       if (url.pathname === "/api/v1/items") return json({ items: created, nextCursor: null });
+      const detail = created.find((c) => url.pathname === `/api/v1/items/${c.key}`);
+      if (detail !== undefined) return json({ item: { ...detail, description: "", priority: 4 } });
       return json({ error: "unexpected" }, 404);
     });
-  return { run, db, posts, dir };
+  return { run, db, posts, dir, created };
 }
 const item = (key: string) => ({ id: randomUUID(), key, backlog, parentId: epic.id, status: { category: "in_progress" }, type: "tache", title: "x", priority: 4 });
 
@@ -92,9 +94,11 @@ test("after a lost answer the same command is sent again, the import waits, and 
     return json({ item: created, replayed: true }, 200);
   });
   await localTickets(db, dir);
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const first = await run();
   assert.match(first.problems.join("\n"), /Studio export of T-1/);
   assert.equal(db.pendingStudioExports(origin).length, 1);
+  t.mock.timers.tick(20_000);
   assert.deepEqual((await run()).problems, []);
   assert.equal(posts.length, 2);
   assert.deepEqual(posts[1], posts[0]);
@@ -109,4 +113,42 @@ test("a definite refusal creates nothing: the pending command goes and the impor
   assert.match(problems.join("\n"), /Studio export of T-1/);
   assert.deepEqual(db.pendingStudioExports(origin), []);
   assert.deepEqual(db.studioTargets(origin), []);
+});
+
+test("a 500 on creation backs off up to an hour, keeps its command, and the rest of the import goes on", async t => {
+  const existing = item("PLAN-7");
+  const { run, db, posts, dir, created } = fixture(t, () => json({ error: "boom" }, 500));
+  const id = await localTickets(db, dir);
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  // The epic's other task is still read while the creation waits.
+  created.push(existing);
+  const first = await run();
+  assert.match(first.problems.join("\n"), new RegExp(`Studio export of ${id}`));
+  for (let pass = 0; pass < 3; pass++) await run();
+  assert.equal(posts.length, 1);
+  assert.equal(db.pendingStudioExports(origin).length, 1);
+  assert.equal((await db.listTickets({})).tickets.length, 4);
+  // Inside the delay: no new POST, no new problem.
+  t.mock.timers.tick(19_000);
+  assert.deepEqual((await run()).problems, []);
+  assert.equal(posts.length, 1);
+  // Each failure doubles the delay: 20 s, 40 s, ... capped at an hour.
+  t.mock.timers.tick(1_000);
+  await run();
+  assert.equal(posts.length, 2);
+  t.mock.timers.tick(39_000);
+  await run();
+  assert.equal(posts.length, 2);
+  t.mock.timers.tick(1_000);
+  await run();
+  assert.equal(posts.length, 3);
+  for (let i = 0; i < 12; i++) { t.mock.timers.tick(3_600_000); await run(); }
+  const before = posts.length;
+  t.mock.timers.tick(3_599_000);
+  await run();
+  assert.equal(posts.length, before);
+  t.mock.timers.tick(1_000);
+  await run();
+  assert.equal(posts.length, before + 1);
+  assert.equal(db.pendingStudioExports(origin).length, 1);
 });
