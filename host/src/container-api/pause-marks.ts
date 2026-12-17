@@ -82,3 +82,12 @@ export function pauseMarked(config: Record<string, string> | undefined): boolean
 // `forge upload-pack` lit : l'appel vient de l'hôte, non d'un `git fetch` de l'humain (seule exception
 // permise : l'humain qui demande ses commits peut démarrer un exécuteur en pause).
 export const FROM_HOST_ENV = "FORGE_UPLOAD_PACK_FROM_HOST";
+
+// Ce que converge fait d'un exécuteur marqué, d'après la règle de provision.ts : seul un exécuteur arrêté et marqué est
+// « en pause » (laissé tel quel). Qui tourne avec une marque de pause faite est un état incohérent : `inconsistent`, dit
+// et non sauté. Qui tourne avec une marque d'attente seule converge comme les autres.
+export function convergeStance(config: Record<string, string> | undefined, status: string | undefined): "paused" | "inconsistent" | "free" {
+  if (!pauseMarked(config)) return "free";
+  if (status === "Stopped") return "paused";
+  return readPaused(config?.[PAUSED_KEY]) !== null ? "inconsistent" : "free";
+}

@@ -61,7 +61,7 @@ const previewExists = (owner: { pid: number; identity?: string }, opts: PauseOpt
   }))(owner);
 
 // Ce qu'un regard décide : l'exécuteur est en pause, ou on attend, pour cette raison.
-type Look = { paused: true; session: string | null } | { paused: false; waiting: string };
+type Look = { paused: true; session: string | null; already?: true } | { paused: false; waiting: string };
 
 // Refusée parce que l'exécuteur est déjà en pause : la pause n'est pas celle de l'appelant, il n'a rien à défaire.
 export class AlreadyPausedError extends ForgeError {}
@@ -116,6 +116,8 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
         await mustSucceed("take over the pause", inTime(`taking over the pause of ${to}`, INCUS_MS,
           configSet(ctx, to, DRAIN_KEY, drainValue(marked.at, owner), { timeoutMs: INCUS_MS })));
         said = `${to} waits to be paused for a preview: the pause is now yours, it stays after the preview ends. forge team resume ${to} cancels it.`;
+        // La marque est désormais celle de ce geste : si la pause échoue ensuite, elle se défait comme celle qu'il aurait posée.
+        posted = true;
         ctx.out(said);
       } else if ((inst.config[DRAIN_KEY] ?? "") === "") {
         await mustSucceed("mark the pause", inTime(`marking the pause of ${to}`, INCUS_MS,
@@ -134,7 +136,8 @@ export async function humanPause(ctx: Context, p: ProjectConfig, journal: Journa
     for (;;) {
       const look = await withMissionLock(() => lookAndPause(ctx, to, owner, opts), { target: to });
       if (look.paused) {
-        trace(journal, "pause", to, owner, "ok", look.session === null ? "paused: container stopped" : "paused: container stopped, conversation kept");
+        // Une autre attente l'a déjà mise en pause, et en a écrit la ligne : une seconde ligne dirait un second arrêt.
+        if (!look.already) trace(journal, "pause", to, owner, "ok", look.session === null ? "paused: container stopped" : "paused: container stopped, conversation kept");
         ctx.out(look.session === null
           ? `Paused ${to}: its container is stopped, its memory is back to the host. forge team resume ${to} starts it again.`
           : `Paused ${to}: its container is stopped, its memory is back to the host; its mission and its conversation stay. ` +
@@ -191,7 +194,7 @@ export async function lookAndPause(ctx: Context, to: string, asked: PauseOwner, 
   const inst = await instanceOf(ctx, to);
   // Déjà en pause (une autre attente l'a posée entre-temps) : on ne réécrit rien, ni la marque, ni sa date, ni sa conversation.
   const already = readPaused(inst.config[PAUSED_KEY]);
-  if (already !== null) return { paused: true, session: already.session };
+  if (already !== null) return { paused: true, session: already.session, already: true };
   // L'humain a annulé (forge team resume) pendant l'attente.
   if ((inst.config[DRAIN_KEY] ?? "") === "") throw new PauseCancelledError(`the pause of ${to} was cancelled`);
   let owner = asked;

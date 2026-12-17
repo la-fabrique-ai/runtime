@@ -15,7 +15,7 @@ import { memberStatuses, pauseLines, pauseOf, pauseProblems } from "../host/src/
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, inspectBranch, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
 import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
-import { DRAIN_KEY, PAUSED_KEY, readDrain, readPaused } from "../host/src/container-api/pause-marks.ts";
+import { convergeStance, DRAIN_KEY, PAUSED_KEY, readDrain, readPaused } from "../host/src/container-api/pause-marks.ts";
 import type { HeldMission } from "../shared/src/container-api/missions.ts";
 import { convergeExecutor } from "../host/src/services/project/provision.ts";
 import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
@@ -625,4 +625,37 @@ test("a converge holds the missions lock for the start only: a VM whose agent ne
   assert.equal(heldAtStart, true);
   assert.equal(heldAtAgentWait, false);
   assert.equal(otherTookIt, true);
+});
+
+test("a second wait that finds the executor already paused writes no second paused line", async () => {
+  busy();
+  sessions[E1] = "working";
+  await humanPause(ctx, p, journal, E1, {
+    sleep: async () => {
+      // Un autre attendant met l'exécuteur en pause pendant cette attente.
+      instance(E1).status = "Stopped";
+      keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: CONVERSATION, by: "human" });
+    },
+  });
+  assert.equal(journal.entries().filter((e) => e.op === "pause" && /^paused:/.test(e.text ?? "")).length, 0);
+});
+
+test("a human takeover of a preview's wait mark is undone when the pause then fails", async () => {
+  busy();
+  sessions[E1] = "idle";
+  keys(E1)[DRAIN_KEY] = JSON.stringify({ at: "2026-12-14T10:00:00.000Z", by: "preview:4242" });
+  failing(["config", "set", E1, PAUSED_KEY]);
+  await assert.rejects(humanPause(ctx, p, journal, E1, { sleep: async () => undefined }), /could not be recorded/);
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+});
+
+test("converge treats a marked executor like provision does: only a stopped one is paused, a running one with a done pause is told", () => {
+  const paused = { [PAUSED_KEY]: JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null, by: "human" }) };
+  assert.equal(convergeStance(paused, "Stopped"), "paused");
+  assert.equal(convergeStance({ [DRAIN_KEY]: "2026-12-14T10:00:00.000Z" }, "Stopped"), "paused");
+  assert.equal(convergeStance(paused, "Running"), "inconsistent");
+  assert.equal(convergeStance({ [DRAIN_KEY]: "2026-12-14T10:00:00.000Z" }, "Running"), "free");
+  assert.equal(convergeStance({}, "Running"), "free");
 });
