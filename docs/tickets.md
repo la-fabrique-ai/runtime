@@ -508,6 +508,9 @@ has a `Back:` line saying why, and the report names it in its attention), and `f
 `Proofs left for you`, counting only what is still left. `forge tickets` says `waits for your review, 2 proofs
 left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
 `[forge proofs] done V3` or `[forge proofs] abandoned all`).
+This list is an aid, not a gate: nothing waits on it, and a Pilot that wrote
+`done` without you hides a proof from this head (the spec and the report still
+show it). Treat the Pilot's `done` as its word, not as forge's check.
 
 The Pilot may rewrite the spec after its approval, and forge refuses nothing
 there. When a written spec removes a required check or weakens it (`équipe` or
