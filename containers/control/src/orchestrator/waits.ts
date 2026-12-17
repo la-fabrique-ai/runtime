@@ -61,6 +61,7 @@ export async function mergeProofOf(tickets: Connector, ticket: Ticket): Promise<
 // le ticket ne part pas. Rend la raison de l'attente, ou null quand le miroir est à jour.
 export async function mirrorStale(ticket: Ticket, host: HostApi, since: number, proof: MergeProof = new Map()): Promise<string | null> {
   for (const r of ticket.repositories) {
+    // Un dépôt sans fusion connue (aucune sous-tâche attendue dedans, ou sans commit noté) : la comparaison des heures.
     const subs = proof.get(r.name);
     const b = await host.base(r.name, r.base, subs === undefined ? undefined : [...new Set(subs.flat())]);
     if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;

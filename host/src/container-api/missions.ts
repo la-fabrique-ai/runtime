@@ -394,8 +394,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       const branch = json.branch ?? null;
       if (branch !== null && !isGitRef(branch)) throw new ForgeError("base: branch must be a branch name");
       const contains = json.contains ?? null;
-      if (contains !== null && (!Array.isArray(contains) || contains.length > 64 || !contains.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o)))) {
-        throw new ForgeError("base: contains must be a list of at most 64 commit ids");
+      if (contains !== null && (!Array.isArray(contains) || contains.length > 256 || !contains.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o)))) {
+        throw new ForgeError("base: contains must be a list of at most 256 commit ids");
       }
       return { op: "base", repository: json.repository, branch: branch as string | null, contains: contains as string[] | null };
     }
