@@ -132,7 +132,7 @@ test("every pull request merged: the ticket is done; --json is one versioned lin
   assert.equal(pass.ticketsError, null);
 });
 
-// T-28.2, round two: a ticket on two repositories, one behind, is named once, beside that one.
+// T-28.2: a ticket on two repositories, one behind, is named once, beside that one.
 test("a ticket on two repositories is named only beside the one that is behind", async () => {
   const t = { id: "T-8", title: "w", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
     repositories: ["web", "api"], dependsOn: [{ id: "T-1", status: "done", satisfied: true }], retained: true, mirrorWait: "api: its mirror is behind" };
