@@ -65,4 +65,14 @@ fi
 # Chemin d'invocation stable pour herdr (il le tape dans ses onglets), contrairement au chemin résolu,
 # qui change à chaque release.
 export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"
+# forge-host, lancé par SSH à chaque demande d'un écran, garde le code compilé de ses modules (le cache de
+# compilation de Node) : le deuxième appel ne recompile pas. Le dossier est celui de l'utilisateur qui lance,
+# en 0700, jamais un dossier partagé ; Node ne reprend une entrée que si le contenu du source est le même.
+# Un dossier qu'on ne peut pas créer ne coûte que le cache : le programme tourne sans.
+if [ "$name" = "forge-host" ] && [ -z "${NODE_COMPILE_CACHE:-}" ] && [ -n "${HOME:-}" ]; then
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/agent-forge/node-compile"
+  if (umask 077 && mkdir -p "$cache") 2>/dev/null && [ -d "$cache" ] && [ -w "$cache" ] && [ -O "$cache" ]; then
+    export NODE_COMPILE_CACHE="$cache"
+  fi
+fi
 exec node "$dir/src/$name.ts" "$@"
