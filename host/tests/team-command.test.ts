@@ -690,6 +690,18 @@ test("team briefs-push takes an archive and the versions seen on stdin/argv and 
   assert.equal(sent!.length, 1024, "no Pilot file: an empty archive");
   await assert.rejects(cmdTeam(project().ctx, ["briefs-receive", "shop"], { stdinBytes: async () => readFileSync(tar) }), /update forge/);
   await assert.rejects(cmdTeam(project().ctx, ["briefs-push", "Mes Specs", '{"a.md":null}'], { stdinBytes: async () => readFileSync(tar) }), /not a brief set name/);
+  // T-41, raison 1 : ce que les arguments neufs peuvent dire est borné. Des noms de briefs qui sortent du brief ou du jeu,
+  // un mot autre que `force`, un tableau qui n'en est pas un : refusés, rien n'est envoyé ni écrit.
+  for (const names of ['["../x"]', '["a/b"]', '[".forge"]', '[".forge-x"]', '"a.md"', "{", '[1]']) {
+    let out: Buffer | null = null;
+    await assert.rejects(cmdTeam(project().ctx, ["briefs-send", "shop", names], { stdoutBytes: (b) => { out = b; } }), /briefs-send takes the briefs/, names);
+    assert.equal(out, null, names);
+  }
+  await assert.rejects(cmdTeam(project().ctx, ["briefs-push", "shop", '{"a.md":1}', "forced"], { stdinBytes: async () => readFileSync(tar) }), /takes no argument/);
+  for (const target of ["shop/..", "shop/", "shop/a/b", "shop/.forge", "../shop/a.md"]) {
+    await assert.rejects(cmdTeam(project().ctx, ["briefs-remove", target]), /is not a brief|not a brief set name/, target);
+  }
+  assert.ok(existsSync(join(home, ".local", "share", "agent-forge", "briefs", "shop", "a.md")));
 });
 
 // Plan c des briefs, tâche 3 : un dépôt qui change le brief d'un ticket le dit à l'orchestrateur, et au Pilote par une ligne.

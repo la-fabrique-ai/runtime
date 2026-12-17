@@ -4,6 +4,7 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
+import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
 import { hashFile } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { remoteExec } from "../host/remote.ts";
 import type { LaptopHost } from "../host/state.ts";
@@ -33,7 +34,9 @@ export async function hostBriefs(ctx: Context, host: LaptopHost, set: string): P
     if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return null;
     const out: HostBriefs = Object.create(null);
     for (const [name, e] of Object.entries(entries as Record<string, { version?: unknown; files?: unknown }>)) {
-      if (!Number.isSafeInteger(e?.version) || typeof e.files !== "object" || e.files === null) return null;
+      // Names and paths the host gives are checked as a deposit's are: they end up in the record and in what a pull deletes.
+      if (!isBriefPath(name) || name.includes("/") || !Number.isSafeInteger(e?.version) || (e.version as number) < 0 || typeof e.files !== "object" || e.files === null ||
+        !Object.entries(e.files).every(([p, h]) => isBriefPath(p) && briefOf(p) === name && typeof h === "string")) return null;
       out[name] = { version: e.version as number, files: { ...(e.files as Record<string, string>) } };
     }
     return out;

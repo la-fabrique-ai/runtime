@@ -90,7 +90,8 @@ nothing of its side.
 **Pulling.** `forge briefs pull` brings back what the host holds of each brief
 that changed there since this machine saw it (what the Pilot wrote, what
 another machine pushed), the whole brief: the files it holds, and the removal
-of a file it dropped from a brief you had not touched. A brief **changed on
+of a file it dropped from a brief you had not touched (said, and only done after a
+yes: without one the file stays, and the brief still reads as changed on the host). A brief **changed on
 both sides is never overwritten**: the pull says so, leaves your files, names
 the way to see the host's version (`forge briefs show <set>/<path>`) and the
 two ways out (`forge briefs push --brief <brief> --force` to keep yours; move

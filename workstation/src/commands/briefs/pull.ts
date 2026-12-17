@@ -75,9 +75,21 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
       const got = incoming.filter((f) => briefOf(f.path) === n);
       return t !== undefined && got.length === Object.keys(t.files).length && got.every((f) => t.files[f.path] === f.hash);
     };
-    const wholly = [...writes].filter((n) => exact(n));
-    // Files the host removed from a brief that this folder did not change.
-    const removed = wholly.flatMap((n) => here.filter((p) => briefOf(p) === n && theirs![n]!.files[p] === undefined));
+    let wholly = [...writes].filter((n) => exact(n));
+    // Files the host removed from a brief that this folder did not change: said first, and only taken away after a yes
+    // (your copy may be the only one). Without one, they stay, and the brief is not recorded as seen: it still reads as changed.
+    const toRemove = wholly.flatMap((n) => here.filter((p) => briefOf(p) === n && theirs![n]!.files[p] === undefined));
+    let removed: string[] = [];
+    if (toRemove.length > 0) {
+      ctx.out(`The host no longer holds ${toRemove.length === 1 ? "this file" : "these files"} of a brief it changed:`);
+      for (const p of toRemove.slice(0, SHOWN * 4)) ctx.out(`  ${printable(p)}`);
+      if (toRemove.length > SHOWN * 4) ctx.out(`  … and ${toRemove.length - SHOWN * 4} more`);
+      if (await ctx.prompt.confirm(`Remove ${toRemove.length === 1 ? "it" : "them"} here too?`) === true) removed = toRemove;
+      else {
+        ctx.out("Left in place.");
+        wholly = wholly.filter((n) => !toRemove.some((p) => briefOf(p) === n));
+      }
+    }
     for (const f of toWrite) {
       // Never through a link of the human's folder, nor onto one.
       const parts = f.path.split("/");
@@ -97,6 +109,13 @@ export async function pull(ctx: Context, dir: string, set: string, opts: BriefsO
       ctx.out(`  ${printable(f.path)}`);
     }
     for (const p of removed) {
+      // Never through a link of the folder, as for a write.
+      const parts = p.split("/");
+      for (let i = 1; i <= parts.length; i++) {
+        if (lstatSync(join(dir, parts.slice(0, i).join("/")), { throwIfNoEntry: false })?.isSymbolicLink() === true && i < parts.length) {
+          throw new ForgeError(`${printable(p)}: ${printable(parts.slice(0, i).join("/"))} is a link in your folder: pull never removes through it`);
+        }
+      }
       unlinkSync(join(dir, p));
       ctx.out(`  ${printable(p)}  (removed on the host)`);
     }
