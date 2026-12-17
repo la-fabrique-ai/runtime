@@ -9,7 +9,7 @@ import type {
 //
 // Format sur le fil, une ligne JSON dans chaque sens :
 //   {"op":"status"}                                  -> {"ok":true,"executors":[ExecutorStatus…]}
-//   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true}
+//   {"op":"assign","to":…,"mission":{MissionSpec}}   -> {"ok":true,"cleared":["<chemin sous le clone>"…]} (cleared : facultatif, les verrous git orphelins levés)
 //   {"op":"release","to":…}                          -> {"ok":true}
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…}…]}
@@ -46,7 +46,8 @@ const KINDS: readonly string[] = ["dev", "rebase", "qa"];
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
-  assign(to: string, mission: MissionSpec): Promise<void>;
+  // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
+  assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
   release(to: string): Promise<void>;
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
@@ -327,7 +328,11 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   };
   return {
     status: () => run({ op: "status" }, (r) => parseExecutors(r.executors)),
-    assign: (to, mission) => run({ op: "assign", to, mission }, () => undefined),
+    assign: (to, mission) => run({ op: "assign", to, mission }, (r) => {
+      if (r.cleared === undefined) return undefined;
+      if (!Array.isArray(r.cleared) || !r.cleared.every(isStr)) throw new Error("cleared invalide");
+      return { cleared: r.cleared as string[] };
+    }),
     release: (to) => run({ op: "release", to }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),

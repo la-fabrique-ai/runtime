@@ -9,6 +9,7 @@ import { ConnectorError } from "../../../../shared/src/ticket/model.ts";
 import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
+import { isPrepareFailure } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { AskEvent, DoneEvent, ExecutorStatus, HeldMission, MissionSpec, ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
@@ -129,6 +130,41 @@ const describe = (e: unknown): string => (local(e) || e instanceof HostError ? m
 // terminal) et `unknown` (container arrêté, exec en échec) ne la déclenchent pas.
 const LOST: readonly string[] = ["exited", "lost"];
 
+// Une préparation de clone qui échoue pour PREPARE_FAILURES_ASIDE missions de
+// suite met l'exécuteur de côté PREPARE_ASIDE_MS : la panne est la sienne (un
+// verrou que l'hôte n'a pas pu lever, un git qui tourne, un disque plein), pas
+// celle des tickets. Passé ce délai il reçoit une mission d'essai : un échec de
+// plus le remet de côté, une réussite le libère. `prep` garde, d'un tour à
+// l'autre, ce compte (en mémoire, comme `refusals` : un redémarrage l'oublie).
+export const PREPARE_FAILURES_ASIDE = 3;
+export const PREPARE_ASIDE_MS = 15 * 60_000;
+export type PrepareFault = { count: number; last: string; until: number | null };
+
+// Les sous-tâches dont l'assign a échoué ce tour-ci (leur id, et la marque d'un
+// exécuteur resté sans réponse), et ce que les préparations de clone ont dit.
+class Failed extends Set<string> {
+  // Les exécuteurs dont une préparation a échoué ce tour-ci, avec le motif.
+  readonly prepared = new Map<string, string>();
+  private readonly prep: Map<string, PrepareFault>;
+  private readonly clock: () => number;
+  constructor(prep: Map<string, PrepareFault>, clock: () => number) {
+    super();
+    this.prep = prep;
+    this.clock = clock;
+  }
+  fault(to: string, reason: string): void {
+    const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
+    f.count += 1;
+    f.last = reason;
+    if (f.count >= PREPARE_FAILURES_ASIDE) f.until = this.clock() + PREPARE_ASIDE_MS;
+    this.prep.set(to, f);
+    this.prepared.set(to, reason);
+  }
+  succeeded(to: string): void {
+    this.prep.delete(to);
+  }
+}
+
 // Une sous-tâche que l'hôte a refusé d'assigner n'est retentée qu'après ce
 // délai : refusée à chaque tour (dépôt inconnu de l'hôte, base absente), elle
 // prendrait sinon l'exécuteur à chaque tour et ferait l'aller-retour
@@ -164,6 +200,21 @@ async function openRunOf(tickets: Connector, report: TickReport, ticket: string,
   } catch (e) {
     if (!(e instanceof ConnectorError)) throw e;
     say(report, "base-error", `${ticket}: ${subtask}: run not recorded: ${e.message}`);
+  }
+}
+
+// Les verrous git orphelins que l'hôte a levés avant de préparer le clone : une note dans le ticket
+// (l'hôte les a aussi au journal). Une base qui refuse la note ne retient pas la mission.
+async function noteClearedLocks(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, cleared: string[]): Promise<void> {
+  if (cleared.length === 0) return;
+  try {
+    await tickets.addComment({
+      ticket, author: "orchestrator", kind: "note", subtask,
+      text: `[forge host] ${executor}: removed ${cleared.length === 1 ? "an orphan git lock" : `${cleared.length} orphan git locks`} before preparing its clone (no git was running): ${cleared.join(", ")}\n`,
+    });
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    say(report, "base-error", `${ticket}: ${subtask}: lock note not recorded: ${e.message}`);
   }
 }
 
@@ -250,6 +301,8 @@ type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
   restarts?: Map<string, number>; working?: Map<string, number>;
+  // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
+  prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
   why?: Map<string, Problem>;
   // La squad mise en pause dans le Studio (Squad IA V2) : aucun nouveau ticket ne démarre ;
@@ -346,6 +399,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const restarts = d.restarts ?? new Map<string, number>();
   const working = d.working ?? new Map<string, number>();
   const qaStopping = d.qaStopping ?? new Map<string, number>();
+  const prep = d.prep ?? new Map<string, PrepareFault>();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -513,7 +567,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // 3. Reprise. Tout se recalcule depuis la photographie à chaque tour : un
   // évènement traité à moitié (crash, hôte muet) est rattrapé ici.
   // Les sous-tâches dont l'assign a échoué ce tour-ci ne sont pas retentées.
-  const failed = new Set<string>();
+  const failed = new Failed(prep, now);
   for (const ex of executors) {
     if (!ex.mission || !LOST.includes(ex.session)) continue;
     if (waiting.has(ex.mission.ticket)) {
@@ -621,8 +675,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // 4. Distribution : la QA d'abord (§2.5 : finir avant de commencer).
   // Un exécuteur `unknown` (container arrêté, hôte sans réponse) n'est pas libre,
   // ni un exécuteur en pause (`paused`) : l'humain lui a repris sa mémoire.
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name))).map((e) => e.name).sort();
   const t = now();
+  // Un exécuteur mis de côté ne reçoit rien ; son délai passé, un seul échec de plus l'y remet.
+  for (const f of prep.values()) {
+    if (f.until !== null && f.until <= t) {
+      f.until = null;
+      f.count = PREPARE_FAILURES_ASIDE - 1;
+    }
+  }
+  const aside = (name: string): boolean => (prep.get(name)?.until ?? 0) > t;
+  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name)).map((e) => e.name).sort();
   for (const [id, until] of refusals) {
     if (until <= t) {
       refusals.delete(id);
@@ -680,14 +742,19 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
       if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
     }
-    const to = free.shift();
-    if (to === undefined) continue;
-    const ex = executors.find((e) => e.name === to)!;
-    if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
-      ex.mission = heldOf(q);
-      report.qa.push({ ticket: q.ticket.id, verdict: "started" });
-    } else {
+    // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
+    for (;;) {
+      const to = free.shift();
+      if (to === undefined) break;
+      const ex = executors.find((e) => e.name === to)!;
+      if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
+        ex.mission = heldOf(q);
+        report.qa.push({ ticket: q.ticket.id, verdict: "started" });
+        break;
+      }
+      if (failed.prepared.has(to)) continue;
       refused(key, to, !failed.has(unansweredBy(to)));
+      break;
     }
   }
 
@@ -705,17 +772,38 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
       continue;
     }
-    const to = free.shift();
-    if (to === undefined) break;
-    if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
-      report.assigned.push({ subtask: id, executor: to });
+    if (free.length === 0) break;
+    for (;;) {
+      const to = free.shift();
+      if (to === undefined) break;
+      if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
+        report.assigned.push({ subtask: id, executor: to });
+        break;
+      }
+      // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
+      if (failed.prepared.has(to)) continue;
+      // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
+      if (failed.has(id)) {
+        refused(id, to, !failed.has(unansweredBy(to)));
+      } else {
+        free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+      }
+      break;
+    }
+  }
+
+  // Un exécuteur dont le clone ne se prépare pas : une ligne, la sienne, pas une par ticket.
+  for (const [name, f] of [...prep]) {
+    if (!executors.some((e) => e.name === name)) {
+      prep.delete(name);
       continue;
     }
-    // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
-    if (failed.has(id)) {
-      refused(id, to, !failed.has(unansweredBy(to)));
-    } else {
-      free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+    if (aside(name)) {
+      say(report, "executor-failing",
+        `${name}: set aside, preparing its clone failed for ${f.count} missions in a row (${f.last}); it gets no mission until ` +
+        `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what), or forge team converge`);
+    } else if (failed.prepared.has(name)) {
+      say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
     }
   }
 
@@ -976,7 +1064,7 @@ async function recover(
   held: HeldMission,
   picture: Picture[],
   unreadable: Set<string>,
-  failed: Set<string>,
+  failed: Failed,
   report: TickReport,
   store: string | null,
   restarts: Map<string, number>,
@@ -1048,7 +1136,7 @@ async function launch(
   to: string,
   c: Candidate,
   resumed: boolean,
-  failed: Set<string>,
+  failed: Failed,
   report: TickReport,
   store: string | null,
   stillHeld = false,
@@ -1108,12 +1196,14 @@ async function launch(
     say(report, codeOf(e), `${c.ticket.id}: ${s.id} to in-dev: ${message(e)}`);
     return false;
   }
+  let cleared: string[] = [];
   try {
-    await host.assign(to, mission);
+    cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     failed.add(s.id);
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
+    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
     if (stillHeld) return false;
     try {
       await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
@@ -1124,6 +1214,8 @@ async function launch(
     }
     return false;
   }
+  failed.succeeded(to);
+  await noteClearedLocks(tickets, report, c.ticket.id, s.id, to, cleared);
   await openRunOf(tickets, report, c.ticket.id, s.id, to, c.kind);
   return true;
 }
@@ -1300,7 +1392,7 @@ function briefsOf(store: string | null, ticket: string): string[] {
 }
 
 async function launchQa(
-  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Set<string>,
+  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Failed,
 ): Promise<boolean> {
   let mission: MissionSpec;
   try {
@@ -1314,13 +1406,16 @@ async function launchQa(
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
     return false;
   }
+  let cleared: string[] = [];
   try {
-    await host.assign(to, mission);
+    cleared = (await host.assign(to, mission))?.cleared ?? [];
   } catch (e) {
     if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
+    if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
+    else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
     return false;
   }
+  failed.succeeded(to);
   await openRunOf(tickets, report, q.ticket.id, mission.subtask, to, "qa");
   return true;
 }

@@ -3,7 +3,7 @@ import { parseTarget } from "../shared/src/config/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -63,6 +63,10 @@ const NO_TERMINAL = JSON.stringify({ hidden_finished: 0, terminals: [] });
 let lsOut: Record<string, string>;
 // Les appels qui ne finiraient jamais : sans délai, le test le dit ; avec, le délai les coupe.
 let hangs: string[];
+// Avant de préparer un clone, l'hôte regarde si un git tourne (`ps`) puis lève les verrous orphelins
+// (un script dans la VM) : par container, les processus que `ps` rend et les verrous que le script retire.
+let processes: Record<string, string>;
+let locksRemoved: Record<string, string[]>;
 
 function setup(rules: ExecRule[] = []): void {
   ctx = fakeContext({ incus: fake, rules });
@@ -73,6 +77,15 @@ function setup(rules: ExecRule[] = []): void {
       return opts?.timeoutMs === undefined
         ? { code: 99, stdout: "", stderr: "no timeout: this call would hang the queue" }
         : { code: 124, stdout: "", stderr: "", timedOut: true };
+    }
+    const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
+    if (argv.includes("comm=")) {
+      ctx.calls.push(argv);
+      return processes[container] === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: processes[container] ?? "bash\nps\n", stderr: "" };
+    }
+    if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
+      ctx.calls.push(argv);
+      return { code: 0, stdout: JSON.stringify(locksRemoved[container] ?? []), stderr: "" };
     }
     const hc = argv.indexOf("hc");
     if (hc > 0 && argv[0] === "incus") {
@@ -114,6 +127,8 @@ beforeEach(() => {
   hcDown = new Set();
   lsOut = {};
   hangs = [];
+  processes = {};
+  locksRemoved = {};
   setup();
 });
 afterEach(() => {
@@ -135,7 +150,7 @@ const refused = (r: unknown, fragment: RegExp) => {
 // pourrait lancer.
 const GIT = "git -C /workspace/web -c core.fsmonitor=false -c core.hooksPath=/dev/null " +
   "-c remote.origin.uploadpack=git-upload-pack -c remote.team.uploadpack=git-upload-pack " +
-  "-c protocol.allow=never -c protocol.file.allow=always";
+  "-c protocol.allow=never -c protocol.file.allow=always --no-optional-locks";
 
 // Une branche absente du miroir d'équipe et du clone : `rev-parse --verify` échoue.
 const absent = (ref: string): ExecRule => ({ match: `rev-parse --verify --quiet ${ref}`, code: 1 });
@@ -567,7 +582,7 @@ test("a git call that times out refuses the verb, and the queue goes on", async 
   hangs = ["fetch team"];
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
-  assert.deepEqual(r, { ok: false, error: `git fetch in ${E1}:/workspace/web timed out after 60 s` });
+  assert.deepEqual(r, { ok: false, error: `${E1}: cannot prepare the clone of web: git fetch in ${E1}:/workspace/web timed out after 60 s` });
   hangs = ["fetch --no-tags src"];
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
@@ -686,7 +701,7 @@ test("a switch has 60 s", async () => {
   hangs = ["switch -c agent/T-1.1"];
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }),
-    { ok: false, error: `git switch in ${E1}:/workspace/web timed out after 60 s` });
+    { ok: false, error: `${E1}: cannot prepare the clone of web: git switch in ${E1}:/workspace/web timed out after 60 s` });
 });
 
 test("an executor's status is its mission", async () => {
@@ -1697,4 +1712,84 @@ test("tell: an accepted tell is journaled like the other verbs that act (who, wh
   // Refused (a form that is wrong): journaled as refused.
   await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] });
   assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
+});
+
+
+// --------------------------------------------------------------- le verrou git orphelin (T-44)
+
+const lockScripts = () => ctx.calls.filter((c) => c.includes("-e") && c.some((a) => a.includes("index.lock")));
+const prepareCalls = () => joined().filter((c) => c.includes(`${GIT} fetch`) || c.includes(`${GIT} switch`));
+
+test("an orphan git lock is cleared before the clone is prepared, the mission starts, the host says what it removed", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  locksRemoved[E1] = [".git/index.lock"];
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() });
+  assert.deepEqual(r, { ok: true, cleared: [".git/index.lock"] });
+  const calls = joined();
+  const cleared = calls.findIndex((c) => c.includes("index.lock") && c.includes(" -e "));
+  assert.ok(cleared >= 0 && cleared < calls.findIndex((c) => c.endsWith(`${GIT} fetch team`)), calls.join("\n"));
+  assert.ok(calls.some((c) => c.includes("hc run")), "the session started");
+  assert.match(d.journal.entries()[0].summary ?? "", /cleared stale git lock in agent-executor-1: \.git\/index\.lock/);
+});
+
+test("a git still running in the executor: no lock touched, nothing prepared, the refusal says so and the key stays empty", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
+  processes[E1] = "bash\ngit\nps\n";
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cannot prepare the clone of web: a git is still running in agent-executor-1/);
+  assert.equal(lockScripts().length, 0);
+  assert.equal(prepareCalls().length, 0);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {
+  processes[E1] = "FAIL";
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cannot tell whether a git runs/);
+  assert.equal(lockScripts().length, 0);
+});
+
+test("the lock script removes only known lock files of the clone's .git and follows no link", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-locks-"));
+  try {
+    const clone = join(dir, "web");
+    const outside = join(dir, "outside");
+    const g = join(clone, ".git");
+    mkdirSync(join(g, "refs", "heads"), { recursive: true });
+    mkdirSync(join(g, "modules", "lib"), { recursive: true });
+    mkdirSync(join(g, "worktrees", "wt"), { recursive: true });
+    mkdirSync(join(outside, "refs"), { recursive: true });
+    mkdirSync(join(g, "objects"), { recursive: true });
+    for (const f of ["index.lock", "HEAD.lock", "config.lock", "shallow.lock", "refs/heads/main.lock", "modules/lib/index.lock", "worktrees/wt/index.lock"]) writeFileSync(join(g, f), "");
+    // Ce qui reste : un fichier qui n'est pas un verrou connu, un verrou hors du .git, un lien vers un dossier de verrous, un verrou-lien.
+    writeFileSync(join(g, "objects", "index.lock"), "");
+    writeFileSync(join(g, "keep.lock"), "");
+    writeFileSync(join(clone, "index.lock"), "");
+    writeFileSync(join(outside, "index.lock"), "");
+    writeFileSync(join(outside, "refs", "x.lock"), "");
+    symlinkSync(join(outside, "index.lock"), join(g, "ORIG_HEAD.lock"));
+    symlinkSync(join(outside, "refs"), join(g, "refs", "linked"));
+    const script = readFileSync(new URL("../host/src/container-api/missions.ts", import.meta.url), "utf8").match(/const LOCK_SCRIPT = `([\s\S]*?)`;/)![1];
+    const r = spawnSync("node", ["-e", script, clone], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual((JSON.parse(r.stdout) as string[]).sort(), [
+      ".git/HEAD.lock", ".git/config.lock", ".git/index.lock", ".git/modules/lib/index.lock", ".git/refs/heads/main.lock", ".git/shallow.lock", ".git/worktrees/wt/index.lock",
+    ].sort());
+    for (const keep of [join(g, "objects", "index.lock"), join(g, "keep.lock"), join(clone, "index.lock"), join(outside, "index.lock"), join(outside, "refs", "x.lock")]) {
+      assert.ok(existsSync(keep), keep);
+    }
+    assert.ok(lstatSync(join(g, "ORIG_HEAD.lock")).isSymbolicLink());
+    // Un .git qui est lui-même un lien n'est pas suivi.
+    rmSync(g, { recursive: true });
+    mkdirSync(join(outside, "real"), { recursive: true });
+    writeFileSync(join(outside, "real", "index.lock"), "");
+    symlinkSync(join(outside, "real"), g);
+    const linked = spawnSync("node", ["-e", script, clone], { encoding: "utf8" });
+    assert.equal(linked.stdout, "[]");
+    assert.ok(existsSync(join(outside, "real", "index.lock")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

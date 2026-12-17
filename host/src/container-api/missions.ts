@@ -13,6 +13,7 @@
 import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
+import { prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed } from "./refresh.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -544,7 +545,7 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
     const out = await run(d, caller, req);
     if (out.quiet) return out.reply(0);
     // `done` a écrit sa ligne lui-même, dans la file d'`exclusive()`.
-    const id = out.entry?.id ?? d.journal.append(entryFields(caller, req, "ok", null), d.now()).id;
+    const id = out.entry?.id ?? d.journal.append({ ...entryFields(caller, req, "ok", null), ...(out.note !== undefined && { summary: out.note }) }, d.now()).id;
     return out.reply(id);
   } catch (e) {
     const why = e instanceof ForgeError ? e.message : "internal error";
@@ -606,7 +607,7 @@ export const returnedNotice = (ticket: string): string =>
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
-type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean };
+type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string };
 
 const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
 const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
@@ -625,8 +626,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const { to, mission } = req;
       // Une VM libre qui attend un redémarrage est redémarrée d'abord, hors de la file et du verrou.
       await restartBeforeAssign(restarter(d), member(p, to), d.restartWaitMs ?? RESTART_WAIT_MS);
-      await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), d.cfg, p, to, mission, d.vmStartMs, d.hostMemory), { target: to }));
-      return { reply: () => ({ ok: true }) };
+      const cleared = await exclusive(() => withMissionLock(() => assign(bounded(d.ctx), d.cfg, p, to, mission, d.vmStartMs, d.hostMemory), { target: to }));
+      // Les verrous orphelins levés avant la préparation : au journal, et dans la réponse (le ticket les note).
+      return {
+        reply: () => ({ ok: true, ...(cleared.length > 0 && { cleared }) }),
+        ...(cleared.length > 0 && { note: `cleared stale git lock${cleared.length === 1 ? "" : "s"} in ${to}: ${cleared.join(", ")}` }),
+      };
     }
     case "release": {
       requireExecutor(req.to);
@@ -793,7 +798,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // session repart) ; la sous-tâche n'est tenue par aucun autre exécuteur. Puis,
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
-export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS, hostMemory?: number): Promise<void> {
+export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS, hostMemory?: number): Promise<string[]> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -844,11 +849,26 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   // le délai de l'orchestrateur ; au-delà, un refus, rien d'écrit, et le tick
   // suivant réessaie pendant que la VM finit de démarrer.
   if (target.type === "virtual-machine") await waitAgent(ctx, to, { timeoutMs: vmStartMs, delayMs: Math.min(2000, vmStartMs / 4) });
-  if (m.kind === "qa") {
-    // Une QA ne commite rien : aucune fiche de branche.
-    await prepareQa(ctx, to, m);
-  } else {
-    await prepareBranch(ctx, to, m);
+  // Un verrou git orphelin est levé avant de préparer ; un échec de préparation
+  // porte la phrase que l'orchestrateur reconnaît (prepare-messages.ts) : la
+  // mission va à un autre exécuteur.
+  let cleared: string[] = [];
+  try {
+    cleared = await clearStaleLocks(ctx, to, m.repository);
+    if (m.kind === "qa") {
+      // Une QA ne commite rien : aucune fiche de branche.
+      await prepareQa(ctx, to, m);
+    } else {
+      await prepareBranch(ctx, to, m);
+    }
+  } catch (e) {
+    // Seule la panne du clone envoie la mission ailleurs : un refus qui tient au travail
+    // (changements non commités, branche divergente) ou à la base reste le refus qu'il est,
+    // car un autre exécuteur repartirait sans le travail que ce clone porte.
+    if (!(e instanceof CloneFault)) throw e;
+    throw new ForgeError(`${to}: ${prepareFailed(m.repository, e.message.startsWith(`${to}: `) ? e.message.slice(to.length + 2) : e.message)}`);
+  }
+  if (m.kind !== "qa") {
     // La fiche porte la sous-tâche dont la branche a le nom (pas l'id d'un correctif).
     recordBranch({
       branch: m.branch, repository: m.repository, ticket: m.ticket, subtask: m.branch.slice("agent/".length), base: m.base, executor: to,
@@ -874,6 +894,70 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     await resetMissionFiles(ctx, to).catch(() => {});
     throw e;
   }
+  return cleared;
+}
+
+// Les verrous que git laisse dans un `.git` quand il est coupé en pleine écriture :
+// ceux de l'index, de HEAD, de la config, de shallow, des références ; ceux des
+// sous-modules (`modules/*`) et des worktrees (`worktrees/*`) s'y ajoutent. Le
+// script tourne dans l'exécuteur, en aiuser, et ne suit aucun lien : le clone et
+// chaque dossier traversé sont lus par lstat, et seul un fichier ordinaire dont le
+// nom est dans cette liste (ou, sous `refs/`, qui finit par `.lock`) est retiré.
+const LOCK_SCRIPT = `
+const fs = require("fs"), path = require("path");
+const clone = process.argv[1];
+const NAMES = ["index.lock", "HEAD.lock", "ORIG_HEAD.lock", "FETCH_HEAD.lock", "config.lock", "config.worktree.lock", "shallow.lock", "packed-refs.lock"];
+const removed = [];
+const kind = (p) => { try { const s = fs.lstatSync(p); return s.isSymbolicLink() ? "link" : s.isDirectory() ? "dir" : s.isFile() ? "file" : "other"; } catch { return "none"; } };
+const drop = (p) => { if (kind(p) === "file") { fs.unlinkSync(p); removed.push(path.relative(clone, p)); } };
+const refs = (dir, depth) => {
+  if (depth > 12 || kind(dir) !== "dir") return;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) refs(p, depth + 1);
+    else if (e.isFile() && e.name.length > 5 && e.name.endsWith(".lock")) drop(p);
+  }
+};
+const children = (dir, depth) => {
+  if (kind(dir) !== "dir") return;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) gitDir(path.join(dir, e.name), depth + 1);
+};
+const gitDir = (dir, depth) => {
+  if (depth > 6 || kind(dir) !== "dir") return;
+  for (const n of NAMES) drop(path.join(dir, n));
+  refs(path.join(dir, "refs"), 0);
+  children(path.join(dir, "modules"), depth);
+  children(path.join(dir, "worktrees"), depth);
+};
+if (kind(clone) === "dir") gitDir(path.join(clone, ".git"), 0);
+process.stdout.write(JSON.stringify(removed));
+`;
+
+// Avant de préparer un clone : aucun git ne tourne dans l'exécuteur (la session
+// précédente est finie), donc un verrou de git est orphelin et se retire. Un git
+// qui tourne, ou une sonde sans réponse, ne retire rien : la préparation échoue
+// avec ce motif, et la mission va à un autre exécuteur.
+export async function clearStaleLocks(ctx: Context, to: string, repository: string): Promise<string[]> {
+  const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "comm="], { timeoutMs: STATUS_MS });
+  if (ps.timedOut || ps.code !== 0) {
+    throw new CloneFault(`${to}: cannot tell whether a git runs there (ps failed or did not answer), so no git lock is cleared: look at ${to} with forge team status, then retry`);
+  }
+  const running = ps.stdout.split("\n").map((l) => l.trim()).filter((c) => /^git(-|$)/.test(c));
+  if (running.length > 0) {
+    throw new CloneFault(`a git is still running in ${to} (${[...new Set(running)].join(", ")}): nothing is touched; ` +
+      `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
+  }
+  const dir = cloneDir(repository);
+  const r = await execAsAgentArgv(ctx, to, ["node", "-e", LOCK_SCRIPT, dir], { timeoutMs: STATUS_MS });
+  if (r.timedOut || r.code !== 0) {
+    throw new CloneFault(`the git locks of ${dir} could not be cleared (${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}): ` +
+      `remove the *.lock files under ${dir}/.git by hand, as aiuser in ${to}, then retry`);
+  }
+  try {
+    const removed: unknown = JSON.parse(r.stdout);
+    if (Array.isArray(removed) && removed.every((x) => typeof x === "string")) return removed as string[];
+  } catch { /* illisible : ci-dessous */ }
+  throw new CloneFault(`the git locks of ${dir} could not be cleared: the answer of ${to} was unreadable`);
 }
 
 // Tout git passe par un argv, dans le container, en aiuser : l'hôte ne lance
@@ -918,12 +1002,29 @@ const SAFE_GIT = [
   "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
   "-c", "remote.origin.uploadpack=git-upload-pack", "-c", "remote.team.uploadpack=git-upload-pack",
   "-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
+  // Un git qui ne fait que lire (status, rev-parse) ne prend jamais le verrou de l'index
+  // pour le rafraîchir : coupé en plein travail par un délai, il n'en laisse pas un orphelin.
+  "--no-optional-locks",
 ];
+
+// Le délai de chaque git se tient AUSSI dans la VM : `timeout` envoie SIGTERM
+// (git retire alors ses verrous) à 3/4 du délai de l'hôte, SIGKILL 2 s après. Le
+// SIGKILL du client incus, à l'échéance de l'hôte, reste le dernier recours :
+// c'est lui qui laisse un `index.lock` quand git est coupé en pleine écriture.
+const inVm = (timeoutMs: number, argv: string[]): string[] =>
+  ["timeout", "-k", "2", String(Math.max(1, Math.floor((timeoutMs / 1000) * 0.75))), ...argv];
+
+// Un git du clone qui échoue ou qu'un délai coupe, ou un verrou qu'on ne peut lever : la panne est celle de
+// l'exécuteur, pas de la mission.
+class CloneFault extends ForgeError {}
+const mustGit = (step: string, p: Promise<ExecResult>): Promise<ExecResult> =>
+  mustSucceed(step, p).catch((e: unknown) => { throw e instanceof ForgeError ? new CloneFault(e.message) : e; });
 
 const gitIn = (ctx: Context, container: string, repository: string) =>
   async (timeoutMs: number, ...args: string[]): Promise<ExecResult> => {
-    const r = await execAsAgentArgv(ctx, container, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...args], { timeoutMs });
-    if (r.timedOut) throw new ForgeError(`git ${args[0]} in ${container}:${cloneDir(repository)} timed out after ${timeoutMs / 1000} s`);
+    const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...args]), { timeoutMs });
+    // 124 : le `timeout` de la VM a coupé git (SIGTERM, verrous retirés), avant le délai de l'hôte.
+    if (r.timedOut || r.code === 124) throw new CloneFault(`git ${args[0]} in ${container}:${cloneDir(repository)} timed out after ${timeoutMs / 1000} s`);
     return r;
   };
 
@@ -941,7 +1042,7 @@ export async function cloneStates(
   ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS,
 ): Promise<{ repository: string; state: CloneState }[]> {
   return Promise.all(Object.keys(p.repositories).map(async (repository) => {
-    const r = await execAsAgentArgv(ctx, container, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS], { timeoutMs });
+    const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS]), { timeoutMs });
     if (r.timedOut || r.code !== 0) return { repository, state: "unreadable" };
     return { repository, state: changeCount(r.stdout) > 0 ? "dirty" : "clean" };
   }));
@@ -985,15 +1086,15 @@ async function prepareBranch(ctx: Context, to: string, m: MissionSpec): Promise<
   const mirror = await tip(`refs/remotes/team/${m.branch}`);
   const sent = await tip(`${PUBLISHED}/${m.branch}`);
   const clean = m.kind === "rebase" && head !== null && (head === mirror || head === sent);
-  await mustSucceed("mark the branch",
+  await mustGit("mark the branch",
     clean ? git(GIT_MS, "update-ref", marker, "HEAD") : git(GIT_MS, "update-ref", "-d", marker));
 }
 
 async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, replacing: boolean): Promise<void> {
   const dir = cloneDir(m.repository);
   const git = gitIn(ctx, to, m.repository);
-  await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
-  await mustSucceed("git fetch origin", git(FETCH_MS, "fetch", "origin"));
+  await mustGit("git fetch team", git(FETCH_MS, "fetch", "team"));
+  await mustGit("git fetch origin", git(FETCH_MS, "fetch", "origin"));
   const has = async (ref: string) => (await git(GIT_MS, "rev-parse", "--verify", "--quiet", ref)).code === 0;
   // `--is-ancestor` : 0 oui, 1 non, autre chose une erreur, lue comme un non
   // (qui mène au plus à un refus, jamais à un écrasement).
@@ -1019,7 +1120,7 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
     // Le clone contient le miroir (ou le miroir ne l'a jamais reçue) : la
     // reprise, l'arbre reste tel quel, sale ou non.
     if (!inTeam || await anc(team, "HEAD")) return;
-    const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+    const dirty = changeCount((await mustGit("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
     if (dirty > 0) {
       throw new ForgeError(`${to}: ${dir} is on ${m.branch} with uncommitted changes, and ${team} has moved beyond it: ` +
         "commit or discard them, then assign again");
@@ -1029,10 +1130,10 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
       await fromTeam();
       return;
     }
-    await mustSucceed(`fast-forward ${m.branch}`, git(SWITCH_MS, "merge", "--ff-only", team));
+    await mustGit(`fast-forward ${m.branch}`, git(SWITCH_MS, "merge", "--ff-only", team));
     return;
   }
-  const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+  const dirty = changeCount((await mustGit("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
   if (dirty > 0) {
     throw new ForgeError(`${to}: ${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"} and is not on ${m.branch}: ` +
       "commit or discard them before assigning a mission");
@@ -1045,9 +1146,9 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
   // commits pas encore rendus) est gardée telle quelle ; divergente, refusée.
   if (inTeam) {
     if (!local || await anc(m.branch, team)) {
-      await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", "-C", m.branch, team));
+      await mustGit(`switch to ${m.branch}`, git(SWITCH_MS, "switch", "-C", m.branch, team));
     } else if (await anc(team, m.branch)) {
-      await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
+      await mustGit(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
     } else if (await handedBack()) {
       await fromTeam();
     } else {
@@ -1057,19 +1158,19 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
   }
   // Jamais rendue, mais déjà commencée dans ce clone : on la reprend.
   if (local) {
-    await mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
+    await mustGit(`switch to ${m.branch}`, git(SWITCH_MS, "switch", m.branch));
     return;
   }
   if (m.base.startsWith("origin/")) {
     // Une base absente de l'origine (un dépôt vide, une branche jamais poussée) :
     // la phrase qui dit quoi faire, pas le `invalid reference` de git.
     if (!(await has(`refs/remotes/${m.base}`))) throw new ForgeError(noBranch(m.repository, m.base.slice("origin/".length)));
-    await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, m.base));
+    await mustGit(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, m.base));
     return;
   }
   // `agent/<sous-tâche>` : la branche d'une sous-tâche rendue, dans le miroir d'équipe.
   if (!(await has(`refs/remotes/team/${m.base}`))) throw new ForgeError(`base ${m.base} is not in the team mirror`);
-  await mustSucceed(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, `team/${m.base}`));
+  await mustGit(`create ${m.branch}`, git(SWITCH_MS, "switch", "-c", m.branch, `team/${m.base}`));
 }
 
 // ------------------------------------------------ abandonner la branche d'un clone (T-19.2)
@@ -1184,8 +1285,8 @@ async function abandonBranch(ctx: Context, p: ProjectConfig, to: string, reposit
 async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void> {
   const dir = cloneDir(m.repository);
   const git = gitIn(ctx, to, m.repository);
-  await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
-  const dirty = changeCount((await mustSucceed("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+  await mustGit("git fetch team", git(FETCH_MS, "fetch", "team"));
+  const dirty = changeCount((await mustGit("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
   if (dirty > 0) {
     // Une QA tourne détachée : le clone n'est jamais « sur » sa branche.
     throw new ForgeError(`${to}: ${dir} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}: ` +
@@ -1195,7 +1296,7 @@ async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void
   if ((await git(GIT_MS, "rev-parse", "--verify", "--quiet", `refs/remotes/${team}`)).code !== 0) {
     throw new ForgeError(`${m.branch} is not in the team mirror of ${m.repository}`);
   }
-  await mustSucceed(`detach on ${team}`, git(SWITCH_MS, "switch", "--detach", team));
+  await mustGit(`detach on ${team}`, git(SWITCH_MS, "switch", "--detach", team));
 }
 
 // Les sessions lancées sur un exécuteur, les plus récentes au bout : l'id de la
