@@ -156,12 +156,16 @@ test("with agent=opencode, opencode is required and claude and codex optional", 
   assert.equal(list.find((p) => p.id === "opencode")!.manual, "OpenCode: https://opencode.ai");
 });
 
-test("with agent=codex, no agent binary is required: the login is a file", async () => {
+test("with agent=codex, the codex binary is required: the install offers codex login --with-api-key, which needs it", async () => {
   const list = await allPrerequisites(fakeContext({ rules: ALL }), "lima", "darwin", "codex");
-  assert.ok(!list.some((p) => p.id === "codex"), JSON.stringify(list.map((p) => p.id)));
-  assert.ok(!list.some((p) => ["claude", "opencode"].includes(p.id) && p.required));
+  assert.equal(list.find((p) => p.id === "codex")!.required, true);
+  assert.equal(list.find((p) => p.id === "codex")!.state, "present");
   assert.equal(list.find((p) => p.id === "claude")!.required, false);
   assert.equal(list.find((p) => p.id === "opencode")!.required, false);
+  // A missing codex binary then stops the tools step.
+  const missing = await allPrerequisites(fakeContext({ rules: [{ match: "codex --version", code: 127 }, ...ALL] }), "lima", "darwin", "codex");
+  assert.equal(missing.find((p) => p.id === "codex")!.state, "missing");
+  assert.equal(missing.find((p) => p.id === "codex")!.required, true);
 });
 
 test("a missing required agent CLI stops forge init's tools; a missing optional one does not", async () => {

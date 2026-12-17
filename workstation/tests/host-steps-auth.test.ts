@@ -1,8 +1,10 @@
 // The credential step of forge install for OpenCode and Codex (spec
-// 2026-12-14-opencode-first-init-design, §6.3): the host's auth.json already
-// there, else this machine's auth.json copied through ssh's stdin, else the
-// tool's login run attached in the human's terminal, then the file copied;
-// "none" and "stop here" end the step. The file is never printed nor in an argv.
+// 2026-12-14-opencode-first-init-design, §6.3, relecture): the host's
+// auth.json already there → already; else an explicit choice — a dedicated API
+// key for the host first, then the copy of this machine's auth.json with its
+// warning, else the tool's login run attached in the human's terminal, then the
+// file copied through ssh's stdin; "none" and "stop here" end the step. The
+// file is never printed nor in an argv.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -52,20 +54,35 @@ test("OpenCode: the host already has its auth.json → already, nothing asked", 
   assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0);
 });
 
-test("OpenCode: this machine's auth.json exists → copied through ssh's stdin, never printed", async () => {
+test("OpenCode: this machine's auth.json exists → the copy is an explicit choice that says what it implies, then goes through ssh's stdin, never printed", async () => {
   mkdirSync(join(process.env.XDG_DATA_HOME!, "opencode"), { recursive: true });
   writeFileSync(localOpencodeAuthPath(), `${AUTH}\n`);
   const sink = { got: null as string | null };
-  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }, captured(OPENCODE_STORE, AUTH, sink)], answers: [] });
+  // Choice 2: copy this machine's login (choice 1 is the dedicated API key).
+  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }, captured(OPENCODE_STORE, AUTH, sink)], answers: [2] });
   assert.equal(await ensureOpencodeAuth(ctx, HOST), "stored");
   assert.equal(sink.got, `${AUTH}\n`);
   assert.ok(![...ctx.out_lines, ...ctx.err_lines].join("\n").includes("sk-one"));
+  // The choice's label carries the warning; the summary line says it too.
+  assert.match(ctx.err_lines.join("\n"), /it will serve every agent of this host/);
+  assert.match(ctx.out_lines.join("\n"), /serves every agent of this host/);
   // The write goes through sh -c with umask 077 and chmod 600.
   const store = ctx.calls.find((c) => c.join(" ").includes(OPENCODE_STORE))!;
   assert.ok(store.join(" ").includes("umask 077") && store.join(" ").includes("chmod 600"));
 });
 
-test("OpenCode: no local auth.json → opencode auth login runs attached, then the file is copied", async () => {
+test("OpenCode: the first proposed choice is a dedicated API key for the host, before any copy", async () => {
+  mkdirSync(join(process.env.XDG_DATA_HOME!, "opencode"), { recursive: true });
+  writeFileSync(localOpencodeAuthPath(), `${AUTH}\n`);
+  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [3] });
+  await ensureOpencodeAuth(ctx, HOST);
+  const asked = ctx.err_lines.join("\n");
+  const key = asked.indexOf("dedicated API key");
+  const copy = asked.indexOf("copy this machine's login");
+  assert.ok(key !== -1 && copy !== -1 && key < copy, asked);
+});
+
+test("OpenCode: no local auth.json → the dedicated-API-key login runs attached, then the file is copied", async () => {
   const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }, captured(OPENCODE_STORE, AUTH, { got: null })], answers: [1] });
   // The login writes the local auth.json while it runs.
   const attach = ctx.attach;
@@ -85,17 +102,20 @@ test("OpenCode: no local auth.json, login run, but it wrote nothing → error na
 
 test("OpenCode: no local auth.json, login fails → error", async () => {
   const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [1], attachCode: 1 });
-  await assert.rejects(ensureOpencodeAuth(ctx, HOST), /opencode auth login failed \(exit code 1\)/);
+  await assert.rejects(ensureOpencodeAuth(ctx, HOST), /failed \(exit code 1\)/);
 });
 
-test("OpenCode: none → already (the free opencode/... models)", async () => {
-  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [2] });
-  assert.equal(await ensureOpencodeAuth(ctx, HOST), "already");
+test("OpenCode: none → none (the free opencode/... models), and nothing is copied", async () => {
+  mkdirSync(join(process.env.XDG_DATA_HOME!, "opencode"), { recursive: true });
+  writeFileSync(localOpencodeAuthPath(), `${AUTH}\n`);
+  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [3] });
+  assert.equal(await ensureOpencodeAuth(ctx, HOST), "none");
   assert.match(ctx.err_lines.join("\n"), /free models/);
+  assert.ok(!ctx.calls.some((c) => c.join(" ").includes(OPENCODE_STORE)));
 });
 
 test("OpenCode: stop here → error", async () => {
-  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [3] });
+  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [4] });
   await assert.rejects(ensureOpencodeAuth(ctx, HOST), /no OpenCode login given/);
 });
 
@@ -104,22 +124,22 @@ test("Codex: the host already has its auth.json → already", async () => {
   assert.equal(await ensureCodexAuth(ctx, HOST), "already");
 });
 
-test("Codex: this machine's auth.json exists → copied; none → Codex only", async () => {
+test("Codex: this machine's auth.json exists → copied only on the explicit choice; none → Codex only", async () => {
   writeFileSync(localCodexAuthPath(), `${JSON.stringify({ OPENAI_API_KEY: "sk-two" })}\n`);
   const sink = { got: null as string | null };
   const ctx = fakeContext({
     rules: [{ match: CODEX_PROBE, code: 1 }, captured(CODEX_STORE, "sk-two", sink)],
-    answers: [],
+    answers: [2],
   });
   assert.equal(await ensureCodexAuth(ctx, HOST), "stored");
   assert.ok(sink.got!.includes("sk-two"));
   rmSync(localCodexAuthPath());
-  const none = fakeContext({ rules: [{ match: CODEX_PROBE, code: 1 }], answers: [2] });
-  assert.equal(await ensureCodexAuth(none, HOST), "already");
+  const none = fakeContext({ rules: [{ match: CODEX_PROBE, code: 1 }], answers: [3] });
+  assert.equal(await ensureCodexAuth(none, HOST), "none");
   assert.match(none.err_lines.join("\n"), /Codex only/);
 });
 
-test("Codex: no local auth.json → codex login runs attached, then the file is copied", async () => {
+test("Codex: no local auth.json → the first choice runs codex login --with-api-key (dedicated key), then the file is copied", async () => {
   const ctx = fakeContext({ rules: [{ match: CODEX_PROBE, code: 1 }, captured(CODEX_STORE, "sk-two", { got: null })], answers: [1] });
   const attach = ctx.attach;
   ctx.attach = async (argv, o) => {
@@ -127,13 +147,13 @@ test("Codex: no local auth.json → codex login runs attached, then the file is 
     return attach(argv, o);
   };
   assert.equal(await ensureCodexAuth(ctx, HOST), "stored");
-  assert.deepEqual(ctx.attachCalls.map((c) => c.argv), [["codex", "login"]]);
+  assert.deepEqual(ctx.attachCalls.map((c) => c.argv), [["codex", "login", "--with-api-key"]]);
 });
 
 test("a local auth.json that is not a JSON object is refused before any write", async () => {
   mkdirSync(join(process.env.XDG_DATA_HOME!, "opencode"), { recursive: true });
   writeFileSync(localOpencodeAuthPath(), "not json\n");
-  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [] });
+  const ctx = fakeContext({ rules: [{ match: OPENCODE_PROBE, code: 1 }], answers: [2] });
   await assert.rejects(ensureOpencodeAuth(ctx, HOST), /not the JSON file/);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(OPENCODE_STORE)));
 });

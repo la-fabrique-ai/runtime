@@ -140,7 +140,9 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
   await present({ id: "gh-stack", label: "gh-stack (optional: links the pull requests of a ticket)", required: false, brew: null, manual: "gh extension install github/gh-stack" },
     ["gh", "stack", "--help"]);
   for (const cli of AGENT_KINDS) {
-    if (cli === "codex" && agent === "codex") continue; // pas de binaire requis : la connexion est un fichier
+    // Le binaire de l'agent choisi est requis même pour codex : l'installation
+    // propose `codex login --with-api-key` (clé dédiée à l'hôte), qui a besoin
+    // du binaire pour écrire auth.json.
     const c = AGENT_CLIS[cli];
     await present({ id: c.id, label: c.label, required: cli === agent, brew: null, manual: c.manual }, c.argv, c.re);
   }

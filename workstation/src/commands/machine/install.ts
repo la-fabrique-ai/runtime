@@ -14,6 +14,9 @@ import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isAgentKind, ROLES, type AgentKind } from "../../../../shared/src/config/agent.ts";
+import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
+import { request } from "../../services/host/answered.ts";
 import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../../services/install/paths.ts";
 import {
   applyInteractive, askCloudSettings, askRelaySettings, checkNestedVirt, currentPublicIp, infraFor, infraOutputs,
@@ -51,7 +54,7 @@ export type InstallOptions = {
   sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
 };
 
-type Outcome = "done" | "already there";
+type Outcome = "done" | "already there" | "declined";
 type Target = { kind: LaptopHost["kind"]; listed?: LaptopHost; address: string };
 
 const STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
@@ -96,15 +99,26 @@ export const resumeCommand = (host: LaptopHost): string =>
     : host.kind === "cloud" ? `forge cloud create --host ${host.name}`
     : "forge install";
 
+// The agent a host already runs, read on the host (agents.read): every role
+// must name the same one, else null (a mixed host falls back to the laptop's
+// choice). A host that does not answer — not installed yet — is null too.
+async function hostAgentKind(ctx: Context, host: LaptopHost): Promise<AgentKind | null> {
+  try {
+    const read = (await request(ctx, host, "agents.read", {})) as unknown as AgentsRead;
+    const agents = ROLES.map((r) => read.settings?.roles?.[r]?.agent);
+    const first = agents[0];
+    return first !== undefined && isAgentKind(first) && agents.every((a) => a === first) ? first : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promise<number> {
   const checkout = opts.checkout ?? repoRoot();
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
   }
-  // 1-3. Which host, the laptop's tools, the key GitHub accepts. The agent the
-  // forge runs, chosen by forge init and stored on this machine: the
-  // credential step reads it (a standalone forge install does not ask).
-  const agentKind = loadAgentChoice();
+  // 1-3. Which host, the laptop's tools, the key GitHub accepts.
   const target = await whichHost(ctx, opts);
   await checkPrerequisites(ctx, target.kind);
   // A remote only. A cloud host is never forgotten (its directory holds the
@@ -119,6 +133,11 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   if (target.kind === "lima") ({ host, vm } = await limaHost(ctx, target.listed, key, agent));
   else if (target.kind === "cloud") host = target.listed ?? (await newCloudHost(ctx, key, agent));
   else host = target.listed ?? (await newRemoteHost(ctx, target.address, key, agent));
+
+  // The agent this host already runs (agents.read on the host): forge install
+  // --host asks for that agent's credential, not the laptop's last choice. The
+  // laptop's agent.json stays a proposal for forge init only.
+  const agentKind = (await hostAgentKind(ctx, host)) ?? loadAgentChoice();
 
   // The shared SSH connection's duration, kept on the host record: the ssh
   // step below writes it into forge's SSH file.
@@ -201,13 +220,14 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   await step("identity", async () => ((await ensureGitIdentity(ctx, host)) === "set" ? "done" : "already there"));
   // Every run: a host installed before the credential has this step recorded
   // done with a login and no file. The call probes first, so a host that has
-  // its credential is not asked again. Which credential: the agent chosen by
-  // forge init and stored on this machine (default claude).
+  // its credential is not asked again. Which credential: the agent this host
+  // runs (agents.read), else the one chosen by forge init on this machine
+  // (default claude).
   await step("claude", async () => {
     const r = agentKind === "opencode" ? await ensureOpencodeAuth(ctx, host)
       : agentKind === "codex" ? await ensureCodexAuth(ctx, host)
       : await ensureClaudeToken(ctx, host);
-    return r === "stored" ? "done" : "already there";
+    return r === "stored" ? "done" : r === "none" ? "declined" : "already there";
   }, true);
   await step("setup", async () => { await runSetup(ctx, host); return "done"; });
   await step("image", async () => ((await ensureImage(ctx, host, checkout)) === "built" ? "done" : "already there"));
