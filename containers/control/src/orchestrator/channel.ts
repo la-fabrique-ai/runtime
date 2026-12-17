@@ -1186,10 +1186,10 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     }
     // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
     // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain), une fois.
-    // Un correctif rendu par `ask` (remis `ready`) a copié ses commits dans le miroir d'équipe : il compte aussi (T-55).
+    // Un correctif rendu par `ask`, ou libéré pour silence (remis `ready`), a copié ses commits dans le miroir d'équipe : il compte aussi (T-55).
     let asked = new Set<string>();
     try {
-      asked = new Set((await tickets.listRuns({ ticket: id })).filter((r) => r.outcome === "asked").map((r) => r.subtask));
+      asked = new Set((await tickets.listRuns({ ticket: id })).filter((r) => r.outcome === "asked" || r.outcome === "released").map((r) => r.subtask));
     } catch (e) {
       if (!(e instanceof ConnectorError)) throw e;
     }

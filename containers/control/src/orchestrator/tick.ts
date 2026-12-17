@@ -1044,7 +1044,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const stillDev = new Set(found.candidates.map((c) => c.subtask.id));
   for (const id of [...refusals.keys()]) {
     if (refusedNow.has(id)) continue;
-    if (stillQa.has(id) || stillDev.has(id)) {
+    // Une mise de côté jusqu'au geste de l'humain (infinie) ne s'oublie que par « Retry what is stuck ».
+    if (stillQa.has(id) || stillDev.has(id) || refusals.get(id) === Number.POSITIVE_INFINITY) {
       const p = why.get(id);
       if (p) report.problems.push(p);
     } else {
@@ -1113,9 +1114,14 @@ async function watchUnreturned(
   const holding = new Set<string>();
   for (const ex of executors) {
     const m = ex.mission;
-    if (!m || waiting.has(m.ticket)) continue;
-    const entry = picture.find((p) => p.ticket.id === m.ticket);
+    if (!m) continue;
     const qa = m.kind === "qa";
+    // Un ticket qui se met à attendre garde sa mission tenue : son compte ne se règle pas comme une libération faite.
+    if (waiting.has(m.ticket)) {
+      holding.add(qa ? `${m.ticket} qa` : m.subtask);
+      continue;
+    }
+    const entry = picture.find((p) => p.ticket.id === m.ticket);
     const s = qa ? undefined : entry?.subtasks.find((x) => x.id === m.subtask);
     if (qa ? entry?.ticket.status !== "qa" : !s || s.status !== "in-dev") continue;
     const key = qa ? `${m.ticket} qa` : m.subtask;
@@ -1167,17 +1173,23 @@ async function watchUnreturned(
       // La libération d'abord : refusée (la copie du travail commité a échoué), la mission reste tenue
       // et aucune note « released » n'est écrite à chaque tour. Une QA ne commite rien : rien à copier.
       await releaseRun(tickets, host, report, ex.name, m.ticket, !qa);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      // Un essai refusé ou resté sans réponse (l'hôte a pu l'appliquer) : compté, jamais sans fin.
+      u.failures += 1;
+      say(report, codeOf(e), `${where}: ${message(e)}`);
+      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
+      continue;
+    }
+    // La mission est libérée : une erreur de la base en écrivant la note n'est pas une libération ratée.
+    try {
       await tickets.addComment({
         ticket: m.ticket, author: REPORT_AUTHOR, kind: "note", ...(s && { subtask: s.id }),
         text: `[forge] ${facts}; mission released${first ? `, the ${qa ? "QA" : "sub-task"} is given again once` : `, the ${qa ? "QA" : "sub-task"} is set aside until the human retries it`}`,
       });
     } catch (e) {
-      if (!local(e) && !(e instanceof HostError)) throw e;
-      // Un essai raté, refusé ou resté sans réponse (l'hôte a pu l'appliquer) : compté, jamais sans fin.
-      u.failures += 1;
-      say(report, codeOf(e), `${where}: ${message(e)}`);
-      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
-      continue;
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${where}: the mission is released, but the note could not be written: ${message(e)}`);
     }
     ex.mission = null;
     u.handovers += 1;

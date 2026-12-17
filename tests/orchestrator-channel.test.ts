@@ -1375,3 +1375,15 @@ test("discard-fixes: a refused review is discarded and leaves the readings; any 
   assert.deepEqual(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), { ok: true });
   refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), "refused", /no refused review/);
 });
+
+// T-55.2, règle 3 : un correctif libéré pour silence (remis `ready`, commits publiés) est nommé aussi.
+test("cancel-subtask: a fix released for silence, its commits published, is named in the note that they stay", async () => {
+  const { d, tickets } = await underway();
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
+  const run = await tickets.openRun({ ticket: "T-1", subtask: fix.id, executor: "exec-2", kind: "dev" });
+  await tickets.closeRun({ ticket: "T-1", id: run.id, outcome: "released" });
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "Its target is gone.", confirm: true })).ok, true);
+  const notes = (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge cancelled-kept]"));
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0]!.text.includes(fix.id), notes[0]!.text);
+});

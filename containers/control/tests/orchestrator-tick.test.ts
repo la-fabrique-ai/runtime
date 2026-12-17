@@ -3741,3 +3741,85 @@ test("T-55: an executor that holds the fix of a cancelled sub-task is released, 
   await turn({ tickets, host, cursor });
   assert.notEqual(host.executors[0].mission?.subtask, fix.id);
 });
+
+// T-55.2 (a), règle 3 : une mise de côté jusqu'au geste de l'humain survit à un tour où la sous-tâche n'est plus candidate.
+test("T-55.2: a sub-task set aside until the human's gesture is not given again because a question held its ticket for a turn", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, refusals, why, now: () => t });
+  const given = () => host.assigned.filter((x) => x.mission.subtask === "T-2.1").length;
+  await go();
+  for (let round = 1; round <= 2; round++) {
+    host.executors.find((e) => e.mission?.subtask === "T-2.1")!.session = "done";
+    t += 1_000;
+    await go();
+    t += UNRETURNED_GRACE_MS;
+    await go();
+    t += UNRETURNED_AFTER_MS;
+    await go();
+  }
+  assert.equal(refusals.get("T-2.1"), Number.POSITIVE_INFINITY);
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "Which limit?" });
+  t += 1_000;
+  await go();
+  assert.equal(refusals.get("T-2.1"), Number.POSITIVE_INFINITY, "still set aside after the turn the ticket waited");
+  assert.equal(given(), 2);
+});
+
+// T-55.2 (b), règle 3 : un ticket qui se met à attendre après une libération refusée garde sa mission : ce n'est pas un passage.
+test("T-55.2: a ticket that starts waiting after a refused release still holds its mission: no handover is counted", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  host.failRelease = true;
+  t += 1_000;
+  await go();
+  t += UNRETURNED_GRACE_MS;
+  await go();
+  t += UNRETURNED_AFTER_MS;
+  await go();
+  assert.equal(unreturned.get("T-2.1")?.failures, 1);
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "Which limit?" });
+  t += 1_000;
+  await go();
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  assert.equal(unreturned.get("T-2.1")?.handovers, 0);
+});
+
+// T-55.2 (b), règle 3 : une erreur de la base, la mission une fois libérée, n'est pas une libération ratée.
+test("T-55.2: a ticket base error after the release is no failed release, and never stops forge with a text that blames the copy", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  const add = tickets.addComment.bind(tickets);
+  tickets.addComment = async (a) => {
+    if (a.text.includes("mission released")) throw new ConnectorError("base unavailable");
+    return add(a);
+  };
+  host.executors[0].session = "done";
+  t += 1_000;
+  await go();
+  t += UNRETURNED_GRACE_MS;
+  await go();
+  t += UNRETURNED_AFTER_MS;
+  const r = await go();
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 1);
+  assert.equal(unreturned.get("T-2.1")?.failures, 0);
+  assert.equal(unreturned.get("T-2.1")?.handovers, 1);
+  assert.ok(r.problems.some((p) => p.code === "base-error"), JSON.stringify(r.problems));
+  assert.ok(!r.problems.some((p) => p.text.includes("copy of its commits")));
+});
