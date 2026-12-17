@@ -705,6 +705,19 @@ test("no-object: the sub-task's open request is answered, so the ticket is no lo
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
 });
 
+// T-48.19, règle 3 : seules les questions d'un développeur sont répondues ; une demande de l'orchestrateur reste à l'humain.
+test("no-object: an open request of the orchestrator on the sub-task stays open", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "[forge wait] cancelled T-9\nDecide.\n", context: "T-9 is cancelled" });
+  await tickets.openRequest({ ticket: "T-2", subtask: "T-2.1", text: "Which limit?" });
+  host.noObject("a", "Already enforced.");
+  await turn({ tickets, host, cursor });
+  assert.deepEqual((await tickets.listRequests({ ticket: "T-2", open: true })).map((r) => r.context), ["T-9 is cancelled"]);
+});
+
 test("no-object of a sub-task the ticket no longer holds in dev (done, or taken by another) changes nothing", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b", "c"]);

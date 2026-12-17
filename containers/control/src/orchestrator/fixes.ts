@@ -4,6 +4,7 @@
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { RuleError } from "./rule.ts";
+import { noObjectsOf } from "../../../../shared/src/ticket/review.ts";
 import { createdText, itemsOf, itemText, REVIEW_AUTHOR, type Review } from "../../../../shared/src/ticket/deposit.ts";
 
 // La sous-tâche d'implémentation à laquelle un défaut appartient : `id`
@@ -65,7 +66,9 @@ export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
 // crée que ce qui manque. Un élément dont la sous-tâche visée a été annulée
 // depuis le dépôt devient une sous-tâche d'implémentation (décision 46) : le
 // ticket le dit. Renvoie les sous-tâches.
-export async function applyReview(tickets: Connector, ticket: Ticket, review: Review): Promise<string[]> {
+export async function applyReview(
+  tickets: Connector, ticket: Ticket, review: Review, closed?: { subtask: string; names: string; noObject: boolean }[],
+): Promise<string[]> {
   const ids: string[] = [];
   const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
   const made = itemsOf(comments, review.id);
@@ -73,16 +76,20 @@ export async function applyReview(tickets: Connector, ticket: Ticket, review: Re
     const n = i + 1;
     const known = made.get(n);
     if (known !== undefined) { ids.push(known); continue; }
-    if (item.fixes !== null) {
-      const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      if (subtasks.some((s) => s.id === item.fixes) && resolveFixed(subtasks, item.fixes) === null) {
-        await tickets.addComment({
-          ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note",
-          text: `[forge fixes] note: fix ${n} of review ${review.id} names ${item.fixes}, which is cancelled; created as a new implementation sub-task at the top of the stack\n`,
-        });
-      }
-    }
+    const subtasks = item.fixes === null ? [] : await tickets.listSubtasks({ ticket: ticket.id });
+    const closedTarget = item.fixes !== null && subtasks.some((s) => s.id === item.fixes) && resolveFixed(subtasks, item.fixes) === null;
     const id = (await addFix(tickets, ticket, item)).id;
+    if (closedTarget) {
+      // Un correctif que l'humain a demandé sur une sous-tâche annulée (rendue sans objet, ou close) ne part pas en
+      // silence : la note du ticket et la réponse du geste disent quel correctif, sur quelle sous-tâche.
+      const none = noObjectsOf(comments).find((x) => x.subtask === item.fixes);
+      await tickets.addComment({
+        ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note",
+        text: `[forge fixes] note: fix ${n} of review ${review.id} names ${item.fixes}, which is ${none === undefined ? "cancelled" : "cancelled (returned without object)"}; ` +
+          `created as ${id}, a new implementation sub-task at the top of the stack\n`,
+      });
+      closed?.push({ subtask: id, names: item.fixes!, noObject: none !== undefined });
+    }
     await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: itemText(review.id, n, id) });
     ids.push(id);
   }
