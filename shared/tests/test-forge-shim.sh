@@ -100,6 +100,24 @@ ln -s "$tmp/repo/contributor/forge-relay" "$tmp/usr/forge-relay"
 assert_eq "the relay runs without zod" "$("$tmp/usr/forge-relay" serve)" "forge-relay serve"
 assert_eq "contributor/forge-relay is a link to the launcher" "$(readlink "$ROOT/contributor/forge-relay")" "../shared/launcher.sh"
 
+# The compile cache of forge-host (rule 1: a directory it must not trust). The program prints the cache it got.
+zod_at "$tmp/repo"
+echo 'console.log(process.env.NODE_COMPILE_CACHE ?? "none");' > "$tmp/repo/host/src/forge-host.ts"
+cache_home="$tmp/cachehome"
+mkdir -p "$cache_home"
+run_host() { env -u NODE_COMPILE_CACHE HOME="$tmp/nohome" XDG_CACHE_HOME="$cache_home" "$tmp/usr/forge" list; }
+assert_eq "forge-host gets a private compile cache" "$(run_host)" "$cache_home/agent-forge/node-compile"
+assert_eq "the cache is not readable by others" "$(stat -c %a "$cache_home/agent-forge/node-compile")" "700"
+chmod 777 "$cache_home/agent-forge/node-compile"
+assert_eq "a cache others can write is not used" "$(run_host)" "none"
+chmod 700 "$cache_home/agent-forge/node-compile"
+chmod 500 "$cache_home/agent-forge/node-compile"
+[ "$(id -u)" = "0" ] || assert_eq "a cache that cannot be written is not used" "$(run_host)" "none"
+chmod 700 "$cache_home/agent-forge/node-compile"
+printf x > "$tmp/notadir"
+assert_eq "a cache that cannot be made is not used, the program runs" "$(env -u NODE_COMPILE_CACHE XDG_CACHE_HOME="$tmp/notadir" "$tmp/usr/forge" list)" "none"
+assert_eq "forge does not get one" "$(echo 'console.log(process.env.NODE_COMPILE_CACHE ?? "none");' > "$tmp/repo/workstation/src/forge.ts"; env -u NODE_COMPILE_CACHE XDG_CACHE_HOME="$cache_home" "$tmp/bin/forge" tickets)" "none"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
