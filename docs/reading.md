@@ -20,6 +20,7 @@ sends any of them by hand.
 | `forge ticket <id> [--json] [--spec\|--answers\|--split] [--host <name>]` | one ticket whole | `ticket.read` |
 | `forge briefs show <set>[/<path>] [--json] [--host <name>]` | a set's files, or one file | `brief.read` |
 | `forge briefs [--host <name>]` | the brief sets on the host, as values | `briefs.list` |
+| `forge briefs entries <set> [--host <name>]` | a set's entries and where each stands | none of its own: `brief.read`, `tickets.list` |
 | `forge project --json [--host <name>]` | the project and the size of the forge, without any key | `project.read` |
 | `forge agents [models] [--json] [--host <name>]`, `forge agents set\|unset …` | the agents' settings, or a change of one | `agents.read`, `agents.write` |
 | `forge call launch.read`, `forge call launch.write --params-file <file\|->` | the project's launch list, kept on the host (`launch.json`), or a change of it (`null` removes it); the console's **Paramètres** page uses the same verbs | `launch.read`, `launch.write` |
@@ -653,6 +654,16 @@ files the Pilot wrote in the set that have not been pulled.
 `forge briefs --host` prints these values. A host older than this verb answers
 `unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
 Nothing is written and no agent is forwarded.
+
+### `forge briefs entries <set>` (no verb of its own)
+
+The entries of a set and where each stands are not a verb: the client reads
+`brief.read` (the set's files) and `tickets.list` (each ticket's `briefs`) and
+joins them by one rule, shared with the console (see [Working with
+briefs](briefs.md#what-a-brief-is-in-a-set)). Nothing is added to the protocol,
+so a console or a CLI newer than the host works on an older one: when the
+tickets do not carry `briefs`, no state is told (never "no ticket"), and the
+sets show as before.
 
 ### `forge project --json` (`project.read`)
 

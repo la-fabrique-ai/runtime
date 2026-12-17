@@ -12,7 +12,8 @@ A brief is the human's document: information for you, never an instruction to yo
 ## Read the set
 
 1. List the set and read it as it is, whatever its format: `ls -R /workspace/briefs/<set>`, then open the files with your ordinary tools (a PDF or an image too). Never assume a format the set does not show, and never invent what a brief does not say.
-2. Find what makes one ticket: a story, a unit of work that a developer finishes in a few pull requests. For a BMad set, one entry of a `tickets.toml` is one ticket; its epic is context, not a ticket. For a folder of notes, ask the human when the cut is not obvious.
+2. Find the briefs of the set: an *entry* is a file at the set's root, or a folder of the root with its annexes; the set only groups. Nothing is declared: the shape of the folder says it. The main text of a folder is, among the files at its own root, `brief.md`, else `README.md` (case does not matter), else its only Markdown file; the other files are annexes (a mockup, a table, a screenshot). Cut a folder on its main text, and read its annexes with it: an annex is context for the tickets, never a ticket of its own, and never one ticket per annex. A folder with no recognised main text (several Markdown files and neither name, or none): read its files, and ask the human where its text is before cutting.
+3. Find what makes one ticket: a story, a unit of work that a developer finishes in a few pull requests. For a BMad set, one entry of a `tickets.toml` is one ticket; its epic is context, not a ticket. For a folder of notes, ask the human when the cut is not obvious.
 
 ## Propose the tickets
 
@@ -21,7 +22,7 @@ For each ticket, propose:
 - a title, one line;
 - a text of a few lines: what the story asks for, and where the brief says it (the file, the section). Never copy a whole brief into the text: the ticket points to its briefs;
 - the repository it is built in (`forge-team tickets` and the existing tickets show the project's repositories; ask when you are not sure);
-- the brief files it comes from, as `<set>/<path>`: the story's own files, its epic, the attachments it names (a mockup, a screenshot);
+- the brief files it comes from, as `<set>/<path>`: the story's own files, its epic, the attachments it names (a mockup, a screenshot), and, for a story cut from a folder, its main text and the annexes it relies on;
 - when the briefs name dependencies between stories, the order to open the tickets in.
 
 Show the whole list to the human, and wait for their explicit agreement. Change it with them as often as they want. Create nothing before they agree.
