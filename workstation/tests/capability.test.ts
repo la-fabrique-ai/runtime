@@ -47,3 +47,29 @@ test("a commit or date with control characters never reaches the terminal", () =
   assert.equal(/[\u0000-\u001f]/.test(shown), false);
   assert.equal(stampText({ commit: "a".repeat(40), date: "2026-12-17T10:00:00Z" }), "aaaaaaa (2026-12-17)");
 });
+
+// Règle 3 : forge --version dit les deux côtés ; un hôte ancien ou muet est une ligne, pas un échec.
+test("forge --version names this machine and each host; an old or silent host is a line, never a failure", async () => {
+  const { cmdVersion } = await import("../src/commands/machine/version.ts");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { saveHost } = await import("../src/services/host/state.ts");
+  const home = mkdtempSync(join(tmpdir(), "forge-version-"));
+  const prev = process.env.FORGE_HOME;
+  process.env.FORGE_HOME = home;
+  try {
+    saveHost(host);
+    for (const [rule, expected] of [[{ code: 127 }, 0], [{ code: 255 }, 0]] as const) {
+      const ctx = fakeContext({ rules: [{ match: RPC, ...rule }] });
+      assert.equal(await cmdVersion(ctx, {}), expected);
+      assert.equal(ctx.out_lines.length, 2);
+    }
+    const ok = hello({ commitDate: "2026-12-17T10:00:00Z" });
+    assert.equal(await cmdVersion(ok, {}), 0);
+    assert.match(ok.out_lines[1]!, /aaaaaaa \(2026-12-17\)/);
+  } finally {
+    if (prev === undefined) delete process.env.FORGE_HOME; else process.env.FORGE_HOME = prev;
+    rmSync(home, { recursive: true, force: true });
+  }
+});

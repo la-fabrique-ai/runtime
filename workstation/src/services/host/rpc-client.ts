@@ -70,10 +70,10 @@ export async function callHost<V extends VerbName>(
   }
   // 127: the shell found no forge-host, a host from before it (plan des sous-projets, étape B).
   if (r.code === 127) {
-    return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge, without forge-host: forge update --host ${host.name}` } };
+    return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "forge-host") } };
   }
   if (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr)) {
-    return { ok: false, error: { code: "host-outdated", message: `${host.name} runs a forge without the protocol: forge update --host ${host.name}` } };
+    return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "the protocol") } };
   }
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
