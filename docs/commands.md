@@ -80,6 +80,8 @@ of a sub-task, on its own branch `agent/<sub-task>`: not a fix (which works on
 the branch of the sub-task it fixes), a rebase or a QA, which the orchestrator
 hands out.
 
+The pull request texts are not a command of yours: the QA of the ticket deposits them with `forge-team done --pr-texts-file` ([executors](executors.md)), and `forge ship` shows each one before anything is published.
+
 To give an executor's memory back to the host without losing anything,
 **pause** it:
 
