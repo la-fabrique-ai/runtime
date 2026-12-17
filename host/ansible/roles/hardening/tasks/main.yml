@@ -61,8 +61,7 @@
     ssh_server_match_user: "{{ hardening_ssh_match_user }}"
     ssh_server_match_address: "{{ hardening_ssh_match_address }}"
     # devsec does not template this one, and OpenSSH defaults it to yes.
-    sshd_custom_options:
-      - AllowStreamLocalForwarding no
+    sshd_custom_options: "{{ ['AllowStreamLocalForwarding no'] + hardening_sshd_certificate_options }}"
     # Keep Ubuntu's ed25519 host key. Otherwise devsec regenerates the RSA key
     # (Ubuntu's is 3072 bits, devsec wants 4096) and clients see a new key.
     ssh_host_key_files:

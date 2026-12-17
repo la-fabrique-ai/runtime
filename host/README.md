@@ -13,6 +13,8 @@
   - `src/services/incus/objects.ts` — the objects setup owns: project, bridge, ACLs, profile, idmap.
   - `src/services/project/provision.ts` — creating the control and the executors: mounts, ACLs,
     sockets.
+  - `ansible/roles/forge_users/tasks/host_certificate.yml` and `ansible/roles/hardening/` — the host's
+    `HostCertificate` in sshd.
   - `src/services/project/agent-files.ts` — what forge puts into a container.
   - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.

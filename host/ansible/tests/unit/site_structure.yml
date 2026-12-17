@@ -82,6 +82,9 @@
           - "'forge_users : Make the release readable by every user on the controller' in unit_provisioned"
           - "'forge_users : Enable and start forge-api' in unit_provisioned"
           - "'forge_users : Create the forge user' in unit_provisioned"
+          # T-40 : un hôte déjà installé reçoit son certificat à forge update.
+          - "'forge_users : Install the host certificate beside the host key' in unit_provisioned"
+          - "'forge_users : Offer the host certificate in sshd_config' in unit_provisioned"
           # #229 : le flush implicite de fin de play est tagué always, que
           # --skip-tags always saute ; le déploiement fait tourner ses handlers.
           - "unit_provisioned[-1] == 'Run the handlers of the deployment'"

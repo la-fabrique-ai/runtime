@@ -210,6 +210,13 @@ fail2ban-client unban <address>
 `status sshd` lists the banned addresses; `unban` takes this machine's. Both
 need root on the host (the admin account's `sudo`).
 
+### `Host key verification failed` after the host's certificate expired
+
+A host's SSH certificate lasts 52 weeks, and `forge update` signs a new one when fewer than 90
+days remain. Past the expiry, a workstation that relies on the certificate alone refuses the
+host. Run `forge update --host <name>` from a workstation that still has the host's pinned key
+(the one that installed it), with your SSH agent running.
+
 ### Other cases
 
 - **A preview** that does not start, a page that never answers, an executor

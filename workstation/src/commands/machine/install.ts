@@ -6,6 +6,7 @@
 // picks up after a failure; a re-run of a finished host is an update
 // (playbook, setup and image again; a cloud host's are OpenTofu, the
 // playbooks and the relay's setup).
+import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
 import {
   chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync,
   statSync, symlinkSync, writeFileSync,
@@ -703,7 +704,22 @@ async function requireRoom(ctx: Context, host: LaptopHost, address: string): Pro
 // With `tags` (forge update), site.yml alone, on any host: its tagged tasks
 // deploy forge, the contributor's role and the relay are left as they are.
 // --skip-tags always: devsec's roles tag tasks `always`, which --tags alone runs.
-export async function playbook(ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[] } = {}): Promise<void> {
+export async function playbook(
+  ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[]; now?: Date } = {},
+): Promise<void> {
+  // The host's certificate (T-40.1), signed here, through the agent, over the key ssh pinned; Ansible only
+  // installs the public result. A signing that did not happen leaves the host as it was.
+  let certified = false;
+  const certificate = async (): Promise<string[]> => {
+    if (!takesCertificate(host)) return [];
+    const c = await ensureHostCertificate(ctx, host, popts.now ?? new Date());
+    if (c.status === "skipped") {
+      ctx.err(`${host.name}: no SSH certificate for its host key (${c.reason}): it keeps its pinned key. forge update tries again.`);
+      return [];
+    }
+    certified = true;
+    return ["-e", `@${writeCertificateVars(host.name, c.certificate)}`];
+  };
   const collections = join(laptopDataDir(), "collections");
   const opts = { env: { ANSIBLE_COLLECTIONS_PATH: collections, ANSIBLE_PIPELINING: "True" }, cwd: checkout };
   const requirements = join(checkout, "host", "ansible", "requirements.yml");
@@ -719,14 +735,21 @@ export async function playbook(ctx: Context, host: LaptopHost, checkout: string,
     if (play === 4) throw new HostUnreachable(`${host.name} does not answer: ansible-playbook ${file} could not reach it (exit code 4)`);
     if (play !== 0) throw new ForgeError(`ansible-playbook ${file} failed (exit code ${play})`);
   };
+  // The authority is trusted for this host once the host offers the certificate, not before.
+  const trust = (): void => { if (certified) trustAuthority(host); };
   if (popts.tags) {
-    return run(inventoryPath(host.name), "site.yml", host.address, "--tags", popts.tags.join(","), "--skip-tags", "always");
+    await run(inventoryPath(host.name), "site.yml", host.address, "--tags", popts.tags.join(","), "--skip-tags", "always", ...(await certificate()));
+    return trust();
   }
-  if (host.kind !== "cloud") return run(inventoryPath(host.name), "site.yml", host.address);
+  if (host.kind !== "cloud") {
+    await run(inventoryPath(host.name), "site.yml", host.address, ...(await certificate()));
+    return trust();
+  }
   // contributor.yml makes the dev VM's relay client key and fetches its public
   // half to this machine; relay.yml lets that key in. The key file goes as
   // JSON: Ansible's key=value form would cut a path at a space.
-  await run(inventoryPath(host.name), "contributor.yml", host.address, "-e", `@${await writeRelayLink(ctx, host, checkout)}`);
+  await run(inventoryPath(host.name), "contributor.yml", host.address, "-e", `@${await writeRelayLink(ctx, host, checkout)}`, ...(await certificate()));
+  trust();
   if (!host.relayAddress) throw new ForgeError(`${host.name} has no relay address yet: run forge cloud create --host ${host.name}`);
   await run(relayInventoryPath(host.name), "relay.yml", host.relayAddress,
     "-e", JSON.stringify({ forge_relay_client_key_file: relayClientKeyPath(host.name) }));

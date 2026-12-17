@@ -368,6 +368,24 @@ Lima and Ansible, which may use them for other things.
   VM), then `limactl delete forge-local`. The next `forge install` offers to
   forget the old VM and installs a new one.
 
+### How a workstation knows the host's key
+
+The first `forge install` of a remote host cannot be certified yet: OpenSSH shows the host's
+fingerprint and you compare it (your provider shows it for a cloud VM), as before. The same
+run then makes the key checkable without a question:
+
+- forge signs the host's SSH key with your login key (the one your SSH agent offers to the
+  host), through the agent: with a hardware key, one touch. The result is an SSH **host
+  certificate** for the host's address and alias, valid 52 weeks. Ansible installs it
+  (`HostCertificate`); the private half of your key never reaches the host.
+- forge adds `@cert-authority <address> <your public key>` to its own `known_hosts`, for that host
+  only. Your pinned plain key stays, so an expired certificate does not lock you out.
+
+A host installed before this release receives its certificate at the next `forge update`.
+forge signs again when fewer than 90 days remain, or when the host key or address changes.
+If the signing does not happen (no agent, a refused touch), the host keeps its pinned key and
+`forge update` tries again. A host key that changes without a valid certificate is refused.
+
 ## Remote host
 
 The same install, on a VM that you create:

@@ -328,6 +328,16 @@ host/ansible/tests/vm-test.sh --lima
 It needs Lima 2.1.2 or newer and about 6 GiB of free disk while it runs. On
 Linux, it also needs QEMU and a writable `/dev/kvm`: be in the `kvm` group.
 
+## Host certificate
+
+`forge install` and `forge update` pass `forge_host_certificate` (one public SSH certificate line,
+signed on the workstation through the human's SSH agent; the host never holds the authority's
+private key). `roles/forge_users/tasks/host_certificate.yml` (tag `forge-deploy`, so that
+`forge update` brings it to an installed host) writes it beside the ed25519 host key and puts
+`HostCertificate` first in `sshd_config` (checked with `sshd -t`); `roles/hardening` carries the same line
+in `sshd_custom_options`, so that devsec's template keeps it. sshd is reloaded, not restarted.
+Without the variable, nothing changes.
+
 ## Hardening choices
 
 `roles/hardening` applies devsec.hardening 11.0.0 (`os_hardening`,
