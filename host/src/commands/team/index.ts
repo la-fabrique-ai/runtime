@@ -29,7 +29,8 @@ import { repositories } from "./repositories.ts";
 import { studioSyncCommand } from "./studio-sync.ts";
 import { prStatesCommand } from "./pr-states.ts";
 import { peerCommentsCommand } from "./peer-comments.ts";
-import { briefsReceive, stdinBytes } from "./briefs-receive.ts";
+import { briefsPush, briefsReceiveRefused, stdinBytes } from "./briefs-push.ts";
+import { briefsVersions } from "./briefs-versions.ts";
 import { briefsSend } from "./briefs-send.ts";
 import { briefsSent } from "./briefs-sent.ts";
 import { briefsChangedCommand } from "./briefs-changed.ts";
@@ -47,7 +48,7 @@ import { receiveCommand } from "./receive.ts";
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
-  "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
+  "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
   "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive",
 ];
 
@@ -97,7 +98,9 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
     case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
-    case "briefs-receive": return briefsReceive(ctx, p, a, opts.stdinBytes ?? stdinBytes);
+    case "briefs-receive": return briefsReceiveRefused();
+    case "briefs-push": return briefsPush(ctx, p, a, b, opts.stdinBytes ?? stdinBytes);
+    case "briefs-versions": return briefsVersions(ctx, p, a);
     case "briefs-send": return briefsSend(p, a, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);
     case "briefs-list": return briefsListCommand(ctx, p);

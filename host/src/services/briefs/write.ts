@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { recordChange } from "./changes.ts";
+import { bumpVersions, entryOf, withBriefsLock } from "./versions.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, ticketsOf, writeAtomic, writeLinks,
@@ -57,15 +58,18 @@ export function writeBriefOnHost(store: string, set: unknown, path: unknown, tex
     throw new ForgeError(`brief-write: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
   }
   const storePath = `${set}/${path}`;
-  return readable(() => {
+  return withBriefsLock(store, () => readable(() => {
+    const before = hashBrief(store, storePath);
     mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
     writeAtomic(target, text);
     const hash = hashBrief(store, storePath)!;
+    // Le numéro de version du brief monte quand le fichier change (T-41).
+    if (hash !== before) bumpVersions(store, set, [entryOf(path)]);
     writePilotMarks(store, set, { ...readPilotMarks(store, set), [path]: hash });
     const tickets = ticketsOf(store, storePath);
     for (const t of tickets) writeLinks(store, t, readLinks(store, t).map((l) => (l.path === storePath ? { path: l.path, hash } : l)));
     return { tickets, bytes };
-  });
+  }));
 }
 
 export type Synced = {
@@ -111,7 +115,9 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
       throw new ForgeError(`brief-sync: the set ${set} would be over its bounds (${SET_FILES_MAX} files, ${SET_BYTES_MAX / 1_048_576} MiB)`);
     }
   }
-  return readable(() => {
+  return withBriefsLock(store, () => readable(() => {
+    // Le fichier a pu changer entre la lecture et le verrou : le hash attendu se relit ici.
+    if (hashBrief(store, storePath) !== current) return { outcome: "moved" as const, hash: hashBrief(store, storePath), change: null };
     // L'avant est gardé avant d'écrire : le dossier du jeu tel qu'il est encore.
     const record = recordChange(store, set, join(store, set), {
       changed: current !== null && next !== null ? [path] : [],
@@ -128,8 +134,9 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
       marks[path] = next!;
     }
     writePilotMarks(store, set, marks);
+    bumpVersions(store, set, [entryOf(path)]);
     return { outcome: "written" as const, hash: next, change: record === null ? null : { number: record.change, tickets: record.tickets } };
-  });
+  }));
 }
 
 // La ligne que l'hôte tape au Pilote quand le Studio a écrit dans un jeu : une
