@@ -43,3 +43,8 @@ export function pausedFor(config: Record<string, string> | undefined, holds: boo
 export function pauseMarked(config: Record<string, string> | undefined): boolean {
   return (config?.[DRAIN_KEY] ?? "") !== "" || (config?.[PAUSED_KEY] ?? "") !== "";
 }
+
+// Posée par la copie du travail vers le miroir d'équipe (missions.ts) dans l'environnement de git, que
+// `forge upload-pack` lit : l'appel vient de l'hôte, non d'un `git fetch` de l'humain (seule exception
+// permise : l'humain qui demande ses commits peut démarrer un exécuteur en pause).
+export const FROM_HOST_ENV = "FORGE_UPLOAD_PACK_FROM_HOST";

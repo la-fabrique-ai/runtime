@@ -114,6 +114,11 @@ forge team resume agent-executor-2
 - Releasing a paused executor (`forge team release`, or the orchestrator
   for a cancelled ticket) frees its mission; it stays stopped until
   `resume`.
+- The orchestrator's release that keeps the commits (`publish`) does not start a
+  stopped paused executor to copy them: it is refused, the mission is kept, and
+  it is released or returned once the executor has been resumed. The host's
+  `forge upload-pack` follows the same rule for the host's own copy; the human's
+  `git fetch` may still start a paused executor.
 
 When an assignment is refused with « has commits that `team/<branch>` does not
 have, and the reverse » (new work of a development or fix mission, never handed

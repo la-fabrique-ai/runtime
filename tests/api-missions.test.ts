@@ -1015,6 +1015,18 @@ test("release with publish copies the unreturned commits to the team mirror firs
   hangs = [];
 });
 
+// Règle 1 : une instance arrêtée et marquée en pause ne démarre pas pour la copie du retrait.
+test("release with publish on a stopped, paused executor copies nothing, starts nothing and keeps the mission", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: {
+    "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  refused(await call(CONTROL, { op: "release", to: E1, publish: true }), /stopped and paused/);
+  assert.ok(!mirrorFetch());
+  assert.notEqual(keys(E1)[MISSION_KEY], undefined);
+  assert.equal(fake.instances.get("agent-forge")!.get(E1)!.status, "Stopped");
+});
+
 // --------------------------------------------------------------- no-object : rien à changer (T-48)
 
 // Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la

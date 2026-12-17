@@ -5,6 +5,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { assertNoHostGitIn } from "../../tests/lib/host-git.ts";
+import { FROM_HOST_ENV } from "../src/container-api/pause-marks.ts";
 import { cmdUploadPack } from "../src/commands/internal/upload-pack.ts";
 import { uploadPackArgv } from "../src/services/incus/incus.ts";
 import { workspacesDir } from "../src/services/config/paths.ts";
@@ -136,4 +137,24 @@ test("without a readable project, only the path form counts: a trailing or doubl
     delete process.env.FORGE_HOME;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+// Règle 1 : l'hôte (la copie du miroir d'équipe) ne démarre pas un exécuteur en pause ; le `git fetch` de l'humain, si.
+test("a stopped executor marked paused is not started by a copy of the host, but is for the human's fetch", async () => {
+  const paused = (): ReturnType<typeof fakeContext> => fakeContext({ rules: [
+    ...rules("Stopped"),
+    { match: "agent-x user.forge.paused", stdout: '{"at":"2026-12-14T10:00:00.000Z","session":null}' },
+  ] });
+  const started = (c: ReturnType<typeof fakeContext>) => c.calls.some((a) => a.join(" ") === [...P, "start", "agent-x"].join(" "));
+  process.env[FROM_HOST_ENV] = "1";
+  try {
+    const c = paused();
+    await assert.rejects(() => cmdUploadPack(c, "agent-x", undefined), /is paused/);
+    assert.ok(!started(c) && !c.calls.some((a) => a.includes("git-upload-pack")));
+  } finally {
+    delete process.env[FROM_HOST_ENV];
+  }
+  const h = paused();
+  assert.equal(await cmdUploadPack(h, "agent-x", undefined), 0);
+  assert.ok(started(h));
 });

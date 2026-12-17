@@ -16,6 +16,7 @@ import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.t
 import { loadConfig } from "../../services/config/config.ts";
 import { containerRepo, isRunning } from "../../services/incus/containers.ts";
 import { configGet, startInstance, uploadPackArgv } from "../../services/incus/incus.ts";
+import { DRAIN_KEY, FROM_HOST_ENV, PAUSED_KEY, pauseMarked } from "../../container-api/pause-marks.ts";
 import { configPath } from "../../services/config/paths.ts";
 import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
@@ -57,6 +58,11 @@ export async function cmdUploadPack(
     dir = path;
   }
   if (!(await isRunning(ctx, name))) {
+    if (process.env[FROM_HOST_ENV] === "1" && pauseMarked({
+      [DRAIN_KEY]: await configGet(ctx, name, DRAIN_KEY), [PAUSED_KEY]: await configGet(ctx, name, PAUSED_KEY),
+    })) {
+      throw new ForgeError(`${name} is paused: it is not started for a copy made by the host (forge team resume ${name})`);
+    }
     await mustSucceed("incus start", startInstance(ctx, name));
   }
   return ctx.attach(uploadPackArgv(name, gitProtocol, dir));
