@@ -122,6 +122,10 @@ chmod 777 "$cache_home"
 assert_eq "a cache under a parent others can write is not used" "$(run_host)" "none"
 chmod 755 "$cache_home"
 assert_eq "a cache from the environment is not taken as is" "$(NODE_COMPILE_CACHE=/tmp/elsewhere HOME="$tmp/nohome" XDG_CACHE_HOME="$tmp/notadir" "$tmp/usr/forge" list)" "none"
+# the dependency check runs node before the cache is chosen: it must not see the environment's cache either
+evil="$tmp/evilcache"
+(NODE_COMPILE_CACHE="$evil" HOME="$tmp/nohome" XDG_CACHE_HOME="$tmp/notadir" "$tmp/usr/forge" list >/dev/null)
+assert_eq "an environment cache is not created by the dependency check" "$([ -e "$evil" ] && echo created || echo absent)" "absent"
 assert_eq "a relative cache base is not used" "$(cd "$tmp" && env -u NODE_COMPILE_CACHE XDG_CACHE_HOME=cachehome "$tmp/usr/forge" list)" "none"
 mkdir -p "$tmp/elsewhere"
 mv "$cache_home/agent-forge/node-compile" "$tmp/oldcache"

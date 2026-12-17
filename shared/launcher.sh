@@ -8,6 +8,11 @@
 # faire.
 set -e
 
+# Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris : il serait un dossier que le contrôle plus bas
+# n'a pas vu. On le retire avant le premier appel de node (version, contrôle des dépendances), qui le
+# lirait et y écrirait sinon.
+unset NODE_COMPILE_CACHE
+
 # Le nom du programme : depuis le chemin invoqué, les liens suivis un à un (readlink, pas -f) jusqu'à
 # celui qui mène au lanceur ; le nom de ce dernier lien est celui du programme. Ainsi
 # /usr/local/bin/forge → …/cli/forge-host → launcher.sh lance forge-host, et ~/.local/bin/forge →
@@ -95,7 +100,6 @@ cache_dir_safe() {
   done
 }
 if [ "$name" = "forge-host" ]; then
-  unset NODE_COMPILE_CACHE
   if [ -n "${HOME:-}" ]; then
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/agent-forge/node-compile"
     case "$cache" in
