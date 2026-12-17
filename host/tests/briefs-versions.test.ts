@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdir
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
-import { hashBrief, writeLinks } from "../../shared/src/ticket/brief-links.ts";
-import { listVersions, pushEntries } from "../src/services/briefs/receive.ts";
+import { hashBrief, readLinks, readPilotMarks, writeLinks, writePilotMarks } from "../../shared/src/ticket/brief-links.ts";
+import { listVersions, pushEntries, sendSet } from "../src/services/briefs/receive.ts";
 import { readVersions } from "../src/services/briefs/versions.ts";
 import { syncBriefOnHost, writeBriefOnHost } from "../src/services/briefs/write.ts";
 import { briefsReceiveRefused, parseSeen } from "../src/commands/team/briefs-push.ts";
@@ -164,4 +164,48 @@ test("a brief named like an Object property is a brief like any other: its versi
   }
   assert.equal(readVersions(store, "shop").constructor, 2);
   assert.equal(listVersions(store, "shop")["__proto__"]!.version, 2);
+});
+
+// Raison 3 : `force` ne lève que le refus des fichiers du Pilote ; le numéro, lui, refuse toujours (écraser une version,
+// c'est la dire vue, et un hôte qui a bougé depuis refuse de nouveau).
+test("force lets a push replace what the Pilot wrote and nobody pulled, and clears those marks; it never lets a version through", { skip: NEEDS_PROC }, () => {
+  deposit(store, "shop", archive({ "d/x.md": "x", "e.md": "e" }));
+  writeBriefOnHost(store, "shop", "d/pilot.md", "from the Pilot");
+  assert.equal(readVersions(store, "shop").d, 2);
+  const mine = () => archive({ "d/x.md": "mine" });
+  // Seen at 2 (what the host holds), the Pilot's file not pulled: refused without force, and nothing written.
+  assert.throws(() => pushEntries(store, "shop", mine(), { d: 2 }), /d\/pilot\.md was written by the Pilot and never pulled/);
+  assert.equal(text("d/x.md"), "x");
+  // The version still counts under force: seen 1 is refused.
+  assert.throws(() => pushEntries(store, "shop", mine(), { d: 1 }, true), /d is at version 2 on the host/);
+  assert.equal(text("d/x.md"), "x");
+  pushEntries(store, "shop", mine(), { d: 2 }, true);
+  assert.deepEqual(everything(), { "d/x.md": "mine", "e.md": "e" });
+  assert.deepEqual(readPilotMarks(store, "shop"), {});
+  assert.equal(readVersions(store, "shop").d, 3);
+});
+
+test("briefs-send gives the files of the briefs named, whole, with the Pilot's files; no brief named gives the Pilot's files only", { skip: NEEDS_PROC }, () => {
+  deposit(store, "shop", archive({ "a.md": "a", "d/x.md": "x", "d/y.md": "y", "e.md": "e" }));
+  writeBriefOnHost(store, "shop", "e2.md", "from the Pilot");
+  const out = join(root, "sent.tar");
+  assert.deepEqual(sendSet(store, "shop", out).map((f) => f.path), ["e2.md"]);
+  assert.deepEqual(sendSet(store, "shop", out, ["d"]).map((f) => f.path), ["d/x.md", "d/y.md", "e2.md"]);
+  assert.deepEqual(sendSet(store, "shop", out, ["a.md", "nope"]).map((f) => f.path), ["a.md", "e2.md"]);
+});
+
+test("a ticket's link says the version of the brief it took its hash from: a change moves it for the links it changes, not the others", { skip: NEEDS_PROC }, () => {
+  deposit(store, "shop", archive({ "d/x.md": "x", "d/y.md": "y", "e.md": "e" }));
+  const link = (path: string, version?: number) => ({ path, hash: hashBrief(store, path), ...(version === undefined ? {} : { version }) });
+  writeLinks(store, "T-1", [link("shop/d/x.md", 1), link("shop/d/y.md", 1)]);
+  writeLinks(store, "T-2", [link("shop/e.md")]);
+  pushEntries(store, "shop", archive({ "d/x.md": "x2", "d/y.md": "y" }), { d: 1 });
+  const [x, y] = readLinks(store, "T-1");
+  assert.equal(x!.version, 2);
+  assert.equal(x!.hash, hashBrief(store, "shop/d/x.md"));
+  assert.equal(y!.version, 1, "its file did not change: the ticket still comes from version 1");
+  assert.deepEqual(readLinks(store, "T-2"), [{ path: "shop/e.md", hash: hashBrief(store, "shop/e.md") }], "a link from before versions stays without");
+  // The Pilot's write moves the link of the file it writes.
+  writeBriefOnHost(store, "shop", "d/x.md", "pilot x");
+  assert.equal(readLinks(store, "T-1")[0]!.version, 3);
 });

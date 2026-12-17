@@ -79,7 +79,7 @@ export type TicketWhole = {
   pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
-  briefs: { path: string; hash: string | null; present: boolean }[];
+  briefs: { path: string; hash: string | null; present: boolean; version?: number }[];
   subtasks: {
     id: string; repository: string; position: number; rank: number; status: string; kind: string; fixes: string | null;
     reason: string | null; branch: string | null; pr: string | null; text: string;

@@ -72,15 +72,17 @@ Work
                                     A set's files, or one text file
   briefs entries <set> [--host <name>]
                                     The entries of a set (a file, or a folder) and where each stands
-  briefs push [<folder>] [--name <set>] [--brief <brief>] [--host <name>]
+  briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--host <name>]
                                     Send the briefs that changed here (or the one named) to the host, each replacing
                                     its own copy; the host refuses a brief it changed since you last saw it, and a
-                                    push never removes a brief. Without a folder, the one forge project set
+                                    push never removes a brief. --force replaces what the host holds of a brief
+                                    you have not seen, after a yes. Without a folder, the one forge project set
   briefs pull [<folder>] [--name <set>] [--host <name>]
-                                    Bring back the briefs the Pilot wrote, never over a file you changed
-  briefs remove <set> [--host <name>]
-                                    Remove a set from the host, after a yes; never the Studio's, nor one
-                                    that tickets under way come from
+                                    Bring back the briefs the host changed since you saw them (the Pilot's,
+                                    another machine's), never over a brief you changed too: it is said, left as is
+  briefs remove <set>[/<brief>] [--host <name>]
+                                    Remove a brief, or a whole set, from the host, after a yes; never the
+                                    Studio's, nor one that tickets under way come from
   pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
                                     (--fresh: in a new session); without a ticket, start the Pilot on none

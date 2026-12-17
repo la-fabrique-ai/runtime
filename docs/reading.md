@@ -315,7 +315,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
             "createdBy": null},
  "held": false, "heldReason": null, "lastQa": null, "awaits": null, "waitingSince": null,
  "base": "current", "baseBranch": "main", "repository": "o/web",
- "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "present": true}],
+ "briefs": [{"path": "shop/stories/1.2.md", "hash": "…", "version": 3, "present": true}],
  "subtasks": [{"id": "T-3.1", "repository": "web", "position": 1, "rank": 1, "status": "done",
                "kind": "implementation", "fixes": null, "reason": null,
                "branch": "agent/T-3.1", "pr": null, "title": "The cart's API", "text": "…",
@@ -357,7 +357,9 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   bottom of its stack against its base, read the same way; absent from an
   older host's answer.
 - `briefs`: the brief files the ticket comes from; `hash` is `null` and
-  `present` is `false` for a file gone from the store.
+  `present` is `false` for a file gone from the store; `version` is the number
+  the host gave the file's brief when the link took this hash (T-41), absent
+  for a link made before versions: a client keeps it absent, never reads it as 0.
 - `subtasks`: `status` is `ready`, `in-dev`, `done` or `cancelled`; `kind` is
   `implementation` or `fix` (then `fixes` names the sub-task it fixes);
   `reason` is `"rebase"` for a sub-task waiting for a rebase, else `null`.
@@ -664,6 +666,15 @@ files the Pilot wrote in the set that have not been pulled.
 `forge briefs --host` prints these values. A host older than this verb answers
 `unknown-verb`; the client says it as `host-outdated` (`forge update --host <name>`).
 Nothing is written and no agent is forwarded.
+
+The state of each brief (`forge briefs`, below the sets) is not a verb either:
+the client reads the version and file hashes of each brief by `forge-host team
+briefs-versions <set>` (over SSH, like the push and the pull, whose archives are
+not requests of the protocol) and joins them with what it recorded of its last
+push or pull. A host without that command (before versions) tells no state of
+its side, and a push to it is refused with the remedy `forge update`; a client
+before versions pushing to a host with them is refused by the host too
+(`briefs-receive` is no longer taken): neither replaces a set it cannot see.
 
 ### `forge briefs entries <set>` (no verb of its own)
 

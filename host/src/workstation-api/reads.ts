@@ -198,7 +198,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     readControl(ctx, ["forge-team", "mission", id, "--json"]),
   ]);
   const reply = t as {
-    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null }[];
+    ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null; version?: number }[];
     problems?: { text: string; retryAt: string | null }[];
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
@@ -244,7 +244,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // Le ticket dont il part (T-23), ou null.
     startsFrom: reply.startsFrom ?? null,
     base, baseBranch, repository,
-    briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, present: briefFile(store, b.path) !== null })),
+    briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, ...(b.version === undefined ? {} : { version: b.version }), present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
       // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.

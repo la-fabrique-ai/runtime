@@ -48,7 +48,8 @@ test("a deposit that changes a linked file and removes another from its brief wr
     { ticket: "T-1", paths: [{ path: "shop/d/s2.md", what: "removed" }, { path: "shop/s1.md", what: "changed" }] },
     { ticket: "T-2", paths: [{ path: "shop/s1.md", what: "changed" }] },
   ]);
-  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md") }, { path: "shop/d/s2.md", hash: null }]);
+  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/s1.md", hash: hashBrief(store, "shop/s1.md"), version: 2 }, { path: "shop/d/s2.md", hash: null, version: 2 }]);
+  // T-41: each link says the version of its brief that its new hash comes from.
   // The brief the deposit did not carry stays as it was.
   assert.equal(readFileSync(join(store, "shop", "free.md"), "utf8"), "x");
 });
@@ -68,7 +69,7 @@ test("a linked file removed, then put back, takes its hash again at the next dep
   deposit({ "d/s1.md": "one", "d/free.md": "x" });
   writeLinks(store, "T-1", [{ path: "shop/d/s1.md", hash: hashBrief(store, "shop/d/s1.md") }]);
   assert.equal(deposit({ "d/free.md": "x" }).change?.number, 1);
-  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/d/s1.md", hash: null }]);
+  assert.deepEqual(readLinks(store, "T-1"), [{ path: "shop/d/s1.md", hash: null, version: 2 }]);
   const back = deposit({ "d/s1.md": "one again", "d/free.md": "x" });
   assert.deepEqual(back.change, { number: 2, tickets: ["T-1"] });
   const c = JSON.parse(readFileSync(join(changeDir(2), "change.json"), "utf8"));

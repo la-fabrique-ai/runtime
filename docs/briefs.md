@@ -57,10 +57,9 @@ its brief files; it does not copy them. Open the first one with
 **The Pilot writes a brief.** From your conversation (a technical task you
 describe, a story you update together), the Pilot can write a Markdown file
 into a set, a new one or one you deposited. `forge briefs pull` brings what it
-wrote back to your folder: it never deletes a local file, and never
-overwrites one you changed since your last push (it stops and names it).
-Commit it where you want. A push never removes a file the Pilot wrote that you
-have not pulled yet: it stops and names it.
+wrote back to your folder (see **Pulling** below). Commit it where you want. A
+push never removes a file the Pilot wrote that you have not pulled yet: it
+stops and names it.
 
 **The version of a brief.** Each brief has a number that the host gives: it
 goes up by one at each accepted write that changes the brief, whether it comes
@@ -79,6 +78,37 @@ refused by a host that has them (`briefs-receive`, which replaced the whole set,
 is no longer taken), and a host from before versions is told by forge that it
 must be updated: neither ever replaces a set it cannot see.
 
+**Where each brief stands.** `forge briefs` lists the sets of the host and,
+for the folder `forge project` set, each of its briefs with where it stands
+and both versions (`version 3 here, 4 on the host`): *up to date*, *changed
+here* (a push sends it), *changed on the host* (a pull brings it), *changed on
+both sides*, *absent here* (the host has it; a pull brings it when its version
+is one you have not seen), or *no longer on the host* (removed there; a push
+of that brief, `--brief`, puts it back). A host that gives no version tells
+nothing of its side.
+
+**Pulling.** `forge briefs pull` brings back what the host holds of each brief
+that changed there since this machine saw it (what the Pilot wrote, what
+another machine pushed), the whole brief: the files it holds, and the removal
+of a file it dropped from a brief you had not touched (said, and only done after a
+yes: without one the file stays, and the brief still reads as changed on the host). A brief **changed on
+both sides is never overwritten**: the pull says so, leaves your files, names
+the way to see the host's version (`forge briefs show <set>/<path>`) and the
+two ways out (`forge briefs push --brief <brief> --force` to keep yours; move
+your files, then pull again, to take the host's), and exits 1; the other
+briefs are still brought back. Nothing is merged. Your folder is never written
+through a link. A pull from a host that gives no versions only brings what the
+Pilot wrote, and leaves a brief with a file you changed.
+
+**Forcing a push.** `forge briefs push --force` replaces what the host holds of
+a brief you have not seen. It first says which briefs it replaces, with their
+versions and the tickets that come from them (under way or not), and asks: a
+no, or no answer, sends nothing. After a yes the briefs go as seen at the
+version the host holds now, so that the host still refuses if it changed again
+meanwhile; the files the Pilot wrote in those briefs and nobody pulled are
+replaced too. A ticket under way that comes from a replaced brief stops, as
+for any change below.
+
 **A brief that changes.** Deposit the folder again after a change: forge
 compares the files each ticket comes from (only for the briefs the push
 carries), keeps their previous version, and
@@ -93,6 +123,19 @@ the request with your decision; the ticket starts again. What is built is
 never cancelled: it is fixed. To drop a whole ticket, from your machine:
 open it in `forge` and choose **Cancel the ticket** (it asks first; the
 executor working on it is released, its branches stay in the team mirror).
+
+**Remove a brief.** A push never removes one; `forge briefs remove
+<set>/<brief>` does, after a yes that says its version, its files and the
+tickets that come from it. The host refuses when a ticket under way comes from
+that brief (and the Studio's set); other briefs of the set are not concerned.
+Its number goes up, and your own copy stays where it is.
+
+**A ticket and its brief's version.** Each brief file a ticket comes from is
+linked with the version the host gave its brief when the link took the file's
+hash: `forge ticket <id>` says `(from version 3)`, and `ticket.read` gives
+`version` (absent for a link made before versions). A change that moves the
+file's hash moves the version with it; a change to another file of the same
+brief does not.
 
 **Remove a set.** `forge briefs remove <set>` (or **Remove it from the
 host** in a set's menu in `forge`) removes a set from the host, after a yes.

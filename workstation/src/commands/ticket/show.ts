@@ -97,7 +97,7 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
   if (reply.briefs.length > 0) {
     ctx.out("");
     ctx.out("Briefs:");
-    for (const b of reply.briefs) ctx.out(`  ${p(b.path)}${b.present ? "" : "  (gone from the store)"}`);
+    for (const b of reply.briefs) ctx.out(`  ${p(b.path)}${b.version === undefined ? "" : `  (from version ${b.version})`}${b.present ? "" : "  (gone from the store)"}`);
   }
   ctx.out("");
   ctx.out("Sub-tasks:");

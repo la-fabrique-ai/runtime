@@ -2,7 +2,10 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { request } from "../../services/host/answered.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { MIB, type BriefsOptions } from "../../services/briefs/local.ts";
+import { existsSync, lstatSync } from "node:fs";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { MIB, filesOf, readRecord, type BriefsOptions } from "../../services/briefs/local.ts";
+import { STATE_TEXT, hostBriefs, standings, versionsText } from "../../services/briefs/state.ts";
 
 export type BriefSet = { set: string; files: number; bytes: number; modified: string; pilot: number };
 
@@ -19,6 +22,15 @@ export async function listCommand(ctx: Context, opts: BriefsOptions): Promise<nu
   for (const s of sets) {
     const size = s.bytes >= MIB ? `${(s.bytes / MIB).toFixed(1)} MiB` : `${Math.ceil(s.bytes / 1024)} KiB`;
     ctx.out(`${s.set}  ${s.files} ${s.files === 1 ? "file" : "files"}  ${size}  ${s.modified.slice(0, 10)}${s.pilot > 0 ? `  (${s.pilot} written by the Pilot, not pulled)` : ""}`);
+  }
+  // The briefs of the folder forge project set for this host (T-41): where each stands against the host.
+  const folder = host.briefs;
+  if (folder !== undefined && existsSync(folder.folder) && lstatSync(folder.folder).isDirectory()) {
+    const theirs = await hostBriefs(ctx, host, folder.set);
+    const stands = standings(folder.folder, await filesOf(ctx, folder.folder), readRecord(folder.folder, host.name, folder.set), theirs);
+    if (stands.length > 0) ctx.out(`${folder.set} (${printable(folder.folder)}):`);
+    for (const s of stands) ctx.out(`  ${printable(s.name)}  ${STATE_TEXT[s.state]}  (${versionsText(s)})`);
+    if (theirs === null) ctx.out(`${host.name} does not give the version of its briefs: update it (forge update)`);
   }
   return 0;
 }

@@ -193,7 +193,12 @@ When a ticket's line lacks its briefs (an older host), the page says that the
 list of tickets may be short, and shows each set whole, with no state per entry;
 a ticket that forge could not read at all is
 not counted there. Depositing and pulling stay `forge briefs push` and
-`forge briefs pull` ([Working with briefs](briefs.md)).
+`forge briefs pull` ([Working with briefs](briefs.md)). The deposit button
+follows the same rule as the command: it sends the briefs that changed in the
+folder, and when the host holds a version of one that this machine has not seen
+it is refused (`error.code = "brief_stale"`), the message naming the briefs and
+the remedy, `forge briefs pull`, then deposit again. Forcing, pulling and
+removing a brief stay in the terminal.
 
 **Suivi.** The forge has a panel and a row of columns. The panel gives the
 machine's figures, the project's repositories and Studio (with the organisation
@@ -584,7 +589,8 @@ uses the folder's lower-case name by default. Supply `name` for a folder such
 as `Design notes`. On `error.code = "invalid_brief_set_name"`, offer a name field
 and pass the correction in `name`. A push replaces that set's files and may put tickets that
 reference changed briefs on hold. Forge identifies a local refusal before transfer
-with `brief_push_refused`. After an ambiguous exit 1 the engine reads the selected
+with `brief_push_refused`, and a host that holds a newer version of a brief
+with `brief_stale`. After an ambiguous exit 1 the engine reads the selected
 set once. A readable set and forge’s `brief_receipt_failed` diagnostic confirm
 the host accepted the push before the local receipt failed. A previously
 existing set alone leaves the result unknown. If the deposit returns `outcome_unknown`,

@@ -11,6 +11,9 @@ import { deposit as receiveSet } from "./lib/briefs-deposit.ts";
 import { saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
 import type { ExecOptions } from "../shared/src/system/context.ts";
 import { git, hybridContext } from "./lib/git-layout.ts";
+import { rpcAnswers } from "./lib/fake-rpc.ts";
+import { readRecord } from "../workstation/src/services/briefs/local.ts";
+import { hostBriefs, standings, versionsText } from "../workstation/src/services/briefs/state.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -136,7 +139,7 @@ test("a folder that is not a set name needs --name; a file over 25 MiB is refuse
   assert.ok(!ctx.calls.some((c) => c[0] === "ssh"), "nothing sent");
 });
 
-test("a pull writes the Pilot's new file, then refuses one that changed here since the push, and writes nothing at all", async () => {
+test("a pull from a host before versions writes the Pilot's new file, then leaves a brief that changed here too, said, and writes the others", async () => {
   const dir = folder("specs", { "a.md": "a" });
   // A record left in the folder by an earlier forge: read, then moved to forge's data.
   writeFileSync(join(dir, ".forge-briefs.json"), JSON.stringify({ set: "specs", host: "forge-local", files: { "a.md": hashFile(join(dir, "a.md")) } }));
@@ -157,10 +160,12 @@ test("a pull writes the Pilot's new file, then refuses one that changed here sin
   writeFileSync(join(dir, "a.md"), "mine");
   writeFileSync(join(pilot, "other.md"), "other");
   const second = hybridContext({ rules: [{ match: "'briefs-send' 'specs'", respond: sendArchive(["a.md", "other.md"]) }] });
-  await assert.rejects(cmdBriefs(second, ["pull", dir], { host: "forge-local" }), /a\.md changed here since your last push/);
-  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine");
-  assert.ok(!existsSync(join(dir, "other.md")), "nothing written");
-  assert.ok(!second.calls.some((c) => c.join(" ").includes("briefs-sent")));
+  assert.equal(await cmdBriefs(second, ["pull", dir], { host: "forge-local" }), 1);
+  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine", "never overwritten");
+  assert.equal(readFileSync(join(dir, "other.md"), "utf8"), "other");
+  assert.ok(second.out_lines.some((l) => l.includes("forge briefs show specs/a.md")), second.out_lines.join("\n"));
+  const sentCall = second.calls.findIndex((c) => c.join(" ").includes("'briefs-sent' 'specs'"));
+  assert.deepEqual(JSON.parse(second.execOptions[sentCall]!.input!).map((f: { path: string }) => f.path), ["other.md"], "only what was written is confirmed");
 });
 
 // Relecture de la PR 215, point 3 : jamais d'écriture à travers un lien du dossier de l'humain.
@@ -271,11 +276,11 @@ test("a record an older forge wrote (files, no versions) is read as version 0 of
 test("a pull keeps the versions of the record, and takes the host's version of a brief only when this folder holds exactly what the host holds of it", async () => {
   const dir = folder("specs", { "a.md": "a", "d/x.md": "x" });
   savedRecord(dir, { "a.md": "a.md", "d/x.md": "d/x.md" }, { "a.md": 1, d: 1 });
-  const pilot = folder("pilot", { "d/new.md": "new" });
+  const pilot = folder("pilot", { "d/new.md": "new", "d/x.md": "x" });
   const a = hashFile(join(dir, "a.md"));
   const hosts = JSON.stringify({ entries: { "a.md": { version: 2, files: { "a.md": a } }, d: { version: 3, files: { "d/x.md": hashFile(join(dir, "d/x.md")), "d/new.md": hashFile(join(pilot, "d/new.md")) } } } });
   const ctx = hybridContext({ rules: [
-    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/new.md"]) },
+    { match: "'briefs-send' 'specs'", respond: (o) => writeArchive(o!.stdoutFile!, pilot, ["d/x.md", "d/new.md"]) },
     { match: "'briefs-versions' 'specs'", stdout: `${hosts}\n` },
   ] });
   assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0);
@@ -289,4 +294,123 @@ test("a pull keeps the versions of the record, and takes the host's version of a
   ] });
   await cmdBriefs(changed, ["pull", dir], { host: "forge-local" }).catch(() => {});
   assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions.d, 3);
+});
+
+// T-41.2. Un faux hôte qui tient `entries` (le contenu `files` de chaque brief, son numéro) : ce que dit briefs-versions,
+// et ce que briefs-send rend d'une archive de ces fichiers.
+function hostHolding(entries: Record<string, { version: number; files: Record<string, string> }>) {
+  const content = folder(`host-${Math.random().toString(36).slice(2)}`, Object.assign({}, ...Object.values(entries).map((e) => e.files)));
+  const versions = JSON.stringify({ entries: Object.fromEntries(Object.entries(entries).map(([n, e]) => [n, { version: e.version, files: Object.fromEntries(Object.keys(e.files).map((p) => [p, hashFile(join(content, p))])) }])) });
+  return [
+    { match: "'briefs-versions' 'specs'", stdout: `${versions}\n` },
+    { match: "'briefs-send' 'specs'", respond: (o: ExecOptions | undefined) => writeArchive(o!.stdoutFile!, content, Object.keys(Object.assign({}, ...Object.values(entries).map((e) => e.files)))) },
+  ];
+}
+
+test("a pull brings back a brief the host changed and this folder did not, removes the file the host dropped from it, and records its version", async () => {
+  const dir = folder("specs", { "a.md": "a", "d/x.md": "x", "d/old.md": "old" });
+  savedRecord(dir, { "a.md": "a.md", "d/x.md": "d/x.md", "d/old.md": "d/old.md" }, { "a.md": 1, d: 1 });
+  const rules = hostHolding({ "a.md": { version: 1, files: { "a.md": "a" } }, d: { version: 2, files: { "d/x.md": "x2", "d/new.md": "new" } }, "c.md": { version: 1, files: { "c.md": "c" } } });
+  // The file the host dropped is only removed here after a yes: a no leaves it, and d is then not recorded as seen.
+  const kept = hybridContext({ rules, answers: [false] });
+  assert.equal(await cmdBriefs(kept, ["pull", dir], { host: "forge-local" }), 0, kept.out_lines.join("\n"));
+  assert.equal(readFileSync(join(dir, "d/old.md"), "utf8"), "old");
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions.d, 1);
+  const ctx = hybridContext({ rules, answers: [true] });
+  assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 0, ctx.out_lines.join("\n"));
+  assert.equal(readFileSync(join(dir, "d/x.md"), "utf8"), "x2");
+  assert.equal(readFileSync(join(dir, "d/new.md"), "utf8"), "new");
+  assert.ok(!existsSync(join(dir, "d/old.md")), "the host dropped it, and a yes removed it here");
+  assert.equal(readFileSync(join(dir, "c.md"), "utf8"), "c", "a brief never seen is brought back");
+  assert.deepEqual(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions, { "a.md": 1, d: 2, "c.md": 1 });
+  // The briefs asked for are named to the host: the one that did not change is not.
+  const asked = (c: { calls: string[][] }) => c.calls.map((x) => x.join(" ")).find((x) => x.includes("'briefs-send'"))!;
+  assert.ok(asked(kept).includes(`'["c.md","d"]'`), asked(kept));
+  assert.ok(asked(ctx).includes(`'["d"]'`), asked(ctx));
+});
+
+test("a pull never overwrites a brief changed on both sides: it says so, leaves the file, shows how to see the host's, and exits 1; the others are still brought back", async () => {
+  const dir = folder("specs", { "a.md": "a", "b.md": "b" });
+  savedRecord(dir, { "a.md": "a.md", "b.md": "b.md" }, { "a.md": 1, "b.md": 1 });
+  writeFileSync(join(dir, "a.md"), "mine");
+  const rules = hostHolding({ "a.md": { version: 2, files: { "a.md": "theirs" } }, "b.md": { version: 2, files: { "b.md": "b by another" } } });
+  const ctx = hybridContext({ rules });
+  assert.equal(await cmdBriefs(ctx, ["pull", dir], { host: "forge-local" }), 1);
+  assert.equal(readFileSync(join(dir, "a.md"), "utf8"), "mine");
+  assert.equal(readFileSync(join(dir, "b.md"), "utf8"), "b by another");
+  const said = ctx.out_lines.join("\n");
+  assert.match(said, /a\.md: changed here and on the host \(version 1 here, 2 on the host\)/);
+  assert.match(said, /forge briefs show specs\/a\.md/);
+  // Nothing of a.md is recorded as seen, and its record keeps the hash of what was last synchronised.
+  const rec = JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8"));
+  assert.deepEqual(rec.versions, { "a.md": 1, "b.md": 2 });
+  const sent = ctx.calls.findIndex((c) => c.join(" ").includes("'briefs-sent' 'specs'"));
+  assert.deepEqual(JSON.parse(ctx.execOptions[sent]!.input!).map((f: { path: string }) => f.path), ["b.md"]);
+});
+
+test("where each brief stands: up to date, changed here, changed on the host, on both sides, absent here, no longer on the host; a host without versions tells none of the host's", async () => {
+  const dir = folder("specs", { "ok.md": "ok", "here.md": "here", "host.md": "host", "both.md": "both", "gone.md": "gone" });
+  savedRecord(dir, { "ok.md": "ok.md", "here.md": "here.md", "host.md": "host.md", "both.md": "both.md", "gone.md": "gone.md" }, { "ok.md": 3, "here.md": 3, "host.md": 3, "both.md": 3, "gone.md": 3 });
+  writeFileSync(join(dir, "here.md"), "here2");
+  writeFileSync(join(dir, "both.md"), "both2");
+  const other = folder("other", { "ok.md": "ok", "here.md": "here", "host.md": "host by another", "both.md": "both by another", "away.md": "away" });
+  const h = (p: string) => hashFile(join(other, p));
+  const theirs = {
+    "ok.md": { version: 3, files: { "ok.md": h("ok.md") } }, "here.md": { version: 3, files: { "here.md": h("here.md") } },
+    "host.md": { version: 4, files: { "host.md": h("host.md") } }, "both.md": { version: 4, files: { "both.md": h("both.md") } },
+    "away.md": { version: 2, files: { "away.md": h("away.md") } },
+  };
+  const here = ["both.md", "gone.md", "here.md", "host.md", "ok.md"];
+  const record = readRecord(dir, "forge-local", "specs");
+  const states = (t: typeof theirs | null) => Object.fromEntries(standings(dir, here, record, t).map((s) => [s.name, s.state]));
+  assert.deepEqual(states(theirs), {
+    "away.md": "absent-here", "both.md": "changed-both", "gone.md": "removed-on-host", "here.md": "changed-here", "host.md": "changed-on-host", "ok.md": "up-to-date",
+  });
+  const one = standings(dir, here, record, theirs).find((s) => s.name === "both.md")!;
+  assert.equal(versionsText(one), "version 3 here, 4 on the host");
+  // A host that gives no version: what changed here is still told; nothing of the host's is guessed.
+  assert.equal(states(null)["here.md"], "changed-here");
+  assert.equal(states(null)["host.md"], "up-to-date", "nothing of the host is known: a brief unchanged here is as recorded");
+});
+
+test("push --force names the briefs it replaces and the tickets that come from them, asks, and a no sends nothing; a yes sends them as seen at the host's version, with force", async () => {
+  const dir = folder("specs", { "a.md": "a", "b.md": "b" });
+  savedRecord(dir, { "a.md": "a.md", "b.md": "b.md" }, { "a.md": 1, "b.md": 1 });
+  writeFileSync(join(dir, "a.md"), "mine");
+  const rules = [
+    ...hostHolding({ "a.md": { version: 3, files: { "a.md": "theirs" } }, "b.md": { version: 1, files: { "b.md": "b" } } }),
+    rpcAnswers("tickets.list", { tickets: [{ id: "T-7", title: "t", status: "dev", priority: 2, waiting: 0, held: false, lastQa: null, prs: [], subtasks: { ready: 0, inDev: 1, done: 0, cancelled: 0 }, briefs: ["specs/a.md"] }], problems: [] }),
+    { match: "'briefs-push' 'specs'", stdout: JSON.stringify({ added: [], changed: ["a.md"], removed: [], entries: { "a.md": { version: 4, outcome: "pushed" } } }) },
+  ];
+  const no = hybridContext({ rules, answers: [false] });
+  assert.equal(await cmdBriefs(no, ["push", dir], { host: "forge-local", force: true }), 1);
+  assert.ok(!no.calls.some((c) => c.join(" ").includes("'briefs-push'")), "a no sends nothing");
+  assert.match(no.out_lines.join("\n"), /a\.md {2}version 1 here, 3 on the host {2}tickets: T-7 \(dev\)/);
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions["a.md"], 1);
+  const yes = hybridContext({ rules, answers: [true] });
+  assert.equal(await cmdBriefs(yes, ["push", dir], { host: "forge-local", force: true }), 0, yes.out_lines.join("\n"));
+  const call = yes.calls.find((c) => c.join(" ").includes("'briefs-push'"))!.join(" ");
+  assert.ok(call.includes(`'{"a.md":3}' 'force'`), call);
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions["a.md"], 4);
+  // With nothing to replace, --force asks nothing and sends no force word.
+  writeFileSync(join(dir, "b.md"), "b2");
+  const calm = hybridContext({ rules: [...hostHolding({ "a.md": { version: 4, files: { "a.md": "mine" } }, "b.md": { version: 1, files: { "b.md": "b" } } }), { match: "'briefs-push' 'specs'", stdout: RECEIVED }], answers: [] });
+  assert.equal(await cmdBriefs(calm, ["push", dir], { host: "forge-local", force: true }), 0, calm.out_lines.join("\n"));
+  assert.ok(!calm.calls.find((c) => c.join(" ").includes("'briefs-push'"))!.join(" ").includes("'force'"));
+});
+
+test("--force only goes with push", async () => {
+  await assert.rejects(cmdBriefs(hybridContext(), ["pull", folder("specs", { "a.md": "a" })], { host: "forge-local", force: true }), /--force only goes with push/);
+});
+
+// Raison 1 : ce que l'hôte dit d'un brief finit dans le relevé et décide de ce qu'un pull retire ici ; un nom ou un chemin
+// qui n'est pas celui d'un brief (ou qui sort de lui) fait lire l'hôte comme un hôte sans versions.
+test("a host answer of versions with a name or a path that is not the brief's is read as no versions at all", async () => {
+  const answer = (entries: unknown) => hybridContext({ rules: [{ match: "'briefs-versions' 'specs'", stdout: `${JSON.stringify({ entries })}\n` }] });
+  const ok = { "a.md": { version: 1, files: { "a.md": "h" } } };
+  assert.notEqual(await hostBriefs(answer(ok), host, "specs"), null);
+  for (const bad of [
+    { "../a.md": { version: 1, files: {} } }, { "d/e": { version: 1, files: {} } }, { ".forge": { version: 1, files: {} } },
+    { d: { version: 1, files: { "e/x.md": "h" } } }, { d: { version: 1, files: { "d/../x.md": "h" } } }, { d: { version: -1, files: {} } }, { d: { version: 1.5, files: {} } },
+  ]) assert.equal(await hostBriefs(answer(bad), host, "specs"), null, JSON.stringify(bad));
 });
