@@ -9750,7 +9750,7 @@ export default class Console extends View {
   }
 
   /** The sub-tasks the human can still cancel on this page (ready or under way), each with the ones stacked on it. */
-  cancellable(key: string): { id: string; status: string; stacked: string[]; partial: string[] }[] {
+  cancellable(key: string): { id: string; status: string; stacked: string[]; partial: string[]; pr: string | null }[] {
     const detail = this.detail;
     if (!detail || detail.issueKey !== key || !detail.plan) return [];
     const all = detail.plan.tickets;
@@ -9765,7 +9765,9 @@ export default class Console extends View {
       ].map((x) => x.id);
       // A fix under way (this one, or one that goes with it) may have left commits on the branch it fixes: they stay there.
       const partial = [t, ...all.filter((x) => x.kind === "fix" && x.fixes === t.id)].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
-      return { id: t.id, status: t.status ?? "ready", stacked, partial };
+      // The pull request forge recorded for an implementation (a fix has none: it shares its target's): cancelling leaves it unclosed.
+      const pr = t.kind === "fix" ? null : detail.development?.tickets.find((x) => x.id === t.id)?.pr?.url ?? null;
+      return { id: t.id, status: t.status ?? "ready", stacked, partial, pr };
     });
   }
 
@@ -9791,10 +9793,11 @@ export default class Console extends View {
       const reason = this.cancelSubReason?.value().trim() ?? "";
       const stacked = one?.stacked ?? [];
       const partial = one?.partial ?? [];
+      const pr = one?.pr ?? null;
       return h_flex().flex_none().items_center().gap(8)
         .child(div().w(260).child(this.cancelSubReason ? Input.new(this.cancelSubReason) : div()))
-        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
-        .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, stacked.length > 0, cx)))
+        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${pr !== null ? ` Sa pull request (${pr}) sort de la pile sans être fermée.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
+        .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, stacked.length > 0 || pr !== null, cx)))
         .child(button("subtask-cancel-keep", "Non", false, (cx) => { this.cancelSub = null; cx.notify(); }));
     }
     if (mine?.phase === "pick") {

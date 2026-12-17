@@ -44,11 +44,11 @@ function drawing() {
 const plan = (tickets: object[]) => ({ found: [], testMinutes: 0, validationMinutes: 0, advice: "", team: [], tickets });
 const sub = (id: string, over: object = {}) => ({ id, status: "ready", kind: "implementation", title: id, change: "", how: "", covers: [], after: [], minutes: 0, sensitive: false, parallel: { dev: 1, step: 1 }, repository: "runtime", ...over });
 
-function screen(tickets: object[]) {
+function screen(tickets: object[], runs: object[] = []) {
   const one: any = Object.create(Console.prototype);
   let typed = "";
   Object.assign(one, {
-    detail: { issueKey: "T-9", plan: plan(tickets) }, requested: "T-9", requestedHost: undefined, page: "request",
+    detail: { issueKey: "T-9", plan: plan(tickets), development: { tickets: runs, requests: [] } }, requested: "T-9", requestedHost: undefined, page: "request",
     cancelSub: null, cancelSubError: "", cancelSubReason: { value: () => typed, set_value: (v: string) => { typed = v; } },
     ticketProject: () => undefined,
   });
@@ -101,4 +101,25 @@ test("pick, give the reason, answer no: the choice is dropped and nothing is sen
   press("subtask-cancel-keep");
   assert.equal(one.cancelSub, null);
   assert.deepEqual(sent, []);
+});
+
+// T-55.4: a sub-task with a pull request and nothing stacked on it: the yes names the pull request and sends confirm
+// (the channel refuses it without); without the yes nothing is sent.
+test("a sub-task with a pull request: the yes names it and sends confirm, a no sends nothing", () => {
+  const url = "https://example.test/pull/7";
+  const { one, draw, press, type } = screen([sub("T-9.1"), sub("T-9.2", { repository: "other" })], [{ id: "T-9.1", branch: "b", steps: [], pr: { number: 7, url } }]);
+  const sent: unknown[][] = [];
+  one.cancelSubtask = (...args: unknown[]) => sent.push(args);
+  assert.deepEqual(one.cancellable("T-9").map((o: any) => [o.id, o.stacked, o.pr]), [["T-9.1", [], url], ["T-9.2", [], null]]);
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.1");
+  type("Plus rien à changer.");
+  assert.ok(draw().some((d) => d.label?.includes(url)));
+  press("subtask-cancel-keep");
+  assert.deepEqual(sent, []);
+  press("subtask-cancel");
+  press("subtask-cancel-T-9.1");
+  type("Plus rien à changer.");
+  press("subtask-cancel-confirm");
+  assert.equal(sent[0]![3], true); // confirm
 });
