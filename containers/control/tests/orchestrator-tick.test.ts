@@ -61,8 +61,10 @@ class FakeHost implements HostApi {
     if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
     return this.cleared === null ? undefined : { cleared: this.cleared };
   }
+  failRelease = false;
   async release(to: string, opts?: { publish?: boolean }): Promise<void> {
     this.calls.push(`release ${to}${opts?.publish ? " publish" : ""}`);
+    if (this.failRelease) throw new HostError("hôte, release : refusé");
     const e = this.executors.find((x) => x.name === to)!;
     e.mission = null;
     e.session = "idle";
@@ -2827,4 +2829,37 @@ test("T-48: an agent that works after the nudge, or that hands in, is left alone
   await go();
   assert.equal(await status(tickets, "T-2.1"), "done");
   assert.equal(unreturned.has("T-2.1"), false);
+});
+
+// T-48.10 : une libération refusée (la copie du travail commité a échoué) laisse la mission tenue, sans note ni problème « released ».
+test("T-48: a refused release of a silent mission keeps it held and writes no note", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const unreturned = new Map<string, Unreturned>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, unreturned, now: () => t });
+  await go();
+  host.executors[0].session = "done";
+  host.failRelease = true;
+  t += 1_000;
+  await go();
+  t += UNRETURNED_GRACE_MS;
+  await go();
+  assert.equal(host.notices.length, 1);
+  t += UNRETURNED_AFTER_MS;
+  for (let i = 0; i < 2; i++) {
+    const r = await go();
+    assert.deepEqual(r.problems.filter((p) => p.code === "agent-silent"), []);
+    t += 1_000;
+  }
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 2, "the refusal is retried each turn");
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
+  assert.equal(notes.length, 0);
+  host.failRelease = false;
+  await go();
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 3);
+  const after = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("mission released"));
+  assert.equal(after.length, 1);
 });

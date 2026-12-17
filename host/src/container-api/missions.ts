@@ -1465,13 +1465,15 @@ async function release(ctx: Context, to: string): Promise<void> {
 // alors `unknown` pour tout nouvel assign tant que quelqu'un ne les a pas commités ou défaits.
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
-  if (m === null || m === "unreadable" || m.kind === "qa") return;
+  if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
+  if (m === null || m.kind === "qa") return;
   const git = gitIn(ctx, to, m.repository);
   const stacked = m.base.startsWith("agent/");
-  await mustSucceed(stacked ? "git fetch team" : "git fetch origin", git(FETCH_MS, "fetch", stacked ? "team" : "origin"));
+  // Le fetch ne sert qu'à compter ; son échec ne fait pas renoncer à la copie, qui est la protection.
+  const fetched = (await git(FETCH_MS, "fetch", stacked ? "team" : "origin")).code === 0;
   const from = stacked ? `team/${m.base}` : m.base;
-  const count = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`));
-  if (!(Number.parseInt(count.stdout.trim(), 10) > 0)) return;
+  const count = await git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`);
+  if (fetched && count.code === 0 && !(Number.parseInt(count.stdout.trim(), 10) > 0)) return;
   await copyToTeamMirror(ctx, to, m.repository, m.branch);
   await recordPublished(ctx, git, m);
 }

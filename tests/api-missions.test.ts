@@ -981,6 +981,13 @@ test("release with publish copies the unreturned commits to the team mirror firs
   assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
   assert.ok(!mirrorFetch());
   refused(await call(CONTROL, { op: "release", to: E1, publish: "yes" }), /publish must be true/);
+  // Une copie refusée : la mission reste tenue, rien n'est libéré.
+  hold(E1, held());
+  hangs = ["fetch --no-tags src"];
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.equal((await call(CONTROL, { op: "release", to: E1, publish: true })).ok, false);
+  assert.notEqual(keys(E1)[MISSION_KEY], undefined);
+  hangs = [];
 });
 
 // --------------------------------------------------------------- no-object : rien à changer (T-48)

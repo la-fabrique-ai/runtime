@@ -1040,11 +1040,13 @@ async function watchUnreturned(
     const first = u.handovers === 0;
     const facts = `the agent's turn on ${ex.name} ended without handing in ${s.id} (since ${since}) and forge's one reminder got no answer`;
     try {
+      // La libération d'abord : refusée (la copie du travail commité a échoué), la mission reste tenue
+      // et aucune note « released » n'est écrite à chaque tour.
+      await releaseRun(tickets, host, report, ex.name, m.ticket, true);
       await tickets.addComment({
         ticket: m.ticket, author: REPORT_AUTHOR, kind: "note", subtask: s.id,
         text: `[forge] ${facts}; mission released${first ? ", the sub-task is given again once" : ", the sub-task is set aside until the human retries it"}`,
       });
-      await releaseRun(tickets, host, report, ex.name, m.ticket, true);
     } catch (e) {
       if (!local(e) && !(e instanceof HostError)) throw e;
       say(report, codeOf(e), `${where}: ${message(e)}`);
