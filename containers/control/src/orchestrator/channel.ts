@@ -44,7 +44,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
-import { acceptedText, addedText, followUpDescription, followUpOf, QA_PROPOSAL_AUTHOR, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -1932,6 +1932,8 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
+    // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
+    qaPoints: comments.filter(isAddedNote).map(said),
     questions: questions.map((q) => ({
       id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
     })),
