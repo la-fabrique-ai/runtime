@@ -1236,6 +1236,22 @@ test("stack: a branch without a record is behind, not current when its trial mer
     { ok: false, error: "repository nope is not declared in the project" });
 });
 
+// ------------------------------------------------------------- le verbe replace (T-42)
+
+const REPLACE = { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" };
+
+test("replace: a branch already on its base is current, the verb is journaled; an executor may not ask, nor a foreign field or branch", async () => {
+  // Every git call answers 0 with a commit id: the branch contains its base already.
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }, { match: "cat-file", code: 0 }, { match: "merge-base", code: 0 }]);
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE }), { ok: true, kind: "current", onto: SHA });
+  assert.deepEqual(d.journal.entries().map((e) => [e.op, e.outcome, e.summary]), [["replace", "ok", "agent/T-1.2 on agent/T-1.1"]]);
+  assert.deepEqual(await call(E1, { op: "replace", ...REPLACE }), { ok: false, error: "replace is not a verb of the executor container" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, extra: 1 }), { ok: false, error: 'replace: unknown field: "extra"' });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, branch: "main" }), { ok: false, error: "replace: branch must be agent/<sub-task>" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, base: "--upload-pack=x" }), { ok: false, error: "replace: base must be origin/<branch> or agent/<sub-task>" });
+  assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
+});
+
 test("a rebase mission stopped by a question (rebase aborted, so not on its base) may still ask", async () => {
   hold(E1, rebaseHeld());
   setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
