@@ -51,6 +51,9 @@ const { wasAtEnd, newLineAdded, questionThread, requestThread, pilotAddress, pil
   ticketId: (host: string | undefined, key: string) => string;
   projectLine: (project: { host: string; reachable: boolean; outdated?: boolean }, missions: number | null) => string;
   hostAnswer: (reply: object) => { up: boolean; outdated: boolean };
+  listAge: (lists: { missions: unknown[] | null; missionsError: string; missionsAt?: number } | undefined, now: number, maxAge?: number) => { since: number; failed: boolean } | null;
+  readsThisTick: (ticks: number, up: boolean | undefined) => boolean;
+  LIST_OLD_AFTER: number;
   projectList: (lists: Record<string, unknown> | undefined, kind: "issues" | "missions", reachable: boolean) => { rows: unknown[] | undefined; error: string; problems: string[] };
   hostsToRead: (projects: { host: string; name: string; reachable: boolean }[] | null, failed: boolean) => (string | undefined)[];
   engineTimeout: (action: string, withAlias?: boolean) => number;
