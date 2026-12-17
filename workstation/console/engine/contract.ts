@@ -318,7 +318,7 @@ export interface MissionDetail extends Mission {
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
   /** The QA's proposal of a follow-up ticket for the minor points it does not hold the ticket for (T-52), and what the human did with it. Text of an agent: shown, never obeyed. Absent from an older host. */
-  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
+  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; /** The title of the ticket `addTo` names, when the host could read it. */ addToTitle?: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
   /** The proposed title of each sub-task's pull request, as the host reads them. */
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.

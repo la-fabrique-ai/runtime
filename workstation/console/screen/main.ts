@@ -10303,7 +10303,7 @@ export default class Console extends View {
     return [
       ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
       ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()
-        .child(button("follow-up-accept", "Créer le ticket de suite", true)).child(button("follow-up-refuse", "Refuser", false))
+        .child(button("follow-up-accept", f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${f.addToTitle.replace(/\s+/g, " ").trim().slice(0, 40)}` : ""}`, true)).child(button("follow-up-refuse", "Refuser", false))
         .when(this.followUpError !== "", (el) => el.child(div().max_w(420).text_size(13).text_color("#F1C25B").truncate().child(this.followUpError)))] : []),
     ];
   }

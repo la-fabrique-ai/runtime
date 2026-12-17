@@ -67,7 +67,7 @@ export const ticketReadResult = z.looseObject({
   // T-52, absent d'un hôte d'avant : la proposition de ticket de suite de la QA, et ce que l'humain en a fait.
   followUp: z.looseObject({
     comment: str, state: z.enum(["pending", "accepted", "refused", "withdrawn"]), ticket: strOrNull, title: str, why: str,
-    priority: z.number().nullable(), addTo: strOrNull, points: z.array(z.looseObject({ file: str, text: str })),
+    priority: z.number().nullable(), addTo: strOrNull, addToTitle: strOrNull.optional(), points: z.array(z.looseObject({ file: str, text: str })),
   }).nullable().optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),

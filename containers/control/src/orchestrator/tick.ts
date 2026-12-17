@@ -13,7 +13,7 @@ import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/p
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
-import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText } from "../../../../shared/src/ticket/follow-up.ts";
+import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
@@ -1595,7 +1595,10 @@ async function enterHumanReview(
   const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
   // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
   const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: followUpOf(comments), dropped: droppedPoints(comments) });
+  // Le titre du ticket où la proposition ajoute ses points : le rapport le nomme, pas seulement son numéro.
+  const proposal = followUpOf(comments);
+  const target = proposal?.addTo == null ? null : await tickets.getTicket({ id: proposal.addTo }).then((t) => t.title, () => null);
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus

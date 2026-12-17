@@ -44,7 +44,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
-import { acceptedText, followUpDescription, followUpOf, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, addedText, followUpDescription, followUpOf, QA_PROPOSAL_AUTHOR, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -1641,7 +1641,7 @@ async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string
 }
 
 // `follow-up-accept` (T-52) : seul l'humain crée ce ticket. Une proposition qui nomme un ticket pas
-// commencé (`addTo`) y ajoute ses points en note ; sinon un ticket `todo` naît, du dépôt du ticket
+// commencé et d'un dépôt du ticket d'origine (`addTo`) y ajoute ses points en note, d'un auteur qui dit « proposition de QA acceptée » (jamais l'humain) ; sinon un ticket `todo` naît, du dépôt du ticket
 // d'origine et qui part de lui (il l'attend, comme un ticket de suite fait à la main). Rejoué, le ticket
 // du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
 // ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
@@ -1667,14 +1667,16 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
     if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
       throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
     }
-    // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine.
+    // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
+    // dépôt n'a rien qui dise où les points vont : refusé.
     const mine = origin.repositories.map((r) => r.name);
+    if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
     if (!t.repositories.every((r) => mine.includes(r.name))) {
       throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
     }
     const { comments } = await tickets.listComments({ ticket: t.id });
     if (!comments.some((c) => c.gesture === gesture)) {
-      await tickets.addComment({ ticket: t.id, author: HUMAN_AUTHOR, kind: "detail", text: body, gesture, ...given(by) });
+      await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
     }
     target = t.id;
   } else {

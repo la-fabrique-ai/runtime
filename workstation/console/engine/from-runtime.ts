@@ -283,7 +283,7 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   }
   if (whole.followUp != null) {
     const f = whole.followUp;
-    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
+    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle ?? null, points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
   }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };

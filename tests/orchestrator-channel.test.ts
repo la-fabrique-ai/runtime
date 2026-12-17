@@ -1518,8 +1518,18 @@ test("follow-up: points go to a ticket not yet started, and to no other", async 
   const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
   const id = await proposed(tickets, { ...PROPOSAL, addTo: target.id });
   assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as unknown as { created: string }).created, target.id);
-  assert.match((await tickets.listComments({ ticket: target.id })).comments.at(-1)!.text, /web\/pager.ts: rename the limit/);
+  const added = (await tickets.listComments({ ticket: target.id })).comments.at(-1)!;
+  assert.match(added.text, /web\/pager.ts: rename the limit/);
+  // The QA's text never enters another ticket as the human's own words: its own author, a note, and a first line saying where it comes from.
+  assert.equal(added.author, "qa-proposal");
+  assert.equal(added.kind, "note");
+  assert.match(added.text.split("\n")[0]!, /^\[forge follow-up\] added T-1 /);
   assert.equal(await count(tickets), 2);
+  // A target with no repository says nothing about where the points go: refused, nothing written.
+  const bare = await tickets.createTicket({ title: "Bare", description: "d", repositories: [] });
+  const idBare = await proposed(tickets, { ...PROPOSAL, title: "Bare", addTo: bare.id });
+  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: idBare }), "refused", /no repository/);
+  assert.equal((await tickets.listComments({ ticket: bare.id })).comments.length, 0);
   const api = await tickets.createTicket({ title: "Elsewhere", description: "d", repositories: [{ name: "other", base: "main" }] });
   const id0 = await proposed(tickets, { ...PROPOSAL, title: "Zero", addTo: api.id });
   refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id0 }), "refused", /same repositories/);

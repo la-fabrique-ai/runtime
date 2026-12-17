@@ -35,7 +35,7 @@ export async function cmdTicketFollowUp(ctx: Context, id: string | undefined, wh
       // Pas d'identifiant : l'humain lit la proposition ici et dit oui. Un non, ou aucun terminal, ne fait rien.
       if (opts.json) throw new ForgeError(`accepting without a terminal needs the proposal you read: forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)} (forge ticket ${id} shows it). Nothing was created.`);
       for (const l of followUpLines(f, false)) ctx.out(printableText(l));
-      const yes = await ctx.prompt.confirm(`Accept this proposal${f.addTo === null ? " and create the ticket" : ` and add the points to ${printableText(f.addTo)}`}?`);
+      const yes = await ctx.prompt.confirm(`Accept this proposal${f.addTo === null ? " and create the ticket" : ` and add the points to ${printableText(f.addTo)}${f.addToTitle == null ? "" : ` "${printableText(f.addToTitle)}"`}`}?`);
       if (yes === null) throw new ForgeError(`no terminal to ask: pass the proposal you read, forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)}. Nothing was created.`);
       if (yes !== true) {
         ctx.out("Nothing created.");

@@ -339,7 +339,7 @@ hand-out: a mission under way is never taken back. If the ticket manager's adapt
 changes, forge refuses and the console shows where to change it.
 
 **Decide the QA's follow-up proposal.** When the QA kept minor points out of the ticket, an open ticket in
-review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser**. The
+review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser**. When the proposal names a ticket (`addTo`), the first button says what happens instead, **Ajouter ces points à T-x · title**, and the block names the target by its title: no ticket is created. The
 first sends `ticket.follow-up-accept` (a ticket that starts from this one, or the points added to the
 not-yet-started ticket the proposal names), the second `ticket.follow-up-refuse` (nothing is created; the points
 stay in the review report). Nothing is created without the first. The gesture names the proposal the screen
