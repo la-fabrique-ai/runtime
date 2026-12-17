@@ -50,7 +50,8 @@ const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: 
 // aucune question, rien d'hérité qui redirige git (GIT_DIR, GIT_EXEC_PATH…).
 const UNSET = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_EXEC_PATH", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NAMESPACE", "GIT_SSH_COMMAND",
-  "GIT_EXTERNAL_DIFF", "GIT_ATTR_SOURCE", "GIT_REPLACE_REF_BASE"];
+  "GIT_EXTERNAL_DIFF", "GIT_REPLACE_REF_BASE"]
+// GIT_ATTR_SOURCE n'est pas ici : `unsetEnv` s'applique après `env`, et la fusion le fixe elle-même.;
 const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
@@ -192,7 +193,8 @@ export async function replayBranch(
     parent = (await must("commit-tree", git(GIT_MS, ["commit-tree", tree, "-p", parent, "-F", "-"], {
       input: commit.message,
       env: {
-        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!, // `@` : sans lui, git lit un nombre court (avant 1973) comme une date écrite.
+        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!,
+        // `@` : sans lui, git lit un nombre court (avant 1973) comme une date écrite.
         GIT_AUTHOR_DATE: `@${at} ${az}`,
         GIT_COMMITTER_NAME: cn!, GIT_COMMITTER_EMAIL: ce!,
       },

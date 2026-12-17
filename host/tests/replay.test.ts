@@ -339,7 +339,6 @@ test("un merge=union posé par un agent ne résout pas un conflit : il reste un 
 });
 
 test("une date d'auteur avant 1973 est rejouée telle quelle", async () => {
-  const s = scenario("old", { file: "c2.txt", text: "c\n" }, []);
   g(work, "checkout", "-q", "-B", "tmp-old2", main1);
   write("old.txt", "1\n");
   g(work, "add", "-A");
@@ -349,5 +348,18 @@ test("une date d'auteur avant 1973 est rejouée telle quelle", async () => {
   setBuilt("agent/old2", main1);
   assert.equal((await replayBranch(ctx, REPO, "agent/old2", "origin/main")).kind, "replaced");
   assert.equal(bare(repoTeamMirror(REPO), "log", "-1", "--format=%at", "refs/heads/agent/old2"), "86400");
-  void s;
+});
+
+test("la fusion part avec une source d'attributs vide, que rien n'efface (git qui lirait .gitattributes)", async () => {
+  const s = scenario("attrenv", { file: "z.txt", text: "z\n" }, [{ file: "y.txt", text: "y\n", msg: "feat: y" }]);
+  setBuilt(s.branch, main1);
+  const seen: { source?: string; unset: boolean }[] = [];
+  const r = await replayBranch({ ...ctx, exec: async (argv, opts) => {
+    if (argv.includes("merge-tree")) seen.push({ source: opts?.env?.GIT_ATTR_SOURCE, unset: !!opts?.unsetEnv?.includes("GIT_ATTR_SOURCE") });
+    return ctx.exec(argv, opts);
+  } }, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "replaced");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.source, bare(repoTeamMirror(REPO), "hash-object", "-t", "tree", "/dev/null"));
+  assert.equal(seen[0]!.unset, false);
 });
