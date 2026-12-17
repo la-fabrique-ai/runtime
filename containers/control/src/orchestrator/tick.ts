@@ -1058,8 +1058,8 @@ async function onNoObject(tickets: Connector, host: HostApi, ev: NoObjectEvent, 
   const holder = (await host.status()).find((e) => e.name === ev.executor);
   const holds = holder?.mission?.subtask === s.id;
   if (s.status === "cancelled" || s.status === "done") {
-    // Rejoué (curseur perdu) : l'exécuteur qui la tient encore est libéré, rien d'autre.
-    if (holds && s.status === "cancelled") await host.release(ev.executor);
+    // Rejoué (curseur perdu) ou déjà finie : l'exécuteur qui la tient encore est libéré, rien d'autre ; sa mission est rendue.
+    if (holds) await host.release(ev.executor);
     return;
   }
   if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {

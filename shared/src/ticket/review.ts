@@ -30,10 +30,11 @@ export const noObjectText = (subtask: string, reason: string): string => `[forge
 export function noObjectsOf(comments: Comment[]): { subtask: string; reason: string }[] {
   const by = new Map<string, string>();
   for (const c of comments) {
-    if (c.kind !== "note") continue;
+    // Ni le Pilote (son `comment` écrit une note libre) ni un pair ne parlent pour un exécuteur.
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer") continue;
     const lines = c.text.split("\n");
     const m = NO_OBJECT_MARK.exec(lines[0] ?? "");
-    if (m) by.set(m[1]!, lines.slice(1).join("\n").trim());
+    if (m && isSubtaskId(m[1])) by.set(m[1], lines.slice(1).join("\n").trim());
   }
   return [...by].map(([subtask, reason]) => ({ subtask, reason }));
 }
