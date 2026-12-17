@@ -2,8 +2,8 @@
 // (un ticket sans `briefs` ne dit jamais « sans ticket »).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entryLines } from "../workstation/src/commands/briefs/entries.ts";
-import { briefEntries } from "../shared/src/ticket/brief-entries.ts";
+import { citingTickets, entryLines } from "../src/commands/briefs/entries.ts";
+import { briefEntries } from "../../shared/src/ticket/brief-entries.ts";
 
 const files = [
   { path: "solo.md", bytes: 1, text: true }, { path: "dos/brief.md", bytes: 1, text: true }, { path: "dos/x.pdf", bytes: 1, text: false },
@@ -24,4 +24,9 @@ test("a host that does not say the tickets' briefs gives no state, never 'no tic
   const lines = entryLines("s", briefEntries(files.slice(0, 1)), null);
   assert.equal(lines.length, 1);
   assert.ok(!lines[0]!.includes("no ticket"));
+});
+
+test("one ticket line without briefs makes the whole reading stateless; none at all is a real 'no ticket'", () => {
+  assert.equal(citingTickets([{ id: "T-1", status: "done", briefs: ["s/a.md"] }, { id: "T-2", status: "done" }]), null);
+  assert.deepEqual(citingTickets([]), []);
 });

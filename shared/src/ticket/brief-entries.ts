@@ -1,7 +1,7 @@
 // Ce qu'est un brief dans un jeu (T-36) : une entrée du jeu, pas le jeu. Une entrée est un fichier à la
 // racine du jeu, ou un sous-dossier de la racine avec son texte principal et ses annexes. Le jeu ne sert
-// qu'au regroupement. Une seule logique, lue par la console, `forge briefs` et (dans ses consignes) le
-// Pilote ; aucun réglage ni fichier de description : la forme du dossier suffit.
+// qu'au regroupement. Une seule logique, lue par la console et `forge briefs` (les consignes du Pilote la
+// disent, T-36.3) ; aucun réglage ni fichier de description : la forme du dossier suffit.
 //
 // Pure : des chemins et des tailles (ce que `brief.read <jeu>` rend), jamais un fichier.
 

@@ -1,7 +1,7 @@
 // forge briefs entries <set>: the entries of a set (a file, or a folder with its main text and annexes)
 // and where each stands, from the tickets that cite it. The same rule as the console's page.
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import {
   briefEntries, entryState, orphanTickets, ticketsOfEntry, type BriefEntry, type EntryState,
@@ -13,6 +13,11 @@ import type { BriefsOptions } from "../../services/briefs/local.ts";
 const STATE: Record<EntryState, string> = { none: "no ticket", open: "under way", done: "all done" };
 
 type Citing = { id: string; status: string; paths: string[] };
+
+/** The tickets as they cite briefs; null when any line lacks `briefs` (an older host): no state is then told, never "no ticket". */
+export function citingTickets(list: readonly { id: string; status: string; briefs?: string[] }[]): Citing[] | null {
+  return list.every((t) => Array.isArray(t.briefs)) ? list.map((t) => ({ id: t.id, status: t.status, paths: t.briefs! })) : null;
+}
 
 /** The lines that say a set's entries, one block per entry. A host older than `briefs` on its tickets cannot say a state. */
 export function entryLines(set: string, entries: readonly BriefEntry[], tickets: readonly Citing[] | null): string[] {
@@ -36,12 +41,9 @@ export async function entries(ctx: Context, set: string, opts: BriefsOptions): P
   const host = await selectHost(ctx, opts.host);
   try {
     const { reply } = await readBrief(ctx, host, set);
-    if (!("set" in reply)) return 1;
+    if (!("set" in reply)) throw new ForgeError(`${printable(set)} is not a brief set: forge briefs entries <set>`);
     const list = (await readTickets(ctx, host, [...TICKET_STATUSES])).reply.tickets;
-    // A line without `briefs` comes from an older host: no state is told, never "no ticket".
-    const tickets = list.every((t) => Array.isArray(t.briefs))
-      ? list.map((t) => ({ id: t.id, status: t.status, paths: t.briefs ?? [] }))
-      : null;
+    const tickets = citingTickets(list);
     const found = briefEntries(reply.files);
     if (found.length === 0) ctx.out(`${printable(reply.set)}: no entry`);
     for (const l of entryLines(reply.set, found, tickets)) ctx.out(l);
