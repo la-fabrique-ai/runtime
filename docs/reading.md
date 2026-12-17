@@ -287,8 +287,10 @@ The list is open: a console reads a code it does not know as `other`.
 
 **Clone reads are kept for 5 seconds.** The host reads a free executor's clones with
 one `git status` each (for the orchestrator's `status` and for `forge team status`). A
-clone read clean less than 5 seconds ago is served again to every caller of the host, and
-a read already running is shared, so a caller waits no longer than its own read would.
+clone read clean less than 5 seconds ago is served again, and a read already running is
+shared, so a caller waits no longer than its own read would. The kept value lives in the memory
+of one host program: the orchestrator's calls share it, while `forge team status`, which runs
+as its own program, always reads again.
 Only `clean` is kept; a dirty or unreadable clone is read again. A mission's preparation,
 its hand-in (`done`, `ask`) and a release never use a kept value: they read the real state.
 No field is added to the protocol: the age of a kept value stays inside the host, and a
