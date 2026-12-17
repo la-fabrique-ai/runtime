@@ -308,7 +308,8 @@ test("several tickets on one repository: a base that moved leaves a reviewed tic
             `cd ${clone} && echo '${held.id}' > '${held.id}.txt' && git add '${held.id}.txt' && git commit -q -m '${held.id}'`]));
           must(`done ${held.id}`, await h!.asAiuser(name, ["forge-team", "done"]));
         } else if (held.kind === "qa") {
-          const qa = { ticket: held.id, verdict: "ok", defects: [], ran: [`cat ${held.id}.1.txt`] };
+          const qa = { ticket: held.id, verdict: "ok", defects: [], ran: [`cat ${held.id}.1.txt`],
+            prs: [{ subtask: `${held.id}.1`, title: `Add ${held.id}.1`, body: "A file." }] };
           must("write the QA report", await h!.asAiuser(name, ["sh", "-c", "cat > /tmp/qa.json"], JSON.stringify(qa)));
           must(`done the QA of ${held.id}`, await h!.asAiuser(name, ["forge-team", "done", "--qa-report-file", "/tmp/qa.json"]));
         } else continue;

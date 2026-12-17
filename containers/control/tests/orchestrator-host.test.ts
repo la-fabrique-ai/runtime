@@ -153,10 +153,10 @@ test("events lit le done d'une QA avec son compte rendu ; un défaut mal typé o
     qa: { verdict: "ko", defects: [{ subtask: "T-1.1", text: "the list is empty" }, { subtask: null, text: "slow" }] },
   };
   await withServer(JSON.stringify({ ok: true, events: [qa], last: 5 }), async (path) => {
-    // A done journaled before `ran`: read with an empty list, never an invalid event.
-    assert.deepEqual(await socketHost(path).events(0), { events: [{ ...qa, qa: { ...qa.qa, ran: [] } }], last: 5 });
+    // A done journaled before `ran` and `prs`: read with empty lists, never an invalid event.
+    assert.deepEqual(await socketHost(path).events(0), { events: [{ ...qa, qa: { ...qa.qa, ran: [], prs: [] } }], last: 5 });
   });
-  const ran = { ...qa, qa: { verdict: "ok", defects: [], ran: ["npm start, then the page"] } };
+  const ran = { ...qa, qa: { verdict: "ok", defects: [], ran: ["npm start, then the page"], prs: [{ subtask: "T-1.1", title: "feat: x", body: "b" }] } };
   await withServer(JSON.stringify({ ok: true, events: [ran], last: 5 }), async (path) => {
     assert.deepEqual(await socketHost(path).events(0), { events: [ran], last: 5 });
   });

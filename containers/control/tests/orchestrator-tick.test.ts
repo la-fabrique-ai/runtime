@@ -101,8 +101,10 @@ class FakeHost implements HostApi {
   }
   // L'agent de QA rend son compte rendu.
   // `ran` absent d'un cas de test : une liste vide.
-  qaDone(name: string, given: Omit<QaReport, "ran"> & { ran?: string[] }, report: string | null = "ran the checks"): void {
-    const qa: QaReport = { ...given, ran: given.ran ?? [] };
+  // `prs` absent d'un ok : un texte pour T-2.1 et T-2.2, la pile de `setup` (T-49).
+  qaDone(name: string, given: Omit<QaReport, "ran" | "prs"> & { ran?: string[]; prs?: QaReport["prs"] }, report: string | null = "ran the checks"): void {
+    const texts = ["T-2.1", "T-2.2"].map((subtask) => ({ subtask, title: `feat: ${subtask}`, body: `Body of ${subtask}` }));
+    const qa: QaReport = { ...given, ran: given.ran ?? [], prs: given.prs ?? (given.verdict === "ok" ? texts : []) };
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
     e.session = "done";
@@ -2585,36 +2587,64 @@ async function devDone(tickets: Connector, host: FakeHost, subtask: string, repo
   host.finish("a", { report });
 }
 
-test("T-24: a dev report's Pull request section becomes the proposal of its PR, written by the orchestrator; a fix's replaces it on the fixed PR", async () => {
+test("T-49: a dev report's Pull request section writes nothing: the QA is the only source of the texts", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);
-  const cursor = memCursor();
   await devDone(tickets, host, "T-2.1", REPORT("feat: the list"));
+  await turn({ tickets, host, cursor: memCursor() });
+  assert.deepEqual(await proposals(tickets), []);
+});
+
+test("T-49: a QA ok writes one text per sub-task to ship, as the orchestrator; a redone QA replaces them", async () => {
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { verdict: "ok", defects: [] });
   await turn({ tickets, host, cursor });
-  assert.deepEqual(await proposals(tickets), [["orchestrator", "T-2.1", "[forge pr] T-2.1\n\nfeat: the list\n\nBody of feat: the list"]]);
-  // A fix of T-2.1 (done on its branch): the proposal of T-2.1's PR is the fix's, not a new PR.
-  const fix = await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", title: "fix", text: "x" });
-  await devDone(tickets, host, fix.id, REPORT("feat: the list, fixed"));
+  assert.deepEqual((await proposals(tickets)).map((p) => [p[0], p[1]]), [["orchestrator", "T-2.1"], ["orchestrator", "T-2.2"]]);
+  // The ticket comes back to qa (a fix, a replacement) and the QA is redone: the new texts replace the old ones.
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  host.executors[0].mission = { kind: "qa", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+  host.qaDone("a", { verdict: "ok", defects: [], prs: [
+    { subtask: "T-2.1", title: "feat: one, again", body: "b1" }, { subtask: "T-2.2", title: "feat: T-2.2", body: "Body of T-2.2" },
+  ] });
   await turn({ tickets, host, cursor });
   const all = await proposals(tickets);
-  assert.deepEqual(all.map((p) => p[1]), ["T-2.1", "T-2.1"]);
-  assert.ok(String(all[1][2]).includes("feat: the list, fixed"));
+  assert.equal(all.length, 3, "the identical text of T-2.2 is not written twice");
+  assert.ok(String(all.at(-1)?.[2]).includes("feat: one, again"));
 });
 
-test("T-24: a report whose proposal is the PR's last one writes nothing more", async () => {
-  const { tickets } = await setup();
-  const host = new FakeHost(["a"]);
-  await devDone(tickets, host, "T-2.1", REPORT("feat: x"));
-  await turn({ tickets, host, cursor: memCursor() });
-  await devDone(tickets, host, "T-2.2", REPORT("feat: y"));
-  await turn({ tickets, host, cursor: memCursor() });
-  assert.equal((await proposals(tickets)).length, 2);
+test("T-49: a QA ko writes no text; a QA ok without the text of a sub-task to ship is refused, naming it, and the QA runs again", async () => {
+  const ko = await inQa();
+  ko.host.qaDone("a", { verdict: "ko", defects: [{ subtask: "T-2.1", text: "d" }], prs: [{ subtask: "T-2.1", title: "t", body: "b" }] });
+  await turn({ tickets: ko.tickets, host: ko.host, cursor: ko.cursor });
+  assert.deepEqual(await proposals(ko.tickets), []);
+  const { tickets, host, cursor } = await inQa();
+  host.qaDone("a", { verdict: "ok", defects: [], prs: [{ subtask: "T-2.1", title: "feat: one", body: "b" }] });
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", "no verdict counts");
+  assert.ok(r.qa.every((x) => x.verdict === "started"), "no verdict: the QA starts again");
+  assert.deepEqual(await proposals(tickets), []);
+  const comments = (await tickets.listComments({ ticket: "T-2" })).comments;
+  assert.ok(comments.some((c) => c.text.startsWith("[forge qa] refused") && c.text.includes("T-2.2") && !c.text.includes("T-2.1,")));
+  assert.ok(!comments.some((c) => c.text.startsWith("[forge qa] ok")));
+  // Replayed, the refusal is not written twice.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge qa] refused")).length, 1);
 });
 
-test("T-24: a QA ok writes one review report, the human's attention first; a replay does not write it twice; a QA corrects a proposal", async () => {
+test("T-49: a merged sub-task is not in the pile: it needs no text and gets none", async () => {
+  const { tickets, host, cursor } = await inQa();
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge pr] merged: T-2.1\n" });
+  host.qaDone("a", { verdict: "ok", defects: [], prs: [{ subtask: "T-2.2", title: "feat: two", body: "b" }, { subtask: "T-2.1", title: "stale", body: "b" }] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual((await proposals(tickets)).filter((p) => !String(p[2]).startsWith("[forge pr] merged")).map((p) => p[1]), ["T-2.2"]);
+});
+
+test("T-24: a QA ok writes one review report, the human's attention first; a replay does not write it twice", async () => {
   const { tickets, host, cursor } = await inQa();
   await tickets.addComment({ ticket: "T-2", author: "a", kind: "note", subtask: "T-2.1", text: `[forge report] T-2.1\n\n${REPORT("feat: wrong")}` });
-  host.qaDone("a", { verdict: "ok", defects: [] }, "## What was verified\nran it\n\n## Pull request T-2.1\nfeat: right\n\nbody");
+  host.qaDone("a", { verdict: "ok", defects: [] }, "## What was verified\nran it");
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   const reviews = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]"));
@@ -2622,7 +2652,6 @@ test("T-24: a QA ok writes one review report, the human's attention first; a rep
   const t = reviews[0].text;
   assert.ok(t.indexOf("## Needs your attention") < t.indexOf("## What was done") && t.indexOf("## What was done") < t.indexOf("## What was verified"), t);
   assert.ok(t.includes("not run here: the e2e"), t);
-  assert.ok(String((await proposals(tickets)).at(-1)?.[2]).includes("feat: right"));
   cursor.value = 0;
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge review]")).length, 1);

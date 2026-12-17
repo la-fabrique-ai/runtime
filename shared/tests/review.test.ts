@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Subtask } from "../src/ticket/model.ts";
-import { assembleReview, noObjectText, withAttention, proposalsOf, proposalsToWrite, reviewOf, sectionsOf } from "../src/ticket/review.ts";
+import { assembleReview, missingTexts, noObjectText, withAttention, proposalsOf, qaTextsToWrite, reviewOf, toShip, sectionsOf } from "../src/ticket/review.ts";
 
 const c = (id: string, author: string, text: string): Comment => ({ id, ticket: "T-1", author, kind: "note", subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 const sub = (id: string, kind: "implementation" | "fix", fixes: string | null): Subtask => ({
@@ -19,9 +19,7 @@ test("an older host or a ticket without proposals: no proposal and no review rep
   assert.equal(reviewOf([c("000001", "x", "hello")]), null);
 });
 
-test("a fix's proposal is the one of the PR it works on; a Pull request heading inside a code fence is not a section", () => {
-  const w = proposalsToWrite(subs, [], "## Pull request\nfix: y\n\nb", "T-1.2");
-  assert.deepEqual(w.map((x) => x.subtask), ["T-1.1"]);
+test("a Pull request heading inside a code fence is not a section", () => {
   assert.deepEqual(sectionsOf("```\n## Pull request\nx\n```"), []);
 });
 
@@ -31,10 +29,21 @@ test("a report without the sections is kept whole and the attention says so", ()
   assert.ok(r.includes("plain text"));
 });
 
-test("an executor's report cannot write the proposal of another sub-task's PR; a QA's can", () => {
-  const other = "## Pull request T-1.1\nfeat: z\n\nb";
-  assert.deepEqual(proposalsToWrite(subs, [], other, "T-1.2").map((x) => x.subtask), []);
-  assert.deepEqual(proposalsToWrite(subs, [], other, null).map((x) => x.subtask), ["T-1.1"]);
+test("the pile to ship holds the live implementation sub-tasks whose PR is not merged; a fix has no PR of its own", () => {
+  const more = [...subs, sub("T-1.3", "implementation", null), sub("T-1.4", "implementation", null)];
+  more[3].status = "cancelled";
+  assert.deepEqual(toShip(more, new Set(["T-1.1"])), ["T-1.3"]);
+  assert.deepEqual(toShip(more, new Set()), ["T-1.1", "T-1.3"]);
+  assert.deepEqual(missingTexts(["T-1.1", "T-1.3"], [{ subtask: "T-1.1" }]), ["T-1.3"]);
+});
+
+test("a QA's texts replace the stored ones, skip an identical one and ignore a sub-task outside the pile", () => {
+  const stored = [c("000001", "orchestrator", "[forge pr] T-1.1\n\nold\n\nbody")];
+  const t = (subtask: string, title: string, body = "body") => ({ subtask, title, body });
+  const w = qaTextsToWrite(["T-1.1"], stored, [t("T-1.1", "new"), t("T-1.9", "x")]);
+  assert.deepEqual(w.map((x) => x.subtask), ["T-1.1"]);
+  assert.ok(w[0].text.includes("new"));
+  assert.deepEqual(qaTextsToWrite(["T-1.1"], stored, [t("T-1.1", "old")]), []);
 });
 
 test("the review report keeps the latest report of each sub-task", () => {
