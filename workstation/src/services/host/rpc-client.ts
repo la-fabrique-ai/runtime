@@ -9,7 +9,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
 import { sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
-import { repoRoot } from "../install/paths.ts";
+import { askHello, lacking, ownStamp, stampText } from "./capability.ts";
 
 // L'hôte n'a pas répondu (une lecture), ne dit pas si l'écriture a eu lieu, ou parle
 // autre chose que ce protocole.
@@ -56,7 +56,7 @@ export async function callHost<V extends VerbName>(
   if (a !== null) {
     // A verb this host's forge does not know: an older forge, which the human updates.
     if (!a.ok && a.error.code === "unknown-verb") {
-      return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge that does not know ${verb}: update forge on both sides (forge update --host ${host.name})` } };
+      return { ok: false, error: { code: "host-outdated", message: await unknownVerbMessage(ctx, host, verb) } };
     }
     if (!a.ok) return { ok: false, error: a.error };
     const data = spec.result.safeParse(a.data);
@@ -93,38 +93,26 @@ function checkedActions(data: unknown): unknown {
   return actions ? { ...reading, actions } : reading;
 }
 
+// A verb the host does not know: its commit and date come from `hello` (the common check), the one
+// message of a refusal. The host that cannot say is named without them.
+async function unknownVerbMessage(ctx: Context, host: LaptopHost, verb: VerbName): Promise<string> {
+  const read = await askHello(ctx, host);
+  const stamp = read.state === "answered" ? read.stamp : { commit: null, date: null };
+  return lacking({ host: host.name, ...stamp }, `the verb ${verb}`);
+}
+
 // The host answered ok, in a shape this client does not know. Two versions that differ: an older
 // forge on one side, which the human updates. The same version: a defect of forge, nothing the human
 // did, and a write may have happened. The host's commit is asked by `hello` (only on this path).
 async function shapeMessage(ctx: Context, host: LaptopHost, kind: "read" | "write", verb: VerbName): Promise<string> {
   const base = `${host.name} answered ${verb} in a shape this forge does not know`;
-  const mine = await ownCommit(ctx);
-  const theirs = await hostCommit(ctx, host);
-  if (mine !== null && theirs !== null && mine !== theirs) return `${base}: update forge on both sides (forge update --host ${host.name})`;
-  if (mine !== null && theirs !== null) {
+  const mine = (await ownStamp(ctx)).commit;
+  const read = await askHello(ctx, host);
+  const theirs = read.state === "answered" ? read.stamp : null;
+  if (mine !== null && theirs?.commit && mine !== theirs.commit) return `${base}: update forge on both sides (forge update --host ${host.name}); the host is at ${stampText(theirs)}`;
+  if (mine !== null && theirs?.commit) {
     const wrote = kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : "";
     return `${base}, and both sides run the same version: this is a defect of forge, not something you did${wrote}`;
   }
   return `${base}: the versions of the two sides could not be compared; update forge on both sides (forge update --host ${host.name}), and if it stays, this is a defect of forge${kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : ""}`;
-}
-
-async function ownCommit(ctx: Context): Promise<string | null> {
-  try {
-    const r = await ctx.exec(["git", "-C", repoRoot(), "rev-parse", "HEAD"]);
-    return r.code === 0 && r.stdout.trim() !== "" ? r.stdout.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function hostCommit(ctx: Context, host: LaptopHost): Promise<string | null> {
-  try {
-    const r = await remoteExec(ctx, host, RPC, JSON.stringify({ v: PROTOCOL, verb: "hello", params: {} }), VERBS.hello.budgetMs + SSH_MARGIN_MS);
-    const a = r.timedOut ? null : parseAnswer(r.stdout.trimEnd().split("\n").at(-1) ?? "");
-    if (a === null || !a.ok) return null;
-    const hello = VERBS.hello.result.safeParse(a.data);
-    return hello.success ? hello.data.commit : null;
-  } catch {
-    return null;
-  }
 }

@@ -286,11 +286,13 @@ export function ticketId(host: string | undefined, key: string): string {
 }
 
 /** The small line under a project in the side menu (mockups: "3 missions · ai-dev"). */
-export function projectLine(project: Pick<Project, "host" | "reachable"> & { outdated?: boolean }, missions: number | null): string {
-  if (project.outdated) return `forge à mettre à jour · ${project.host}`;
+export function projectLine(project: Pick<Project, "host" | "reachable" | "forge"> & { outdated?: boolean }, missions: number | null): string {
+  // The commit and date of both sides, so that two machines at different versions are seen at a glance.
+  const versions = project.forge ? ` · forge hôte ${project.forge.host ?? "inconnu"}, poste ${project.forge.workstation}` : "";
+  if (project.outdated) return `forge à mettre à jour · ${project.host}${versions}`;
   if (!project.reachable) return `injoignable · ${project.host}`;
   if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
-  return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}`;
+  return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}${versions}`;
 }
 
 /** What a reading says of its host: a host that runs another forge answered, so it is up, and outdated. */
@@ -4849,7 +4851,7 @@ export default class Console extends View {
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
-                .child(project.host ? projectLine({ host: project.host, reachable: up, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
+                .child(project.host ? projectLine({ host: project.host, reachable: up, forge: project.forge, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),

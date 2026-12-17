@@ -37,6 +37,7 @@ import { cmdShip } from "./commands/git/ship.ts";
 import { cmdTeamLaptop } from "./commands/team/index.ts";
 import { cmdHcVia } from "./commands/team/hc-via.ts";
 import { cmdCall } from "./commands/call.ts";
+import { cmdVersion } from "./commands/machine/version.ts";
 import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
@@ -213,6 +214,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
       help: { type: "boolean", short: "h" },
+      version: { type: "boolean" },
     },
     allowPositionals: true,
   });
@@ -223,6 +225,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     ctx.out(usage());
     return 0;
   }
+  if (values.version) return () => cmdVersion(ctx, { host: values.host });
   if (positionals.length === 0) {
     if (process.stdin.isTTY) return () => cmdGuide(ctx, { host: values.host });
     ctx.out(usage());
