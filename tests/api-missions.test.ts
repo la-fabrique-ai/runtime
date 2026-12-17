@@ -17,6 +17,7 @@ import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, par
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
+import { markPushed, markPushReceived } from "../host/src/services/project/pushed.ts";
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
@@ -1630,6 +1631,15 @@ test("base: the repository's default branch and whether the origin mirror has it
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
   await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null }));
+});
+
+test("base: a repository the human's machine pushes says when the last push was received (pushedAt), null before the first; another one has no such field", async () => {
+  recordBase("web", "develop");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA)]);
+  markPushed("web", new Date("2026-12-16T10:00:00.000Z"));
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null });
+  markPushReceived("web", new Date("2026-12-16T11:00:00.000Z"));
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z") });
 });
 
 test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {

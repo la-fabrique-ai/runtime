@@ -719,6 +719,39 @@ host, and `"kind": "container"` takes the disk and the packages out; its line ad
 created. `forge team repo-check <repository>…` checks each repository named,
 in one call, and prints
 `{"version": 1, "repositories": {"web": {"readable": true, "base": "main", "error": null}}}`.
+For a repository pushed by your machine (see below) it reads nothing from GitHub: it answers from the
+mirror the host has.
+
+### `forge team receive` (level 2: a mirror pushed by your machine)
+
+A repository without a deploy key can have its origin mirror pushed by your machine, which reads GitHub
+with its own `gh` credential: the host receives git objects only and keeps no credential. The host verbs,
+each named by a repository of the project and never by a path:
+
+- `forge team receive init <repository>` creates the empty mirror, with the origin the host expects to
+  read there, and notes the repository as pushed by your machine. Refused for a repository with a deploy
+  key (level 1) and for one with `lfs` (a push of git carries no LFS object: it stays at levels 1 and 3).
+  It prints `{"version": 1, "repository": "web", "mirror": "created"}` (`"kept"` when it was there).
+- `forge team receive pack <repository>` is what `git push --receive-pack` runs over SSH (git adds a path,
+  which is ignored). It receives branches and tags of the remote repository, deletions included, and
+  refuses every other reference, and every `refs/heads/agent/*`; no hook of the mirror runs and the
+  objects received are checked (`fsckObjects`), as the agents' mirror does.
+- `forge team receive default <repository>` reads the remote's default branch on stdin (nothing for a
+  repository with no commit), points the mirror's `HEAD` at it and records it as the base, where the host
+  would otherwise ask GitHub. It prints `{"version": 1, "repository": "web", "base": "main"}`.
+- `forge team receive end <repository>` drops the note: the repository goes back to level 1 or 3.
+
+Once noted, the host tries nothing for that repository: `forge team sync`, the converge and
+`forge project`'s check neither read GitHub nor ask for the agent. `forge team repositories` says it, per
+repository, with `"pushed": true|false` and `"pushedAt"` (the date of the last push the host received, or
+`null`); both are optional for a reader that does not know them. A note stops counting when the
+repository gets a deploy key or `lfs`: the host then deletes it, so removing the key later does not bring
+back the old dates (run `init` again). The note file (`pushed.json`) is updated under a lock, so
+concurrent pushes lose no date.
+
+`pack` puts **no size limit** on a push it receives: the host bounds neither the size of the pack nor the time it
+takes. The bound is the disk of the host and the mirror's `fsckObjects` check; a push
+that is too large is stopped by the machine that sends it (or fills the host's disk), not by the host.
 
 ### `forge init --json`
 

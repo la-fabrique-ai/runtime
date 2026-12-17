@@ -30,6 +30,14 @@ export async function mirrorStale(ticket: Ticket, host: HostApi, since: number):
   for (const r of ticket.repositories) {
     const b = await host.base(r.name, r.base);
     if (!b.present) return `${r.name}: ${r.base} is not in the origin mirror`;
+    // Un dépôt poussé par la machine de l'humain : la date du dernier envoi reçu tient lieu de fetch
+    // (un envoi n'écrit pas FETCH_HEAD). Avant le premier envoi, il n'y a rien à attendre de l'hôte.
+    if (b.pushedAt !== undefined) {
+      if (b.pushedAt === null || b.pushedAt < since) {
+        return `${r.name}: your machine has not pushed its mirror since the tickets it waits for were merged: run forge sync from your machine`;
+      }
+      continue;
+    }
     if (b.fetchedAt === undefined) return `${r.name}: the host does not say when its mirror was fetched: update forge on the host`;
     if (b.fetchedAt === null || b.fetchedAt < since) {
       return `${r.name}: its mirror was not fetched since the tickets it waits for were merged: run forge sync (or wait for the host to refresh it)`;

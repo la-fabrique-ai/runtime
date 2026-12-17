@@ -17,7 +17,8 @@ import { vmSupport } from "../incus/incus.ts";
 import { repoOriginMirror } from "./project.ts";
 import { REPO_NAME, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { learnBase, repoBase } from "../git/repo-base.ts";
+import { isPushed } from "./pushed.ts";
+import { knownBase, learnBase, repoBase } from "../git/repo-base.ts";
 import { hostReserveBytes } from "./team-memory.ts";
 
 // Ce que le guide lit et écrit. `deployKey` : vrai quand le dépôt en a une ;
@@ -269,6 +270,11 @@ async function checkRepository(ctx: Context, p: ProjectConfig, name: string): Pr
   const mirror = repoOriginMirror(name);
   try {
     if (deployKey !== null) checkKeyOf(name, deployKey);
+    // Niveau 2 : la machine de l'humain pousse ce miroir, l'hôte ne le lit pas.
+    if (isPushed(p, name)) {
+      if (!existsSync(mirror)) throw new ForgeError(`${name} is pushed by your machine and has no mirror yet`);
+      return { readable: true, base: await knownBase(ctx, p, name, mirror), error: null };
+    }
     // Sans l'indice de forge team up : forge project dit lui-même quoi vérifier.
     if ((await ensureMirror(ctx, mirror, repo, undefined, key, false)) === "kept") {
       const r = await refreshMirror(ctx, mirror, repo, undefined, key);

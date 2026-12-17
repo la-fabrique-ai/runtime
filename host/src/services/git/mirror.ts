@@ -249,3 +249,63 @@ export async function ensureBareTeamMirror(ctx: Context, mirror: string): Promis
   }
   return "created";
 }
+
+// ---------------------------------------------------------------- reçu de la machine de l'humain (niveau 2)
+// Un dépôt de niveau 2 n'est pas lu par l'hôte : la machine de l'humain lit GitHub avec `gh`, puis pousse au
+// miroir d'origine (`forge team receive`). Ce que le miroir accepte tient ici, sur la ligne de commande de
+// git, jamais dans la configuration du miroir ni dans un hook : seules les branches et les étiquettes du
+// dépôt distant, jamais `agent/*` (l'espace des branches des agents), aucune autre référence.
+export const AGENT_BRANCHES = "refs/heads/agent/";
+
+// `receive.hideRefs` : un refus par défaut (tout `refs/`), puis la levée pour les branches et les
+// étiquettes, puis le refus de `agent/*` ; la dernière règle qui correspond l'emporte. git refuse une mise à
+// jour d'une référence cachée (« deny updating a hidden ref ») et ne la montre pas au client.
+// `core.hooksPath=/dev/null` : aucun hook du miroir ne tourne ; `receive.fsckObjects` : les objets reçus sont
+// vérifiés comme ceux du miroir des agents ; `denyDeleteCurrent=ignore` : une branche par défaut renommée chez
+// le distant doit pouvoir partir. Ni push-options ni certificat de poussée ne sont annoncés (leur défaut).
+// Le chemin que git ajoute après la commande n'existe pas ici : le miroir est celui du dépôt, point.
+export function receivePackArgv(mirror: string): string[] {
+  const c = (kv: string) => ["-c", kv];
+  return [
+    "git", ...c("core.hooksPath=/dev/null"), ...c("receive.fsckObjects=true"), ...c("transfer.fsckObjects=true"),
+    ...c("receive.denyDeletes=false"), ...c("receive.denyNonFastForwards=false"), ...c("receive.denyDeleteCurrent=ignore"),
+    ...c("receive.hideRefs=refs/"), ...c("receive.hideRefs=!refs/heads/"), ...c("receive.hideRefs=!refs/tags/"),
+    ...c(`receive.hideRefs=${AGENT_BRANCHES}`),
+    "receive-pack", mirror,
+  ];
+}
+
+// Une branche que `forge team receive default` peut donner pour défaut : un nom que git accepte, hors `agent/*`.
+export const isReceivableBranch = (name: string): boolean => isGitRef(name) && !`refs/heads/${name}`.startsWith(AGENT_BRANCHES);
+
+// Le miroir vide d'un dépôt de niveau 2, avec l'origine qu'on y lira ensuite (remote.origin.url :
+// mirrorRepo le relit pour refuser deux dépôts de même nom de container). La machine de l'humain le
+// remplit ; rien ne vient du réseau. Les hooks sont coupés et les objets reçus vérifiés dès la création.
+export async function ensureEmptyMirror(
+  ctx: Context, mirror: string, ownerRepo: string, remote: GitRemote = GITHUB,
+): Promise<"created" | "kept"> {
+  validateRepo(ownerRepo);
+  if (existsSync(mirror)) {
+    requireMirrorOf(mirror, ownerRepo, await mirrorRepo(ctx, mirror));
+    return "kept";
+  }
+  mkdirSync(dirname(mirror), { recursive: true });
+  const init = await ctx.exec(["git", "init", "--bare", "--quiet", mirror], GIT_OPTS);
+  if (init.code !== 0) throw new ForgeError(`create mirror failed: ${init.stderr.trim() || `exit code ${init.code}`}`);
+  for (const [key, value] of [
+    ["remote.origin.url", remote.url(ownerRepo)], ["core.hooksPath", "/dev/null"], ["receive.fsckObjects", "true"],
+  ]) {
+    const r = await ctx.exec(["git", `--git-dir=${mirror}`, "config", key, value], GIT_OPTS);
+    if (r.code !== 0) throw new ForgeError(`configure mirror failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  }
+  return "created";
+}
+
+// Le HEAD du miroir vise la branche par défaut du dépôt distant (knownBase le relit à défaut de base notée).
+export async function pointMirrorHead(ctx: Context, mirror: string, branch: string): Promise<void> {
+  if (!isReceivableBranch(branch)) throw new ForgeError(`${JSON.stringify(branch.slice(0, 80))} cannot be the default branch of a mirror`);
+  const has = await ctx.exec(["git", `--git-dir=${mirror}`, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], GIT_OPTS);
+  if (has.code !== 0 || has.stdout.trim() === "") throw new ForgeError(`the mirror has no branch ${branch}: push it first`);
+  const r = await ctx.exec(["git", `--git-dir=${mirror}`, "symbolic-ref", "HEAD", `refs/heads/${branch}`], GIT_OPTS);
+  if (r.code !== 0) throw new ForgeError(`pointing the mirror at ${branch} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+}

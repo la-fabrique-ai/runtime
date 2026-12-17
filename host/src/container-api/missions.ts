@@ -15,6 +15,7 @@ import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed } from "./refresh.ts";
+import { pushedNote } from "../services/project/pushed.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -705,7 +706,13 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // `fetchedAt` : l'instant (ms) du dernier fetch du miroir, null s'il n'y en a pas ; l'orchestrateur
       // s'en sert pour ne lancer un ticket qui en attend un autre que sur un main rafraîchi depuis (T-12).
       const fetched = lastFetched(origin);
-      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched }), quiet: true };
+      // `pushedAt` (optionnel) : pour un dépôt de niveau 2 (poussé par la machine de l'humain), l'instant (ms)
+      // du dernier envoi reçu, null avant le premier. Un envoi n'écrit pas FETCH_HEAD : `fetchedAt` ne dit
+      // rien d'un tel miroir, et l'orchestrateur lit `pushedAt` à sa place quand il est là.
+      const note = pushedNote(p, req.repository);
+      const pushedMs = note?.pushedAt ? Date.parse(note.pushedAt) : Number.NaN;
+      const pushed = note === null ? {} : { pushedAt: Number.isNaN(pushedMs) ? null : pushedMs };
+      return { reply: () => ({ ok: true, base, present, fetchedAt: fetched === 0 ? null : fetched, ...pushed }), quiet: true };
     }
     case "refresh": {
       const r = await refreshKeyed(d.ctx, p, d.now());

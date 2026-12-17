@@ -6,11 +6,12 @@ import { hostPath } from "../config/host-paths.ts";
 import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
-import { ensureBareTeamMirror, ensureMirror, fetchMirrorLfs, refreshMirror } from "../git/mirror.ts";
+import { ensureBareTeamMirror, ensureEmptyMirror, ensureMirror, fetchMirrorLfs, refreshMirror } from "../git/mirror.ts";
+import { isPushed } from "./pushed.ts";
 import { requireHostLfs } from "./provision-parts.ts";
 import type { Warning } from "../../../../shared/src/workstation-api/envelope.ts";
 import { mirrorPath, mirrorsDir } from "../config/paths.ts";
-import { EMPTY_REPO, learnBase } from "../git/repo-base.ts";
+import { EMPTY_REPO, knownBase, learnBase } from "../git/repo-base.ts";
 import type { ProjectConfig, ProjectMember } from "../../../../shared/src/config/project-config.ts";
 // ProjectMember vit avec la config du projet (shared) : team status le décrit à la machine de dev.
 export type { ProjectMember };
@@ -53,6 +54,14 @@ export const repoTeamMirror = (name: string) => join(mirrorsDir(), `repo-${name}
 export async function ensureRepoMirrors(ctx: Context, p: ProjectConfig): Promise<void> {
   for (const [name, { repo, lfs, deployKey }] of Object.entries(p.repositories)) {
     const origin = repoOriginMirror(name);
+    // Niveau 2 : l'hôte ne lit rien. Il crée le miroir vide (l'origine qu'il y attend) et la machine de
+    // l'humain le remplit : aucun appui, aucune connexion à GitHub, aucun agent transmis.
+    if (isPushed(p, name)) {
+      await ensureEmptyMirror(ctx, origin, repo);
+      if ((await knownBase(ctx, p, name, origin)) === null) ctx.err(`WARNING: ${EMPTY_REPO(name, repo)}`);
+      await ensureBareTeamMirror(ctx, repoTeamMirror(name));
+      continue;
+    }
     // Avec une clé de déploiement, elle seule (décision 51), dès la création.
     const key = deployKey === null ? undefined : hostPath(deployKey);
     await ensureMirror(ctx, origin, repo, undefined, key);
@@ -81,6 +90,8 @@ export async function refreshOriginMirror(
   ctx: Context, p: ProjectConfig, repo: string, warn: (w: Warning) => void = (w) => ctx.err(`WARNING: ${w.message}`),
 ): Promise<void> {
   const { repo: ownerRepo, lfs, deployKey } = p.repositories[repo];
+  // Niveau 2 : la machine de l'humain pousse ce miroir ; l'hôte n'en tente rien.
+  if (isPushed(p, repo)) return;
   // Avec une clé de déploiement, elle seule (décision 51) ; sinon l'agent transmis.
   const key = deployKey === null ? undefined : hostPath(deployKey);
   // Avant tout fetch : sans le paquet, l'étape LFS échouerait sur un message de git.
@@ -117,6 +128,7 @@ export const TEAM_USAGE = `Usage: forge team converge
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-receive <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>
        forge team pr-states <ticket>   (called by forge sync: a JSON array of merged sub-tasks on stdin)
+       forge team receive init|pack|default|end <repository>   (a repository your machine pushes to: pack is what git push --receive-pack runs, default reads a branch name on stdin)
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team preview start|stop   (the project's preview container: built if needed, reset to its clean state and started; or stopped)
        forge team preview run <ticket>|--main [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)

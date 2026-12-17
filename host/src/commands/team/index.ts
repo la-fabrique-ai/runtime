@@ -43,11 +43,12 @@ import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
 import { mergedCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
+import { receiveCommand } from "./receive.ts";
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview",
+  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -103,6 +104,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "briefs-changed": return briefsChangedCommand(ctx, p, a);
     case "briefs-remove": return briefsRemoveCommand(ctx, p, a);
     case "repositories": return repositories(ctx, p);
+    case "receive": return receiveCommand(ctx, p, args.slice(1), opts);
     default: return uploadPack(ctx, p, a);
   }
 }
