@@ -16,7 +16,7 @@
 import { homedir } from "node:os";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
+import { baseCommits, mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
@@ -208,7 +208,8 @@ async function run(
         else if (!pr.merged) note("closed", s.pr);
         else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
           merged.push(s.id);
-          if (pr.mergeCommits.length > 0) commits[s.id] = pr.mergeCommits;
+          const inBase = await baseCommits(ctx, homedir(), t.repository, pr, base);
+          if (inBase.length > 0) commits[s.id] = inBase;
           note("merged", pr.mergedUrl ?? s.pr);
         } else {
           say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);

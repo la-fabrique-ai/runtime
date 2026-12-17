@@ -45,7 +45,7 @@ export async function requireGh(ctx: Context, root: string): Promise<void> {
 // below, not in the repository's base: merged for GitHub, yet its work reaches
 // the base only if that merge commit does (reachedBase).
 // `openInto`: the branch the open PR goes into (a stacked one: the branch below it, until GitHub retargets it).
-export type PrState = { open?: string; openInto?: string; merged: boolean; mergedUrl?: string; closedUrl?: string; mergedInto: string[]; mergeCommits: string[] };
+export type PrState = { open?: string; openInto?: string; merged: boolean; mergedUrl?: string; closedUrl?: string; mergedInto: string[]; mergeCommits: string[]; merges: { into?: string; oid: string }[] };
 export async function prState(
   ctx: Context, root: string, ownerRepo: string, branch: string,
 ): Promise<PrState> {
@@ -60,9 +60,12 @@ export async function prState(
   const mergedInto = prs.filter((p) => p.state === "MERGED" && typeof p.baseRefName === "string").map((p) => p.baseRefName as string);
   const mergeCommits = prs.filter((p) => p.state === "MERGED").map((p) => p.mergeCommit?.oid)
     .filter((o): o is string => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
+  // Chaque commit de fusion avec la branche où sa pull request est entrée : seuls ceux qui sont dans la base comptent (baseCommits).
+  const merges = prs.filter((p) => p.state === "MERGED" && typeof p.mergeCommit?.oid === "string" && /^[0-9a-f]{40}$/.test(p.mergeCommit.oid))
+    .map((p) => ({ into: typeof p.baseRefName === "string" ? p.baseRefName : undefined, oid: p.mergeCommit!.oid as string }));
   const open = prs.find((p) => p.state === "OPEN");
   const closedUrl = prs.find((p) => p.state === "CLOSED")?.url;
-  return { open: open?.url, closedUrl, openInto: open?.baseRefName, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits };
+  return { open: open?.url, closedUrl, openInto: open?.baseRefName, merged: mergedUrl !== undefined, mergedUrl, mergedInto, mergeCommits, merges };
 }
 
 // Whether a merged PR of the branch reached the repository's base: merged into
@@ -78,6 +81,24 @@ export async function reachedBase(ctx: Context, root: string, ownerRepo: string,
     if (status === "identical" || status === "behind") return true;
   }
   return false;
+}
+
+// The merge commits of a branch that are in the repository's base (T-28): a pull request merged into
+// the base, or into another branch whose merge commit the base holds. A commit merged elsewhere only
+// (a stacked PR merged into the one below, then a second PR opened into the base) never reaches the
+// base: it must not be noted, or the ticket that waits would be held forever.
+export async function baseCommits(ctx: Context, root: string, ownerRepo: string, pr: PrState, base: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const m of pr.merges) {
+    if (m.into !== base) {
+      const r = await ctx.exec(["gh", "api", `repos/${ownerRepo}/compare/${base}...${m.oid}`, "--jq", ".status"], { cwd: root });
+      if (r.code !== 0) throw new ForgeError(`gh api compare failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
+      const status = r.stdout.trim();
+      if (status !== "identical" && status !== "behind") continue;
+    }
+    if (!out.includes(m.oid)) out.push(m.oid);
+  }
+  return out;
 }
 
 // What to tell the human when a branch's PR was merged but did not reach the base.
