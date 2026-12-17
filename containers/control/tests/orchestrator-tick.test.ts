@@ -737,6 +737,22 @@ test("the replacement without agent: a branch whose commits are all in its base 
   assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
 });
 
+// T-48.7, règle 3 : une PR fusionnée que `forge sync` n'a pas encore notée ne finit pas annulée sans objet.
+test("the replacement: a branch with a pull request whose commits are all in its base is not closed without object, it waits for forge sync", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await tickets.setSubtaskLinks({ id: "T-2.1", branch: "agent/T-2.1", pr: "https://github.com/o/web/pull/1" });
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", { kind: "no-object", onto: "a".repeat(40), commits: 1 });
+  for (let n = 0; n < 2; n++) {
+    const r = await turn({ tickets, host, cursor });
+    assert.deepEqual(r.closedWithoutObject, []);
+  }
+  assert.notEqual((await sub2(tickets, "T-2.1")).status, "cancelled");
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge replay] agent/T-2.1 has a pull request"));
+  assert.equal(notes.length, 1);
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 0);
+});
+
 test("ask: a recommended answer of several lines goes into the request's text, under Recommended answer:", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);

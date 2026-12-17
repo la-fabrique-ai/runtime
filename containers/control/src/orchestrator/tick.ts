@@ -1406,6 +1406,15 @@ async function replaceFrom(
       // Tous ses commits sont déjà dans sa base : close sans objet, sans mission. La pile change :
       // le tour suivant la relit, et replace ce qui est au-dessus.
       const s = q.subtasks[i]!;
+      // Une sous-tâche déjà livrée (elle a une PR) dont tous les commits sont dans sa base est
+      // fusionnée, pas sans objet : `forge sync` ne l'a pas encore notée (`pr-states`). La fermer
+      // la ferait annuler au lieu de fusionnée, et la sortirait de la pile sans que le ticket
+      // puisse passer `done`. Rien ne s'écrit ici : la note dit qu'on attend, sans fin de relance.
+      if (s.pr !== null) {
+        await noteOnce(tickets, q, i, report,
+          `[forge replay] ${b.branch} has a pull request and every commit of it is already in ${b.base}: it looks merged, not without object; it waits for forge sync to note the merge.`);
+        return "failed";
+      }
       try {
         await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
       } catch (e) {
