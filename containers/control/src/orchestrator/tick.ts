@@ -1293,11 +1293,15 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
 
 // Le cycle des vérifications est clos depuis le dernier verdict de la QA : une
 // entrée en human-review déjà commencée que l'on rejoue (le statut a échoué).
-// Un nouveau verdict (une QA de plus) rouvre le compte.
+// Un nouveau verdict (une QA de plus) rouvre le compte. Le raccourci ne vaut que
+// pour le même passage en QA : la note de clôture s'écrit en dernier, juste avant
+// le statut ; tout commentaire après elle (une note de replay ou de rebase, une
+// QA qui revient) dit que le ticket a quitté ce passage, et l'annule.
 function closedSinceVerdict(comments: Comment[]): boolean {
   const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
   const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
-  return last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE) > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+  const closed = last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE);
+  return closed === comments.length - 1 && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
 }
 
 // Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;

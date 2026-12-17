@@ -3091,3 +3091,23 @@ for (const failing of ["review", "status"] as const) {
     assert.equal((await c.tickets.listRequests({ ticket: "T-2" })).filter((x) => x.text.startsWith("[forge checks]")).length, 1);
   });
 }
+
+// Un ticket dont la demande `[forge checks]` est close, remis en QA après un mouvement de `main` :
+// la note de clôture ne vaut que pour le même passage en QA (règle 3, le bug arrivé).
+test("une note de replay après la clôture des vérifications : le ticket repasse par la QA", async () => {
+  const c = await inQaWithSpec(SPEC);
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+  await turn(c);
+  const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+  await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: V1, V2" });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // `watchStacks` : la pile est rejouée sur une base qui a bougé, le ticket revient en QA.
+  await c.tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge replay] agent/T-2.1 replayed by the program on origin/main, then QA again.\n" });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  const r = await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(c.host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
+  assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
+});
