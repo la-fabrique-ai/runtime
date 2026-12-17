@@ -171,6 +171,9 @@ the preview runs: stop the preview, or `forge team resume agent-executor-<n>`.
 If you run `forge team pause` on an executor the preview paused or is waiting to pause, the pause becomes yours: the
 preview's end leaves it stopped, and the command says so. A pause mark that waits for an hour without the executor
 stopping (a Ctrl-C left it) is listed in the problems too, with its age.
+Anything else that acts on executors (a restart, a removal) must leave an executor
+that carries a pause mark, stopped or still waiting to stop, alone: only the resume
+and the end of its owner may start it again.
 
 ## What you saw is what you ship
 
