@@ -241,7 +241,10 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
       ]),
       "## What to do",
       "Your clone is on the top of the stack: it holds the whole ticket. Test it against the spec, as a user would: " +
-        "run the project's checks, then exercise what the ticket changes. Change no file and commit nothing. " +
+        "run the project's checks, then exercise what the ticket changes. Then read the whole stack against the brief and the spec " +
+        "with the stack-reviewer sub-agent, and run the reviews the repository requires on the final state, as the qa skill says: " +
+        "a proven finding is a defect, a minor point goes to a follow-up proposal, the rest to your attention lines. " +
+        "Change no file and commit nothing. " +
         "Write your report as the qa skill says, then run: forge-team done --qa-report-file <file> --report-file <report>, and for an ok add --pr-texts-file <file>, " +
         "the title and description of each pull request of the stack (a ko leaves it out)",
       "",
