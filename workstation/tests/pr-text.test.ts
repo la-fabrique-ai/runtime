@@ -106,9 +106,3 @@ test("legitimate characters stay: accents, emoji, a joiner or a variation select
   assert.equal(cleanPrText({ title: "a\u200D\uFE0Fb", body: "" }).title, "ab");
 });
 
-// Rule 7: the title read from a proposal; a block heading taken for a title is refused.
-test("a title that is only a block name is refused, a real title is not", () => {
-  assert.equal(problems("Tests", "- protects: x").length, 1);
-  assert.equal(problems("Contracts").length, 1);
-  assert.deepEqual(problems("feat: add tests"), []);
-});

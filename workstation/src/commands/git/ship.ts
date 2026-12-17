@@ -11,7 +11,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText, isBlockName } from "../../services/git/pr-text.ts";
+import { cleanPrText } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
@@ -204,7 +204,7 @@ export async function cmdShip(
 }
 
 // The pull requests that have a text to show: a new one (the proposal, or the
-// mechanical text when there is none or its title is only a block name), or an
+// mechanical text when there is none), or an
 // open one whose text on GitHub is not the proposal. An open pull request
 // without a proposal keeps what GitHub has. Nothing is created unseen.
 async function textItems(
@@ -212,14 +212,10 @@ async function textItems(
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    let proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
-    if (proposal && isBlockName(cleanPrText(proposal).title)) {
-      ctx.out(`${step.subtask.id}: the proposed title is only the name of a block ("${printable(proposal.title).slice(0, 40)}"): the proposal is not used`);
-      proposal = undefined;
-    }
+    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     const { plan } = step;
     const branch = `agent/${plan.task}`;
-    const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.text, carries: step.subtask.carries };
+    const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
     const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
     const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
     if (step.open) {

@@ -461,8 +461,8 @@ test("status prints the tickets under way, by priority, and says when one waits 
 const TICKET_REPLY = {
   ticket: { id: "T-1", title: "Paginate", description: "d", status: "human-review", priority: 2, repositories: [{ name: "web", base: "main" }] },
   subtasks: [
-    { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, text: "The list\nmore" },
-    { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", text: "The API" },
+    { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, title: null, text: "The list\nmore" },
+    { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", title: "Serve the API", text: "Spec T-1 (/etc/forge/mission/spec.md): the API" },
     { id: "T-1.3", ticket: "T-1", repository: "web", position: 1, rank: 3, status: "ready", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Fix it" },
     // Annulé : ni dans le compte des correctifs, ni dans les sous-tâches à finir.
     { id: "T-1.4", ticket: "T-1", repository: "web", position: 1, rank: 4, status: "cancelled", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Dropped" },
@@ -480,8 +480,8 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
     id: "T-1", title: "Paginate", status: "human-review",
     stacks: [{ repository: "web", base: "origin/main", startsFrom: null, specDir: null, subtasks: [
-      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
-      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
+      { id: "T-1.1", branch: "agent/T-1.1", text: "Spec T-1 (/etc/forge/mission/spec.md): the API", title: "Serve the API", pr: "https://github.com/o/web/pull/1", carries: 2 },
+      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", title: "The list", pr: null, carries: 1 },
     ], previewed: null }],
     fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], prProposals: [],
   });
@@ -1071,8 +1071,9 @@ test("ticket.read gives updatedAt, awaits, waitingSince, and each sub-task's tit
 });
 
 test("ticket.read of a control from before lot 3: updatedAt, titles and waitingSince null, no runs", async () => {
+  const before = { ...TICKET_REPLY, subtasks: TICKET_REPLY.subtasks.map(({ title: _t, ...s }) => s) };
   const { ctx } = project(inControl(), [
-    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(TICKET_REPLY) },
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(before) },
     { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
