@@ -4,8 +4,7 @@
 // the wrong one.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { githubRef, resolveRef } from "./ship-plan.ts";
-import type { PrText } from "./pr-text.ts";
+import { prTextProblems, type PrText } from "./pr-text.ts";
 
 // What a pull request says of its ticket: the sub-task's place in the stack,
 // and its text (from the ticket base) as a title when the branch has several
@@ -86,17 +85,21 @@ export function mergedElsewhere(pr: PrState, base: string): string {
   return `merged into ${into}, not into ${base}: its work is not in ${base}; open a pull request of that branch into ${base}`;
 }
 
-// `proposed`: the title and body the human saw and accepted (checked by
-// pr-text.ts): they replace the mechanical text of a pull request created here.
+// `proposed`: the title and body the human saw and accepted (shown and checked
+// by forge ship, ship-texts.ts). A pull request is never created with a text
+// that was not shown: without it, or with one that fails the checks, nothing is
+// created.
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, about?: PrAbout, proposed?: PrText,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
-  // A text the human saw and accepted, or, for a sub-task without proposal, the mechanical text.
-  const { title, body } = proposed ?? withAbout(await describe(ctx, root, branch, base), about);
-  // No --fill: with --head, gh derives its defaults from a LOCAL branch, which
+  if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
+  const problems = prTextProblems(proposed, ownerRepo);
+  if (problems.length > 0) throw new ForgeError(`the text of ${branch}'s pull request is refused (${problems[0]}): no PR opened`);
+  const { title, body } = proposed;
+  // No --fill: gh would derive its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
     "gh", "pr", "create", "--repo", ownerRepo, "--base", base, "--head", branch, "--title", title, "--body", body,
@@ -124,29 +127,6 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
   const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
-}
-
-// One commit: its subject and body. Several: the task name from the branch and
-// one line per commit, oldest first. Reads origin/<branch>, which ship fetched,
-// by its exact full name: a tag named origin/<base>, or refs/remotes/origin/<base>
-// when that ref is missing, must not change the range.
-async function describe(ctx: Context, root: string, branch: string, base: string): Promise<{ title: string; body: string; several: boolean }> {
-  const [from, to] = await Promise.all([base, branch].map(async (b) => {
-    const sha = await resolveRef(ctx, root, githubRef(b));
-    if (sha === null) throw new ForgeError(`origin/${b} is not in this clone: no PR opened`);
-    return sha;
-  }));
-  // \x1f ends the subject, \x1e ends the commit.
-  const r = await ctx.exec(
-    ["git", "log", "--no-merges", "--reverse", "--format=%s%x1f%b%x1e", `${from}..${to}`],
-    { cwd: root },
-  );
-  if (r.code !== 0) throw new ForgeError(`git log failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
-  const commits = r.stdout.split("\x1e").filter((c) => c.trim() !== "").map((c) => {
-    const [subject, body = ""] = c.split("\x1f");
-    return { subject: subject.trim(), body: body.trim() };
-  });
-  return formatCommits(branch, commits);
 }
 
 type CommitText = { subject: string; body: string };
