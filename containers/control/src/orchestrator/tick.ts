@@ -1042,10 +1042,13 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // son attente est oubliée.
   const stillQa = new Set(qa.candidates.map((q) => `${q.ticket.id} qa`));
   const stillDev = new Set(found.candidates.map((c) => c.subtask.id));
+  // Encore à faire, même si une question retient son ticket : la sous-tâche ni finie ni annulée, la QA d'un ticket en `qa`.
+  const stillOpen = (id: string): boolean =>
+    picture.some((p) => (id === `${p.ticket.id} qa` ? p.ticket.status === "qa" : p.subtasks.some((x) => x.id === id && (x.status === "ready" || x.status === "in-dev"))));
   for (const id of [...refusals.keys()]) {
     if (refusedNow.has(id)) continue;
     // Une mise de côté jusqu'au geste de l'humain (infinie) ne s'oublie que par « Retry what is stuck ».
-    if (stillQa.has(id) || stillDev.has(id) || refusals.get(id) === Number.POSITIVE_INFINITY) {
+    if (stillQa.has(id) || stillDev.has(id) || (refusals.get(id) === Number.POSITIVE_INFINITY && stillOpen(id))) {
       const p = why.get(id);
       if (p) report.problems.push(p);
     } else {
