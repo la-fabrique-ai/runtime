@@ -85,10 +85,10 @@ export interface HostApi {
   // Ce qu'a consommé la session Claude Code lancée sur `executor` avant `since` (le début
   // d'un passage) ; null : aucune (une autre session, un autre outil, pas de transcription).
   usage(executor: string, since: string): Promise<SessionUsage | null>;
-  // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet,
+  // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet, `unreturned` à celui dont le tour est fini sans rendre sa mission,
   // `fixes-created` au Pilote, réveillé sur ce que forge a créé seul (ids seulement). Rend
   // si la ligne a été tapée ; une session absente ou occupée n'est pas une erreur.
-  notify(to: string, what: "qa-stopped" | "fixes-created" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
+  notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
 }
 
 const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;

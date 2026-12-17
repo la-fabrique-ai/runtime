@@ -117,7 +117,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -421,9 +421,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "fixes-created" && what !== "returned") throw new ForgeError("tell: what must be qa-stopped, fixes-created or returned");
-      if (what === "qa-stopped" ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
-        throw new ForgeError(`tell: ${what} goes to ${what === "qa-stopped" ? "an executor (agent-executor-<n>)" : "the pilot"}`);
+      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "returned") {
+        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created or returned");
+      }
+      const toExecutor = what === "qa-stopped" || what === "unreturned";
+      if (toExecutor ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
+        throw new ForgeError(`tell: ${what} goes to ${toExecutor ? "an executor (agent-executor-<n>)" : "the pilot"}`);
       }
       if (!isTicketId(ticket)) throw new ForgeError("tell: ticket must be a ticket id");
       if (!Array.isArray(subtasks) || subtasks.length > 50 || !subtasks.every(isSubtaskId)) throw new ForgeError("tell: subtasks must be up to 50 sub-task ids");
@@ -615,6 +618,9 @@ function notifyPilot(ctx: Context, line: string): void {
 export const qaStoppedNotice = (ticket: string): string =>
   `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
   "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
+export const unreturnedNotice = (ticket: string): string =>
+  `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
+  "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
@@ -680,10 +686,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           told = true;
         } else {
           requireExecutor(req.to);
-          // Seule la session qui tient la QA de ce ticket est prévenue.
+          // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
+          // tient une mission de développement ou de replacement de ce ticket, de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
-          if (held === "unreadable" || held === null || held.kind !== "qa" || held.ticket !== req.ticket) throw new ForgeError(`${req.to} does not hold the QA of ${req.ticket}`);
-          await typeNotice(bounded(d.ctx), req.to, qaStoppedNotice(req.ticket));
+          const stop = req.what === "qa-stopped";
+          if (held === "unreadable" || held === null || (held.kind === "qa") !== stop || held.ticket !== req.ticket) {
+            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a development mission"} of ${req.ticket}`);
+          }
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket));
           told = true;
         }
       } catch (e) {

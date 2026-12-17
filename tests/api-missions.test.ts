@@ -1823,6 +1823,24 @@ test("tell: only the control has it, and only with ids; the executor's session g
   assert.equal(joined().some((c) => c.includes("send --json")), false);
 });
 
+// T-48.3 : la relance d'un tour fini sans rendre ne va qu'à l'exécuteur qui tient une mission de
+// développement ou de replacement de ce ticket, jamais à une QA ni à un autre ticket.
+test("tell unreturned: only the session that holds a development mission of that ticket gets the host's line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("forge-team no-object"), String(sent));
+  // Ni le Pilote ni un exécuteur n'ont ce verbe.
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
+});
+
 test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
   hold(E1, { ...held(), kind: "qa", ticket: "T-2" });

@@ -255,8 +255,15 @@ async function releaseRun(tickets: Connector, host: HostApi, report: TickReport,
 // d'attentes oubliées.
 export function clearWaits(
   refusals: Map<string, number>, why: Map<string, Problem>, ticket: string, restarts: Map<string, number> = new Map(),
+  unreturned: Map<string, Unreturned> = new Map(),
 ): number {
   let n = 0;
+  for (const key of [...unreturned.keys()]) {
+    if (key.startsWith(`${ticket}.`)) {
+      unreturned.delete(key);
+      n += 1;
+    }
+  }
   for (const key of [...restarts.keys()]) {
     if (key.startsWith(`${ticket}.`)) {
       restarts.delete(key);
@@ -299,12 +306,25 @@ export const STALLED_SESSION_MS = 90 * 60_000;
 // zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
 export const MAX_RESTARTS = 3;
 
+// Un tour fini sans rendre la mission (T-48) : la session est `done` (ou `idle`), la mission
+// encore tenue, aucune demande n'attend l'humain. Après UNRETURNED_GRACE_MS, forge tape une ligne
+// qu'il écrit (une fois par mission) ; si la session a de nouveau fini et que UNRETURNED_AFTER_MS
+// ont passé sans évènement, la mission est libérée et sa sous-tâche redonnée, une fois. À la
+// seconde fois, elle est libérée et mise de côté avec un problème `agent-silent`, que seul
+// « Retry what is stuck » lève : jamais de relance sans fin, jamais une mission tenue sans fin.
+export const UNRETURNED_GRACE_MS = 2 * 60_000;
+export const UNRETURNED_AFTER_MS = 10 * 60_000;
+// Par sous-tâche : depuis quand la session est finie (null : elle ne l'est pas), si la ligne a été
+// tapée à la mission en cours (l'instant), et combien de fois la mission a été retirée à un
+// exécuteur silencieux. En mémoire, comme `restarts` : un redémarrage l'oublie.
+export type Unreturned = { since: number | null; nudgedAt: number | null; handovers: number };
+
 // `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
 // mission n'en porte.
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>; working?: Map<string, number>;
+  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
   prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
@@ -499,6 +519,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const silent = d.silent ?? new Map<string, number>();
   const restarts = d.restarts ?? new Map<string, number>();
   const working = d.working ?? new Map<string, number>();
+  const unreturned = d.unreturned ?? new Map<string, Unreturned>();
   const qaStopping = d.qaStopping ?? new Map<string, number>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
   const now = d.now ?? Date.now;
@@ -689,6 +710,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
   watchSessions(executors, silent, working, now(), report);
+  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -975,6 +997,83 @@ function watchSessions(
   }
   for (const key of silent.keys()) if (!seen.has(key)) silent.delete(key);
   for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
+}
+
+// Les missions de développement ou de replacement dont le tour est fini sans qu'elles soient
+// rendues (T-48). Voir UNRETURNED_GRACE_MS. Une session qui a quitté (`exited`, `lost`) n'est pas
+// ici : `recover` la reprend, au plus MAX_RESTARTS fois, puis `agent-crashing` la dit.
+async function watchUnreturned(
+  tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
+  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, t: number, report: TickReport,
+): Promise<void> {
+  const holding = new Set<string>();
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m || m.kind === "qa" || waiting.has(m.ticket)) continue;
+    const s = picture.find((p) => p.ticket.id === m.ticket)?.subtasks.find((x) => x.id === m.subtask);
+    if (!s || s.status !== "in-dev") continue;
+    holding.add(s.id);
+    const u = unreturned.get(s.id) ?? { since: null, nudgedAt: null, handovers: 0 };
+    unreturned.set(s.id, u);
+    if (ex.session !== "done" && ex.session !== "idle") {
+      u.since = null;
+      continue;
+    }
+    u.since ??= t;
+    const where = `${m.ticket}: ${s.id} on ${ex.name}`;
+    if (u.nudgedAt === null) {
+      if (t - u.since < UNRETURNED_GRACE_MS) continue;
+      try {
+        await host.notify(ex.name, "unreturned", m.ticket);
+        u.nudgedAt = t;
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        say(report, "host-error", `${where}: the line to hand in was not typed: ${e.message}`);
+      }
+      continue;
+    }
+    if (t - Math.max(u.nudgedAt, u.since) < UNRETURNED_AFTER_MS) continue;
+    // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
+    const since = new Date(Math.min(u.since, u.nudgedAt)).toISOString();
+    const first = u.handovers === 0;
+    const facts = `the agent's turn on ${ex.name} ended without handing in ${s.id} (since ${since}) and forge's one reminder got no answer`;
+    try {
+      await tickets.addComment({
+        ticket: m.ticket, author: REPORT_AUTHOR, kind: "note", subtask: s.id,
+        text: `[forge] ${facts}; mission released${first ? ", the sub-task is given again once" : ", the sub-task is set aside until the human retries it"}`,
+      });
+      await releaseRun(tickets, host, report, ex.name, m.ticket);
+    } catch (e) {
+      if (!local(e) && !(e instanceof HostError)) throw e;
+      say(report, codeOf(e), `${where}: ${message(e)}`);
+      continue;
+    }
+    ex.mission = null;
+    u.handovers += 1;
+    u.since = null;
+    u.nudgedAt = null;
+    holding.delete(s.id);
+    const p: Problem = {
+      ticket: m.ticket, subtask: s.id, code: "agent-silent", retryAt: null,
+      text: first
+        ? `${m.ticket}: ${s.id} on ${ex.name}: ${facts}; the mission was released and the sub-task is given again once`
+        : `${m.ticket}: ${s.id}: a second mission ended without being handed in (last on ${ex.name}, since ${since}); forge no longer gives it out: read the screen with hc read ${ex.name}/agent, then open ${m.ticket} in forge and choose Retry what is stuck`,
+    };
+    report.problems.push(p);
+    if (!first) {
+      refusals.set(s.id, Number.POSITIVE_INFINITY);
+      why.set(s.id, p);
+    }
+  }
+  // Un compte ne vit que tant que la sous-tâche est à faire : fini ou libre sans avoir été retiré, il s'oublie.
+  const open = new Set(picture.flatMap((p) => p.subtasks.filter((x) => x.status !== "done").map((x) => x.id)));
+  for (const [id, u] of unreturned) {
+    if (!open.has(id) || (!holding.has(id) && u.handovers === 0)) unreturned.delete(id);
+    else if (!holding.has(id)) {
+      u.since = null;
+      u.nudgedAt = null;
+    }
+  }
 }
 
 // Les propositions de pull request d'un compte rendu (spec T-24), gardées en
