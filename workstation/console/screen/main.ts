@@ -174,7 +174,7 @@ export function parseDotenv(text: string): { vars: EnvRow[]; skipped: number } {
     const at = line.indexOf("=");
     const name = at < 0 ? "" : line.slice(0, at).trim();
     let value = at < 0 ? "" : line.slice(at + 1).trim();
-    const quoted = /^(["'])(.*)\1$/.exec(value);
+    const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
     if (quoted) value = quoted[2]!;
     else value = value.replace(/\s+#.*$/, "");
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /[\u0000-\u001f\u007f-\u009f]/.test(value)) { skipped++; continue; }

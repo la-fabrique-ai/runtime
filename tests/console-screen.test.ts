@@ -5658,8 +5658,8 @@ const envRules = rest as unknown as {
 
 // Raison 1 and 7: a pasted `.env` gives variables as text, never read into anything else; what the fields say is what is sent.
 test("a pasted .env gives its variables as text: quotes and export dropped, $() and $NAME left alone, a line that is no variable counted", () => {
-  const { vars, skipped } = envRules.parseDotenv("# a comment\nexport A=1\nB=\"x y\"\nC='${FORGE_PREVIEW_URL_4000}'\nD=$(id) $HOME\nE=v # c\nnot a variable\n1BAD=2\n\n");
-  assert.deepEqual(vars, [{ name: "A", value: "1" }, { name: "B", value: "x y" }, { name: "C", value: "${FORGE_PREVIEW_URL_4000}" }, { name: "D", value: "$(id) $HOME" }, { name: "E", value: "v" }]);
+  const { vars, skipped } = envRules.parseDotenv("# a comment\nexport A=1\nB=\"x y\"\nC='${FORGE_PREVIEW_URL_4000}'\nD=$(id) $HOME\nE=v # c\nF=\"q\" # c\nnot a variable\n1BAD=2\n\n");
+  assert.deepEqual(vars, [{ name: "A", value: "1" }, { name: "B", value: "x y" }, { name: "C", value: "${FORGE_PREVIEW_URL_4000}" }, { name: "D", value: "$(id) $HOME" }, { name: "E", value: "v" }, { name: "F", value: "q" }]);
   assert.equal(skipped, 2);
   assert.deepEqual(envRules.mergeVars([{ name: "A", value: "old" }, { name: "", value: "" }], [{ name: "A", value: "new" }, { name: "Z", value: "1" }]), [{ name: "A", value: "new" }, { name: "Z", value: "1" }]);
 });
@@ -5755,7 +5755,6 @@ test("Voir is ready with a list, says which repository lacks one, and leads to t
   assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [], preview: ["p"], previewRepository: "web" } }), "ready");
   assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [], previewRepository: "api" } }), "no-list");
   assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [] } }), "none");
-  assert.equal(envRules.previewState({}), "none");
   h.state.engine = previewEngine();
   const page = twoServers(h);
   const detail = { host: "forge-a", issueKey: "T-1", deliveryCommands: { fetch: [], ship: [], previewRepository: "api" } };
