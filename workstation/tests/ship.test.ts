@@ -572,6 +572,16 @@ test("a sub-task without proposal: the mechanical text is shown whole and asked 
   assert.match(c[c.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 1/);
 });
 
+// Rule 6 (T-49): the fallback title is the sub-task's, the body the commits' subjects, even for one commit.
+test("a sub-task without proposal: the mechanical title is the sub-task's, the body its commits' subjects", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  const c = created(ctx, "agent/T-1.1")!;
+  assert.equal(c[c.indexOf("--title") + 1], "The API");
+  assert.match(c[c.indexOf("--body") + 1], /^- add a\.txt\n\nTicket T-1/);
+});
+
 test("a proposal whose title is only a block name: the mechanical text is shown and asked about", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "Tests")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
