@@ -10,7 +10,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
+import { clearWaits, fileCursor, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, type Problem } from "../src/orchestrator/tick.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
@@ -42,7 +42,9 @@ class FakeHost implements HostApi {
     if (this.failStatus) throw this.failStatus;
     return this.executors.map((e) => ({ ...e, mission: e.mission ? { ...e.mission } : null }));
   }
-  async assign(to: string, mission: MissionSpec): Promise<void> {
+  // Les verrous git orphelins que l'hôte dit avoir levés à l'assign.
+  cleared: string[] | null = null;
+  async assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void> {
     this.calls.push(`assign ${to} ${mission.subtask}`);
     const err = this.failAssign?.(mission, to);
     if (err) throw err;
@@ -55,6 +57,7 @@ class FakeHost implements HostApi {
     e.session = "working";
     this.assigned.push({ to, mission });
     if (this.loseReply?.(mission)) throw new HostTimeout("hôte, assign : délai de 30000 ms dépassé");
+    return this.cleared === null ? undefined : { cleared: this.cleared };
   }
   async release(to: string): Promise<void> {
     this.calls.push(`release ${to}`);
@@ -2360,4 +2363,74 @@ test("a ticket that comes back to human-review after a first review wakes the Pi
   // Replayed, it is not told twice.
   await turn({ tickets, host, cursor });
   assert.equal(host.notices.length, 1);
+});
+
+
+// --------------------------------------------------------------- la préparation d'un clone qui échoue (T-44)
+
+const PREPARE = (to: string) => new HostError(`${to}: cannot prepare the clone of web: a git is still running in ${to} (git): nothing is touched; wait for it to end, then retry`);
+
+test("la préparation échoue sur a : la mission part sur b dans le même tour, et le problème est celui de a, pas de chaque ticket", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  host.failAssign = (_m, to) => (to === "a" ? PREPARE("a") : null);
+  const r = await turn({ tickets, host, cursor: memCursor(), prep: new Map(), refusals: new Map() });
+  assert.deepEqual(r.assigned, [{ subtask: "T-2.1", executor: "b" }]);
+  assert.deepEqual(r.problems.map((p) => [p.code, p.ticket]), [["executor-failing", null]]);
+  assert.match(r.problems[0]!.text, /^a: preparing its clone failed .*the mission goes to another executor/);
+  assert.equal(await status(tickets, "T-2.1"), "in-dev");
+});
+
+test("trois préparations de suite en échec : a est mis de côté et signalé, sans délai de refus pour les tickets ; le délai passé, un essai", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  let fail = true;
+  host.failAssign = () => (fail ? PREPARE("a") : null);
+  const prep = new Map();
+  const refusals = new Map<string, number>();
+  let t = 0;
+  const now = () => t;
+  const cursor = memCursor();
+  const tryA = async () => {
+    host.calls = [];
+    const r = await turn({ tickets, host, cursor, prep, refusals, now });
+    t += 1000;
+    return { r, assigns: host.calls.filter((c) => c.startsWith("assign a")).length };
+  };
+  for (let i = 1; i <= PREPARE_FAILURES_ASIDE; i++) assert.equal((await tryA()).assigns, 1, `tour ${i}`);
+  assert.equal(refusals.size, 0, "un échec de préparation n'est pas un refus du ticket");
+  // Mis de côté : a n'est plus essayé, un seul problème par tour, le sien, pas un par ticket.
+  const aside = await tryA();
+  assert.equal(aside.assigns, 0);
+  const mine = aside.r.problems.filter((p) => p.code === "executor-failing");
+  assert.equal(mine.length, 1);
+  assert.equal(aside.r.problems.length, 1);
+  assert.match(mine[0]!.text, /^a: set aside, preparing its clone failed for 3 missions in a row/);
+  // Son délai passé : un seul essai, et un échec le remet de côté tout de suite.
+  t += PREPARE_ASIDE_MS;
+  assert.equal((await tryA()).assigns, 1);
+  assert.equal((await tryA()).assigns, 0);
+  // Réparé : l'essai suivant réussit et lève la mise de côté.
+  fail = false;
+  t += PREPARE_ASIDE_MS;
+  assert.equal((await tryA()).assigns, 1);
+  assert.equal(prep.has("a"), false);
+});
+
+test("un refus qui ne tient pas au clone (pas la phrase de préparation) n'est jamais compté contre l'exécuteur", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = () => new HostError("a: /workspace/web has 1 uncommitted change: commit or discard them");
+  const prep = new Map();
+  for (let i = 0; i < PREPARE_FAILURES_ASIDE + 1; i++) await turn({ tickets, host, cursor: memCursor(), prep, refusals: new Map() });
+  assert.equal(prep.size, 0);
+});
+
+test("l'hôte dit les verrous levés : une note dans le ticket, sur la sous-tâche", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.cleared = [".git/index.lock"];
+  await turn({ tickets, host, cursor: memCursor() });
+  const { comments } = await tickets.listComments({ ticket: "T-2" });
+  assert.ok(comments.some((c) => c.text.startsWith("[forge host] a: removed an orphan git lock") && c.text.includes(".git/index.lock")), JSON.stringify(comments));
 });

@@ -11,6 +11,7 @@ import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 export const PROBLEM_CODES = [
   "branch-missing", // pousser la branche de base (ou un premier commit), puis forge sync
   "repository-refresh", // le miroir d'un dépôt à clé de déploiement ne se rafraîchit pas : la clé
+  "executor-failing", // la préparation du clone d'un exécuteur échoue pour plusieurs missions de suite : il est mis de côté ; lire le motif, régler le clone
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran

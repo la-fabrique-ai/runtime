@@ -56,7 +56,7 @@ test("executor.abandon moves the branch onto the team mirror, only from the tip 
   const f = setup(clone([{ match: `rev-parse --verify --quiet ${MARK}`, stdout: `${OTHER}\n` }]));
   const a = await call(f, "executor.abandon", { ...params, tip: TIP });
   assert.deepEqual([a.ok, a.data.abandoned, a.data.tip], [true, 3, TIP], JSON.stringify(a));
-  const w = writes(f).map((c) => c.slice(c.indexOf(" -- git ") + 8).replace(/^-C \S+ (-c \S+ )*/, ""));
+  const w = writes(f).map((c) => c.slice(c.indexOf(" git -C ") + 5).replace(/^-C \S+ (-c \S+ )*(--no-optional-locks )?/, ""));
   // Off the branch, then the branch moves with the tip as its expected old value, then the marks go.
   assert.deepEqual(w.map((c) => c.split(" ").slice(0, 3).join(" ")), [
     "rebase --abort", `switch --detach ${TEAM}`, `update-ref refs/heads/${BRANCH} ${TEAM}`, `update-ref -d ${MARK}`, `update-ref -d refs/forge/published/${BRANCH}`,

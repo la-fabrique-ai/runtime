@@ -27,6 +27,19 @@ script). It changes no status. Two lines you may meet:
   A ticket made without a base takes the repository's default branch, so
   this happens with a base named by hand.
 
+One executor refuses every mission (`executor-failing`, `cannot prepare the clone of
+web: …`): the host could not prepare its clone, and the mission went to another executor.
+Before each mission the host removes the lock files a git leaves behind when it is cut
+mid-write (`index.lock`, `HEAD.lock`, `config.lock`, `shallow.lock`, `packed-refs.lock`
+and the `*.lock` under `refs/`, in the clone's `.git`, its submodules and its worktrees),
+but only when no git runs in the executor, and it follows no link. It writes what it
+removed in the journal and in a `[forge host]` note on the ticket. When a git still
+runs there, or a git times out, nothing is touched: wait for it to end, or stop it
+(`incus exec <executor> -- pkill -u 1001 git`). An executor that fails three missions in
+a row is set aside for 15 minutes and signalled by one line under its own name; fix
+its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
+and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
+
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
 of `forge tickets`.
