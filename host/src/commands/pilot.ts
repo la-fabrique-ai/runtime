@@ -53,6 +53,10 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
     return PILOT_RUNNING;
   }
   const session = r.session;
+  if (r.cut !== undefined) {
+    // Ce que --fresh a coupé : la conversation en cours (et le tour, s'il y en avait un) ; les messages en attente sont gardés.
+    ctx.out(`${r.cut === "working" ? "The Pilot was working: its turn in progress is cut, and " : ""}its previous conversation is gone (what it knows of a ticket is in the ticket); messages waiting for it are kept for the new session.`);
+  }
   if (session === "started" && opts.bypassPermissions) {
     ctx.err("WARNING: the Pilot runs without permission checks (bypassPermissions) until its next restart; forge pilot --fresh puts it back in auto mode.");
   }

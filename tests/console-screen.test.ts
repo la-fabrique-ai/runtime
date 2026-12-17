@@ -5769,7 +5769,7 @@ test("Pilot's restart is offered in Suivi and in Paramètres once its setting ch
   let roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
-    if (action === "agents.restartPilot") return { data: null };
+    if (action === "agents.restartPilot") return { data: { waiting: false } };
     return new Promise(() => {});
   };
   const page = twoServers(h);
@@ -5779,29 +5779,70 @@ test("Pilot's restart is offered in Suivi and in Paramètres once its setting ch
   const restarts = () => h.calls.filter((call) => call.action === "agents.restartPilot").length;
   const suivi = () => { page.page = "development"; return h.draw(page); };
   const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
-  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
-  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a-rest"), undefined);
+  assert.equal(find(settings(), "agents-restart-pilot-rest"), undefined);
   // Set in Paramètres, on a forge Suivi said nothing about: Suivi offers the restart too.
   h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
   await flush();
-  assert.ok(find(settings(), "agents-restart-pilot"));
-  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  assert.ok(find(settings(), "agents-restart-pilot-rest"));
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a-rest"));
   // Another role changed after: the restart is still owed.
   h.act(page, () => page.setAgent("forge-a", "dev", codex, h.cx));
   await flush();
-  assert.ok(find(settings(), "agents-restart-pilot"));
-  await h.click(page, "agents-restart-pilot");
+  assert.ok(find(settings(), "agents-restart-pilot-rest"));
+  await h.click(page, "agents-restart-pilot-rest");
   assert.equal(restarts(), 1);
-  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
-  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  assert.equal(find(settings(), "agents-restart-pilot-rest"), undefined);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a-rest"), undefined);
   // Set in Suivi, restarted from Suivi: Paramètres, which said nothing of it, offered it meanwhile and no longer does.
   h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx));
   await flush();
-  assert.ok(find(settings(), "agents-restart-pilot"));
+  assert.ok(find(settings(), "agents-restart-pilot-rest"));
   suivi();
-  await h.click(page, "suivi-restart-pilot-forge-a");
+  await h.click(page, "suivi-restart-pilot-forge-a-rest");
   assert.equal(restarts(), 2);
-  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+  assert.equal(find(settings(), "agents-restart-pilot-rest"), undefined);
+});
+
+// T-31: the button asks for the restart at Pilot's pause by default; cutting at once is a second gesture, after a question.
+test("Relancer le Pilote asks the restart at rest and says it waits; cutting at once asks what is lost first", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  let waiting = true;
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.set") return { data: agentsView("forge-a", { ...roles, [payload.target]: payload.profile }) };
+    if (action === "agents.restartPilot") return { data: { waiting } };
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  const sent = () => h.calls.filter((call) => call.action === "agents.restartPilot").map((call) => call.payload);
+  h.act(page, () => page.setAgent("forge-a", "pilot", codex, h.cx));
+  await flush();
+  settings();
+  await h.click(page, "agents-restart-pilot-rest");
+  assert.deepEqual(sent(), [{ host: "forge-a" }], "no `now`: the host waits for the pause");
+  assert.match(textIn(settings()), /prochaine pause/);
+  // Waiting, nothing is cut yet: cutting at once stays offered.
+  settings();
+  await h.click(page, "agents-restart-pilot-cut");
+  assert.equal(sent().length, 1, "the question comes first, nothing is sent");
+  assert.match(textIn(settings()), /conversation en cours du Pilote est perdue/);
+  settings();
+  await h.click(page, "agents-restart-pilot-cut-cancel");
+  assert.equal(sent().length, 1);
+  assert.ok(find(settings(), "agents-restart-pilot-cut"));
+  await h.click(page, "agents-restart-pilot-cut");
+  waiting = false;
+  settings();
+  await h.click(page, "agents-restart-pilot-cut-confirm");
+  assert.deepEqual(sent().at(-1), { host: "forge-a", now: true });
+  assert.equal(find(settings(), "agents-restart-pilot-cut"), undefined, "restarted: nothing is owed any more");
 });
 
 // The bug: while one place wrote, the other still offered its choices, and a click there was dropped without a word.
@@ -5822,7 +5863,7 @@ test("while a setting is written from one place, the other sends nothing and off
   const before = sets();
   page.page = "settings"; page.settingsTab = "models";
   const locked = h.draw(page);
-  const offer = find(locked, "agents-restart-pilot");
+  const offer = find(locked, "agents-restart-pilot-rest");
   assert.ok(offer, "la relance reste annoncée");
   assert.equal(offer.click, undefined, "mais grisée tant que l’écriture est en cours");
   // A real choice of Paramètres: Codex, in the tool's list of the role shown, is drawn without its click.
@@ -5836,7 +5877,7 @@ test("while a setting is written from one place, the other sends nothing and off
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
   page.page = "development";
   const suivi = h.draw(page);
-  assert.equal(find(suivi, "suivi-restart-pilot-forge-a"), undefined);
+  assert.equal(find(suivi, "suivi-restart-pilot-forge-a-rest"), undefined);
   // A real choice of Suivi: the Codex chip is drawn, without its click.
   const chip = find(suivi, "suivi-tool-forge-a-dev-codex");
   assert.ok(chip);
@@ -5964,7 +6005,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   H.popover = openList;
   t.after(() => { delete H.popover; });
   let roles = { pilot: claude, dev: claude, qa: claude };
-  let restart: unknown = { data: null };
+  let restart: unknown = { data: { waiting: false } };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
     if (action === "agents.restartPilot") return restart;
@@ -5981,7 +6022,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   await flush();
   assert.match(textIn(suivi()), owed);
   assert.match(textIn(settings()), owed);
-  await h.click(page, "agents-restart-pilot"); // restarted from Paramètres
+  await h.click(page, "agents-restart-pilot-rest"); // restarted from Paramètres
   assert.doesNotMatch(textIn(suivi()), owed);
   assert.match(textIn(settings()), done);
   h.act(page, () => page.assign("forge-a", "pilot", claude, h.cx)); // set again in Suivi: Paramètres no longer says it has restarted
@@ -5990,14 +6031,14 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.doesNotMatch(textIn(settings()), done);
   // Refused: the reason is said and the restart stays offered, here and in Suivi.
   restart = { error: { code: "refused", message: "Le Pilote est occupé." } };
-  await h.click(page, "agents-restart-pilot");
+  await h.click(page, "agents-restart-pilot-rest");
   assert.match(textIn(settings()), /Le Pilote est occupé/);
-  assert.ok(find(settings(), "agents-restart-pilot")?.click);
-  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  assert.ok(find(settings(), "agents-restart-pilot-rest")?.click);
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a-rest"));
   assert.match(textIn(suivi()), /Le Pilote est occupé/);
   // Tried again from Suivi, with success: Paramètres no longer shows the refusal.
-  restart = { data: null };
-  await h.click(page, "suivi-restart-pilot-forge-a");
+  restart = { data: { waiting: false } };
+  await h.click(page, "suivi-restart-pilot-forge-a-rest");
   assert.match(textIn(suivi()), done);
   assert.match(textIn(settings()), done);
   assert.doesNotMatch(textIn(settings()), /Le Pilote est occupé/);
@@ -6006,8 +6047,8 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   await flush();
   restart = unknownOutcome;
   suivi();
-  await h.click(page, "suivi-restart-pilot-forge-a");
-  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  await h.click(page, "suivi-restart-pilot-forge-a-rest");
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a-rest"), undefined);
   assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
   assert.match(textIn(settings()), /regardez le terminal du Pilote/);
   assert.doesNotMatch(textIn(settings()), done);

@@ -109,8 +109,10 @@ export const VERBS = {
     text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
     conversation: conversation.optional(),
   }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
-  // `fresh` : une session neuve même quand une tourne (le « redémarrer le Pilote » de la console).
-  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional() }), r.pilotStartResult,
+  // `fresh` : une session neuve même quand une tourne (le « redémarrer le Pilote » de la console). Avec `atRest`
+  // (T-31), elle n'est que demandée : le Pilote repart à sa prochaine pause, un message en attente gardé ; le
+  // résultat dit `waiting`. Sans `atRest`, la session est coupée tout de suite, ses messages en attente gardés aussi.
+  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional(), atRest: z.boolean().optional() }), r.pilotStartResult,
     [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
   "pilot.open": {
     ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,

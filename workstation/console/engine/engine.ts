@@ -231,9 +231,9 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
       // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
-      "agents.restartPilot": async () => {
-        const warnings = await restartPilot(forge);
-        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      "agents.restartPilot": async ({ now }) => {
+        const { waiting, warnings } = await restartPilot(forge, now === true);
+        return { data: { waiting }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
       "launch.read": async () => {

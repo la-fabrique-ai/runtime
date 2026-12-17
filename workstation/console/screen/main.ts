@@ -106,7 +106,10 @@ export interface LaunchForm {
 }
 
 /** Said beside the offer to restart Pilot, in Suivi and in Paramètres, when neither has a later note of its own. */
-const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage.";
+const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à sa reprise : « Relancer le Pilote » la demande à sa prochaine pause.";
+/** What a cut at once loses, said before it is done (T-31): the conversation, not a ticket's content, not a message waiting. */
+const PILOT_CUT_QUESTION = "Couper tout de suite ? La conversation en cours du Pilote est perdue, même un échange ou une préparation à moitié faite. Ce qu’il sait d’un ticket est dans le ticket ; un message en attente est gardé pour la session neuve.";
+const PILOT_WAITING_SAID = "Forge a demandé la reprise : le Pilote repartira sur une session neuve à sa prochaine pause, sans rien perdre. Un message en attente est gardé.";
 
 /** The fields of a list (a list without one: one service to fill in). */
 export function formOfLaunch(list: LaunchList | null): LaunchForm {
@@ -2990,7 +2993,8 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority") return data === null;
+  if (action === "agents.restartPilot") return isRecord(data) && typeof data.waiting === "boolean";
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -3946,21 +3950,53 @@ export default class Console extends View {
     });
   }
 
-  /** Suivi's "Relancer le Pilote maintenant", offered once Pilot's setting changed: its session starts again with it. */
-  restartFromSuivi(host: string, cx: Context) {
+  /** The hosts whose operator is asked whether to cut Pilot's session at once (before anything is sent). */
+  pilotCutAsking = new Set<string>();
+
+  /**
+   * Pilot's restart controls, the same in Suivi and in Paramètres: "Relancer le Pilote" asks for the new session at
+   * Pilot's next pause (nothing is cut); "Couper tout de suite…" first asks what would be lost.
+   */
+  pilotRestartControls(host: string, idPrefix: string, enabled: boolean, act: (now: boolean, cx: Context) => void): NativeElement[] {
+    const chip = (id: string, label: string, on?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(12.5).font_semibold().text_color(on ? "#C0C6CF" : "#6F7883").child(label);
+      return on ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => on(cx)) : el.opacity(0.6);
+    };
+    if (this.pilotCutAsking.has(host)) {
+      return [
+        div().min_w_0().text_size(12.5).text_color("#F1C25B").child(PILOT_CUT_QUESTION),
+        chip(`${idPrefix}-cut-confirm`, "Couper maintenant", enabled ? (cx) => { this.pilotCutAsking.delete(host); act(true, cx); } : undefined),
+        chip(`${idPrefix}-cut-cancel`, "Annuler", (cx) => { this.pilotCutAsking.delete(host); cx.notify(); }),
+      ];
+    }
+    return [
+      chip(`${idPrefix}-rest`, "Relancer le Pilote", enabled ? (cx) => act(false, cx) : undefined),
+      chip(`${idPrefix}-cut`, "Couper tout de suite…", enabled ? (cx) => { this.pilotCutAsking.add(host); cx.notify(); } : undefined),
+    ];
+  }
+
+  /** What a restart of Pilot says once forge answered: at its pause (nothing lost), or cut at once. */
+  pilotRestartDone(host: string, reply: Awaited<ReturnType<typeof call<"agents.restartPilot">>>) {
+    const waiting = "data" in reply && reply.data.waiting;
+    // A request waiting leaves the restart offered (cutting at once stays possible); a refusal leaves it owed too.
+    if (("data" in reply && !waiting) || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
+    if ("data" in reply) this.sayPilotRestart(host, waiting ? PILOT_WAITING_SAID : "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro, un message en attente est gardé.", false);
+    else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+  }
+
+  /** Suivi's "Relancer le Pilote", offered once Pilot's setting changed: at its next pause by default, or cut at once (`now`). */
+  restartFromSuivi(host: string, now: boolean, cx: Context) {
     const lists = this.listsOf(host);
     if (this.agentsWriting(host)) return;
     lists.assigning = "pilot";
     lists.assignFailed = false;
-    lists.assignNote = "Le Pilote redémarre…";
+    lists.assignNote = now ? "Le Pilote redémarre…" : "Demande de reprise…";
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("agents.restartPilot", { host });
+      const reply = await call("agents.restartPilot", { host, ...(now ? { now: true } : {}) });
       lists.assigning = undefined;
-      // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
-      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
-      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
-      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+      this.pilotRestartDone(host, reply);
       this.readFacts(host, cx, true);
       cx.notify();
     });
@@ -6971,9 +7007,7 @@ export default class Console extends View {
           .child("Sans connexion, OpenCode n’a que ses modèles gratuits (opencode/…) : forge add opencode depuis votre poste pour vos fournisseurs.")))
         .when(said !== null, (el) => el.child(h_flex().items_center().gap(12)
           .child(div().min_w_0().text_size(12.5).text_color(said!.warn ? "#F1C25B" : "#9AA2AD").child(said!.text))
-          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.child(h_flex().id(`suivi-restart-pilot-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
-            .text_size(12.5).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((style) => style.text_color("#ffffff"))
-            .child("Relancer le Pilote maintenant").on_click((_event, cx) => this.restartFromSuivi(project.host, cx))))))))
+          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.children(this.pilotRestartControls(project.host, `suivi-restart-pilot-${project.host}`, true, (now, cx) => this.restartFromSuivi(project.host, now, cx))))))))
       .when(!!lists?.sizeError, (el) => el.child(this.note(`Taille de la forge illisible : ${lists!.sizeError}`, "#F1C25B")));
     return v_flex().id(`suivi-forge-${project.host}`).flex_none().w_full().gap(10)
       .child(panel)
@@ -7480,19 +7514,17 @@ export default class Console extends View {
     });
   }
 
-  restartPilot(host: string, cx: Context) {
+  restartPilot(host: string, now: boolean, cx: Context) {
     const state = this.agentsState(host);
     if (this.agentsWriting(host)) return;
     state.busy = "restart";
-    state.note = "Le Pilote redémarre…";
+    state.note = now ? "Le Pilote redémarre…" : "Demande de reprise…";
     state.warn = false;
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("agents.restartPilot", { host });
+      const reply = await call("agents.restartPilot", { host, ...(now ? { now: true } : {}) });
       state.busy = null;
-      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
-      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
-      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+      this.pilotRestartDone(host, reply);
       this.readAgents(host, cx);
       cx.notify();
     });
@@ -7582,11 +7614,6 @@ export default class Console extends View {
     const view = state?.view;
     if (!view) return [this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
 
-    const button = (id: string, label: string, act?: (cx: Context) => void) => {
-      const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
-        .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
-      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
-    };
     const idle = !this.agentsWriting(host);
     const toRestart = this.pilotToRestart.has(host);
     const said = this.agentsNote(host, state!.note, state!.warn);
@@ -7594,7 +7621,7 @@ export default class Console extends View {
     if (said) {
       out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(said.warn ? "#2B2414" : "#1A1F2A")
         .child(div().flex_1().min_w_0().text_size(13).text_color(said.warn ? "#F1C25B" : "#C0C6CF").child(said.text))
-        .when(toRestart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+        .when(toRestart, (el) => el.children(this.pilotRestartControls(host, "agents-restart-pilot", idle, (now, cx) => this.restartPilot(host, now, cx)))));
     }
 
     const role = this.agentsRole;

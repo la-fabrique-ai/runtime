@@ -150,7 +150,7 @@ export class SessionStartUnconfirmed extends ForgeError {}
 // `permissionMode` : le mode de la session, `auto` par défaut.
 export async function startSession(
   ctx: Context, m: { name: string }, task: string | null, instruction: string,
-  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string; resumeId?: string } = {},
+  opts: { cwd?: string; timeoutMs?: number; permissionMode?: PermissionMode; profile?: AgentProfile; sessionId?: string; resumeId?: string; keepMessages?: boolean } = {},
 ): Promise<void> {
   if (opts.sessionId !== undefined && opts.resumeId !== undefined) throw new ForgeError("a session either starts with its id or resumes one, not both");
   const t = opts.timeoutMs;
@@ -161,7 +161,8 @@ export async function startSession(
     // Leur échec est sans importance : il n'y avait peut-être pas de session.
     await hc("hc kill", ["kill", SESSION]);
     await hc("hc rm", ["rm", SESSION]);
-    await clearMessages(ctx, m.name, { timeoutMs: t });
+    // Les messages en attente du Pilote sont gardés (T-31) : la session neuve les lit, une fois.
+    if (!opts.keepMessages) await clearMessages(ctx, m.name, { timeoutMs: t });
     // En aiuser, le texte sur stdin : root n'écrit pas dans le home de l'agent.
     await mustSucceed("write the instruction", inTime(`write the instruction in ${m.name}`, t,
       writeAsAgent(ctx, m.name, INSTRUCTION_PATH, instruction, { timeoutMs: t })));

@@ -117,7 +117,7 @@ raw to a terminal.
 The optional `conversation` field identifies the Claude session that produced
 the messages. It stays the same across reads, including an empty first journal.
 Starting a fresh session with `forge pilot <ticket> --fresh` or restarting the
-Pilot gives it a new UUID even if hc reuses its terminal address. Typing
+Pilot (by the host at its pause, or the console's button) gives it a new UUID even if hc reuses its terminal address. Typing
 `/clear` in the Pilot terminal also starts a new conversation. Using `/resume`
 there switches to the UUID of the conversation you resume.
 `forge` omits the field when it cannot identify the session. Older v1 readers

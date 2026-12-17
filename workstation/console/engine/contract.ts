@@ -416,8 +416,10 @@ export interface Payloads {
   /** target: pilot, dev, qa, a ticket (T-3: both its roles) or T-3/dev, T-3/qa. profile null: back to the role's
    * (a ticket) or to Claude Code with its defaults (a role). */
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
-  /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
-  "agents.restartPilot": OnHost;
+  /** Start the Pilot's session anew, so that it takes its setting. By default the host does it at the Pilot's next
+   * pause (`waiting: true` in the answer: nothing is cut, a message waiting for it is kept); `now: true` cuts at
+   * once, the conversation starts over, a waiting message is kept too. */
+  "agents.restartPilot": OnHost & { now?: boolean };
   /** The project's launch list (launch.read): null when it has none, and Voir is then greyed. */
   "launch.read": OnHost;
   /** Write the launch list (launch.write), checked by the host's schema first; null removes it. */
@@ -501,7 +503,7 @@ export interface Results {
   "agents.read": AgentsView;
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
-  "agents.restartPilot": null;
+  "agents.restartPilot": { waiting: boolean };
   /** The list as the host keeps it after the read or the write. `previewMain`: the command that previews the
    * project's base branch (forge preview --main), with its forge and host; only when the project has a list. */
   "launch.read": { launch: LaunchList | null; previewMain?: string[] };

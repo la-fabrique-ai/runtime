@@ -167,9 +167,10 @@ export async function openPilot(forge: Forge, id: string, fresh: boolean): Promi
   return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh } : {}) }, { pilot: true })).warnings;
 }
 
-/** The Pilot's session anew, on no ticket, with its setting. */
-export async function restartPilot(forge: Forge): Promise<Warning[]> {
-  return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
+/** The Pilot's session anew, on no ticket, with its setting: at its next pause, or at once (`now`). */
+export async function restartPilot(forge: Forge, now: boolean): Promise<{ waiting: boolean; warnings: Warning[] }> {
+  const { data, warnings } = await call(forge.host, "pilot.start", now ? { fresh: true } : { fresh: true, atRest: true }, { pilot: true });
+  return { waiting: data.waiting === true, warnings };
 }
 
 const SYNC_TIMEOUT_MS = 170_000;
