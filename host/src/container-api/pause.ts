@@ -103,11 +103,12 @@ async function lookAndPause(ctx: Context, to: string, asked: PauseOwner): Promis
   let conversation = held === null ? null : (marks.at(-1)?.id ?? null);
   let dead = false;
   if (inst.status === "Running" && held !== null) {
-    if (conversation === null) return { paused: false, waiting: `${held.subtask} in progress, with a tool whose conversation forge cannot resume: it pauses when its mission ends` };
+    // L'état de la session se lit d'abord, quel que soit l'outil : une session morte est au repos même sans conversation.
     const state = await sessionState(ctx, to, { timeoutMs: STATUS_MS });
     // Une session sortie, perdue ou absente est au repos : rien ne travaille, la pause se fait tout de suite. Il n'y a
     // plus de conversation à reprendre : à la reprise, l'orchestrateur relance la mission comme pour une session perdue.
     if (DEAD_SESSION.has(state)) dead = true;
+    else if (conversation === null) return { paused: false, waiting: `${held.subtask} in progress, with a tool whose conversation forge cannot resume: it pauses when its mission ends` };
     else if (state !== "idle") return { paused: false, waiting: `${held.subtask} in progress, its session ${state}` };
   }
   if (dead) conversation = null;

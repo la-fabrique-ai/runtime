@@ -157,6 +157,18 @@ test("a tool whose conversation forge cannot resume is paused only when its miss
   assert.equal(instance(E1).status, "Stopped");
 });
 
+test("a tool without a resumable conversation is at rest once its session is gone: it pauses at once", async () => {
+  for (const state of ["exited", "lost", "none"]) {
+    busy(null);
+    sessions[E1] = state;
+    await humanPause(ctx, p, journal, E1, { sleep: async () => assert.fail(`a ${state} session has nothing to wait for`) });
+    assert.equal(instance(E1).status, "Stopped");
+    assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, null);
+    await humanResume(ctx, cfg, p, journal, E1);
+    assert.equal(instance(E1).status, "Running");
+  }
+});
+
 test("resume starts the executor and its agent goes on in its own conversation; the marks go", async () => {
   busy();
   instance(E1).status = "Stopped";
