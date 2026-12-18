@@ -14,5 +14,14 @@ export type ReplaceOptions = { host?: string; json?: boolean };
 export async function cmdTicketReplace(ctx: Context, id: string | undefined, opts: ReplaceOptions = {}): Promise<number> {
   if (id === undefined || !isTicketId(id)) throw new ForgeError(USAGE);
   const host = await selectHost(ctx, opts.host);
+  // Le geste relance la QA et la relecture : il demande, et un non (ou aucun terminal) ne fait rien. `--json` est
+  // l'appel d'un programme : il n'a pas de terminal à qui demander, il envoie.
+  if (!opts.json) {
+    const yes = await ctx.prompt.confirm(`Replace the stack of ${id} on its base and run its QA and review again? Its QA and review start over.`);
+    if (yes !== true) {
+      ctx.out("Nothing replaced.");
+      return 1;
+    }
+  }
   return sendRequest(ctx, host, "ticket.replace", { id }, { json: opts.json }, (r) => said("ticket.replace", r));
 }

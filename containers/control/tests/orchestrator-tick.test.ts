@@ -4461,6 +4461,8 @@ test("a recheck that rendered nothing in time is released and counts as replace;
   await tick({ ...late, now: () => Date.now() + 30 * 60_000 });
   assert.equal((await late.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(late.host.executors[0]!.mission, null);
+  // The released examination no longer holds the top: the same turn replaces the whole stack.
+  assert.deepEqual(late.host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
   const gone = await exam();
   await gone.tickets.setTicketStatus({ id: "T-2", status: "dev" });
   await turn(gone);
@@ -4477,6 +4479,23 @@ test("a recheck held by a paused executor is not expired into replace: it is sai
   assert.equal(c.host.executors[0]!.mission?.kind, "recheck");
   assert.equal((await execNotes(c.tickets, "[forge recheck] result")).length, 0);
   assert.ok(r.problems.some((p) => p.ticket === "T-2" && p.code === "notice"), JSON.stringify(r.problems));
+});
+
+// T-56.8 : un ticket renvoyé en QA par une note de retour (le geste de l'humain) est replacé au tour suivant, même
+// quand l'hôte dit sa pile `current` (en retard, sans conflit) ; sans cette note, la QA part sur la pile telle quelle.
+test("back to QA by the human's replace: the next turn replaces the stack, then the QA starts; a plain qa ticket behind is not replaced", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  replacedByProgram(host);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: null, text: "[forge replay] T-2 goes back to QA: the human asked for the stack to be replaced on its base, the stack is replaced first.\n" });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  assert.equal(host.assigned.at(-1)?.mission.kind, "qa");
+  const plain = await finished("qa");
+  plain.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  await turn(plain);
+  assert.deepEqual(plain.host.replacedBranches, []);
 });
 
 test("no recheck while a question of the developer waits for the human", async () => {
