@@ -5,7 +5,7 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
-import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
@@ -3188,20 +3188,219 @@ export function runningName(container: string): string {
   return executor ? `Exécuteur ${executor[1]}` : container;
 }
 
-async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
+// ---------------------------------------------------------------- the engine that stays open (T-54.2)
+// A mod can run a program and read or write a file, not talk to a running program. So the engine is started once,
+// detached (`engine.sh serve <dir>`), and each request is a file in <dir> that the engine answers with another
+// (engine/spool.ts says the names and shapes; tests/console-engine-link.test.ts runs this side against the real
+// engine). The engine stops by itself when no copy of the screen has beaten for a while.
+
+export type LinkIO = {
+  exec(command: string, args: string[], timeout: number): Promise<void>;
+  read(path: string): Promise<string | null>;
+  write(path: string, text: string, expected: string | null): Promise<void>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+};
+/** What an ask came to: the engine's reply; no answer in time; lost with the engine (a write may have happened); or never sent. */
+export type Asked = { reply: unknown } | { timedOut: true } | { lost: true } | { down: true };
+type Wait = { reply: unknown } | { timedOut: true } | { died: true; taken: boolean };
+
+const LINK = { aliveStaleMs: 7000, pollMs: 30, startWaitMs: 8000, retryAfterFailureMs: 10000, checkEvery: 10 };
+export const RELAUNCHED = "Le moteur de la console s’était arrêté : un autre a été lancé.";
+export const ENGINE_LOST = "Le moteur s’est arrêté pendant l’envoi : le résultat n’est pas connu.";
+export const ENGINE_LOST_READ = "Le moteur s’est arrêté avant de répondre. Réessayez.";
+export const ONE_BY_ONE = "Le moteur de la console n’a pas pu rester ouvert : chaque lecture lance un programme, et sera plus lente.";
+
+const jsonOf = (text: string | null): Record<string, unknown> | null => {
+  try {
+    const v: unknown = text === null ? null : JSON.parse(text);
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch { return null; }
+};
+
+/**
+ * One copy's link to the console's engine. States: `closed` (never looked), `starting` (the engine was asked to start),
+ * `open` (its heartbeat is fresh), `dead` (it was seen up and went silent, or would not start). A death is said once,
+ * by `say`, when another engine (this copy's launch, or a sister copy's) replaces it.
+ */
+export class EngineLink {
+  state: "closed" | "starting" | "open" | "dead" = "closed";
+  token: string | null = null;
+  private launching: Promise<boolean> | null = null;
+  private failedAt = -Infinity;
+  private counter = 0;
+  private beaten: string | null = null;
+
+  private readonly io: LinkIO;
+  private readonly dir: string;
+  private readonly engine: string;
+  readonly view: string;
+  private readonly say: (text: string) => void;
+
+  constructor(io: LinkIO, dir: string, engine: string, view: string, say: (text: string) => void = () => {}) {
+    this.io = io;
+    this.dir = dir;
+    this.engine = engine;
+    this.view = view;
+    this.say = say;
+  }
+
+  private file = (name: string) => `${this.dir}/${name}`;
+
+  /** The token of the engine that is up, or null. A token that is not the one known is a replacement: said once. */
+  private async look(): Promise<string | null> {
+    const alive = jsonOf(await this.io.read(this.file("engine.alive")).catch(() => null));
+    const fresh = alive !== null && typeof alive.token === "string" && typeof alive.at === "number" && this.io.now() - alive.at <= LINK.aliveStaleMs;
+    if (!fresh) {
+      if (this.state === "open") this.state = "dead";
+      return null;
+    }
+    const token = alive.token as string;
+    if (this.token !== null && this.token !== token) this.say(RELAUNCHED);
+    this.token = token;
+    this.state = "open";
+    return token;
+  }
+
+  /** The engine is up (started if it was not): false when it could not be, and is not tried again for a while. */
+  async ensure(): Promise<boolean> {
+    if (await this.look() !== null) return true;
+    if (this.io.now() - this.failedAt < LINK.retryAfterFailureMs) return false;
+    this.launching ??= this.launch().finally(() => { this.launching = null; });
+    return this.launching;
+  }
+
+  private async launch(): Promise<boolean> {
+    this.state = "starting";
+    try { await this.io.exec("sh", [this.engine, "serve", this.dir], 15000); } catch { /* seen below: it is up or it is not */ }
+    const until = this.io.now() + LINK.startWaitMs;
+    while (this.io.now() < until) {
+      if (await this.look() !== null) return true;
+      await this.io.sleep(50);
+    }
+    this.state = "dead";
+    this.failedAt = this.io.now();
+    return false;
+  }
+
+  private async wait(id: string, token: string, deadline: number): Promise<Wait> {
+    const reply = async () => {
+      const res = jsonOf(await this.io.read(this.file(`res-${id}.json`)).catch(() => null));
+      return res !== null && res.id === id && "reply" in res ? { reply: res.reply } : null;
+    };
+    for (let n = 1; ; n++) {
+      const got = await reply();
+      if (got !== null) return got;
+      if (this.io.now() >= deadline) return { timedOut: true };
+      if (n % LINK.checkEvery === 0 && await this.look() !== token) {
+        // The engine this request was for is gone (or replaced): its last word first, then whether it ever took the request.
+        const late = await reply();
+        if (late !== null) return late;
+        return { died: true, taken: await this.io.read(this.file(`req-${id}.json`)).catch(() => null) === null };
+      }
+      await this.io.sleep(LINK.pollMs);
+    }
+  }
+
+  /**
+   * One request, several may be in flight. A read whose engine dies is sent again to the next one (once); a write that the
+   * dead engine had taken is `lost` (it may have happened), one it never took is sent again.
+   */
+  async ask(action: string, payload: unknown, opts: { write: boolean; timeoutMs: number }): Promise<Asked> {
+    const deadline = this.io.now() + opts.timeoutMs;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!await this.ensure()) return { down: true };
+      const token = this.token!;
+      const id = `${this.view}-${++this.counter}`;
+      try {
+        await this.io.write(this.file(`req-${id}.json`), JSON.stringify({ v: 1, id, engine: token, action, payload }), null);
+      } catch { return { down: true }; } // nothing was written: the request was never sent
+      const out = await this.wait(id, token, deadline);
+      if ("reply" in out || "timedOut" in out) return out;
+      if (opts.write && out.taken) return { lost: true };
+    }
+    return { lost: true };
+  }
+
+  /** This copy's heartbeat: while one is fresh the engine stays; each copy has its own file, so none ever disputes another's. */
+  async beat(): Promise<void> {
+    const text = String(this.io.now());
+    try {
+      await this.io.write(this.file(`beat-${this.view}`), text, this.beaten);
+      this.beaten = text;
+    } catch {
+      this.beaten = await this.io.read(this.file(`beat-${this.view}`)).catch(() => null); // the next beat writes over what is there
+    }
+  }
+}
+
+let link: EngineLink | null = null;
+let timer: { after(ms: number, handler: (cx: any) => void): unknown } | null = null;
+let oneShot = false;
+let toldOneByOne = false;
+
+/** Tests of the screen run their own engine, one action per call (`engine.sh <action>`), as before. */
+export function useOneShotEngine(): void { oneShot = true; }
+
+function engineLink(): EngineLink {
+  if (link === null) {
+    const io: LinkIO = {
+      exec: async (command, args, timeout) => { await exec(command, args, { timeout }); },
+      read: (path) => readTextFile(path),
+      write: async (path, text, expected) => { await writeTextFile(path, text, expected); },
+      now: () => Date.now(),
+      sleep: (ms) => new Promise<void>((resolve) => { if (timer) timer.after(ms, () => resolve()); else void exec("/bin/sleep", [String(ms / 1000)]).then(() => resolve(), () => resolve()); }),
+    };
+    // Said by the page's copy only: the other copies see the same death and keep quiet.
+    const say = (props() as { part?: string }).part === undefined || (props() as { part?: string }).part === "page"
+      ? (text: string) => { notify({ title: "Console", body: text, level: "warning" }); } : () => {};
+    const { engine } = props() as { engine: string };
+    link = new EngineLink(io, `${appHome()}/engine`, engine, Math.random().toString(36).slice(2, 10), say);
+  }
+  return link;
+}
+
+/** Called from `init` of every copy: gives the link its timer, and beats while the console is open. */
+function keepEngineOpen(cx: Pick<Context, "timer">, open: boolean): void {
+  if (oneShot) return;
+  timer = cx.timer as unknown as typeof timer;
+  const l = engineLink();
+  cx.timer.every(2000, () => { void l.beat(); });
+  void l.beat();
+  if (open) void l.ensure(); // the page opens it: the first read does not wait for it to start
+}
+
+/** The engine's answer text for an action, or the error it comes to; one-shot when the engine cannot stay open. */
+async function runEngine(action: Action, payload: unknown, timeout: number, write: boolean): Promise<{ stdout: string } | { error: { code: string; message: string } }> {
+  if (!oneShot) {
+    const asked = await engineLink().ask(action, payload, { write, timeoutMs: timeout });
+    if ("reply" in asked) return { stdout: JSON.stringify(asked.reply) };
+    if ("timedOut" in asked) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
+    if ("lost" in asked) return { error: write ? { code: "outcome_unknown", message: ENGINE_LOST } : { code: "failed", message: ENGINE_LOST_READ } };
+    if (!toldOneByOne) {
+      toldOneByOne = true;
+      notify({ title: "Console", body: ONE_BY_ONE, level: "warning" });
+    }
+  }
   const started = Date.now();
-  const timeout = engineTimeout(action, typeof (payload as { host?: unknown }).host === "string");
-  const write = WRITES.includes(action);
-  let stdout: string;
   try {
     const { engine } = props() as { engine: string };
-    ({ stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout }));
+    const { stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout });
+    return { stdout };
   } catch {
     // exec rejects on its timeout as on any failure to run: the time spent tells them apart.
     if (Date.now() - started >= timeout - 1000) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
     // A write whose process could not be run or was killed may still have happened: its result is not known.
     return { error: write ? { code: "outcome_unknown", message: UNREADABLE_WRITE } : { code: "failed", message: "Console n’a pas pu lire la réponse de son moteur." } };
   }
+}
+
+async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
+  const timeout = engineTimeout(action, typeof (payload as { host?: unknown }).host === "string");
+  const write = WRITES.includes(action);
+  const ran = await runEngine(action, payload, timeout, write);
+  if ("error" in ran) return { error: ran.error } as Reply<A>;
+  const stdout = ran.stdout;
   let reply: unknown;
   try {
     reply = JSON.parse(stdout);
@@ -3449,6 +3648,7 @@ export default class Console extends View {
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
+    keepEngineOpen(cx, drawsPage(this.part));
     this.planScroll = planScrollFor(this.part);
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
