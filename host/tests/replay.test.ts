@@ -425,11 +425,11 @@ test("le sommet de la branche est déjà dans le socle : sans objet, même si la
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
 });
 
-// T-72.5, règle 6 : une branche sans commit propre, dont la base a avancé, comptait pour fusionnée (la
+// T-72.2, règle 6 : une branche sans commit propre, dont la base a avancé, comptait pour fusionnée (la
 // sous-tâche ne pouvait plus s'annuler, et le ticket pouvait se dire fusionné sans son dernier commit).
 test("une branche sans commit propre n'est pas fusionnée, même si la base a avancé", async () => {
   const s = scenario("no-own", { file: "n.txt", text: "n\n" }, []);
   setBuilt(s.branch, main1);
   const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
-  assert.notEqual(r.kind, "no-object");
+  assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
 });
