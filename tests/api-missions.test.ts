@@ -2194,12 +2194,25 @@ test("a git still running in the executor: no lock touched, nothing prepared, th
 // ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
 const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
 const QUICK = { looks: 4, everyMs: 1 };
+// T-69 : QUICK n'accorde que looks × everyMs × 1,5 = 6 ms d'horloge réelle avant la coupure par le temps de la garde ;
+// une machine lente la franchissait avant les regards. Ces tests éprouvent le nombre de regards, pas la borne en temps
+// (testée plus bas, avec son horloge) : l'horloge est figée, la coupure par le temps ne peut pas tomber, le nombre de regards décide.
+async function withFrozenClock<T>(run: () => Promise<T>): Promise<T> {
+  const realNow = Date.now;
+  const frozen = realNow();
+  Date.now = () => frozen;
+  try {
+    return await run();
+  } finally {
+    Date.now = realNow;
+  }
+}
 
 test("a read by forge running while the guard looks does not stop the preparation: it looks again, then clears", async () => {
   setup();
   psQueue[E1] = ["    1 bash\n    1 git\n", "    2 git\n", "    0 ps\n"];
   locksRemoved[E1] = [".git/index.lock"];
-  assert.deepEqual(await clearStaleLocks(ctx, E1, "web", QUICK), [".git/index.lock"]);
+  assert.deepEqual(await withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), [".git/index.lock"]);
   assert.equal(psCalls(), 3);
 });
 
@@ -2207,19 +2220,19 @@ test("a read by forge running while the guard looks does not stop the preparatio
 test("a young git still there at the last look: refused as probably a read, nothing cleared, bounded looks; an old one is refused at the first", async () => {
   setup();
   processes[E1] = "    1 git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
   assert.equal(psCalls(), QUICK.looks);
   assert.equal(lockScripts().length, 0);
   // Un git jeune au premier regard, vieux au suivant (l'agent en a un qui dure) : un vrai git.
   setup();
   psQueue[E1] = ["    1 git\n"];
   processes[E1] = "   99 git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
   assert.equal(lockScripts().length, 0);
   // Un git sans âge lisible compte pour vieux.
   setup();
   processes[E1] = "git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
   assert.equal(psCalls(), 1);
 });
 
