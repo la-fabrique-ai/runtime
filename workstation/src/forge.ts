@@ -77,7 +77,7 @@ type LaptopOptions = {
   // forge ticket <id> follow-up accept|refuse.
   proposal?: string;
 };
-type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
+type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; appId?: string; branch?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The commands that reach a forge host: the shared connection is opened first, once, without the
@@ -129,7 +129,9 @@ async function dispatch(
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project":
-      if (a === "app-link" || a === "app-key") return cmdContributorApp(ctx, a, positionals.slice(2), { host: laptop.host, json: relay.json });
+      if (a === "app-link" || a === "app-key" || a === "app-check") {
+        return cmdContributorApp(ctx, a, positionals.slice(2), { host: laptop.host, json: relay.json, appId: relay.appId, branch: relay.branch });
+      }
       return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
     case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions });
@@ -229,6 +231,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       agent: { type: "string" },
       by: { type: "string" }, proposal: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
+      "app-id": { type: "string" }, branch: { type: "string" },
       "params-file": { type: "string" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean" },
@@ -276,6 +279,9 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
     throw new ForgeError("--title and --body-file only go with relay, on the contributor's dev VM: forge-host relay pr <task> --title <text> --body-file <file>");
   }
+  if ((values["app-id"] !== undefined || values.branch !== undefined) && !(cmd === "project" && positionals[1] === "app-check")) {
+    throw new ForgeError("--app-id and --branch only go with project app-check: forge project app-check <owner>/<name> --app-id <number>");
+  }
   if (values.by !== undefined && cmd !== "call") throw new ForgeError("--by only goes with call: forge call <verb> --by <name>");
   if (values["params-file"] !== undefined && cmd !== "call") throw new ForgeError("--params-file only goes with call: forge call ticket.read --params-file <file|->");
   if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
@@ -308,7 +314,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     by: values.by, paramsFile: values["params-file"], proposal: values.proposal,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },
+    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, appId: values["app-id"], branch: values.branch },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 

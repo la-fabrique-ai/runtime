@@ -9,6 +9,7 @@
   rest is copied into the control (`tests/import-rule.test.ts`).
 - **Critical files to review:**
   - `src/contributor/app-link.ts` — the closed list of the App's permissions and the creation link.
+  - `src/contributor/ready.ts`, `src/contributor/relay-ready-main.ts` — what runs inside the relay container: the App's token, the reading of GitHub, the closed answer.
   - `src/safe-text/` — the whole folder: the text boundaries.
   - `src/workstation-api/briefs-archive.ts` — the hardened reader of a briefs archive.
   - `src/workstation-api/preview-env.ts` — what a preview environment file may be named, and its variables.

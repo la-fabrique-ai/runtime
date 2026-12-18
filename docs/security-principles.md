@@ -133,7 +133,12 @@ one of those places, it is said in the report and a human reviews it.
     forge user reads inside any container, so this is not a boundary against
     that user; and a branch pushed into the repository starts its CI with the
     secrets that CI exposes.
+    The readiness check runs *in* the relay container: the App's token is made
+    there and never leaves it, and the host accepts from it only a closed form
+    (codes, never a text it would show).
     *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
+    `host/src/commands/team/relay-ready.ts`, `shared/src/contributor/ready.ts` and
+    `relay-ready-main.ts` (what runs in the relay container),
     `host/src/services/egress/proxy.ts` (the fixed relay rule),
     `host/src/services/incus/objects.ts` (the relay's ACL and profile).
 

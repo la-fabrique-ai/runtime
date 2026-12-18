@@ -63,6 +63,8 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     the token kept in a private file next to the configuration
   team relay-key [check]            Called by forge project app-key: the contributor mode's GitHub App key on stdin,
                                     into the relay container (never an argument; check: is a key there)
+  team relay-ready                  Called by forge project app-check: is this repository ready for contributor mode (request on stdin,
+                                    answered by the relay container; no key or token comes out)
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
   relay pr <task> --title <text> --body-file <file|->
   relay comment <pr> --body-file <file|->

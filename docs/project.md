@@ -741,9 +741,8 @@ not have.
 ### Contributor mode
 
 A repository can be set so that the team publishes its own pull requests, with a
-GitHub App of your organisation. `forge project app-link` and
-`forge project app-key` are its first steps (the link that creates the App, and
-the App's key sent to the host); the per-repository setting comes next. See
+GitHub App of your organisation. `forge project app-link`,
+`forge project app-key` and `forge project app-check` are its first steps (the link that creates the App, the App's key sent to the host, and the check that a repository is ready); the per-repository setting comes next. See
 [Contributor mode](contributor.md).
 
 ### The working clone

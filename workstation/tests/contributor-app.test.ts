@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { appKey, appLink } from "../src/commands/project/contributor-app.ts";
+import { appCheck, appKey, appLink } from "../src/commands/project/contributor-app.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 
 let dir: string;
@@ -66,4 +66,24 @@ test("an older host, a link instead of a file, or an unreadable file: refused, n
   await assert.rejects(appKey(c, link, {}), (e: Error) => /not a regular file/.test(e.message) && !e.message.includes("SECRETBODY"));
   await assert.rejects(appKey(c, join(dir, "missing.pem"), {}), /cannot read/);
   assert.equal(c.calls.length, 0);
+});
+
+const ready = (o: object) => ({ match: "'relay-ready'", stdout: `${JSON.stringify({ version: 1, ...o })}\n` });
+
+test("app-check sends the request on stdin, prints each refusal with its remedy, and exits 1; ready exits 0", async () => {
+  const seen: string[] = [];
+  const refused = fakeContext({ rules: [hello(["contributor.relay-ready"]), { ...ready({ ready: false, repository: "o/r", branch: "main", refusals: [{ code: "no-ruleset", cause: "no ruleset requires a pull request on main", remedy: "create a ruleset" }] }), respond: (o) => { seen.push(o?.input ?? ""); } }] });
+  assert.equal(await appCheck(refused, "o/r", { appId: "123", branch: "main" }), 1);
+  assert.deepEqual(JSON.parse(seen[0]), { repository: "o/r", branch: "main", appId: "123" });
+  assert.ok(refused.out_lines.some((l) => l.includes("not ready")));
+  assert.ok(refused.out_lines.some((l) => l.includes("To fix: create a ruleset")));
+  const fine = fakeContext({ rules: [hello(["contributor.relay-ready"]), ready({ ready: true, repository: "o/r", branch: "main", refusals: [] })] });
+  assert.equal(await appCheck(fine, "o/r", {}), 0);
+});
+
+test("app-check on an older host or with a bad repository is refused, and nothing is sent", async () => {
+  const old = fakeContext({ rules: [hello([])] });
+  await assert.rejects(appCheck(old, "o/r", {}), /forge update/);
+  assert.ok(!old.calls.some((c) => c.join(" ").includes("relay-ready")));
+  await assert.rejects(appCheck(fakeContext({}), "not-a-repo", {}), /<owner>\/<name>/);
 });

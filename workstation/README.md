@@ -6,7 +6,7 @@
 - **What it may import:** `shared/`, `node:*` and `@clack/prompts`, the only dependency it declares,
   imported by `src/ui/clack-prompt.ts` alone (`tests/import-rule.test.ts`).
 - **Critical files to review:**
-  - `src/commands/project/contributor-app.ts` — sends the GitHub App's key to the host: stdin only, never shown.
+  - `src/commands/project/contributor-app.ts` — sends the GitHub App's key to the host (stdin only, never shown) and asks whether a repository is ready.
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
   - `src/services/install/host-cert.ts` — signs the host key with the human's key through the agent, and writes the
