@@ -3027,7 +3027,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -3067,7 +3067,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "tickets.followUp", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "tickets.followUp", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3088,7 +3088,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp") return data === null;
   if (action === "agents.restartPilot") return isRecord(data) && typeof data.working === "boolean";
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
@@ -3508,6 +3508,9 @@ export default class Console extends View {
   requestError = "";
   /** The ticket whose Close was pressed once (the next press confirms), or whose cancellation is on its way. */
   closing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  /** T-56: the human asks for the replacement of a ticket in review (ticket.replace); a first press asks, the second sends. */
+  replacing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  replaceError = "";
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
   /** T-48: the human cancels a sub-task under way: which one, its reason typed, then a yes (ticket.cancel-subtask). */
@@ -4457,6 +4460,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.replacing = null;
+    this.replaceError = "";
     this.cancelSub = null;
     this.cancelSubError = "";
     this.prioritizing = null;
@@ -10375,6 +10380,7 @@ export default class Console extends View {
       h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
       .when(this.cancelSubtaskControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.cancelSubtaskControl(key, this.requestedHost, live)!))
       .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
+      .when(this.replaceControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.replaceControl(key, this.requestedHost, live)!))
       .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
       : this.header("issues", this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
@@ -10424,6 +10430,57 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /**
+   * Replace (T-56), beside Priority: a ticket in review that forge left where it was (what arrived on its base does not
+   * touch it) goes back to the replacement and the QA (ticket.replace, the human's gesture, never Pilot's). A first press
+   * asks, the second sends: the QA runs again.
+   */
+  replaceControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    if (!issue || issue.key !== key || (issue.status !== "À relire" && issue.status !== "PR à fusionner")) return undefined;
+    const mine = this.replacing && this.replacing.key === key && (host === undefined || this.replacing.host === host) ? this.replacing : null;
+    const button = (id: string, label: string, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
+        .border_color("#262A33").bg("#20242D").text_size(13.5).font_semibold().text_color("#C0C6CF").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    if (mine?.phase === "sending") return h_flex().flex_none().child(button("ticket-replace", "Replacement…"));
+    if (mine?.phase === "confirm") {
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#C0C6CF").child(`Replacer ${key} ? Sa pile est replacée sur sa base, puis la QA repasse.`))
+        .child(button("ticket-replace-confirm", "Oui, replacer", (cx) => this.replaceTicket(key, host, cx)))
+        .child(button("ticket-replace-keep", "Non", (cx) => { this.replacing = null; cx.notify(); }));
+    }
+    return h_flex().flex_none().items_center().gap(10)
+      .when(this.replaceError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.replaceError)))
+      .child(button("ticket-replace", "Replacer la pile", (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
+        this.replacing = { key, host: project, phase: "confirm" }; this.replaceError = ""; cx.notify();
+      }));
+  }
+
+  /** The confirmed Replace: ticket.replace, then the ticket read again, whatever the answer. */
+  replaceTicket(key: string, host: string | undefined, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.replacing?.key !== key || this.replacing.phase !== "confirm") return void cx.notify();
+    const target = this.replacing.host;
+    // The project is the one of the first click: a reading that names another one since makes the confirmation void.
+    if (this.ticketProject() !== target) { this.replacing = null; return void cx.notify(); }
+    this.replacing = { key, host: target, phase: "sending" };
+    this.replaceError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.replace", { issueKey: key, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.replacing = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.replaceError = "Forge n’a pas confirmé le replacement : la console relit le ticket.";
+      else if ("error" in reply) this.replaceError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      cx.notify();
+    });
   }
 
   /** The sub-tasks the human can still cancel on this page (ready or under way), each with the ones stacked on it. */

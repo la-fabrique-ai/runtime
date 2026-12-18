@@ -281,6 +281,11 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.cancel", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
+      // Le geste de l'humain (T-56) : un ticket relu repasse par le replacement, puis la QA.
+      "tickets.replace": async ({ issueKey }) => {
+        const { warnings } = await gesture(forge, "ticket.replace", { id: id(issueKey) });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });

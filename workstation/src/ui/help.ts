@@ -109,6 +109,10 @@ Work
   ticket <id> priority <0-4> [--json] [--host <name>]
                                     Change a ticket's priority (1 the most urgent, 4 the least, 0 none): it
                                     counts at the next hand-out
+  ticket <id> replace [--json] [--host <name>]
+                                    Put a ticket in review back on the QA path: its stack is replaced on its
+                                    base, then the QA runs again (forge leaves a ticket where it is when what
+                                    arrived on the base does not touch it)
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine

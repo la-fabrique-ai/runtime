@@ -47,6 +47,7 @@ import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
 import { cmdTicketFollowUp } from "./commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
+import { cmdTicketReplace } from "./commands/ticket/replace.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
 import { exitWhenWritten } from "../../shared/src/system/exit.ts";
@@ -153,6 +154,10 @@ async function dispatch(
       if (b === "depend" || b === "undepend") {
         if (positionals.length !== 4) throw new UsageError(`forge ticket <id> ${b} <ticket> [--json] [--host <name>]`);
         return cmdTicketDepends(ctx, a, b, positionals[3], { host: laptop.host, json: relay.json });
+      }
+      if (b === "replace") {
+        if (positionals.length !== 3) throw new UsageError("forge ticket <id> replace [--json] [--host <name>]");
+        return cmdTicketReplace(ctx, a, { host: laptop.host, json: relay.json });
       }
       if (b === "priority") {
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
