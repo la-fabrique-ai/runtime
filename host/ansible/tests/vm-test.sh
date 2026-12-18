@@ -320,6 +320,20 @@ all:
           - "$(cat "$WORK/forge.pub")"
 EOF
 
+# A host certificate from a throwaway authority, so that the certificate tasks of
+# forge_users run (install, check against the served key, removal of the .new
+# file) and the second run proves them idempotent. The key it signs is the one
+# the machine already serves; it is read before provisioning, and devsec must
+# keep it (checked below). The signing leaves the signed file's path in the
+# comment, as on a workstation; only "type blob" goes to Ansible, as forge does,
+# because the role refuses a comment with a slash.
+ssh-keygen -q -t ed25519 -N "" -C "vm-test-ca" -f "$WORK/ca"
+ssh_admin "$SSH_PORT" cat /etc/ssh/ssh_host_ed25519_key.pub > "$WORK/hostkey.pub" \
+  || die "cannot read the host key to sign it"
+ssh-keygen -q -s "$WORK/ca" -I vm-test-host -h -n "$IP" -V -5m:+1d "$WORK/hostkey.pub"
+[ -s "$WORK/hostkey-cert.pub" ] || die "the host key was not signed"
+awk '{print "{\"forge_host_certificate\": \"" $1 " " $2 "\"}"}' "$WORK/hostkey-cert.pub" > "$WORK/host-cert-vars.json"
+
 playbook() { ansible-playbook -i "$WORK/inventory.yml" "$@"; }
 
 # The admin must still log in on a fresh connection: a reused, multiplexed
@@ -330,14 +344,23 @@ admin_still_logs_in() {  # $1 = first|second
 }
 
 echo "vm-test: first run"
-playbook "$REPO/ansible/site.yml"
+playbook "$REPO/ansible/site.yml" -e "@$WORK/host-cert-vars.json"
 # sshd has moved to forge_ssh_port (Lima: it stays behind the forwarded port).
 if [ "$LIMA" -eq 0 ]; then SSH_PORT="$FORGE_SSH_PORT"; fi
 admin_still_logs_in first
+# The certificate tasks ran: the certificate sits beside the key, no .new file is left,
+# and sshd offers it.
+ssh_admin "$SSH_PORT" test -s /etc/ssh/ssh_host_ed25519_key-cert.pub \
+  || die "the host certificate was not installed"
+if ssh_admin "$SSH_PORT" test -e /etc/ssh/ssh_host_ed25519_key-cert.pub.new; then
+  die "the host certificate's .new file was left behind"
+fi
+ssh_admin "$SSH_PORT" sudo sshd -T | grep -q '^hostcertificate /etc/ssh/ssh_host_ed25519_key-cert.pub' \
+  || die "sshd does not offer the host certificate"
 
 echo "vm-test: second run (must change nothing; only changed tasks are shown)"
 ANSIBLE_DISPLAY_OK_HOSTS=false ANSIBLE_DISPLAY_SKIPPED_HOSTS=false \
-  playbook "$REPO/ansible/site.yml" | tee "$WORK/second-run.log"
+  playbook "$REPO/ansible/site.yml" -e "@$WORK/host-cert-vars.json" | tee "$WORK/second-run.log"
 grep -Eq '^vm +: .*changed=0 .*failed=0' "$WORK/second-run.log" \
   || die "the second run changed something (see the tasks above)"
 admin_still_logs_in second
