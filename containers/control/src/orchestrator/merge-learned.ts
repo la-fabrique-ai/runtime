@@ -18,9 +18,7 @@ export async function retireMerged(
   for (const id of ids) {
     const s = subtasks.find((x) => x.id === id);
     if (s === undefined || s.kind !== "implementation") continue;
-    // Déjà `done` (le cas d'une pull request livrée, que `pr-states` note le plus souvent) : aucune mission de
-    // développement ni de replacement ne la tient, l'hôte n'est pas interrogé.
-    if (s.status === "done" || s.status === "cancelled") continue;
+    if (s.status === "cancelled") continue;
     // Les correctifs de la sous-tâche partagent sa branche : leur mission porte sur du code fusionné aussi.
     const mine = new Set([s.id, ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
     const holder = host ? (await host.status()).find((e) => mine.has(e.mission?.subtask ?? ""))?.name : undefined;
@@ -33,6 +31,9 @@ export async function retireMerged(
     for (const r of await tickets.listRuns({ ticket })) {
       if (r.endedAt === null && mine.has(r.subtask ?? "")) await tickets.closeRun({ ticket, id: r.id, outcome: "released" });
     }
+    // Déjà `done` (une pull request livrée, que `pr-states` note le plus souvent) : la sous-tâche reste telle
+    // quelle, mais un correctif vivant sur sa branche garde son exécuteur et son passage, libérés ci-dessus.
+    if (s.status === "done") continue;
     await tickets.setSubtaskStatus({ id: s.id, status: "done", ...(s.reason === "rebase" ? { reason: "rebase" as const } : {}) });
     s.status = "done";
   }
