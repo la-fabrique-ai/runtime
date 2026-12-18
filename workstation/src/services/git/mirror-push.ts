@@ -86,15 +86,18 @@ const why = (r: { stderr: string; code: number; timedOut?: boolean }) =>
 
 // A git run in the human's clone never runs a hook of that clone (a hook, a reference-transaction one
 // included, is code the clone's owner or a checkout could have planted) nor its file-system monitor.
-const safe = (...args: string[]): string[] => ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+// It never asks a program for a password either (core.askPass, and so SSH_ASKPASS, are emptied).
+const safe = (...args: string[]): string[] => ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.askPass=", ...args];
 
 // `gh` sert l'identifiant à git ; la liste est remise à zéro avant (un assistant du clone ne reçoit rien) ;
 // HTTPS seulement ; aucune question au terminal ; aucun hook d'entretien en fond.
 const readOptions = (): string[] => [
   "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
   "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+  // No program asks for a password, and no extra header of the clone's configuration goes to GitHub with `gh`'s token.
+  "-c", "core.askPass=", "-c", "http.extraHeader=",
 ];
-const READ_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
+const READ_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", GIT_ASKPASS: "" };
 
 // Le dépôt vient de l'hôte : le texte qui devient une adresse ne sort pas de la forme owner/repo.
 const urlOf = (ownerRepo: string): string => {
@@ -159,10 +162,19 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
 
   // La poussée : par l'alias de l'hôte, donc sa connexion partagée, sans agent ; `--receive-pack` lance la
   // commande de l'hôte (git y ajoute un chemin, qu'elle ignore). Forcée : le miroir suit GitHub.
+  // An `insteadOf` rule of the clone's configuration would send what was read with the human's credential to
+  // another address: the push goes only where the host's alias says.
+  const target = `ssh://${host.name}/${r.name}`;
+  const resolved = await ctx.exec(safe("ls-remote", "--get-url", target), { cwd: clone });
+  if (resolved.code !== 0) return why(resolved);
+  if (resolved.stdout.trim() !== target) {
+    return `pushing to ${host.name} failed: the git configuration of ${printableText(clone)} rewrites ${printableText(target)} (an insteadOf rule); ` +
+      `remove that rule (git config --show-origin --get-regexp 'url\\..*\\.insteadof'), or ${fallback(r.name)}`;
+  }
   const pushed = await pushCtx.exec([...safe("push"), "--quiet", "--prune", "--force", "--no-verify", "--no-recurse-submodules",
-    `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, `ssh://${host.name}/${r.name}`,
+    `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, target,
     `${NS}/heads/*:refs/heads/*`, `${NS}/tags/*:refs/tags/*`],
-  { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0" } });
+  { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" } });
   if (pushed.code !== 0) {
     if (pushed.timedOut === true) return `pushing to ${host.name} failed: ${why(pushed)}`;
     // Un clone superficiel n'a pas les objets d'un historique entier : l'hôte refuse la mise à jour.
