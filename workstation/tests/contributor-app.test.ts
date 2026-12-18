@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { appCheck, appKey, appLink } from "../src/commands/project/contributor-app.ts";
+import { appCheck, appKey, appLink, appRemove, contributorSetting } from "../src/commands/project/contributor-app.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 
 let dir: string;
@@ -86,4 +86,40 @@ test("app-check on an older host or with a bad repository is refused, and nothin
   await assert.rejects(appCheck(old, "o/r", {}), /forge update/);
   assert.ok(!old.calls.some((c) => c.join(" ").includes("relay-ready")));
   await assert.rejects(appCheck(fakeContext({}), "not-a-repo", {}), /<owner>\/<name>/);
+});
+
+const setting = (o: object) => ({ match: "'contributor'", stdout: `${JSON.stringify({ version: 1, ...o })}\n` });
+
+// Règle 4 : retirer demande ; sans réponse, ou sur un non, rien ne part vers l'hôte.
+test("app-remove asks first: a no, or no terminal, sends nothing to the host", async () => {
+  const no = fakeContext({ rules: [hello(["contributor.setting"]), setting({ removed: true, repositories: [] })], answers: [false] });
+  assert.equal(await appRemove(no, {}), 1);
+  assert.ok(no.err_lines.some((l) => l.includes("Erase the App's key")));
+  assert.ok(!no.calls.some((c) => c.join(" ").includes("'contributor'")));
+  const mute = fakeContext({ rules: [hello(["contributor.setting"]), setting({ removed: true, repositories: [] })] });
+  assert.equal(await appRemove(mute, {}), 1);
+  assert.ok(!mute.calls.some((c) => c.join(" ").includes("'contributor'")));
+});
+
+test("app-remove after a yes sends the removal, says the repositories are back, and tells to uninstall the App", async () => {
+  const seen: string[] = [];
+  const yes = fakeContext({ rules: [hello(["contributor.setting"]), { ...setting({ removed: true, repositories: ["web"] }), respond: (o) => { seen.push(o?.input ?? ""); } }], answers: [true] });
+  assert.equal(await appRemove(yes, {}), 0);
+  assert.deepEqual(JSON.parse(seen[0]), { action: "remove" });
+  assert.ok(yes.out_lines.some((l) => l.includes("Back to delivery by you: web")));
+  assert.ok(yes.out_lines.some((l) => l.includes("uninstall the App")));
+});
+
+test("contributor on: a refusal says cause and remedy and exits 1; a ready repository exits 0; an older host is refused", async () => {
+  const refused = fakeContext({ rules: [hello(["contributor.setting"]), setting({ changed: false, contributor: false, repository: "web", ready: false, refusals: [{ code: "no-ruleset", cause: "no ruleset", remedy: "create a ruleset" }] })] });
+  assert.equal(await contributorSetting(refused, "web", "on", {}), 1);
+  assert.ok(refused.out_lines.some((l) => l.includes("To fix: create a ruleset")));
+  const held = fakeContext({ rules: [hello(["contributor.setting"]), setting({ changed: false, contributor: false, repository: "web", blocked: ["T-7"] })] });
+  assert.equal(await contributorSetting(held, "web", "on", {}), 1);
+  assert.ok(held.out_lines.some((l) => l.includes("T-7")));
+  const fine = fakeContext({ rules: [hello(["contributor.setting"]), setting({ changed: true, contributor: true, repository: "web", ready: true })] });
+  assert.equal(await contributorSetting(fine, "web", "on", { appId: "9" }), 0);
+  const old = fakeContext({ rules: [hello([])] });
+  await assert.rejects(contributorSetting(old, "web", "on", {}), /forge update/);
+  await assert.rejects(contributorSetting(fakeContext({}), "Web!", "on", {}), /takes a repository/);
 });

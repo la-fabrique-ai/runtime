@@ -23,7 +23,8 @@ import { hostReserveBytes } from "./team-memory.ts";
 
 // Ce que le guide lit et écrit. `deployKey` : vrai quand le dépôt en a une ;
 // à l'écriture, vrai la garde, faux la retire, "create" la crée sur l'hôte.
-export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null };
+// `contributor` : se lit seulement ; il ne s'écrit que par `forge team contributor` (après « prêt ? »).
+export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null; contributor?: boolean };
 // `kind`, `disk`, `packages` (#347) : à l'écriture, absents ils restent tels
 // quels (un guide plus ancien) ; `kind: "container"` retire les deux autres.
 export type GuideExecutors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -49,7 +50,7 @@ type Raw = Record<string, unknown>;
 const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Les clés que le guide connaît, par niveau.
-const KNOWN_REPO = ["repo", "deployKey", "base"];
+const KNOWN_REPO = ["repo", "deployKey", "base", "contributor"];
 const KNOWN_EXECUTORS = ["count", "memory", "cpu", "kind", "disk", "packages"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
@@ -91,7 +92,7 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
   if (p === null) return { version: 1, project: null, kept: [], vm, host, bases: {}, read: {}, publicKeys: {}, studio: null };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
-      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base }])),
+      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base, contributor: r.contributor }])),
     executors: { count: p.executors.count, memory: p.executors.memory, cpu: p.executors.cpu, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
     control: { memory: p.control.memory },
   };
@@ -169,6 +170,8 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
   for (const [name, r] of Object.entries(incoming.repositories)) {
     const old = isObject(oldRepos[name]) ? oldRepos[name] as Raw : {};
     const entry: Raw = { ...old, repo: r.repo };
+    // Un autre dépôt GitHub n'hérite pas du mode contributeur : « prêt ? » ne l'a pas vu.
+    if (old.repo !== r.repo) delete entry.contributor;
     if (r.base === null) delete entry.base; else entry.base = r.base;
     if (r.deployKey === false) delete entry.deployKey;
     else if (r.deployKey === true) {

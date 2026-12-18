@@ -512,7 +512,7 @@ test("project.read: the project's size and reading, shaped by its schema; no pro
   const f = { ctx: fakeContext() };
   const a = await rpc(f, { v: 1, verb: "project.read" });
   assert.equal(VERBS["project.read"].result.safeParse(a.data).success, true, JSON.stringify(a));
-  assert.deepEqual(a.data.project.repositories.web, { repo: "o/web", deployKey: false, base: null });
+  assert.deepEqual(a.data.project.repositories.web, { repo: "o/web", deployKey: false, base: null, contributor: false });
   assert.equal(a.data.project.executors.count, 2);
   assert.equal(typeof a.data.host.memoryBytes, "number");
   assert.equal((await rpc(f, { v: 1, verb: "project.read", params: { x: 1 } })).error.code, "usage");

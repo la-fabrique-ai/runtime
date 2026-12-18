@@ -5,4 +5,6 @@ export const CAPABILITIES: readonly string[] = [
   "contributor.relay-key",
   // `forge-host team relay-ready` : « ce dépôt est-il prêt ? », la demande en JSON sur stdin, une ligne de refus avec cause et remède.
   "contributor.relay-ready",
+  // `forge-host team contributor` : le réglage par dépôt (activer après « prêt ? », désactiver, retirer l'App), et `contributor` dans `project-read`.
+  "contributor.setting",
 ];

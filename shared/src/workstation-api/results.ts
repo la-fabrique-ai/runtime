@@ -44,7 +44,7 @@ export const briefsListResult = z.looseObject({
 // l'usage). `deployKey` dit seulement qu'une clé est déclarée. Aucun jeton, aucun chemin de clé.
 export const projectReadResult = z.looseObject({
   project: z.looseObject({
-    repositories: z.record(str, z.looseObject({ repo: str, deployKey: z.boolean(), base: strOrNull })),
+    repositories: z.record(str, z.looseObject({ repo: str, deployKey: z.boolean(), base: strOrNull, contributor: z.boolean().optional() })),
     executors: z.looseObject({ count: z.number(), memory: strOrNull }),
     control: z.looseObject({ memory: strOrNull }),
   }).nullable(),
@@ -180,7 +180,8 @@ export type StatusTicketLine = {
   paused?: PauseLine[];
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
-export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
+// `contributor` : les dépôts en mode contributeur (leurs noms) ; absent sans aucun, et d'un hôte plus ancien.
+export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean; contributor?: string[] };
 
 // Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
 export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });

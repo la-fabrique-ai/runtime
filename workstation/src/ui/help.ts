@@ -58,6 +58,9 @@ Start
   project app-key <key-file>        Contributor mode: send the App's key to the host over SSH, never shown or kept
   project app-check <owner>/<name> [--branch <name>] [--app-id <number>]
                                     Contributor mode: is this repository ready? Each refusal with its cause and remedy
+  project contributor <repository> on|off [--app-id <number>]
+                                    Contributor mode: set it for a repository of the project (on only when it is ready)
+  project app-remove [--yes]        Contributor mode: erase the App's key from the host and put every repository back to delivery by you
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge

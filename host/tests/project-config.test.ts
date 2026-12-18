@@ -148,3 +148,12 @@ test("a repository's base is a branch name, null by default", () => {
   rejects(withBase("a..b"), /project\.repositories\.web\.base/);
   rejects(withBase("stack:T-1"), /project\.repositories\.web\.base/);
 });
+
+// Le mode contributeur est un booléen, faux par défaut (absent de la config lue) : une autre valeur est refusée.
+test("repositories.<name>.contributor: a boolean, absent when false; anything else is refused", () => {
+  assert.equal(parse(proj()).project!.repositories.web.contributor, undefined);
+  assert.equal(parse({ project: { repositories: { web: { repo: "o/web", contributor: true } }, executors: { count: 1 } } }).project!.repositories.web.contributor, true);
+  for (const bad of ["yes", 1, null]) {
+    rejects({ project: { repositories: { web: { repo: "o/web", contributor: bad } }, executors: { count: 1 } } }, /contributor/);
+  }
+});

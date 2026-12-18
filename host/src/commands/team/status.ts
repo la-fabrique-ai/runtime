@@ -72,12 +72,14 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...pauseProblems(members)];
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
+  const contributor = Object.entries(p.repositories).filter(([, r]) => r.contributor).map(([name]) => name);
   if (json) {
-    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}) } satisfies ProjectStatus));
+    ctx.out(JSON.stringify({ members, problems: all, tickets, ...(pilotStale ? { pilotStale: true } : {}), ...(contributor.length > 0 ? { contributor } : {}) } satisfies ProjectStatus));
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
   if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot --fresh (or the console's \"Relancer le Pilote\") gives it a new one.");
+  if (contributor.length > 0) ctx.out(printableText(`contributor mode: ${contributor.join(", ")} (the team publishes its own pull requests)`));
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");

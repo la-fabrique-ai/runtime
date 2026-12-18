@@ -20,7 +20,9 @@ export type ProjectConfig = {
   // laquelle l'hôte rafraîchit seul le miroir d'origine (décision 51).
   // `base` : la branche de base déclarée ; null : la branche par défaut du dépôt,
   // lue chez le distant (repo-base.ts).
-  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null }>;
+  // `contributor` : le dépôt est en mode contributeur (l'hôte publie avec la GitHub App) ; faux : la
+  // livraison par l'humain (absent). Il ne se pose que par `forge project contributor`, après « prêt ? ».
+  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean }>;
   // `kind` : des containers (le défaut) ou des VM Incus où l'agent est root
   // (#347). `packages` : les paquets apt que l'image VM ajoute ; `disk` : la
   // taille du disque racine de la VM, null : celle du profil. Les deux, et
@@ -72,7 +74,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   for (const [name, value] of Object.entries(reposRaw)) {
     const at = `project.repositories.${name}`;
     if (!REPO_NAME.test(name)) throw invalid(at, "a repository name such as web or api-2 ([a-z0-9], dashes)", name);
-    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base"]);
+    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor"]);
     if (typeof r.repo !== "string") throw invalid(`${at}.repo`, "an owner/repo string", r.repo);
     try {
       validateRepo(r.repo);
@@ -89,7 +91,8 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     const base = r.base ?? null;
     if (base !== null && !isGitRef(base)) throw invalid(`${at}.base`, "null or a branch name, such as develop", r.base);
-    repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null };
+    repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null,
+      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }) };
   }
   // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
   const seen = new Map<string, string>();
