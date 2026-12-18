@@ -75,12 +75,12 @@ const shipNow = (ctx: FakeContext, id = "T-1") => cmdShip(ctx, id, { cwd: layout
 // The host's answer to `forge team ticket T-1`: T-1 in human-review, its stack in web.
 const sub = (n: number, text: string, title?: string) => ({ id: `T-1.${n}`, branch: `agent/T-1.${n}`, text, ...(title === undefined ? {} : { title }), pr: null });
 const ticket = (over: Record<string, unknown> = {}): ExecRule => {
-  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, previewed = null, ...rest } = over;
+  const { subtasks = [sub(1, "The API"), sub(2, "The list")], specDir = null, previewed = null, behind, ...rest } = over;
   return {
     match: "'forge-host' 'team' 'ticket' 'T-1'",
     stdout: JSON.stringify({
       id: "T-1", title: "Paginate", status: "human-review",
-      stacks: [{ repository: T, base: "origin/main", specDir, subtasks, previewed }],
+      stacks: [{ repository: T, base: "origin/main", specDir, subtasks, previewed, ...(behind === undefined ? {} : { behind }) }],
       fixes: 0, unfinished: [], spec: null, answers: null, lastQa: null, ...rest,
     }),
   };
@@ -983,4 +983,37 @@ test("a stop knows which branches of the run left and which did not", () => {
   assert.deepEqual(leftOver(steps, 0, []), { pushed: [], notPushed: ["agent/T-1.1", "agent/T-1.2"] });
   assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1"]), { pushed: ["agent/T-1.1"], notPushed: ["agent/T-1.2"] });
   assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1", "agent/T-1.2"]), { pushed: ["agent/T-1.1", "agent/T-1.2"], notPushed: [] });
+});
+
+// T-56, contract: what the host says of the lag and of the "nothing to do" reasons is printed before the signing question, bounded,
+// and refuses nothing. A host that says nothing (an older one, or no lag known) prints nothing about it.
+test("ship says that the stack is behind its base, by how many commits, and the reasons found since the last QA, and still ships", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (over: Record<string, unknown>) => [ticket({ subtasks: [sub(1, "The API")], ...over }), creates("main", "agent/T-1.1", url(1))];
+  const reasons = [{ tip: "abcdef012345", reason: "the renamed helper is not used by this ticket\x1b[2K" }];
+  const said = plainContext({ rules: rules({ behind: 3, nothingToDo: reasons }), answers: [1] });
+  assert.equal(await ship(said), 0);
+  const at = (frag: string) => said.out_lines.findIndex((l) => l.includes(frag));
+  assert.ok(at("3 commits") >= 0 && at("abcdef012345") >= 0, JSON.stringify(said.out_lines));
+  assert.ok(at("3 commits") < at("agent/T-1.1:") && at("abcdef012345") < at("agent/T-1.1:"), "said before the signing list");
+  assert.ok(shippedSent(said) !== null);
+  assert.ok(!said.out_lines.some((l) => CONTROL.test(l) && l.includes("abcdef012345")));
+  // A stack that is not behind and has no reason says nothing of the kind.
+  const quiet = plainContext({ rules: rules({ behind: 0 }), answers: [1] });
+  assert.equal(await ship(quiet), 0);
+  assert.ok(!quiet.out_lines.some((l) => /behind|nothing to do/i.test(l)), JSON.stringify(quiet.out_lines));
+  // A count that is not one (a host that says something else) is not said, and refuses nothing.
+  const odd = plainContext({ rules: rules({ behind: "many" }), answers: [1] });
+  assert.equal(await ship(odd), 0);
+  assert.ok(!odd.out_lines.some((l) => /behind/i.test(l)));
+});
+
+test("ship bounds the reasons it says: twenty lines of three hundred characters", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const many = Array.from({ length: 25 }, (_, i) => ({ tip: `tip${i + 1}`.padEnd(12, "0"), reason: "x".repeat(i === 0 ? 1000 : 5) }));
+  const said = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")], nothingToDo: many }), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  assert.equal(await ship(said), 0);
+  const shown = said.out_lines.filter((l) => /^ {2}tip\d+0+: /.test(l));
+  assert.equal(shown.length, 20);
+  assert.ok(shown.every((l) => l.length <= 2 + 12 + 2 + 300));
 });

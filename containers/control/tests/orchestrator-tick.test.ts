@@ -13,7 +13,7 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
-import type { Arrived, ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import type { Arrived, ExecutorStatus, HostEvent, MissionSpec, Overlap, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, closedSinceVerdict, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
@@ -198,6 +198,15 @@ class FakeHost implements HostApi {
     this.arrivedCalls.push({ base, top, since });
     if (this.failArrived) throw this.failArrived;
     return { tip: "9".repeat(40), advanced: true, commits: 1, files: 1, sharedCount: 0, shared: [], ...this.arrivedReply };
+  }
+  // T-56 : ce que rend `overlap` (les piles que le ticket partage avec d'autres) ; une HostError à lever, sinon.
+  overlapReply: Overlap[] = [];
+  failOverlap: HostError | null = null;
+  overlapCalls: { base: string; top: string; others: string[] }[] = [];
+  async overlap(_repository: string, base: string, top: string, others: string[]): Promise<Overlap[]> {
+    this.overlapCalls.push({ base, top, others });
+    if (this.failOverlap) throw this.failOverlap;
+    return this.overlapReply;
   }
   stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
@@ -1859,6 +1868,29 @@ for (const status of ["human-review", "pr-review"] as const) {
     await tickets.setTicketStatus({ id: "T-2", status });
     await turn({ tickets, host, cursor });
     assert.equal((await rebaseNotes(tickets)).length, 1);
+  });
+}
+
+// T-56, point 7 (information seule) : le compte rendu de relecture dit les tickets ouverts qui changent les mêmes fichiers.
+// Rien n'attend et rien n'est refusé : une panne de l'hôte n'écrit pas la ligne et ne retient pas l'entrée en revue.
+for (const [what, arrange, line] of [
+  ["names the open tickets that share files, in the human's attention", (h: FakeHost) => { h.overlapReply = [{ top: "agent/T-1.1", sharedCount: 3, shared: ["a", "b", "c"] }]; }, true],
+  ["says nothing when no open ticket shares a file", (h: FakeHost) => { h.overlapReply = []; }, false],
+  ["says nothing, and still enters the review, when the host cannot say", (h: FakeHost) => { h.failOverlap = new HostError("down"); }, false],
+] as const) {
+  test(`T-56: the review report ${what}`, async () => {
+    const { tickets, host, cursor } = await inQa();
+    arrange(host);
+    host.qaDone("a", { verdict: "ok", defects: [] }, "ok");
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+    // The question the host got: this stack against the other open one, both on the repository's base.
+    assert.deepEqual(host.overlapCalls.at(-1), { base: "origin/main", top: "agent/T-2.2", others: ["agent/T-1.1"] });
+    const review = (await tickets.listComments({ ticket: "T-2" })).comments.find((c) => c.text.startsWith("[forge review]"))!;
+    const attention = review.text.slice(review.text.indexOf("## Needs your attention"), review.text.indexOf("## What was done"));
+    assert.equal(attention.includes("T-1 (3 files)"), line, review.text);
+    // Nothing waits for it: the other ticket keeps its status.
+    assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
   });
 }
 

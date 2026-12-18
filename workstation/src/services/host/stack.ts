@@ -27,6 +27,9 @@ export type TicketStack = {
   // #380: the proofs left for the human (`V<n>: text`) and the checks the human waived (`V<n> [who] text`);
   // [] from a host that does not say.
   proofsLeft: string[]; dispensed: string[];
+  // T-56: how many commits the base of the first branch has gained since the QA tested it (null: the host does not say), and
+  // the "nothing to do" reasons noted since that QA (a commit and the agent's words, as data). [] from a host that does not say.
+  behind: number | null; nothingToDo: { tip: string; reason: string }[];
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -59,7 +62,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   const proposals = !Array.isArray(raw.prProposals) ? [] : raw.prProposals.flatMap((p: unknown) =>
     isObj(p) && isStr(p.subtask) && SUBTASK_ID.test(p.subtask) && p.subtask.startsWith(`${id}.`) && isStr(p.title) && isStr(p.body)
       ? [{ subtask: p.subtask, title: p.title, body: p.body }] : []);
-  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; startsFrom: TicketStack["startsFrom"]; subtasks: TicketStack["subtasks"]; previewed: string | null; launch: boolean } => {
+  const stacks = raw.stacks.map((s): { repository: string; base: string; specDir: string | null; startsFrom: TicketStack["startsFrom"]; subtasks: TicketStack["subtasks"]; previewed: string | null; launch: boolean; behind: number | null } => {
     if (!isObj(s) || !isStr(s.repository) || !isStr(s.base) || !SAFE_BASE.test(s.base) || s.base.includes("..")) return bad();
     const previewed = s.previewed ?? null;
     const own = s.launch ?? launch;
@@ -88,7 +91,9 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
       const title = isStr(t.title) && t.title.trim() !== "" ? t.title : t.text.split("\n", 1)[0] ?? "";
       return { id: t.id, branch: t.branch, text: t.text, title, pr: t.pr, carries };
     });
-    return { repository: s.repository, base: s.base, startsFrom, specDir: s.specDir as string | null, subtasks, previewed, launch: own };
+    // Absent from an older host, or not a count: not said. Only shown, never a reason to refuse the ticket.
+    const behind = Number.isSafeInteger(s.behind) && (s.behind as number) >= 0 ? (s.behind as number) : null;
+    return { repository: s.repository, base: s.base, startsFrom, specDir: s.specDir as string | null, subtasks, previewed, launch: own, behind };
   });
   const mine = stacks.find((s) => s.repository === repository);
   if (!mine) {
@@ -102,6 +107,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, previewed: mine.previewed, launch: mine.launch,
     proofsLeft: lines(raw.proofsLeft), dispensed: lines(raw.dispensed),
+    behind: mine.behind,
+    nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),
   };
 }
 

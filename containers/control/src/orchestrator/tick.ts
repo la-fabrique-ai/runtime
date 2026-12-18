@@ -29,6 +29,7 @@ import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { sharedLine } from "./overlap.ts";
 import { examOf, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
@@ -990,7 +991,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         if ((await missingOf(tickets, ticket.id)).length > 0) continue;
       }
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
-      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
+      await enterHumanReview(tickets, host, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
       ticket.status = "human-review";
     } catch (e) {
       if (!local(e)) throw e;
@@ -1673,7 +1674,7 @@ async function onQaDone(
       if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
       const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
-      await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
+      await enterHumanReview(tickets, host, ev.ticket, { subtask: ev.subtask, text }, notes);
       entered = true;
     }
   }
@@ -1741,7 +1742,7 @@ async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCh
 // relecture (T-24), preuves en tête, puis le statut. Rien n'est écrit deux fois
 // (un tour rejoué) ; le statut change en dernier.
 async function enterHumanReview(
-  tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
+  tickets: Connector, host: HostApi, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
 ): Promise<void> {
   const spec = (await tickets.readMission({ ticket })).spec;
   // Les preuves de l'humain : une note, qui ne rouvre pas ce que l'humain a noté fait
@@ -1759,7 +1760,9 @@ async function enterHumanReview(
   // Le titre du ticket où la proposition ajoute ses points : le rapport le nomme, pas seulement son numéro.
   const proposal = followUpOf(comments);
   const target = proposal?.addTo == null ? null : await tickets.getTicket({ id: proposal.addTo }).then((t) => t.title, () => null);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
+  // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
+  const shared = await sharedLine(tickets, host, ticket);
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(shared === null ? [] : [shared]), ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus

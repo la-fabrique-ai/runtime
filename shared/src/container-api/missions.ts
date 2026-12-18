@@ -121,6 +121,10 @@ export type StackState = { branch: string; current: boolean; builtOn: string | n
 // `ARRIVED_SHARED_MAX` premiers (par ordre alphabétique) sont dans `shared`. Aucun fichier en commun : rien de
 // ce qui est arrivé ne touche le ticket.
 export const ARRIVED_SHARED_MAX = 20;
+// Ce que rend `overlap` (T-56) pour une autre pile ouverte : son haut, et les fichiers que les deux piles changent
+// (le nombre, et les `ARRIVED_SHARED_MAX` premiers par ordre alphabétique). Une pile sans fichier en commun n'y est pas.
+export type Overlap = { top: string; sharedCount: number; shared: string[] };
+export const OVERLAP_OTHERS_MAX = 24;
 export type Arrived = { tip: string; advanced: boolean; commits: number; files: number; sharedCount: number; shared: string[] };
 
 // Ce que rend le verbe `replace` (T-42) : la branche déjà posée sur sa base
