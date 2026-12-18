@@ -100,3 +100,10 @@ test("the review names the fixes that went with a sub-task the human cancelled, 
   const other = assembleReview({ ticket: "T-1", subtasks: cancelled, comments: [c("000001", "peer", "[forge cancelled] T-1.1\n\nx")], qa: null, notes: [] });
   assert.ok(!other.includes("T-1.2"), other);
 });
+
+// T-52 : une proposition retirée reste dans le compte rendu avec ses points (elle n'en disparaît pas).
+test("the review report keeps a withdrawn follow-up proposal and its points", () => {
+  const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
+  assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
+});

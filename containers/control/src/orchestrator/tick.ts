@@ -12,11 +12,13 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
+import { inTurn, settleAcceptance } from "./channel.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction } from "./instruction.ts";
@@ -1268,6 +1270,44 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
   }
 }
 
+// La proposition de ticket de suite de la QA (T-52), gardée en note `[forge follow-up]` de l'orchestrateur :
+// un texte d'agent que seul l'humain transforme en ticket, jamais l'orchestrateur. La même proposition que la
+// dernière écrite (une QA rejouée, ou refaite après un « non ») n'est pas réécrite. Une QA qui repasse
+// sans `followUp` garde la précédente : l'humain l'a peut-être sous les yeux ; `followUp: null` la retire
+// explicitement (les points sont réglés) : une note de retrait, et elle ne se montre plus en attente ni ne
+// s'accepte. Écrite aussi quand le verdict est ko (les correctifs sont créés, les points mineurs ne se
+// perdent pas). Les points d'un fichier déjà porté par une proposition acceptée ou refusée ne sont pas
+// reproposés (un doublon reformulé) mais ne se perdent pas non plus : une note `dropped` les garde, que
+// la relecture de l'humain liste avec la proposition qui les a écartés ; s'il ne reste aucun point, rien
+// d'autre n'est écrit.
+// Écrite dans le couloir du ticket, celui de l'acceptation : une proposition ne s'écrit jamais entre la lecture
+// d'une acceptation et sa note. Une acceptation interrompue est d'abord achevée (`settleAcceptance`).
+export const writeFollowUp = (tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> =>
+  inTurn(ticket, async () => {
+    await settleAcceptance(tickets, ticket);
+    await writeFollowUpTurn(tickets, ticket, event, f0);
+  });
+async function writeFollowUpTurn(tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket });
+  if (f0 === null) {
+    const last = followUpOf(comments);
+    if (last !== null && last.state === "pending") await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: withdrawnText(last.comment) });
+    return;
+  }
+  const done = decidedFiles(comments);
+  const dropped = f0.points.filter((p) => done.has(p.file)).map((p) => ({ file: p.file, text: p.text, proposal: done.get(p.file)!.comment }));
+  // Rejoué, le même évènement n'écrit pas deux fois sa note.
+  if (dropped.length > 0 && !droppedPoints(comments).some((g) => g.event === event)) {
+    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: droppedText(event, dropped) });
+  }
+  const f = { ...f0, points: f0.points.filter((p) => !done.has(p.file)) };
+  if (f.points.length === 0) return;
+  const text = proposedText(event, f);
+  // Une proposition retirée peut revenir telle quelle : seule une proposition vivante n'est pas doublée.
+  if (followUpOf(comments)?.state !== "withdrawn" && lastProposedBody(comments) === text.split("\n").slice(1).join("\n")) return;
+  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+}
+
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
 async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
@@ -1466,6 +1506,7 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
+  if (qa.followUp !== undefined) await writeFollowUp(tickets, ev.ticket, String(ev.id), qa.followUp);
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   let entered = false;
   if (outcome === "fixes") {
@@ -1562,7 +1603,10 @@ async function enterHumanReview(
   const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
   // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
   const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs });
+  // Le titre du ticket où la proposition ajoute ses points : le rapport le nomme, pas seulement son numéro.
+  const proposal = followUpOf(comments);
+  const target = proposal?.addTo == null ? null : await tickets.getTicket({ id: proposal.addTo }).then((t) => t.title, () => null);
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
@@ -2024,7 +2068,7 @@ async function launchQa(
     const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
     const noObject = noObjectsOf(comments);
     const ships = toShip(subtasks, mergedOf(comments));
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject }), files, briefs, ships };
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, followUp: followUpOf(comments) }), files, briefs, ships };
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);

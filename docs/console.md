@@ -338,6 +338,14 @@ the preceding verdict. A report awaiting a verdict is visible on its own.
 hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
 changes, forge refuses and the console shows where to change it.
 
+**Decide the QA's follow-up proposal.** When the QA kept minor points out of the ticket, an open ticket in
+review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser**. When the proposal names a ticket (`addTo`), the first button says what happens instead, **Ajouter ces points à T-x · title**, and the block names the target by its title: no ticket is created. The
+first sends `ticket.follow-up-accept` (a ticket that starts from this one, or the points added to the
+not-yet-started ticket the proposal names), the second `ticket.follow-up-refuse` (nothing is created; the points
+stay in the review report). Nothing is created without the first. The gesture names the proposal the screen
+showed: one replaced since is refused and the console reads the ticket again. The block writes the title and the
+points as the review report does; a proposal the QA withdrew is shown as withdrawn, without the buttons.
+
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
 protocol, as the ticket's **Cancel the ticket** in the loop of `forge` does). The ticket becomes `cancelled` (« Annulé »), its branches stay in

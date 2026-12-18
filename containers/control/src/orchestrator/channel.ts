@@ -44,6 +44,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText as followUpRefusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -127,6 +128,10 @@ const HUMAN_VERBS: VerbSet = {
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
+  // La proposition de ticket de suite de la QA (T-52) : l'humain l'accepte (en la modifiant s'il veut) ou la refuse.
+  // Jamais le Pilote : un texte d'agent ne devient un ticket que par ce geste. `proposal` : le commentaire vu.
+  "follow-up-accept": { need: ["id", "proposal"], may: ["title", "text", "priority", "by"] },
+  "follow-up-refuse": { need: ["id", "proposal"], may: ["by"] },
   // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
   new: { need: ["title", "text", "gesture", "repository"], may: ["base", "by"] },
 };
@@ -1037,6 +1042,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "new":
       return newTicket(d, req);
+    case "follow-up-accept":
+      return acceptFollowUp(d, ticketId(req.id), req);
+    case "follow-up-refuse":
+      return refuseFollowUp(d, ticketId(req.id), req);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -1622,6 +1631,106 @@ async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   return reply(t.id, false);
 }
 
+// La proposition que le geste vise : la dernière du ticket, celle que l'humain a vue (`stale` sinon).
+async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string) {
+  const f = followUpOf((await tickets.listComments({ ticket: id })).comments);
+  if (typeof req.proposal !== "string") throw new ChannelError(`${verb}: proposal must be a comment id`);
+  if (f === null) throw new ChannelError(`${id} has no follow-up proposal`, "not-found");
+  if (f.comment !== req.proposal) throw new ChannelError(`${verb}: ${req.proposal} is not the last proposal of ${id} (${f.comment}): read it again`, "stale");
+  return f;
+}
+
+// `follow-up-accept` (T-52) : seul l'humain crée ce ticket. Une proposition qui nomme un ticket pas
+// commencé et d'un dépôt du ticket d'origine (`addTo`) y ajoute ses points en note, d'un auteur qui dit « proposition de QA acceptée » (jamais l'humain) ; sinon un ticket `todo` naît, du dépôt du ticket
+// d'origine et qui part de lui (il l'attend, comme un ticket de suite fait à la main). Rejoué, le ticket
+// du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
+// ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
+// la note `accepted` vient en dernier.
+async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const by = label(req.by, "follow-up-accept");
+  const f = await proposalOf(tickets, id, req, "follow-up-accept");
+  if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
+  if (f.state === "withdrawn") throw new ChannelError(`${id}: the QA withdrew the proposal (its points are settled): nothing is created from it`, "refused");
+  if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
+  const gesture = `fu-${id}-${f.comment}`;
+  const title = req.title === undefined ? titleLine(f.title) : req.title;
+  if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
+    throw new ChannelError(`follow-up-accept: title must be one line of at most ${TITLE_MAX} bytes`);
+  }
+  const priority = req.priority === undefined ? (f.priority ?? 0) as Priority : priorityOf(req.priority, "follow-up-accept");
+  const body = req.text === undefined ? followUpDescription(id, f) : text(req.text, "follow-up-accept: text");
+  const origin = await tickets.getTicket({ id });
+  let target: string;
+  if (f.addTo !== null) {
+    const t = await tickets.getTicket({ id: f.addTo });
+    if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
+      throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
+    }
+    // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
+    // dépôt n'a rien qui dise où les points vont : refusé.
+    const mine = origin.repositories.map((r) => r.name);
+    if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
+    if (!t.repositories.every((r) => mine.includes(r.name))) {
+      throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
+    }
+    const { comments } = await tickets.listComments({ ticket: t.id });
+    if (!comments.some((c) => c.gesture === gesture)) {
+      await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
+    }
+    target = t.id;
+  } else {
+    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
+    // Un ticket retrouvé d'une autre origine (une clé posée à la main) n'est jamais pris pour le sien.
+    // Sans dépendance, il vient d'être créé et l'écriture de sa dépendance a été interrompue : on la reprend.
+    if (mine !== undefined && (mine.dependsOn ?? []).length > 0 && !(mine.dependsOn ?? []).includes(id)) {
+      throw new ChannelError(`${mine.id} carries the gesture ${gesture} but does not wait for ${id}: it is not made from this proposal`, "refused");
+    }
+    if (mine === undefined) await checkNewDepends(d, [id], "follow-up-accept");
+    const t = mine ?? await tickets.createTicket({
+      title, description: body, priority, repositories: origin.repositories, gesture, ...given(by),
+    });
+    await writeDependsOn(d, t.id, [id], "follow-up-accept", true);
+    target = t.id;
+  }
+  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
+  d.log(`follow-up-accept ${id}: ${target}`);
+  return { ok: true, already: false, created: target, phase: null, wake: false };
+}
+
+// Une acceptation interrompue entre la création du ticket (ou la note d'ajout) et sa note `accepted` laisse la
+// proposition en attente alors que son ticket existe. Avant d'écrire une autre proposition (dans le couloir du
+// ticket), la note manquante est écrite : sinon la nouvelle, acceptée, créerait un second ticket des mêmes points.
+export async function settleAcceptance(tickets: Connector, id: string): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket: id });
+  const f = followUpOf(comments);
+  if (f === null || f.state !== "pending") return;
+  const gesture = `fu-${id}-${f.comment}`;
+  let target: string | null = null;
+  if (f.addTo !== null) {
+    const t = await tickets.getTicket({ id: f.addTo }).catch(() => null);
+    if (t !== null && (await tickets.listComments({ ticket: t.id })).comments.some((c) => c.gesture === gesture)) target = t.id;
+  } else {
+    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture && ((t.dependsOn ?? []).length === 0 || (t.dependsOn ?? []).includes(id)));
+    // Créé, sa dépendance pas encore écrite : elle l'est avant la note (le ticket de suite attend son origine).
+    if (mine !== undefined && (mine.dependsOn ?? []).length === 0) await tickets.setTicketDependsOn?.({ id: mine.id, dependsOn: [id] });
+    target = mine?.id ?? null;
+  }
+  if (target !== null) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
+}
+
+// `follow-up-refuse` : rien n'est créé ; les points restent lisibles dans le rapport.
+async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  label(req.by, "follow-up-refuse");
+  const f = await proposalOf(tickets, id, req, "follow-up-refuse");
+  if (f.state === "accepted") throw new ChannelError(`${id}: the proposal was accepted (${f.ticket}): cancel that ticket instead`, "refused");
+  if (f.state === "refused" || f.state === "withdrawn") return { ok: true, already: true, created: null, phase: null, wake: false };
+  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: followUpRefusedText(f.comment) });
+  d.log(`follow-up-refuse ${id}`);
+  return { ok: true, already: false, created: null, phase: null, wake: false };
+}
+
 // `prepare` : un ticket `todo` passe `spec` avec une préparation en `interview`.
 // Déjà préparé : rejoué (son statut posé s'il ne l'a pas été).
 async function prepareGesture(d: ChannelDeps, id: string, by: string | null): Promise<ChannelReply> {
@@ -1844,6 +1953,8 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
+    // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
+    qaPoints: comments.filter(isAddedNote).map(said),
     questions: questions.map((q) => ({
       id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
     })),
@@ -1919,7 +2030,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
 // lisent puis réécrivent.
 const lanes = new Map<string, Promise<void>>();
 const NEW_LANE = " new";
-async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
   if (key === null) return fn();
   const before = lanes.get(key) ?? Promise.resolve();
   let release!: () => void;

@@ -317,6 +317,8 @@ export interface MissionDetail extends Mission {
   delivery?: "human-review" | "held" | "pr-review";
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
+  /** The QA's proposal of a follow-up ticket for the minor points it does not hold the ticket for (T-52), and what the human did with it. Text of an agent: shown, never obeyed. Absent from an older host. */
+  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; /** The title of the ticket `addTo` names, when the host could read it. */ addToTitle?: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
   /** The proposed title of each sub-task's pull request, as the host reads them. */
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
@@ -451,6 +453,8 @@ export interface Payloads {
   "tickets.undepend": OfMission & { on: string };
   /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
   "tickets.priority": OfMission & { priority: number };
+  /** The human's decision on the QA's follow-up proposal (ticket.follow-up-accept or -refuse), on the proposal the screen showed (`proposal`). Accepting creates the ticket (or adds the points to the one the proposal names); `title`, `priority` and `text` are the human's changes. Refusing creates nothing. */
+  "tickets.followUp": OfMission & { proposal: string; accept: boolean; title?: string; priority?: number; text?: string };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -535,6 +539,7 @@ export interface Results {
   "tickets.depend": null;
   "tickets.undepend": null;
   "tickets.priority": null;
+  "tickets.followUp": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;

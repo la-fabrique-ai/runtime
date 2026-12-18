@@ -12,6 +12,7 @@
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
 import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
+import { LINES_MAX } from "../../../shared/src/ticket/follow-up.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
@@ -555,7 +556,8 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const QA_LIST_MAX = 30;
 const QA_LINE_MAX = 500;
-const FOLLOW_UP_POINTS_MAX = 30;
+// Autant de points que le rapport en montre (LINES_MAX) : ce que l'humain accepte est tout ce qu'il a lu.
+const FOLLOW_UP_POINTS_MAX = LINES_MAX;
 function oneLines(v: unknown, where: string, secrets: readonly string[], max = QA_LIST_MAX): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list of one-line entries`);
@@ -620,7 +622,7 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
   if (v.followUp === null) out.followUp = null;
   else if (v.followUp !== undefined) {
     const f = v.followUp;
-    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object");
+    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object, or null to withdraw the earlier proposal");
     unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
     for (const k of ["title", "why"] as const) {
       const t = f[k];

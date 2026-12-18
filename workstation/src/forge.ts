@@ -42,6 +42,7 @@ import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
+import { cmdTicketFollowUp } from "./commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
@@ -70,6 +71,8 @@ type LaptopOptions = {
   agent?: string;
   // forge call.
   by?: string; paramsFile?: string;
+  // forge ticket <id> follow-up accept|refuse.
+  proposal?: string;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -146,6 +149,10 @@ async function dispatch(
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
         return cmdTicketPriority(ctx, a, positionals[3], { host: laptop.host, json: relay.json });
       }
+      if (b === "follow-up") {
+        if (positionals.length !== 4) throw new UsageError("forge ticket <id> follow-up accept|refuse [--proposal <id>] [--json] [--host <name>]");
+        return cmdTicketFollowUp(ctx, a, positionals[3], { host: laptop.host, json: relay.json, proposal: laptop.proposal });
+      }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
     }
@@ -213,7 +220,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
       agent: { type: "string" },
-      by: { type: "string" },
+      by: { type: "string" }, proposal: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -271,6 +278,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
+  if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
   if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
@@ -287,7 +295,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
-    by: values.by, paramsFile: values["params-file"],
+    by: values.by, paramsFile: values["params-file"], proposal: values.proposal,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },

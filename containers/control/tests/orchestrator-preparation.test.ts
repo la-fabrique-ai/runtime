@@ -66,6 +66,11 @@ test("a preparation from prepare to launched: questions, answers, the spec and i
   assert.equal(inbox.ok, true);
   assert.equal((inbox.preparation as { phase: string }).phase, "interview");
   assert.notEqual((await tickets.getPreparation({ ticket: "T-1" }))!.pilotReadAt, null);
+  // Points a QA proposed and the human accepted reach the Pilot as the QA's text, apart from the human's details.
+  await tickets.addComment({ ticket: "T-1", author: "qa-proposal", kind: "note", text: "[forge follow-up] added T-9 3\nPoints from the QA\n\n- a.ts: rename" });
+  const withQa = await pilot(d, { op: "inbox", id: "T-1" }) as unknown as { qaPoints: { text: string }[]; details: unknown[] };
+  assert.equal(withQa.qaPoints.length, 1);
+  assert.deepEqual(withQa.details, []);
 
   assert.equal((await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS })).ok, true);
   const answered = await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0, by: "Ada" });

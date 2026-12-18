@@ -4,6 +4,7 @@
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
+import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
@@ -279,6 +280,10 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
     detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
+  }
+  if (whole.followUp != null) {
+    const f = whole.followUp;
+    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle ?? null, points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
   }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };

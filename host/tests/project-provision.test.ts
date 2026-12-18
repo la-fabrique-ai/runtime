@@ -314,7 +314,7 @@ const controlConfig = (prefix: string) => parseConfig("/c.json", {
   project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets", prefix } },
 });
 const sources = (dir: string) => readdirSync(join(REPO, dir)).filter((f) => f.endsWith(".ts"));
-const COPIED = () => ["/opt/forge/containers/control/src/orchestrator.ts", "/opt/forge/containers/control/src/human-client.ts", "/opt/forge/shared/src/studio-http.ts",
+const COPIED = () => ["/opt/forge/containers/control/src/orchestrator.ts", "/opt/forge/containers/control/src/human-client.ts", "/opt/forge/shared/src/studio-http.ts", "/opt/forge/shared/src/safe-text/title.ts",
   ...["containers/control/src/orchestrator", "containers/control/src/studio", "containers/control/src/tickets", "shared/src/container-api", "shared/src/ticket"]
     .flatMap((dir) => sources(dir).map((f) => `/opt/forge/${dir}/${f}`))];
 const ACTIVE: ExecRule[] = [{ match: "systemctl is-active forge-orchestrator", stdout: "active\n" }];

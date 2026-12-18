@@ -17,7 +17,7 @@ import { refreshPilotClones } from "./pilot.ts";
 
 // Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
 // `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "cancel-subtask", "priority", "retry", "depends-add", "depends-remove"] as const;
+export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "new", "cancel", "cancel-subtask", "priority", "retry", "depends-add", "depends-remove", "follow-up-accept", "follow-up-refuse"] as const;
 export type GestureOp = (typeof GESTURE_OPS)[number];
 
 export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
