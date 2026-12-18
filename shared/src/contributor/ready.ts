@@ -51,7 +51,10 @@ export function parseRequest(raw: string): ReadyRequest {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new RequestError("the request is not an object");
   const o = v as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!["repository", "branch", "appId"].includes(k)) throw new RequestError(`unknown field ${k}`);
-  if (typeof o.repository !== "string" || !REPOSITORY.test(o.repository)) throw new RequestError("repository must be <owner>/<name>");
+  // `.` et `..` ne sont pas des noms : encodés, ils changeraient le chemin de l'API.
+  if (typeof o.repository !== "string" || !REPOSITORY.test(o.repository) || o.repository.split("/")[1].replace(/\./g, "") === "") {
+    throw new RequestError("repository must be <owner>/<name>");
+  }
   const out: ReadyRequest = { repository: o.repository };
   if (o.branch !== undefined) {
     if (typeof o.branch !== "string" || !validBranch(o.branch)) throw new RequestError("not a branch name");

@@ -136,7 +136,7 @@ test("rules GitHub does not give, or a network that is down, are refusals that r
 });
 
 test("a request is a closed form: unknown fields, a bad repository and a bad app id are refused", () => {
-  for (const bad of ['{"repository":"o"}', '{"repository":"o/r","x":1}', '{"repository":"o/r","appId":"12a"}', "[]", "nope", '{"repository":"o/../r"}', '{"repository":"o/r","branch":"a/../b"}']) {
+  for (const bad of ['{"repository":"o"}', '{"repository":"o/r","x":1}', '{"repository":"o/r","appId":"12a"}', "[]", "nope", '{"repository":"o/../r"}', '{"repository":"o/.."}', '{"repository":"o/."}', '{"repository":"o/r","branch":"a/../b"}']) {
     assert.throws(() => parseRequest(bad), bad);
   }
   assert.deepEqual(parseRequest('{"repository":"My-Org/my.repo","branch":"main","appId":"99"}'), { repository: "My-Org/my.repo", branch: "main", appId: "99" });
