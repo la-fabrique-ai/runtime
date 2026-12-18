@@ -388,7 +388,7 @@ test("a delivered stack whose bottom pull request was merged by a merge commit, 
   assert.equal(gh("agent/T-1.2~1"), gh("main"));
   assert.equal(gh("agent/T-1.3~2"), gh("agent/T-1.2"));
   assert.equal(git(layout.github, "show", "agent/T-1.3:n.txt"), "resolved");
-  assert.deepEqual(pushes(ctx).sort(), ["HEAD:refs/heads/agent/T-1.2", "HEAD:refs/heads/agent/T-1.3"]);
+  assert.deepEqual(pushes(ctx).sort(), ["refs/heads/agent/T-1.2", "refs/heads/agent/T-1.3"]);
 });
 
 test("with a specDir, the ship adds one signed commit of the spec on top of the stack, counted and named in the question", async () => {
