@@ -1501,6 +1501,15 @@ test("follow-up: a refusal creates nothing, and the refused proposal cannot be a
   assert.equal(await count(tickets), 1);
 });
 
+test("follow-up: a refusal bound to a proposal replaced since the human read it is stale, and the new proposal stays pending", async () => {
+  const { d, tickets } = await setup();
+  const old = await proposed(tickets);
+  await proposed(tickets, { ...PROPOSAL, title: "Newer" });
+  refusal(await human(d, { op: "follow-up-refuse", id: "T-1", proposal: old }), "stale", /last proposal/);
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
+  refusal(await human(d, { op: "follow-up-refuse", id: "T-1" }), "refused", /./);
+});
+
 test("follow-up: a QA withdrawing its proposal (followUp: null) leaves it withdrawn, with its points: it cannot be accepted, and nothing is created", async () => {
   const { d, tickets } = await setup();
   const id = await proposed(tickets);
@@ -1522,6 +1531,34 @@ test("follow-up: control and invisible characters of the proposal never reach th
   assert.equal(bad.test(t.title), false);
   assert.equal(bad.test((await tickets.getTicket({ id: t.id })).description ?? ""), false);
 });
+
+// Règle 3 : un test par voie d'entrée du texte d'agent (titre, raison, point). Les classes que l'ancienne liste laissait
+// passer : étiquettes Unicode, sélecteurs de variation, U+061C, U+180E, U+034F, remplisseurs Hangul.
+const HIDDEN_RUN = "\u{E0041}\u{E0042}\u{E007F}\uFE0F\u{E0100}\u061C\u180E\u034F\u115F\u1160\u3164\uFFA0";
+const HIDDEN_ANY = /[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/u;
+for (const entry of ["title", "why", "point"] as const) {
+  test(`follow-up: hidden characters in the proposal's ${entry} reach neither the created ticket nor the note the Pilot reads`, async () => {
+    const { d, tickets } = await setup();
+    const dirty = (t: string) => `${t.slice(0, 3)}${HIDDEN_RUN}${t.slice(3)}`;
+    const f = {
+      ...PROPOSAL,
+      title: entry === "title" ? dirty("Tidy the pager") : PROPOSAL.title,
+      why: entry === "why" ? dirty("same files") : PROPOSAL.why,
+      points: [{ file: "web/pager.ts", text: entry === "point" ? dirty("rename the limit") : "rename the limit" }],
+    };
+    const id = await proposed(tickets, f);
+    await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
+    const t = await tickets.getTicket({ id: "T-2" });
+    assert.equal(HIDDEN_ANY.test(t.title), false);
+    assert.equal(HIDDEN_ANY.test(t.description ?? ""), false);
+    // The note the Pilot reads (qaPoints) of a ticket the points are added to.
+    const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
+    const id2 = await proposed(tickets, { ...f, addTo: target.id });
+    await human(d, { op: "follow-up-accept", id: "T-1", proposal: id2 });
+    const note = (await tickets.listComments({ ticket: target.id })).comments.at(-1)!;
+    assert.equal(HIDDEN_ANY.test(note.text), false);
+  });
+}
 
 test("follow-up: a proposal replaced since the human read it is stale, and nothing is created", async () => {
   const { d, tickets } = await setup();

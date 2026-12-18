@@ -374,3 +374,31 @@ test("follow-up accept without a terminal needs the proposal read; a stale ident
   assert.equal(await cmdTicketFollowUp(ok, "T-3", "accept", { host: "forge-local", proposal: "c-2", json: true }), 0);
   assert.equal(sentAccept(ok).length, 1);
 });
+
+// Règle 4 : un refus est définitif. Il se lit, se confirme et se lie à ce qui a été lu : un non ne refuse rien, et une
+// proposition remplacée entre la lecture et la commande est refusée par la commande comme par le canal.
+const refusedOk = rpcAnswers("ticket.follow-up-refuse", { ticket: "T-3", already: false, phase: "dev", pilot: null, warnings: [], created: null });
+const sentRefuse = (c: ReturnType<typeof fakeContext>) => requests(c).filter((r) => r.verb === "ticket.follow-up-refuse");
+
+test("follow-up refuse: a no refuses nothing; a yes sends the proposal that was shown", async () => {
+  const no = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [false] });
+  assert.equal(await cmdTicketFollowUp(no, "T-3", "refuse", { host: "forge-local" }), 1);
+  assert.equal(sentRefuse(no).length, 0);
+  assert.ok(no.out_lines.some((l) => l.includes("Tidy")), "the proposal is shown");
+  const yes = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [true] });
+  assert.equal(await cmdTicketFollowUp(yes, "T-3", "refuse", { host: "forge-local" }), 0);
+  assert.deepEqual(sentRefuse(yes).map((r) => r.params), [{ id: "T-3", proposal: "c-2" }]);
+});
+
+test("follow-up refuse without a terminal needs the proposal read; a proposal replaced since is refused", async () => {
+  const bare = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
+  await assert.rejects(cmdTicketFollowUp(bare, "T-3", "refuse", { host: "forge-local" }), /terminal/);
+  const json = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: true, answers: [true] });
+  await assert.rejects(cmdTicketFollowUp(json, "T-3", "refuse", { host: "forge-local", json: true }), /--proposal/);
+  const stale = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
+  await assert.rejects(cmdTicketFollowUp(stale, "T-3", "refuse", { host: "forge-local", proposal: "c-1" }), /stale/);
+  for (const c of [bare, json, stale]) assert.equal(sentRefuse(c).length, 0);
+  const ok = fakeContext({ rules: [readsFollowUp(), refusedOk], tty: false });
+  assert.equal(await cmdTicketFollowUp(ok, "T-3", "refuse", { host: "forge-local", proposal: "c-2", json: true }), 0);
+  assert.equal(sentRefuse(ok).length, 1);
+});

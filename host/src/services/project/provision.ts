@@ -1146,6 +1146,7 @@ export const CONTROL_SOURCES: readonly string[] = [
   "containers/control/src/tickets/",
   "shared/src/studio-http.ts",
   "shared/src/container-api/",
+  "shared/src/safe-text/title.ts",
   "shared/src/ticket/",
 ];
 // Ce que l'hôte lance, en forge-orch dans le contrôle, pour le canal réservé (rpc/control.ts).

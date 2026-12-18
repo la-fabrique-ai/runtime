@@ -30,18 +30,24 @@ export async function cmdTicketFollowUp(ctx: Context, id: string | undefined, wh
   if (opts.proposal !== undefined && opts.proposal !== f.comment) {
     throw new ForgeError(`stale: the proposal of ${id} is no longer ${printableText(opts.proposal)} (a QA replaced it); read it again with forge ticket ${id}. Nothing was decided.`);
   }
-  if (what === "accept") {
-    if (opts.proposal === undefined) {
-      // Pas d'identifiant : l'humain lit la proposition ici et dit oui. Un non, ou aucun terminal, ne fait rien.
-      if (opts.json) throw new ForgeError(`accepting without a terminal needs the proposal you read: forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)} (forge ticket ${id} shows it). Nothing was created.`);
-      for (const l of followUpLines(f, false)) ctx.out(printableText(l));
-      const yes = await ctx.prompt.confirm(`Accept this proposal${f.addTo === null ? " and create the ticket" : ` and add the points to ${printableText(f.addTo)}${f.addToTitle == null ? "" : ` "${printableText(f.addToTitle)}"`}`}?`);
-      if (yes === null) throw new ForgeError(`no terminal to ask: pass the proposal you read, forge ticket ${id} follow-up accept --proposal ${printableText(f.comment)}. Nothing was created.`);
-      if (yes !== true) {
-        ctx.out("Nothing created.");
-        return 1;
-      }
+  // Accepter crée un ticket et refuser est définitif : les deux se lient à ce que l'humain a lu. Sans identifiant,
+  // il lit la proposition ici et dit oui ; un non, ou aucun terminal, ne fait rien.
+  if (opts.proposal === undefined) {
+    const verb = what === "accept" ? "accepting" : "refusing";
+    const done = what === "accept" ? "created" : "refused";
+    if (opts.json) throw new ForgeError(`${verb} without a terminal needs the proposal you read: forge ticket ${id} follow-up ${what} --proposal ${printableText(f.comment)} (forge ticket ${id} shows it). Nothing was ${done}.`);
+    for (const l of followUpLines(f, false)) ctx.out(printableText(l));
+    const question = what === "accept"
+      ? `Accept this proposal${f.addTo === null ? " and create the ticket" : ` and add the points to ${printableText(f.addTo)}${f.addToTitle == null ? "" : ` "${printableText(f.addToTitle)}"`}`}?`
+      : "Refuse this proposal? The refusal is final: nothing is created, the points stay in the review report.";
+    const yes = await ctx.prompt.confirm(question);
+    if (yes === null) throw new ForgeError(`no terminal to ask: pass the proposal you read, forge ticket ${id} follow-up ${what} --proposal ${printableText(f.comment)}. Nothing was ${done}.`);
+    if (yes !== true) {
+      ctx.out(what === "accept" ? "Nothing created." : "Nothing refused.");
+      return 1;
     }
+  }
+  if (what === "accept") {
     return sendRequest(ctx, host, "ticket.follow-up-accept", { id, proposal: f.comment }, { json: opts.json },
       (r) => `${id}: ${r.already === true ? "already accepted" : "accepted"}: ${f.addTo === null ? "ticket" : "points added to"} ${String(r.created)}.`);
   }

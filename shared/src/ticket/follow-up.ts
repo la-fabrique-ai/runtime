@@ -16,6 +16,7 @@
 //   une proposition déjà acceptée ou refusée ; un JSON dessous, la relecture de l'humain les liste.
 //
 // Seule la dernière proposition se décide : une QA refaite remplace celle d'avant.
+import { stripHidden } from "../safe-text/title.ts";
 import { isCommentId, isTicketId, type Comment } from "./model.ts";
 import type { QaFollowUp } from "../container-api/missions.ts";
 
@@ -150,8 +151,8 @@ export const isProposalId = isCommentId;
 // ligne du rapport ou de la description, où elle imiterait un titre de section (`## Needs your attention`).
 // Les caractères de contrôle et les invisibles (largeur nulle, sens d'écriture, BOM) en sont retirés : le texte du ticket
 // créé, que le Pilote lit, est aussi sûr que celui qui s'imprime.
-const INVISIBLE = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
-const oneLine = (t: string): string => t.replace(/\s+/g, " ").replace(INVISIBLE, "").trim();
+// Une seule classe, celle de `safe-text/title.ts` (étiquettes Unicode, sélecteurs de variation, remplisseurs Hangul compris).
+const oneLine = (t: string): string => stripHidden(t.replace(/\s+/g, " ")).replace(/\s+/g, " ").trim();
 // Ce qu'un compte rendu montre d'une liste de textes d'agent : leur nombre et leur longueur sont bornés.
 export const LINE_MAX = 300;
 export const LINES_MAX = 20;
