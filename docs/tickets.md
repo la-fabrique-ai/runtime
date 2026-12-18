@@ -645,13 +645,20 @@ is signed: its stack still moves. It fetches again, then, bottom first:
 
 A second ship after fixes pushes what grew, and **rewrites** a branch the
 cascade rebased: every commit of its own, onto the branch below, pushed with
-a lease on the exact commit your last ship pushed (recorded in your clone).
-If someone pushed on GitHub's branch since, nothing is overwritten and the
-ship stops. A clone that never shipped the ticket (a second laptop) shows the
-commits a rewrite would replace and asks first. A commit someone else pushed
-on GitHub after your ship stays: the next commits go on top of it. A sub-task
-whose pull request is merged is skipped; the one above goes onto that pull
-request's base. A conflict stops the ship at the commit it names.
+a lease on the exact commit your last ship pushed (recorded in your clone). A
+stack the team replaced on a newer base is rewritten from its first branch,
+even when that branch has the same changes, and so is the first branch above a
+merged one (it goes onto the merged pull request's base); a branch whose base
+did not move is neither signed nor pushed again. A commit someone else pushed
+on GitHub's branch is **never replaced**, not even after a question: when a
+rewrite would replace one (a clone that never shipped the ticket, or a commit
+pushed since your last ship), `forge ship` names those commits and stops
+before signing or pushing anything; bring them into the sub-task's branch, or
+remove them from GitHub's branch yourself, then ship again. A commit someone
+else pushed on GitHub after your ship, when the branch is not rewritten, stays:
+the next commits go on top of it. A sub-task whose pull request is merged is
+skipped; the one above goes onto that pull request's base. A conflict stops
+the ship at the commit it names.
 
 `forge ship` needs the GitHub CLI, installed and logged in on your machine
 (`gh auth login`). `--host <name>` picks the forge host when you have several.

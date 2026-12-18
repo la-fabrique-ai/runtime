@@ -135,7 +135,10 @@ export async function planTask(
     const lease = last !== null && last === github ? last : null;
     let foreign: string[] = [];
     if (lease === null) {
-      const replaced = await git("rev-list", "--reverse", own, ...(ontoCommit ? [`^${ontoCommit}`] : []));
+      // Beyond the last ship of this clone when GitHub's branch still holds it
+      // (what it pushed since is someone else's); else all it would replace.
+      const since = last !== null && await isAncestor(last, github!) ? last : ontoCommit;
+      const replaced = await git("rev-list", "--reverse", own, ...(since ? [`^${since}`] : []));
       foreign = replaced === "" ? [] : replaced.split("\n");
     }
     return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign };
@@ -193,6 +196,18 @@ async function needsRewrite(
   if (p.base.kind === "branch") {
     const r = await exists(p.limit) ? await mergeBase(p.limit, p.tip) : null;
     if (r !== null && !(await isAncestor(r, p.own))) return true;
+  }
+  // The first live branch above a merged one: its socle is the default branch
+  // (the PR's base). The team replaced it on a newer one when the last common
+  // commit of the team's branch and that branch is strictly above the one
+  // GitHub's branch stands on. A squash leaves the team's older commits out of
+  // both, so a branch that did not move gives the older point or the same.
+  if (p.base.kind === "task" && p.below?.merged) {
+    const main = githubRef(p.prBase);
+    if (await exists(main)) {
+      const team = await mergeBase(main, p.tip), github = await mergeBase(main, p.own);
+      if (team !== null && github !== null && team !== github && await isAncestor(github, team)) return true;
+    }
   }
   const cherry = await git("cherry", p.tip, p.own, p.limit);
   const missing: string[] = [];

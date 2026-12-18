@@ -354,3 +354,43 @@ test("the branch above a replaced first branch is replayed onto the new first br
     { prBase: "agent/a", merged: false, changes: first.commits.length > 0 || first.rewrite });
   assert.deepEqual([second.rewrite, second.onto], [true, "refs/remotes/origin/agent/a"]);
 });
+
+// T-60.2, revue point 2 : la pull request du bas est fusionnée (squash), la première
+// branche vivante a une base de genre `task` avec `below.merged`.
+function liveAboveSquashed() {
+  layout.commit(layout.container, "agent/l", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/l");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--squash", "agent/l");
+  git(layout.container, "commit", "-q", "-m", "squash l");
+  git(layout.container, "push", "-q", layout.github, "main");
+  // b shipped onto the main that holds the squash.
+  git(layout.container, "checkout", "-q", "-b", "signed", "main");
+  git(layout.container, "-c", "user.name=Maintainer", "-c", "user.email=m@example.com", "cherry-pick", "agent/b");
+  const signed = git(layout.container, "rev-parse", "signed");
+  publishSigned("b");
+  sync();
+  git(layout.clone, "update-ref", "refs/forge/shipped/agent/b", signed);
+}
+const underMerged = { prBase: "main", merged: true };
+const onLow: Base = { kind: "task", task: "l" };
+
+test("a first live branch above a merged one, replaced on a moved base with identical changes, is a rewrite onto the base", async () => {
+  liveAboveSquashed();
+  const oldL = git(layout.container, "rev-parse", "agent/l");
+  moveBase("n.txt");
+  restack("agent/l", "main");
+  git(layout.container, "rebase", "-q", "--onto", "agent/l", oldL, "agent/b");
+  git(layout.container, "checkout", "-q", "main");
+  const p = await plan("b", onLow, underMerged);
+  assert.deepEqual([p.rewrite, p.onto, p.prBase], [true, "refs/remotes/origin/main", "main"]);
+  assert.equal(p.lease, sha("origin/agent/b"));
+});
+
+test("a first live branch above a merged one whose base did not move is not rewritten, though main moved on", async () => {
+  liveAboveSquashed();
+  moveBase("n.txt");
+  const p = await plan("b", onLow, underMerged);
+  assert.deepEqual([p.rewrite, p.commits], [false, []]);
+});
