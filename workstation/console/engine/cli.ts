@@ -1,6 +1,6 @@
 // The engine's entry (engine.sh runs it): its dependencies first, then the engine itself
 // (engine.ts), loaded only once they are there. `serve <dir>` is the engine that stays open (daemon.ts);
-// anything else is one action (one-shot.ts).
+// `measure` is the budget's script (measure.ts); anything else is one action (one-shot.ts).
 import { join } from "node:path";
 import { missingDependencies } from "./deps.ts";
 
@@ -13,6 +13,8 @@ if (missing !== null) {
   await serve(process.argv[3]!, (action, json) => command(action as never, json));
   (await import("../../src/services/host/rpc-session.ts")).resetSessions(); // the sessions to the hosts close with it
   process.exit(0);
+} else if (process.argv[2] === "measure") {
+  await (await import("./measure.ts")).main(process.argv.slice(3)); // the reading budget, measured by the human (measure.sh)
 } else {
   await import("./one-shot.ts");
 }

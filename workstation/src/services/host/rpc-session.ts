@@ -31,6 +31,12 @@ export function closeSession(name: string): void {
   if (s.waiting.size === 0) endSession(s);
 }
 
+// Une session est ouverte et peut servir : une lecture de plus n'y ouvre aucune connexion SSH (le moteur n'espace alors pas ses lectures).
+export function sessionOpen(name: string): boolean {
+  const s = sessions.get(name);
+  return s !== undefined && !s.over && s.sent < SESSION_CLIENT.requests && Date.now() - s.startedAt <= SESSION_CLIENT.totalMs;
+}
+
 // Pour les tests : tout fermer, tout oublier.
 export function resetSessions(): void {
   for (const s of sessions.values()) endSession(s);

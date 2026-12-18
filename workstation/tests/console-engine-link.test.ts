@@ -4,13 +4,13 @@
 // contract of the files between the two, run together. The clocks are injected: no test depends on a time.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { ALIVE_MS, COMMAND_MARK, ALIVE_STALE_MS, IDLE_MS, STARTUP_GRACE_MS, FILES, parseRequest, type PidFile } from "../console/engine/spool.ts";
-import { Daemon, type Host } from "../console/engine/daemon.ts";
+import { Daemon, privateFolder, type Host } from "../console/engine/daemon.ts";
 import { runtime } from "./console-fixture.ts";
 
 const STAND_IN = "export class View {}; const none = (name) => () => { throw new Error('not in Herdr App: ' + name); };"
@@ -361,4 +361,19 @@ test("the screen says once what is older than the clone, and an engine that reti
   const bare = new EngineLink(io, "/d", "/x/engine.sh", "w", (m: string) => said.push(m));
   await bare.ensure();
   assert.equal(said.length, 1);
+});
+
+test("the engine's folder must be a real folder of this user, closed to the others: a link or an open folder is refused (rule 1)", () => {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), "mc-private-"));
+  try {
+    const ok = join(base, "ok");
+    privateFolder(ok);
+    const open = join(base, "open");
+    mkdirSync(open);
+    chmodSync(open, 0o755);
+    assert.throws(() => privateFolder(open), /private folder/);
+    const link = join(base, "link");
+    symlinkSync(ok, link);
+    assert.throws(() => privateFolder(link), /private folder/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });

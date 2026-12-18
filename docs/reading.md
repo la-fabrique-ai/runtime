@@ -1036,14 +1036,80 @@ A session kept open across `forge update --host` still runs the old program: an 
 `version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
 and sends the read again as a request of its own, which starts the new program. Only that answer counts.
 
-**To measure it** (what this page's author could not do on a real host): on your machine, with the alias of your
-host, time each step apart. `time ssh <host> true` (the connection already shared: the SSH channel and shell),
+## The reading budget
+
+The budget is for the console only (the terminal's commands keep one call per launch): **300 ms, hot, to read a ticket
+and open its page**, from a machine against a remote host. "Hot" means the console is open, its engine has answered
+once, and the host's connection is shared. The list is expected at 600 to 750 ms at this stage, and the first read after
+the console opens may cost up to a second (it opens the session). These are the figures the script below checks; a
+figure over its budget needs a reason said in the report, not a bigger budget.
+
+**To measure it**, on your machine, against your host, with its alias (the shared connection open: `forge connection open`):
+
+```
+workstation/console/measure.sh <host-alias> [--ticket <id>] [--rounds 5] [--rest 60] [--json]
+```
+
+It reads only: the engine's own read actions (`issues.show`, which is one `ticket.read` and one `status`, what opening a
+ticket's page reads; and `issues.list`), and, on the host, `/proc/stat`. It sends no gesture and writes nothing on the
+host; its temporary files are on your machine and are removed at the end. It reads each twice over:
+
+- **cold**: one engine program per read (`engine.sh <action>`), what the console did before its engine stayed open;
+- **hot**: the engine that stays open, spoken to through files as the console does; the first read after it started is
+  given apart, then `--rounds` more (median, min, max), compared with the 300 ms of the page;
+- **split**: each verb alone, over one kept session opened by the engine's own client (`hello`, which runs no program of
+  the host's own and so is the floor of a read; `ticket.read`; `status`; `tickets.list`; and the page's two reads
+  together), with the median, min and max of each, how many sessions it opened (expected 1) and how many requests left the
+  session for a program of their own (expected 0). The protocol gives no time spent on the host: it is the verb's time
+  less the `hello` floor;
+- **at rest** (`--rest <seconds>`, 0 skips it): the programs the host starts per minute, from the `processes` counter of
+  `/proc/stat` over that time, less what the counting itself starts. **Leave the console open on a ticket page, and
+  nothing else reading, while it runs**; run it again with the console closed to see the floor. The count is every program
+  the host starts, forge's or not: the output gives the host's load per core after the rest, and says when it is busy
+  (0.5 or more), because the executors' tests then drown the figure; measure the rest on a quiet host.
+
+Send back the whole output (or `--json`), with the host's load at the time (the executors' tests running or not).
+
+**Reads are not spaced over an open session.** The engine keeps a host's connections one second apart (`HostGate`,
+fail2ban counts each SSH connection cut before authentication). That spacing is for starting connections: a read that goes
+over the session already open starts none, and waits for nothing. Before T-54.4 it waited anyway, so a page (two reads)
+paid at least a second whatever the host did, hot or cold. The first real run (page 1692 ms hot, 1426 ms cold) carried
+that wait; the second, after the fix, confirms it (hot page 447 ms).
+
+**What was measured, and the budget is not held yet.** Two runs from the maintainer's machine against a remote host, on
+18 December, from the copy of the branch at `013a9d4d`, then at `a28bbe6a`, the shared connection open, ticket T-52. The
+host's three executors were working (a fix and two QA runs, most probably tests), so it was busy: load 9.5 then 16.3 on
+8 cores (the 17 December reference was 8.7).
+
+| Median (min to max), ms | Run 1 (`013a9d4d`) | Run 2 (`a28bbe6a`, load 16.3) | Budget |
+| --- | --- | --- | --- |
+| page, cold | 1426 (1401 to 1504) | 920 (889 to 1026) | |
+| list, cold | 1139 (1072 to 1644) | 1234 (1094 to 1344) | |
+| first read after the engine opens, page / list | 1344 / 1436 | 812 / 653 | up to 1000 |
+| page, hot | 1692 (1477 to 1913) | **447** (377 to 595) | 300 |
+| list, hot | 1343 (1158 to 1444) | **658** (595 to 1222) | 600 to 750 |
+
+The split of run 2, over one kept session: opening the session and the first `hello` 586 ms; `hello` (the floor of the
+machine and the network) 12 ms (11 to 16); `ticket.read` 343 (299 to 615); `status` 292 (263 to 440); `tickets.list` 677
+(607 to 1029); the page's two reads together 468 (401 to 823). Sessions opened: 1 (expected 1); requests that left the
+session: 0 (expected 0). A bare `ssh` round trip took 30 ms in run 1.
+
+What this says. The engine holds one session and every read goes through it; the floor is 12 ms, so the workstation, the
+network and the session cost nothing. What remains (about 330 ms for a ticket, 280 for the state, 665 for the list) is
+the host's work, on a host twice as loaded as the reference day: each read still runs `incus list` and an `incus exec`
+into the control container to call `forge-team` (the page's `status` also probes each project member). The page is two
+reads started together and waits for the slower. **The hot page is over its budget (447 ms against 300) and the script
+keeps its OVER verdict; the rest is on the host's side.** It is the object of the next parts of the design: the host's
+session speaks to the orchestrator's socket directly, and the orchestrator moves to its own container, so a read starts
+no `incus` and no `forge-team`. The page is not yet shown after `ticket.read` alone (the state completed later): it would
+gain at most the 125 ms between the two reads (468 against 343), and is left for those parts. The programs-per-minute
+count of the first run (0 with the console open, 272 closed) was drowned by the host's own load and is not a figure of
+the console's; the second run skipped it (`--rest 0`).
+
+To look at a step apart: `time ssh <host> true` (the connection already shared: the SSH channel and shell),
 `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"hello","params":{}}'` (plus the launcher, Node and the
-modules; run it twice to see the compile cache), `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"status","params":{}}'`
-(plus the control container), then the same `hello` as two lines through `forge-host rpc --session` over one
-`ssh`. In the console, open a ticket, Suivi and Briefs and count, on the host, the processes started in a minute at
-rest with `ps -eo lstart,args | grep forge-host` (before: one `forge-host rpc` per read; after: a `forge-host rpc
---session` per open console), and `ss -tn state established '( sport = :22 )'` for the connections.
+modules; run it twice to see the compile cache), the same with `status` (plus the control container), then the same
+`hello` as two lines through `forge-host rpc --session` over one `ssh`.
 
 ## The only writes
 
