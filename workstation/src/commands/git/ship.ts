@@ -141,9 +141,8 @@ export async function cmdShip(
   const conflict = await findReplayConflict(ctx, root, steps.map((s) => s.plan));
   if (conflict) {
     const files = conflict.files.slice(0, 10).map((f) => printable(f)).join(", ");
-    const plan = steps.find((s) => `agent/${s.plan.task}` === conflict.branch)!.plan;
     throw new ForgeError(`${conflict.branch}: replaying ${conflict.commit.slice(0, 7)} would conflict${files ? ` in ${files}` : ""}, ` +
-      `so nothing was signed or pushed. ${await conflictAdvice(ctx, root, t.id, plan)}`);
+      `so nothing was signed or pushed. ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), conflict.branch)}`);
   }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
@@ -159,7 +158,7 @@ export async function cmdShip(
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     // The signed commits stay in the clone's objects, not on any branch: a new run signs them again.
-    const advice = e instanceof ReplayStop && e.kind === "conflict" ? ` ${await conflictAdvice(ctx, root, t.id, steps.find((s) => `agent/${s.plan.task}` === e.branch)?.plan)}` : "";
+    const advice = e instanceof ReplayStop && e.kind === "conflict" ? ` ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), e.branch)}` : "";
     throw new ForgeError(`${e.message}. Nothing was pushed: nothing is before the last signature. ` +
       `forge ship ${t.id} again signs everything again (what was signed is not kept).${advice}`);
   }
@@ -242,11 +241,19 @@ export function saidLeft(ticket: string, left: { pushed: string[]; notPushed: st
 // What to do after a replay that conflicts. The commits GitHub's branch has
 // that the team's does not (someone else's) are never replaced: restacking
 // the team's branches does not take them away, so that advice is not given.
-async function conflictAdvice(ctx: Context, root: string, ticket: string, plan: TaskPlan | undefined): Promise<string> {
-  const foreign = plan?.shipped ? await foreignOnGithub(ctx, root, plan) : 0;
-  if (foreign > 0) {
-    return `GitHub's agent/${plan!.task} holds ${commits(foreign)} that are not the team's, and forge ship never replaces them: ` +
-      `see them with git log ${githubRef(`agent/${plan!.task}`).replace("refs/remotes/", "")}, ` +
+async function conflictAdvice(ctx: Context, root: string, ticket: string, plans: TaskPlan[], branch: string): Promise<string> {
+  // The branch that conflicts, or the one below it that it is replayed onto.
+  const own = plans.find((p) => `agent/${p.task}` === branch);
+  let plan: TaskPlan | undefined;
+  let foreign = 0;
+  for (const p of [own, plans.find((q) => `agent/${q.task}` === own?.prBase)]) {
+    if (!p?.shipped) continue;
+    foreign = await foreignOnGithub(ctx, root, p);
+    if (foreign > 0) { plan = p; break; }
+  }
+  if (plan && foreign > 0) {
+    return `GitHub's agent/${plan.task} holds ${commits(foreign)} that are not the team's, and forge ship never replaces them: ` +
+      `see them with git log ${githubRef(`agent/${plan.task}`).replace("refs/remotes/", "")}, ` +
       `have what they change taken into the team's branch (a fix on the sub-task) or remove them from GitHub yourself, ` +
       `then forge fetch ${ticket} and forge ship ${ticket} again`;
   }

@@ -254,7 +254,7 @@ test("a conflict in the second branch is found before anything is signed or push
   const ctx = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] });
   const before = snapshot();
   await assert.rejects(ship(ctx), (e: unknown) =>
-    e instanceof ForgeError && e.message.includes("agent/T-1.2") && e.message.includes("b.txt")); 
+    e instanceof ForgeError && e.message.includes("agent/T-1.2") && e.message.includes("b.txt") && e.message.includes("not the team's"));
   assert.equal(git(layout.github, "rev-parse", "agent/T-1.1"), moved);
   assert.equal(onGithub("agent/T-1.2"), null);
   assert.ok(!shippedSent(ctx));
