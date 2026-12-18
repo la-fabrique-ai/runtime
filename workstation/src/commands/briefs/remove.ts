@@ -2,7 +2,7 @@
 // Studio keeps in step, and a set that tickets under way come from (their missions hold a copy of its files);
 // finished tickets keep their links, to files then absent. What the Pilot wrote and was not pulled goes too: said
 // before the question.
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
@@ -17,6 +17,18 @@ import { citingTickets } from "./entries.ts";
 
 // `forge briefs remove <set>/<brief>` (T-41): one brief of the set, the only way a brief leaves the host (a push never
 // removes one). Said before the question: its files, and the tickets that come from it (under way, the host refuses).
+// The hashes of the files this machine last sent or pulled in a set; none when it never did.
+function recordedFiles(host: string, set: string): Record<string, string> {
+  const file = recordPath(host, set);
+  if (!existsSync(file)) return {};
+  try {
+    const v = JSON.parse(readFileSync(file, "utf8")) as { files?: Record<string, string> };
+    return typeof v.files === "object" && v.files !== null ? v.files : {};
+  } catch {
+    return {};
+  }
+}
+
 async function removeBrief(ctx: Context, set: string, brief: string, opts: BriefsOptions): Promise<number> {
   if (!isSetName(set) || !isBriefPath(brief) || brief.includes("/")) {
     throw new ForgeError(`${printable(`${set}/${brief}`)} is not a brief of a set (a file or a folder at the root of a set): forge briefs remove <set>/<brief>`);
@@ -26,6 +38,13 @@ async function removeBrief(ctx: Context, set: string, brief: string, opts: Brief
   if (there === undefined) throw new ForgeError(`no brief ${printable(brief)} in ${set} on ${host.name}: forge briefs lists them`);
   const n = Object.keys(there.files).length;
   ctx.out(`${set}/${printable(brief)} on ${host.name}: version ${there.version}, ${n} ${n === 1 ? "file" : "files"}.`);
+  // What the host holds of it that this machine has not pulled (or pushed): a file the record does not know at that
+  // content. It goes with the brief, so it is named before the question.
+  const known = recordedFiles(host.name, set);
+  const unpulled = Object.entries(there.files).filter(([p, h]) => known[p] !== h).map(([p]) => p).sort();
+  if (unpulled.length > 0) {
+    ctx.out(`${unpulled.length} ${unpulled.length === 1 ? "file" : "files"} here ${unpulled.length === 1 ? "is" : "are"} not as this machine last sent or pulled ${unpulled.length === 1 ? "it" : "them"} (what the Pilot wrote, or another machine): ${unpulled.slice(0, 20).map((f) => printable(f)).join(", ")}${unpulled.length > 20 ? `, … and ${unpulled.length - 20} more` : ""}; ${unpulled.length === 1 ? "it goes" : "they go"} with the brief (forge briefs pull brings ${unpulled.length === 1 ? "it" : "them"} back first).`);
+  }
   let cited: ReturnType<typeof citingTickets> = null;
   try {
     cited = citingTickets((await readTickets(ctx, host, [])).reply.tickets);
