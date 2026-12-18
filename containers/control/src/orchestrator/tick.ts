@@ -2526,6 +2526,13 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
         ex.mission = null;
         continue;
       }
+      // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
+      // examen en retard, donc pas de « à replacer » par expiration. Le ticket attend sa reprise ; l'humain
+      // peut aussi demander le replacement (`forge ticket <id> replace`).
+      if (ex.session === "paused") {
+        say(report, "notice", `${m.ticket}: its recheck waits: ${ex.name} is paused; resume it, or ask for the replacement (forge ticket ${m.ticket} replace)`);
+        continue;
+      }
       // Le délai court depuis le lancement (la note `running`), pas depuis l'échéance : un examen en file n'est pas en retard.
       const started = (await tickets.listComments({ ticket: m.ticket })).comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && [RECHECK_STARTED, RECHECK_RUNNING].includes(c.text.split("\n", 1)[0]!)).at(-1);
       if (started !== undefined && t - Date.parse(started.at) > RECHECK_MAX_MS) {

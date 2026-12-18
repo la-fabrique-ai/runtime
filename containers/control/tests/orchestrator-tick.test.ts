@@ -4752,6 +4752,17 @@ test("a recheck that rendered nothing in time is released and counts as replace;
   assert.equal((await execNotes(gone.tickets, "[forge recheck] result")).length, 0);
 });
 
+test("a recheck held by a paused executor is not expired into replace: it is said, and waits", async () => {
+  const c = await exam();
+  replacedByProgram(c.host);
+  c.host.executors[0]!.session = "paused";
+  const r = await tick({ ...c, now: () => Date.now() + 30 * 60_000 });
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal(c.host.executors[0]!.mission?.kind, "recheck");
+  assert.equal((await execNotes(c.tickets, "[forge recheck] result")).length, 0);
+  assert.ok(r.problems.some((p) => p.ticket === "T-2" && p.code === "notice"), JSON.stringify(r.problems));
+});
+
 test("no recheck while a question of the developer waits for the human", async () => {
   const c = await finished("human-review");
   c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });

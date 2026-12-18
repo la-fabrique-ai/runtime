@@ -2223,6 +2223,17 @@ test("tell unreturned: only the session that holds a mission of that ticket gets
   assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
 });
 
+// T-56 : un examen est en lecture seule et ne reçoit rien tapé : ni l'arrêt d'une QA, ni la relance d'un
+// développement, même de son propre ticket (frontière : le refus ne tape rien dans la session).
+test("tell: a session that holds a recheck is never typed into, whatever the line and the ticket", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, recheckHeld());
+  for (const what of ["qa-stopped", "unreturned"] as const) {
+    assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what, ticket: recheckHeld().ticket, subtasks: [] }), { ok: true, told: false });
+  }
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
 test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
   hold(E1, { ...held(), kind: "qa", ticket: "T-2" });
