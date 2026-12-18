@@ -494,6 +494,14 @@ only when just remote hosts are listed.
 
 `git pull`, then `forge update`: see [Updating](updating.md). `forge update` refuses a checkout that is behind the host, wherever it was installed from.
 
+## Contributor mode (optional)
+
+A repository can publish its own pull requests with a GitHub App of your
+organisation. The App's key lives in a *relay container* that `forge setup`
+creates on a host whose Incus can run `forge-proxy` (7.0.2 or later); an
+installed host gets it at its next `forge update`. See
+[Contributor mode](contributor.md).
+
 ## Uninstalling
 
 From your machine, in the Runtime checkout:

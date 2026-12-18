@@ -17,11 +17,12 @@ import { forgeProject, listInstances, serverInfo, vmSupport } from "../../servic
 import { parseCidr, formatAddress, proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
   ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
-  desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
+  desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, desiredRelayAcl, desiredRelayProfile, relayInstance, RELAY_PROFILE, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
   VM_ACL, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
+import { convergeRelay } from "../../services/relay/relay.ts";
 
 export type SetupOptions = {
   proc?: ProcPaths;
@@ -134,6 +135,21 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     const proxy = await convergeProxy(ctx, { plan, entries, nic },
       { aptAttempts: opts.aptAttempts, aptDelayMs: opts.aptDelayMs, waitDelayMs: opts.waitDelayMs });
     report("instance", proxyInstance(), proxy.outcome);
+
+    // The relay container (contributor mode): its ACL and profile, then the instance, after the proxy
+    // whose relay port it needs. A host too old for the proxy gets none (see the notice above).
+    report("network acl", names.relayAcl, (await converge(ctx, "network acl", names.relayAcl, desiredRelayAcl(plan))).outcome);
+    const relayProfile = desiredRelayProfile(config, names, { lowLevel });
+    report("profile", RELAY_PROFILE, (await converge(ctx, "profile", RELAY_PROFILE, relayProfile)).outcome);
+    // A relay that cannot be made must not stop a host that never uses contributor mode: said, and
+    // contributor mode refuses until it exists (requireRelay).
+    try {
+      const relay = await convergeRelay(ctx, { plan, nic: relayProfile.devices.eth0 });
+      report("instance", relayInstance(), relay.outcome);
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+    }
 
     if (proxy.previousAddress !== null) {
       const strict = instances

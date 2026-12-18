@@ -115,7 +115,7 @@ test("raw.lxc is allowed unless the project is restricted without lowlevel", () 
 });
 
 test("agent-forge uses slot 0 and the spec's ACL names", () =>
-  assert.deepEqual(egressNames("agent-forge"), { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict" }));
+  assert.deepEqual(egressNames("agent-forge"), { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict", relayAcl: "forge-relay" }));
 
 // Incus refuses two instances of the same name on one bridge, across projects.
 test("the proxy instance is forge-proxy in agent-forge, suffixed with the project elsewhere", () => {
@@ -128,7 +128,7 @@ test("another project gets FORGE_PROXY_SLOT (default 1) and suffixed names", () 
   try {
     delete process.env.FORGE_PROXY_SLOT;
     assert.deepEqual(egressNames("forge-selftest"),
-      { slot: 1, proxyAcl: "forge-proxy-forge-selftest", strictAcl: "forge-egress-strict-forge-selftest" });
+      { slot: 1, proxyAcl: "forge-proxy-forge-selftest", strictAcl: "forge-egress-strict-forge-selftest", relayAcl: "forge-relay-forge-selftest" });
     process.env.FORGE_PROXY_SLOT = "3";
     assert.equal(egressNames("forge-selftest").slot, 3);
     for (const bad of ["0", "8", "x", "1.5"]) {
@@ -143,9 +143,9 @@ test("another project gets FORGE_PROXY_SLOT (default 1) and suffixed names", () 
 const plan = proxyPlan("10.77.0.1/24", 0);
 test("the bridge keeps the reserved block out of DHCP", () =>
   assert.equal(desiredBridge(DEFAULT_CONFIG).config["ipv4.dhcp.ranges"], "10.77.0.10-10.77.0.254"));
-test("the proxy ACL lets the bridge subnet in on TCP 3128 only", () =>
+test("the proxy ACL lets the bridge subnet in on TCP 3128 and the relay port 3129 only", () =>
   assert.deepEqual([desiredProxyAcl(plan).ingress, desiredProxyAcl(plan).egress], [[
-    { action: "allow", state: "enabled", protocol: "tcp", source: "10.77.0.0/24", destination_port: "3128" }], []]));
+    { action: "allow", state: "enabled", protocol: "tcp", source: "10.77.0.0/24", destination_port: "3128,3129" }], []]));
 test("the strict ACL allows the proxy and DHCP renewals, nothing else", () =>
   assert.deepEqual([desiredStrictAcl(plan).egress, desiredStrictAcl(plan).ingress], [[
     { action: "allow", state: "enabled", protocol: "tcp", destination: "10.77.0.2", destination_port: "3128" },

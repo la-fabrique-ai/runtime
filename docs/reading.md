@@ -889,7 +889,7 @@ request is still validated and authorised as before.
   each novelty a machine may need to know before it sends: a new field of a
   verb, a new verb, a behaviour, or a command of the host outside the protocol
   (`forge-host team studio-write`, the capability `studio.write`, as long as the command
-  exists). Each is declared beside the code that carries it, in a
+  exists; `forge-host team relay-key`, the capability `contributor.relay-key`, the App's key on stdin). Each is declared beside the code that carries it, in a
   `<code>.capabilities.ts` of the host; `hello` assembles the list, and no file
   lists them all. No version number is kept in the repository: the order of two
   versions is read in git.

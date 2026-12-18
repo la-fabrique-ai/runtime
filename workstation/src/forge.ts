@@ -21,6 +21,7 @@ import { cmdPreview } from "./commands/git/preview.ts";
 import { cmdComments } from "./commands/git/comments.ts";
 import { cmdBriefs } from "./commands/briefs/index.ts";
 import { cmdProject } from "./commands/project/project.ts";
+import { cmdContributorApp } from "./commands/project/contributor-app.ts";
 import { cmdInit } from "./commands/machine/init.ts";
 import { cmdConsole } from "./commands/machine/console.ts";
 import { cmdStart } from "./commands/machine/start.ts";
@@ -127,7 +128,9 @@ async function dispatch(
       return cmdReview(ctx, a, { host: laptop.host });
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
-    case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
+    case "project":
+      if (a === "app-link" || a === "app-key") return cmdContributorApp(ctx, a, positionals.slice(2), { host: laptop.host, json: relay.json });
+      return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
     case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions });
     case "console":
