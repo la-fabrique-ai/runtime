@@ -5,7 +5,8 @@
 // is refused, never repaired: the human edits it, or takes the mechanical text.
 export { PR_TITLE_MAX, PR_BODY_MAX, cleanPrText, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { isEmptyTitle } from "../../../../shared/src/safe-text/title.ts";
-import { PR_TITLE_MAX, PR_BODY_MAX, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
+import { PR_TITLE_MAX, PR_BODY_MAX, prLength, INVISIBLE, stripInvisible, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
+import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 
 // The proposal reaches forge ship through the ticket base, which may carry
 // `<` `>` `&` `"` `'` as the five basic HTML entities: GitHub shows `<file>`

@@ -19,13 +19,13 @@ export const PR_BODY_MAX = 20_000;
 // Unicode will give a meaning), private use (Co) and surrogates (Cs). Cf and Cn
 // are not enough: the combining grapheme joiner U+034F, the variation selectors
 // and the hangul fillers are other categories and show nothing.
-const INVISIBLE = /[\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/gu;
+export const INVISIBLE = /[\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/gu;
 const PICTO = /^\p{Extended_Pictographic}$/u;
 
 // Only two of them have a legitimate use in a text: the zero-width joiner
 // between two pictographs (an emoji sequence: 👩‍💻) and the emoji variation
 // selector U+FE0F after one (❤️). Anywhere else they are removed.
-function stripInvisible(s: string): string {
+export function stripInvisible(s: string): string {
   const cp = [...s];
   let out = "";
   cp.forEach((c, i) => {
