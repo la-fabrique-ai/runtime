@@ -359,6 +359,9 @@ export const STALLED_SESSION_MS = 90 * 60_000;
 // sous-tâche tant qu'un exécuteur la tient ; « Retry what is stuck » remet le compte à
 // zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
 export const MAX_RESTARTS = 3;
+// Les refus de suite d'un ok sans textes de PR, après quoi la QA ne repart plus d'elle-même (T-59).
+const QA_REFUSALS_MAX = 3;
+const QA_REFUSED = "[forge qa] refused event ";
 
 // Un tour fini sans rendre la mission (T-48) : la session est `done` (ou `idle`), la mission
 // encore tenue, aucune demande n'attend l'humain. Après UNRETURNED_GRACE_MS, forge tape une ligne
@@ -632,7 +635,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       try {
         if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
-        else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report);
+        else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why);
         else await onDone(tickets, host, ev, report);
       } catch (e) {
         if (!local(e)) throw e;
@@ -1451,7 +1454,9 @@ async function onNoObject(
 // Le statut du ticket change en dernier : un crash avant lui rejoue l'étape
 // entière, et addFix ne crée rien deux fois. Un ticket qui n'est plus en `qa`
 // (évènement relu) : rien.
-async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
+async function onQaDone(
+  tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
+): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status !== "qa" || ev.qa === null) return;
   const qa = ev.qa;
@@ -1463,10 +1468,27 @@ async function onQaDone(tickets: Connector, host: HostApi, ev: DoneEvent, report
   const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
   if (missing.length > 0) {
     const note = `[forge qa] refused event ${ev.id}: the QA said ok without the pull request text of ${missing.join(", ")}`;
-    if (!(await tickets.listComments({ ticket: ev.ticket })).comments.some((c) => c.text === note)) {
+    let { comments: seen } = await tickets.listComments({ ticket: ev.ticket });
+    if (!seen.some((c) => c.text === note)) {
       await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
+      seen = [...seen, { text: note } as Comment];
     }
-    say(report, "notice", `${ev.ticket}: event ${ev.id}: ${note.slice("[forge qa] ".length)}: the QA runs again`);
+    // Les refus de suite : ceux d'après le dernier compte rendu accepté, lus dans le ticket (un
+    // évènement rejoué ne compte pas deux fois, une note par évènement). À chaque QA_REFUSALS_MAX, la QA
+    // ne repart plus d'elle-même : un problème le dit à l'humain, que « Retry what is stuck » lève.
+    const since = seen.findLastIndex((c) => c.kind === "qa-report");
+    const count = seen.slice(since + 1).filter((c) => c.text.startsWith(QA_REFUSED)).length;
+    const held = count % QA_REFUSALS_MAX === 0;
+    say(report, "notice", `${ev.ticket}: event ${ev.id}: ${note.slice("[forge qa] ".length)}${held ? "" : ": the QA runs again"}`);
+    if (held) {
+      const p: Problem = {
+        ticket: ev.ticket, subtask: null, code: "qa-refused", retryAt: null,
+        text: `${ev.ticket}: the QA said ok without the pull request text of ${missing.join(", ")} ${count} times in a row; forge no longer restarts it: read the QA's last report in the ticket, then open ${ev.ticket} in forge and choose Retry what is stuck`,
+      };
+      // Dit à chaque tour par la boucle des attentes (plus bas), celui-ci compris.
+      refusals.set(`${ev.ticket} qa`, Number.POSITIVE_INFINITY);
+      why.set(`${ev.ticket} qa`, p);
+    }
     await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
     const holder = (await host.status()).find((e) => e.name === ev.executor);
     if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);

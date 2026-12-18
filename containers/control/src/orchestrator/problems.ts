@@ -22,6 +22,7 @@ export const PROBLEM_CODES = [
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire
   "studio-import", // le pont Studio signale un problème de configuration, de lecture ou de provenance
+  "qa-refused", // une QA a dit ok sans les textes de PR trois fois de suite : elle ne repart plus ; Retry what is stuck dans la boucle de forge
   "mission-refused", // l'hôte a refusé une mission, retentée à retryAt : Retry what is stuck dans la boucle de forge
   "host-error", // l'API de l'hôte a échoué : forge team status
   "internal", // un bug de forge : le signaler

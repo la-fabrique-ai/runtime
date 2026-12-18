@@ -2925,6 +2925,50 @@ test("T-49: a QA ko writes no text; a QA ok without the text of a sub-task to sh
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge qa] refused")).length, 1);
 });
 
+// T-59 point 4 (rule 3): the refusal of an ok without texts is bounded; at the bound a problem tells the
+// human, the QA no longer starts by itself, and Retry what is stuck (clearWaits) gives it more tries.
+test("T-59: three refused oks in a row stop the QA with a problem naming the ticket and what is missing; clearWaits lets it run again", async () => {
+  const { tickets, host, cursor } = await inQa();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  const refuseOnce = async () => {
+    host.executors[0].mission = { kind: "qa", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+    host.qaDone("a", { verdict: "ok", defects: [], prs: [{ subtask: "T-2.1", title: "feat: one", body: "b" }] });
+    return turn({ tickets, host, cursor, refusals, why });
+  };
+  for (const n of [1, 2]) {
+    const r = await refuseOnce();
+    assert.ok(!r.problems.some((p) => p.code === "qa-refused"), `refusal ${n}`);
+    assert.ok(r.qa.some((x) => x.verdict === "started"), `refusal ${n}: the QA starts again`);
+  }
+  host.calls.length = 0;
+  const r3 = await refuseOnce();
+  const stuck = r3.problems.filter((p) => p.code === "qa-refused");
+  assert.equal(stuck.length, 1);
+  assert.deepEqual([stuck[0]!.ticket, stuck[0]!.text.includes("T-2.2")], ["T-2", true]);
+  assert.ok(!r3.qa.some((x) => x.verdict === "started"), "no QA after the bound");
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  // The next turns say it again and start nothing.
+  const r4 = await turn({ tickets, host, cursor, refusals, why });
+  assert.equal(r4.problems.filter((p) => p.code === "qa-refused").length, 1);
+  assert.ok(!r4.qa.some((x) => x.verdict === "started"));
+  // Retry what is stuck: the QA starts again.
+  assert.equal(clearWaits(refusals, why, "T-2"), 1);
+  // The executor freed by the refusals took another ticket meanwhile: free it.
+  host.executors[0].mission = null;
+  const r5 = await turn({ tickets, host, cursor, refusals, why });
+  assert.ok(r5.qa.some((x) => x.verdict === "started"));
+  assert.ok(!r5.problems.some((p) => p.code === "qa-refused"));
+});
+
+test("T-59: an ok on a stack with nothing left to ship (all merged) needs no text and passes", async () => {
+  const { tickets, host, cursor } = await inQa();
+  for (const id of ["T-2.1", "T-2.2"]) await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: `[forge pr] merged: ${id}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [], prs: [] });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+});
+
 test("T-49: a merged sub-task is not in the pile: it needs no text and gets none", async () => {
   const { tickets, host, cursor } = await inQa();
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge pr] merged: T-2.1\n" });
