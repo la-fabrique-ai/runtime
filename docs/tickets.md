@@ -779,10 +779,11 @@ case.
   ticket and create it again on the default branch.
   **The host decides for itself.** It refuses to replace a branch an executor
   holds, and a branch onto a base other than the one its record notes, whatever
-  the orchestrator asked. A merge attribute an agent wrote (`.gitattributes`,
+  the orchestrator asked (an unreadable mission key on an executor refuses too). A merge attribute an agent wrote (`.gitattributes`,
   `merge=union`) never resolves a conflict: the program reads none, so a
   conflict stays a conflict and goes to an agent. The fetch of the base is
-  bounded (30 s) and its failure says so; the next turn tries again.
+  bounded (30 s) and its failure says so; the branch then goes to an agent like
+  any replacement the program cannot do.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
