@@ -349,3 +349,32 @@ test("a shallow clone: the cause, git fetch --unshallow, and the fallback", asyn
     { match: "--is-shallow-repository", stdout: "true\n" }]);
   assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);
 });
+
+// T-72, règle 3 : T-31 et T-53 étaient en `qa` avec toutes leurs pull requests fusionnées, et le passage ne lisait que `pr-review`.
+for (const status of ["qa", "human-review", "dev"]) {
+  test(`a ticket in ${status} with merged pull requests is read, and its merges are sent as each is read`, async () => {
+    const inState = hostSays("tickets-read", line({
+      tickets: [{ id: "T-4", title: "Merge", status, priority: 1, waiting: 0, held: false, lastQa: null,
+        prs: ["https://github.com/o/web/pull/1", "https://github.com/o/web/pull/2"], subtasks: counts,
+        base: "current", baseBranch: "main", repository: "o/web" }],
+      problems: [],
+    }));
+    const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), inState, WHOLE, ...GH_OK,
+      ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "MERGED" }), hostSays("pr-states", '{"done":true}\n')] });
+    assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+    const sent = ctx.calls.map((c, n) => [c.join(" "), ctx.execOptions[n]?.input] as const).filter(([c]) => c.includes("'pr-states' 'T-4'"));
+    assert.deepEqual(sent.map(([, input]) => JSON.parse(input!)), [["T-4.1"], ["T-4.2"]]);
+    assert.deepEqual(JSON.parse(ctx.out_lines[0]!).tickets, [{ id: "T-4", merged: 2, total: 2, done: true }]);
+  });
+}
+
+test("a ticket outside pr-review without a pull request is not read", async () => {
+  const none = hostSays("tickets-read", line({
+    tickets: [{ id: "T-4", title: "Merge", status: "dev", priority: 1, waiting: 0, held: false, lastQa: null, prs: [], subtasks: counts,
+      base: "current", baseBranch: "main", repository: "o/web" }],
+    problems: [],
+  }));
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), none, WHOLE, ...GH_OK, PR_STATES] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
+  assert.ok(!joined(ctx).some((c) => c.includes("ticket-read") || c.includes("'pr-states'")), joined(ctx).join("\n"));
+});

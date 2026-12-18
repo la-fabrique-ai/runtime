@@ -42,6 +42,7 @@ import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
+import { allMerged, retireMerged } from "./merge-learned.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
@@ -1281,12 +1282,28 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown, rawCommits: un
   if (noted.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: noted.length === 1 ? noted[0]! : null, text: mergedText(noted, newCommits) });
   for (const x of fresh) known.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
-  const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
-  const done = impl.length > 0 && impl.every((s) => known.has(s.id));
+  // Une fusion apprise en retard remet le ticket d'aplomb (T-72) : la sous-tâche est `done`, sa mission de
+  // replacement retirée et son exécuteur libéré. Pour chaque id envoyé, connu ou non : un envoi répété finit
+  // ce qu'une panne de l'hôte a laissé à moitié.
+  const sent = [...new Set(raw as string[])];
+  let released: string[] = [];
+  try {
+    released = await retireMerged(tickets, d.host, id, subtasks, sent);
+  } catch (e) {
+    throw new ChannelError(`pr-states ${id}: the merge is noted, but a mission on it was not retired: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
+  }
+  const done = allMerged(subtasks, known);
   if (done) {
+    // Sans QA : une QA en cours sur un code entièrement fusionné n'a plus d'objet, son exécuteur est libéré.
+    try {
+      if (d.host && t.status === "qa") for (const e of await d.host.status()) if (e.mission?.kind === "qa" && e.mission.ticket === id) { await d.host.release(e.name); released.push(e.name); }
+    } catch (e) {
+      throw new ChannelError(`pr-states ${id}: every pull request is merged, but the QA was not released: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
+    }
     await tickets.setTicketStatus({ id, status: "done" });
     d.log(`pr-states ${id}: every pull request merged, done`);
   }
+  if (released.length > 0) d.log(`pr-states ${id}: released ${released.join(", ")}`);
   return { ok: true, done };
 }
 

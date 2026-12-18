@@ -1,0 +1,46 @@
+// Une fusion apprise remet le ticket d'aplomb (T-72), d'où que la fusion vienne : le passage du poste
+// (`pr-states`, vérifié par le canal) ou l'orchestrateur lui-même (une branche qui a une pull request
+// et que le dépôt de l'hôte dit déjà dans son socle). Les deux écrivent la même note `[forge pr] merged:`
+// puis appellent `retireMerged` : la sous-tâche fusionnée est marquée `done` (elle sort de la pile par la
+// note), son passage ouvert est clos, et l'exécuteur qui la tient (un replacement en cours sur du code déjà
+// fusionné) est libéré. Chaque étape est sans effet quand on la rejoue : un envoi répété finit le travail.
+import type { Connector } from "../tickets/connector.ts";
+import type { Subtask } from "../../../../shared/src/ticket/model.ts";
+import { live } from "../../../../shared/src/ticket/model.ts";
+import type { HostApi } from "./host-client.ts";
+
+// Les exécuteurs libérés. Une erreur de l'hôte ou de la base remonte : la note est déjà écrite, l'appelant
+// la dit et la reprise (le tour suivant, ou le même envoi) refait ce qui manque.
+export async function retireMerged(
+  tickets: Connector, host: HostApi | null | undefined, ticket: string, subtasks: Subtask[], ids: string[],
+): Promise<string[]> {
+  const released: string[] = [];
+  for (const id of ids) {
+    const s = subtasks.find((x) => x.id === id);
+    if (s === undefined || s.kind !== "implementation") continue;
+    // Déjà `done` (le cas d'une pull request livrée, que `pr-states` note le plus souvent) : aucune mission de
+    // développement ni de replacement ne la tient, l'hôte n'est pas interrogé.
+    if (s.status === "done" || s.status === "cancelled") continue;
+    // Les correctifs de la sous-tâche partagent sa branche : leur mission porte sur du code fusionné aussi.
+    const mine = new Set([s.id, ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
+    const holder = host ? (await host.status()).find((e) => mine.has(e.mission?.subtask ?? ""))?.name : undefined;
+    // L'exécuteur d'abord, la sous-tâche `done` ensuite : une libération qui échoue laisse la sous-tâche
+    // telle qu'elle est, et le même envoi reprend ici.
+    if (holder !== undefined) {
+      await host!.release(holder);
+      released.push(holder);
+    }
+    for (const r of await tickets.listRuns({ ticket })) {
+      if (r.endedAt === null && mine.has(r.subtask ?? "")) await tickets.closeRun({ ticket, id: r.id, outcome: "released" });
+    }
+    await tickets.setSubtaskStatus({ id: s.id, status: "done", ...(s.reason === "rebase" ? { reason: "rebase" as const } : {}) });
+    s.status = "done";
+  }
+  return released;
+}
+
+// Toutes les sous-tâches d'implémentation vivantes sont fusionnées : le ticket est fini, sans QA.
+export function allMerged(subtasks: Subtask[], merged: Set<string>): boolean {
+  const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
+  return impl.length > 0 && impl.every((s) => merged.has(s.id));
+}

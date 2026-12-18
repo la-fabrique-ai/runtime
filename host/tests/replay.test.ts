@@ -407,3 +407,20 @@ test("la signature de la livraison (gpgsig, et ses lignes de suite) tombe au rej
   assert.equal(text.includes("gpgsig"), false);
   assert.ok(text.endsWith("feat: sg\n\ncorps"));
 });
+
+// T-72, règle 6 : la pile de T-50 avait en bas trois commits déjà fusionnés ; la base avait bougé sur les mêmes
+// lignes depuis, et le rejeu y lisait un conflit qu'il envoyait à un agent. Un sommet dans le socle est sans objet.
+test("le sommet de la branche est déjà dans le socle : sans objet, même si la base a bougé sur les mêmes lignes", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("merged", { file: "z.txt", text: "z\n" }, [{ file: "a.txt", text: "from branch\n", msg: "feat: merged" }]);
+  setBuilt(s.branch, main1);
+  // La fusion, puis un commit de la base sur la même ligne.
+  g(work, "checkout", "-q", "-B", "up-merged-2", s.newMain);
+  g(work, "merge", "-q", "--no-ff", "-m", "Merge pull request", s.oldTip);
+  write("a.txt", "edited after the merge\n");
+  commit("main edits the same line");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "no-object");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});

@@ -1648,3 +1648,38 @@ test("follow-up: points go to a ticket not yet started, and to no other", async 
   const id2 = await proposed(tickets, { ...PROPOSAL, title: "Two", addTo: other.id });
   refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id2 }), "phase", /not yet started/);
 });
+
+// T-72, règle 3 : une fusion apprise en retard remet le ticket d'aplomb d'où il vient. `dev`, en replacement :
+// la sous-tâche renvoyée à un agent pour se replacer sur du code déjà fusionné est `done`, son exécuteur libéré ;
+// `qa` (T-31, T-53) : le ticket passe `done` sans QA, la QA en cours est libérée.
+test("pr-states from dev: the sub-task sent to rebase is marked done, its executor released, the ticket done without QA", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", title: "A sub-task", text: "s2" });
+  await tickets.setSubtaskLinks({ id: s2.id, branch: `agent/${s2.id}`, pr: "https://github.com/o/web/pull/2" });
+  await tickets.setSubtaskStatus({ id: s2.id, status: "in-dev", reason: "rebase" });
+  const released: string[] = [];
+  const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: s2.id } }];
+  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); executors.pop(); } } as unknown as HostApi;
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1", s2.id] }), { ok: true, done: true });
+  assert.deepEqual(released, ["a"]);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === s2.id)!.status, "done");
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
+});
+
+test("pr-states from dev: a host that does not release leaves the sub-task as it is, and the same message finishes it", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev", reason: "rebase" });
+  let fail = true;
+  const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1" } }];
+  d.host = { status: async () => executors, release: async () => { if (fail) throw new HostError("down"); executors.pop(); } } as unknown as HostApi;
+  const first = await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] });
+  assert.equal(first.ok, false);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.notEqual((await tickets.getTicket({ id: "T-1" })).status, "done");
+  fail = false;
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: true });
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "done");
+});
