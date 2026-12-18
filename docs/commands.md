@@ -229,7 +229,8 @@ the loop: no command of their own. A script sends them with `forge call
 agent's turn ended twice without handing in the mission (no `forge-team done`,
 `ask` or `no-object`), forge releases it, gives the sub-task out once more, then
 sets it aside and gives it out no more until this gesture
-([reading](reading.md#the-codes-of-a-problem)).
+([reading](reading.md#the-codes-of-a-problem)). It lifts `no-object-repeated` the same way: a sub-task
+with fixes or a pull request, returned as without object after you sent it back twice.
 
 **Cancel a sub-task** is one of them, in the menu of a ticket in development
 (`ticket.cancel-subtask`): choose a sub-task that is not done, give a reason,

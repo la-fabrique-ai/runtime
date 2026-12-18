@@ -11,7 +11,7 @@ type Reading = {
   ticket: { status: string };
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
-  subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null }[];
+  subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
     spec: { revisions: { revision: number }[] }; split: { revisions: { revision: number }[] };
@@ -70,7 +70,10 @@ export function actionsOf(t: Reading): Action[] {
       // Un correctif commencé (le sien, ou ceux de la sous-tâche) laisse ses commits sur la branche corrigée.
       const partial = [s, ...above].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
       out.push({ verb: "ticket.cancel-subtask", params: {
-        subtask: s.id, ...(above.length === 0 ? {} : { confirm: true, stacked: above.map((x) => x.id).join(", ") }),
+        subtask: s.id, ...(above.length === 0 && (s.pr ?? null) === null ? {} : { confirm: true }),
+        ...(above.length === 0 ? {} : { stacked: above.map((x) => x.id).join(", ") }),
+        // Une sous-tâche livrée : sa pull request sort de la pile avec elle, le oui le nomme (T-55).
+        ...((s.pr ?? null) === null ? {} : { pr: s.pr }),
         ...(partial.length === 0 ? {} : { partial: partial.join(", ") }),
       } });
     }

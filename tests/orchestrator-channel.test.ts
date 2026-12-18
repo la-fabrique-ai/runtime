@@ -940,6 +940,15 @@ test("answer on the reserved channel answers an open request; one already answer
   assert.deepEqual(await ask(d, { op: "answer", id: "T-1", request: r!.id, text: "x" }), { ok: false, error: "answer is not a verb of the channel", code: "refused" });
 });
 
+// T-55, règle 1 : la QA écarte les réponses que forge a écrites, jamais celles de l'humain ; l'humain ne signe pas sous le nom de forge.
+test("answer refuses the name forge answers under, nothing written", async () => {
+  const { d, tickets } = await setup();
+  const [r] = await tickets.listRequests({ ticket: "T-1", open: true });
+  const refused = await human(d, { op: "answer", id: "T-1", request: r!.id, text: "x", by: "orchestrator" });
+  assert.equal(refused.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, null);
+});
+
 // Conflits et rafraîchissement, tâche 3 : les PR fusionnées d'un ticket, par le canal réservé.
 test("pr-states records a merged sub-task once, refuses an id not of the ticket, and sets the ticket done when the last one is merged", async () => {
   const { d, tickets, logs } = await setup();

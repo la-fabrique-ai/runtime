@@ -210,6 +210,10 @@ test("decision 84: open, write-mission, create-stack and answer-request are refu
   const r = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: r.id, text: "10" })).ok, true);
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: "1", text: "x" })).ok, false, "never a question of the Pilot");
+  // La question de forge sur un sans objet : seul l'humain y répond (ses réponses comptent vers la borne de deux).
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: `[forge no-object] ${s.id}\n${s.id} was returned as having no object, but it carries: x.\n` });
+  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: q.id, text: "send it back" })).ok, false, "never forge's no-object question");
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
 });
 
 test("a question of the Pilot written like a brief change is not one: brief-changed still stops the ticket", async () => {

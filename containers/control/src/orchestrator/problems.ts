@@ -18,6 +18,7 @@ export const PROBLEM_CODES = [
   "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
   "agent-silent", // un tour fini sans rendre la mission, relancé une fois : lire son écran, puis Retry what is stuck dans la boucle de forge
   "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
+  "no-object-repeated", // une sous-tâche qui porte des correctifs ou une PR, rendue sans objet malgré deux renvois de l'humain : mise de côté ; l'annuler, ou Retry what is stuck
   "ticket-invalid", // le ticket enfreint une règle de la pile : le corriger avec le Pilote
   "base-error", // la base des tickets (ou son adaptateur) n'a pas pu lire ou écrire
   "studio-import", // le pont Studio signale un problème de configuration, de lecture ou de provenance

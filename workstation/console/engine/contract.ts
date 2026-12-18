@@ -210,6 +210,8 @@ export interface PlanTicket {
   repository?: string;
   /** What it waits for while the ticket is replaced on its base (never started, to replace, replacing...); absent otherwise. */
   waits?: Waits;
+  /** The pull request forge recorded for an implementation (a fix has none), from the plan itself: it outlives the run, so a `ready` sub-task handed back keeps it. */
+  pr?: string;
 }
 
 export interface Plan {

@@ -10,6 +10,11 @@ import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
 // aucune sous-tâche et n'entre pas dans `requests` d'une lecture (décision 95).
 export const fromDeveloper = (r: Request): boolean => r.subtask !== null;
 
+// Celui que forge met en `answeredBy` quand il répond lui-même à une demande (une sous-tâche rendue sans
+// objet, une attente annulée) : ce n'est pas une décision de l'humain, et le canal refuse ce nom à l'humain.
+export const FORGE_ANSWERER = "orchestrator";
+export const answeredByForge = (r: Request): boolean => r.answeredBy === FORGE_ANSWERER;
+
 export type Awaits = "answer" | "review" | "merge" | PreparationAwaits | null;
 
 // Retenu après deux QA, une revue ; une demande sans réponse ; la revue ; la
