@@ -122,7 +122,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -438,8 +438,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "returned") {
-        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created or returned");
+      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
+        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created, fixes-refused or returned");
       }
       const toExecutor = what === "qa-stopped" || what === "unreturned";
       if (toExecutor ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
@@ -694,6 +694,10 @@ export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
 
+export const fixesRefusedNotice = (ticket: string): string =>
+  `[forge] review ${ticket}: forge refused a review of the human that was deposited but altered in the ticket base: nothing was created from it. ` +
+  "Read it with forge-team ticket, tell the human why it was refused, then deposit it again (forge-team create-fixes) or discard it (forge-team discard-fixes).";
+
 export const returnedNotice = (ticket: string): string =>
   `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
   "(it is an order, the ticket is open to it); otherwise tell the human the ticket is ready for review. Never ask the human to wake you.";
@@ -755,9 +759,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       let told = false;
       let why = "";
       try {
-        if (req.what === "fixes-created" || req.what === "returned") {
+        if (req.what === "fixes-created" || req.what === "fixes-refused" || req.what === "returned") {
           // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
-          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
           if (o.told) told = true;
           else why = o.why;
         } else {

@@ -24,6 +24,8 @@ export type TicketLine = {
   pendingFixes?: number; pendingWait?: string | null;
   // The proofs the ticket still leaves to the human, counted by the orchestrator (#380); absent from an older host.
   proofsLeft?: number;
+  // How many reviews were refused and neither redeposited nor discarded (T-45); absent from an older host.
+  refusedFixes?: number;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
   awaits?: string | null;
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
@@ -82,6 +84,8 @@ export type TicketWhole = {
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
   pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
+  // The reviews refused and neither redeposited nor discarded, with the reason (T-45); absent from an older host.
+  refusedFixes?: { review: string; reason: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   briefs: { path: string; hash: string | null; present: boolean; version?: number }[];
@@ -334,6 +338,11 @@ export const waitOf = (w: string | null | undefined): string => (w === null || w
 export function pendingNote(n: number | undefined, wait?: string | null): string | null {
   if (wait === "closed") return "review fixes deposited, never created: closed with the ticket";
   return n === undefined || n === 0 ? null : `${n} review ${n === 1 ? "fix" : "fixes"} deposited, waits for ${waitOf(wait)}`;
+}
+
+// Reviews of the human that were refused and wait to be redeposited or discarded (T-45); null: none.
+export function refusedNote(n: number | undefined): string | null {
+  return n === undefined || n === 0 ? null : `${n} review${n === 1 ? "" : "s"} refused, redeposit or discard`;
 }
 
 // Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.

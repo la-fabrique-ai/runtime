@@ -552,6 +552,9 @@ still deposited when the ticket is cancelled or done is closed: `forge ticket` a
 deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
 the whole list is the key, so the same list sent twice is one review.
 A fix you ask for on a sub-task that is cancelled (returned as without object, for one) is created as a new sub-task at the top of the stack, never silently: the ticket's `[forge fixes] note:` and the answer of `create-fixes` (`onClosed`, one `{subtask, names, noObject}` per fix, present only when the fixes are created in the gesture, not when it answers `pending: true`) say which fix was created for which sub-task.
+A review that forge reads back from the ticket base and finds altered (a title on two lines, a list or a text over the limits) is refused: nothing is created from it,
+and it does not disappear. `forge ticket` shows it as `REFUSED` with the reason, `forge tickets`, `forge team status` and the console count it, and the Pilot is woken once to tell you why.
+It stays until you deposit it again (a new review replaces it) or give it up (`forge-team discard-fixes <ticket> <review>`, the Pilot's verb).
 The review comment is at most 262144 bytes; a larger one, or one the ticket base does not keep as written, is refused with its cause, never deposited silently.
 
 ## Get the work back

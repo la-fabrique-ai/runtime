@@ -155,7 +155,7 @@ export type StatusTicketLine = {
   // T-28.2 : pourquoi il est retenu alors que tout ce qu'il attend est fini (son miroir, que l'hôte rafraîchit seul) ; absent sinon.
   mirrorWait?: string | null;
   // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
-  pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
+  refusedFixes?: number; pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
   // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
   startsFrom?: { ticket: string; branch: string } | null;
 };

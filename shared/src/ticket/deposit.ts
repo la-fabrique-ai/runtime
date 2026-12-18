@@ -9,11 +9,14 @@ import type { Comment } from "./model.ts";
 export const REVIEW_AUTHOR = "orchestrator";
 export type DepositedFix = { fixes: string | null; title: string; text: string };
 // `refused` : la raison du refus d'une revue relue hors bornes (une note `[forge fixes] refused`) ;
-// une revue refusée n'est plus en attente et ne crée rien.
-export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null; refused?: string | null };
+// une revue refusée n'est plus en attente et ne crée rien, mais elle reste visible de l'humain
+// (T-45) jusqu'à ce qu'une revue plus récente soit déposée ou qu'elle soit écartée (`discarded`,
+// une note `[forge fixes] discarded`).
+export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null; refused?: string | null; discarded?: boolean };
 
 const RECEIVED = "[forge fixes] received";
 const REFUSED = /^\[forge fixes\] refused ([^\s:]{1,64}): (.{1,500})$/;
+const DISCARDED = /^\[forge fixes\] discarded ([^\s:]{1,64})$/;
 const CREATED = /^\[forge fixes\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
 
 // Les bornes d'une revue, une seule fois pour le canal (qui les applique au dépôt) et pour
@@ -41,6 +44,8 @@ export function reviewBoundsError(fixes: DepositedFix[]): string | null {
 }
 
 export const refusedText = (review: string, reason: string): string => `[forge fixes] refused ${review}: ${reason.replace(/\s+/g, " ").slice(0, 500)}\n`;
+
+export const discardedText = (review: string): string => `[forge fixes] discarded ${review}\n`;
 
 export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
 export const createdText = (review: string, ids: string[]): string => `[forge fixes] created ${review}: ${ids.join(" ")}\n`;
@@ -89,12 +94,23 @@ export function reviewsOf(comments: Comment[]): Review[] {
     const x = REFUSED.exec(first);
     const q = x && out.find((y) => y.id === x[1]);
     if (x && q) q.refused = x[2]!;
+    const dm = DISCARDED.exec(first);
+    const dr = dm && out.find((y) => y.id === dm[1]);
+    if (dm && dr) dr.discarded = true;
   }
   return out;
 }
 
 // Les revues déposées dont les correctifs ne sont pas encore créés.
 export const pendingReviews = (comments: Comment[]): Review[] => reviewsOf(comments).filter((r) => r.created === null && !r.refused);
+
+// Les revues refusées que l'humain n'a ni redéposées ni écartées (T-45) : une revue refusée reste
+// visible, avec sa raison, tant qu'aucune revue plus récente n'est déposée (redéposée : la dernière revue du ticket seule peut rester refusée)
+// et qu'elle n'est pas écartée. Elle ne crée rien et ne retient pas le ticket.
+export function refusedReviews(comments: Comment[]): Review[] {
+  const all = reviewsOf(comments);
+  return all.filter((r, i) => r.created === null && !!r.refused && !r.discarded && i === all.length - 1);
+}
 
 // Ce que attend une revue déposée (T-26) : la fin d'un replacement (une sous-tâche
 // `rebase` pas finie), la fin du développement en cours, le délai de la QA, la

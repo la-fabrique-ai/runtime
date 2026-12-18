@@ -66,6 +66,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team answer-request <id> <n>                   (the answer on stdin)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
+       forge-team discard-fixes <id> <review>               (discard a review that forge refused: it leaves the human's readings)
        forge-team create-ticket <from>                      (a JSON object {title, text, priority?, on?} on stdin; on: tickets it waits for)
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin)
        forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
@@ -154,6 +155,9 @@ function controlRequest(command, args) {
       if (!Array.isArray(fixes)) usage(shape);
       return { op: "create-fixes", id: args[0], fixes };
     }
+    case "discard-fixes":
+      exactly(2, "a ticket id and a review id");
+      return { op: "discard-fixes", id: args[0], review: args[1] };
     case "create-ticket": {
       exactly(1, "the id of the ticket it comes from");
       const shape = "create-ticket reads a JSON object {title, text, priority?} on stdin";
@@ -463,6 +467,9 @@ function printControl(req, reply) {
     case "create-stack":
     case "create-fixes":
       w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
+      return;
+    case "discard-fixes":
+      w("ok");
       return;
     case "create-ticket":
       w(`ok ${reply.id}`);

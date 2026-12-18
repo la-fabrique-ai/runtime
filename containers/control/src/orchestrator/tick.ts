@@ -86,6 +86,17 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
       refused ??= e;
     }
   }
+  // Le Pilote est prévenu d'une revue refusée (T-45), une fois : la note de refus est posée
+  // à ce tour, jamais retraitée. Un hôte qui refuse n'efface pas le refus à dire.
+  let tellFailed: HostError | null = null;
+  if (refused !== null) {
+    try {
+      await host.notify("pilot", "fixes-refused", ticket.id);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      tellFailed = e;
+    }
+  }
   if (ids.length === 0) {
     if (refused !== null) throw refused;
     return;
@@ -105,6 +116,7 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
   }
   if (failed !== null) throw failed;
   if (refused !== null) throw refused;
+  if (tellFailed !== null) throw tellFailed;
 }
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par

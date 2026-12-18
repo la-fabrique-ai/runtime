@@ -1312,3 +1312,14 @@ test("tickets says how many proofs a ticket in human-review still leaves to the 
   await tickets.addComment({ ticket: "T-1", author: "peer", kind: "note", text: "[forge proofs] abandoned all" });
   assert.equal(await count(), 1);
 });
+
+// T-45, règle 4 : écarter une revue refusée est un geste qui n'a d'effet que sur une revue refusée du ticket.
+test("discard-fixes: a refused review is discarded and leaves the readings; any other id is refused, nothing written", async () => {
+  const { d, tickets } = await setup();
+  const t = { id: "T-1" };
+  const bad = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: "[forge fixes] received\n[{\"fixes\":null,\"title\":\"a\\nb\",\"text\":\"x\"}]\n" });
+  await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: `[forge fixes] refused ${bad.id}: the title of fix 1 is not one line\n` });
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: "nope" }), "refused", /no refused review nope/);
+  assert.deepEqual(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), { ok: true });
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), "refused", /no refused review/);
+});
