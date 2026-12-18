@@ -8,11 +8,12 @@
 // - `[forge pr] <sous-tâche>` : la proposition de titre et de corps de la pull
 //   request de cette sous-tâche. Une seule PR par sous-tâche d'implémentation :
 //   ses correctifs travaillent sur sa branche, donc sur sa PR. La dernière
-//   proposition d'une PR est la bonne (celle d'un correctif remplace la
-//   précédente).
+//   proposition d'une PR est la bonne : celle de la dernière QA réussie, qui
+//   est la seule à les écrire (T-49).
 // - `[forge review]` : le compte rendu unique, écrit à l'entrée en `human-review`.
 //
-// Les agents écrivent des sections `## <titre>` dans leur compte rendu : voir
+// Les agents écrivent des sections `## <titre>` dans leur compte rendu, sauf la
+// proposition de pull request, que la QA dépose à part : voir
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { itemsOf, reviewsOf } from "./deposit.ts";
@@ -82,7 +83,6 @@ export function sectionsOf(report: string): Section[] {
 export const ATTENTION = "needs your attention";
 export const DONE = "what was done";
 export const VERIFIED = "what was verified";
-const PR = "pull request";
 
 const find = (s: Section[], title: string) => s.find((x) => x.title === title && x.text !== "")?.text ?? null;
 
@@ -95,23 +95,6 @@ export function parseProposal(text: string): PrProposal | null {
   const title = (nl < 0 ? t : t.slice(0, nl)).replace(/^#+\s*/, "").replace(/^title:\s*/i, "").trim();
   if (title === "") return null;
   return { title, body: nl < 0 ? "" : t.slice(nl + 1).trim() };
-}
-
-// Les propositions d'un compte rendu. Celui d'un exécuteur : la section `## Pull
-// request`, pour la PR de sa sous-tâche. Celui d'une QA : une section
-// `## Pull request <sous-tâche>` par proposition qu'elle corrige.
-export function proposalsIn(report: string, own: string | null): { subtask: string; proposal: PrProposal }[] {
-  const out: { subtask: string; proposal: PrProposal }[] = [];
-  for (const s of sectionsOf(report)) {
-    if (!s.title.startsWith(PR)) continue;
-    const named = s.title.slice(PR.length).trim().split(/\s+/)[0] ?? "";
-    // Les ids de sous-tâche sont en majuscules : le titre a été mis en minuscules.
-    // Une section qui nomme une autre sous-tâche n'est lue que d'une QA (`own` null) : un exécuteur n'écrit que sa PR.
-    const subtask = named === "" ? own : own !== null ? null : (isSubtaskId(named.toUpperCase()) ? named.toUpperCase() : null);
-    const proposal = parseProposal(s.text);
-    if (subtask !== null && proposal !== null) out.push({ subtask, proposal });
-  }
-  return out;
 }
 
 // La sous-tâche dont la PR porte le travail de `s` : elle-même, ou celle que son correctif corrige.
@@ -143,17 +126,31 @@ export function proposalsOf(comments: Comment[]): StoredProposal[] {
   return [...by.values()];
 }
 
-// La proposition à écrire pour un compte rendu : `[forge pr] <PR>` pour chaque
-// section, ou rien quand la dernière proposition de cette PR est déjà la même.
-export function proposalsToWrite(subtasks: Subtask[], comments: Comment[], report: string, own: string | null): { subtask: string; text: string }[] {
+// Les sous-tâches dont la pull request reste à livrer : les sous-tâches
+// d'implémentation vivantes (une par PR) dont la PR n'est pas fusionnée, celles
+// que la QA du ticket teste. Une fusionnée garde le texte publié.
+export function toShip(subtasks: Subtask[], merged: Set<string>): string[] {
+  return subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled" && !merged.has(s.id)).map((s) => s.id);
+}
+
+// Les sous-tâches à livrer dont une QA réussie n'a pas déposé de texte.
+export function missingTexts(pile: string[], texts: { subtask: string }[]): string[] {
+  return pile.filter((id) => !texts.some((t) => t.subtask === id));
+}
+
+// Les notes `[forge pr]` que le dépôt d'une QA réussie écrit : un texte par
+// sous-tâche de la pile, sauf celui que la dernière note de cette PR dit déjà.
+// La QA est la seule source (T-49) : un texte d'une sous-tâche hors de la pile
+// (fusionnée, annulée, un correctif) n'est jamais écrit. Le dernier texte d'une
+// PR l'emportant (`proposalsOf`), une QA refaite remplace les précédents.
+export function qaTextsToWrite(pile: string[], comments: Comment[], texts: { subtask: string; title: string; body: string }[]): { subtask: string; text: string }[] {
   const stored = proposalsOf(comments);
   const out: { subtask: string; text: string }[] = [];
-  for (const { subtask, proposal } of proposalsIn(report, own === null ? null : prOwner(subtasks, own))) {
-    const owner = prOwner(subtasks, subtask);
-    if (!subtasks.some((s) => s.id === owner && s.kind === "implementation")) continue;
-    const old = stored.find((p) => p.subtask === owner);
-    if (old !== undefined && old.title === proposal.title && old.body === proposal.body) continue;
-    out.push({ subtask: owner, text: proposalText(owner, proposal) });
+  for (const t of texts) {
+    if (!pile.includes(t.subtask)) continue;
+    const old = stored.find((p) => p.subtask === t.subtask);
+    if (old !== undefined && old.title === parseProposal(t.title)?.title && old.body === t.body.trim()) continue;
+    out.push({ subtask: t.subtask, text: proposalText(t.subtask, { title: t.title, body: t.body }) });
   }
   return out;
 }
@@ -184,6 +181,8 @@ const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 // l'attention le dit.
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
+  // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
+  proofs?: string[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -216,9 +215,11 @@ export function assembleReview(a: {
   }
   const block = (title: string, items: string[], empty: string) =>
     `## ${title}\n\n${items.length === 0 ? empty : items.join(title === "Needs your attention" ? "\n" : "\n\n")}`;
+  const proofs = a.proofs ?? [];
   return [
     `${REVIEW_MARK} ${a.ticket}`,
     "",
+    ...(proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""]),
     block("Needs your attention", attention, "Nothing was reported."),
     "",
     block("What was done", done, "Nothing was reported."),
@@ -226,6 +227,21 @@ export function assembleReview(a: {
     block("What was verified", verified, "Nothing was reported."),
     "",
   ].join("\n");
+}
+
+// Le compte rendu déjà rangé avec une note de plus en tête de « Needs your attention » :
+// un affaiblissement de la spec écrit après l'entrée en revue. Le même texte si la note y est déjà.
+export function withAttention(review: string, note: string): string {
+  const item = `- ${indent(note.trim())}`;
+  const head = "## Needs your attention\n\n";
+  const at = review.indexOf(head);
+  if (at < 0) return review;
+  const rest = review.slice(at + head.length);
+  // Seule la part de forge compte : la section de l'attention, jusqu'au titre suivant.
+  const section = rest.split(/\n## /, 1)[0]!;
+  if (`\n${section}\n`.includes(`\n${item}\n`)) return review;
+  const empty = "Nothing was reported.";
+  return `${review.slice(0, at + head.length)}${item}${rest.startsWith(empty) ? rest.slice(empty.length) : `\n${rest}`}`;
 }
 
 // Le dernier compte rendu de relecture du ticket, ou null.

@@ -64,9 +64,9 @@ const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 // browser), or pasted at a prompt that does not echo it; then written on the
 // host through ssh's stdin: never in an argv, a printed line or a file on this
 // machine. An error never quotes it.
-export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture: (ctx: Context) => Promise<string | null> = captureSetupToken): Promise<"stored" | "already"> {
+export async function ensureClaudeToken(ctx: Context, host: LaptopHost, capture: (ctx: Context) => Promise<string | null> = captureSetupToken): Promise<"stored" | "already" | "none"> {
   if ((await remoteExec(ctx, host, ["test", "-s", CLAUDE_TOKEN_FILE])).code === 0) return "already";
-  return (await storeClaudeToken(ctx, host, { capture, skipLabel: "none: this host runs Codex only (forge add codex)" })) ? "stored" : "already";
+  return (await storeClaudeToken(ctx, host, { capture, skipLabel: "none: this host runs Codex only (forge add codex)" })) ? "stored" : "none";
 }
 
 // Asks for a token and writes it on the host, replacing one already there
@@ -135,35 +135,47 @@ export async function storeOpencodeAuth(ctx: Context, host: LaptopHost, path = l
 }
 
 // La connexion d'un outil à l'installation (spec 2026-12-14-opencode-first-init-design,
-// §6.3) : le auth.json de l'hôte y est déjà → already ; celui de cette machine
-// existe → copié ; sinon forge lance le login de l'outil dans le terminal de
-// l'humain (attaché, rien n'est lu de sa sortie), relit le fichier, et le copie ;
-// ou « none ». Jamais le fichier n'est imprimé ni dans un argv.
+// §6.3, relecture) : le auth.json de l'hôte y est déjà → already ; sinon un
+// choix explicite, jamais de copie silencieuse :
+// 1. une clé d'API dédiée à cet hôte, révocable seule — premier choix : le
+//    login avec clé est lancé dans le terminal de l'humain (attaché, rien
+//    n'est lu de sa sortie), le fichier écrit est relu et copié ;
+// 2. la copie du login de cette machine, dont le libellé dit ce qu'elle
+//    implique (ce login servira à tous les agents de cet hôte) — seulement
+//    quand ce fichier existe ;
+// 3. sinon le login classique de l'outil, même déroulement ;
+// 4. « none » ; 5. « stop here ».
+// Jamais le fichier n'est imprimé ni dans un argv.
 async function ensureToolAuth(
   ctx: Context, host: LaptopHost,
-  t: { label: string; hostFile: string; localPath: () => string; loginArgv: string[]; login: string; none: string; store: (ctx: Context, host: LaptopHost, path: string) => Promise<void> },
-): Promise<"stored" | "already"> {
+  t: { label: string; hostFile: string; localPath: () => string; loginArgv: string[]; login: string; loginWithApiKeyArgv: string[]; loginWithApiKey: string; none: string; store: (ctx: Context, host: LaptopHost, path: string) => Promise<void> },
+): Promise<"stored" | "already" | "none"> {
   if ((await remoteExec(ctx, host, ["test", "-s", t.hostFile])).code === 0) return "already";
   const local = t.localPath();
-  if (existsSync(local)) {
-    await t.store(ctx, host, local);
-    return "stored";
-  }
-  const how = await ctx.prompt.pick(`${t.label} on ${host.name} needs a login (${t.login})`, [
-    `run ${t.login} here, in this terminal`,
+  const hasLocal = existsSync(local);
+  const choices = [
+    `a dedicated API key for ${host.name} (revocable on its own): run ${t.loginWithApiKey} here, in this terminal`,
+    ...(hasLocal
+      ? [`copy this machine's login to ${host.name} — it will serve every agent of this host`]
+      : [`run ${t.login} here, in this terminal`]),
     t.none,
     "stop here",
-  ]);
-  if (how === 3) throw new ForgeError(`no ${t.label} login given: run forge install again, or forge add ${t.label.toLowerCase()} once you have signed in`);
-  if (how === 2) return "already";
-  const code = await ctx.attach(t.loginArgv);
+  ];
+  const how = await ctx.prompt.pick(`${t.label} on ${host.name} needs a login`, choices);
+  const stop = choices.length; // pick answers are 1-based
+  if (how === null || how === stop) throw new ForgeError(`no ${t.label} login given: run forge install again, or forge add ${t.label.toLowerCase()} once you have signed in`);
+  if (how === stop - 1) return "none";
+  const argv = how === 1 ? t.loginWithApiKeyArgv : t.loginArgv;
+  const what = how === 1 ? t.loginWithApiKey : t.login;
+  const code = await ctx.attach(argv);
   if (code !== 0) {
-    throw new ForgeError(`${t.login} failed (exit code ${code}): run forge install again, or forge add ${t.label.toLowerCase()} once you have signed in`);
+    throw new ForgeError(`${what} failed (exit code ${code}): run forge install again, or forge add ${t.label.toLowerCase()} once you have signed in`);
   }
   if (!existsSync(local)) {
-    throw new ForgeError(`${t.login} wrote no ${local}: run forge install again, or forge add ${t.label.toLowerCase()}`);
+    throw new ForgeError(`${what} wrote no ${local}: run forge install again, or forge add ${t.label.toLowerCase()}`);
   }
   await t.store(ctx, host, local);
+  ctx.out(`${t.label} login stored on ${host.name}: it serves every agent of this host.`);
   return "stored";
 }
 
@@ -171,10 +183,11 @@ async function ensureToolAuth(
 // (un compte Mistral y donne le fournisseur `mistral`, ou une clé d'API dans
 // auth.json), ou « none » : les modèles gratuits d'OpenCode (opencode/...)
 // tournent sans connexion.
-export async function ensureOpencodeAuth(ctx: Context, host: LaptopHost): Promise<"stored" | "already"> {
+export async function ensureOpencodeAuth(ctx: Context, host: LaptopHost): Promise<"stored" | "already" | "none"> {
   return ensureToolAuth(ctx, host, {
     label: "OpenCode", hostFile: OPENCODE_AUTH_FILE, localPath: localOpencodeAuthPath,
     loginArgv: ["opencode", "auth", "login"], login: "opencode auth login",
+    loginWithApiKeyArgv: ["opencode", "auth", "login"], loginWithApiKey: "opencode auth login, with an API key",
     none: "none: this host runs OpenCode's free models (opencode/...) — forge add opencode later for your providers",
     store: storeOpencodeAuth,
   });
@@ -182,10 +195,11 @@ export async function ensureOpencodeAuth(ctx: Context, host: LaptopHost): Promis
 
 // La connexion de Codex sur l'hôte à l'installation : `codex login` (ou
 // `codex login --with-api-key`), ou « none » : un hôte qui ne tourne qu'avec Codex.
-export async function ensureCodexAuth(ctx: Context, host: LaptopHost): Promise<"stored" | "already"> {
+export async function ensureCodexAuth(ctx: Context, host: LaptopHost): Promise<"stored" | "already" | "none"> {
   return ensureToolAuth(ctx, host, {
     label: "Codex", hostFile: CODEX_AUTH_FILE, localPath: localCodexAuthPath,
-    loginArgv: ["codex", "login"], login: "codex login, or codex login --with-api-key",
+    loginArgv: ["codex", "login"], login: "codex login",
+    loginWithApiKeyArgv: ["codex", "login", "--with-api-key"], loginWithApiKey: "codex login --with-api-key",
     none: "none: this host runs Codex only (forge add codex)",
     store: storeCodexAuth,
   });

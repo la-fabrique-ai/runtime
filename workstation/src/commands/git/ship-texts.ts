@@ -10,7 +10,7 @@ import { cleanPrText, closedIssues, prTextProblems, type PrText } from "../../se
 
 export type TextItem = {
   branch: string; n: number; total: number;
-  // Absent: no proposal of the team (none, or its title is only a block name): the text starts as the mechanical one.
+  // Absent: no proposal of the team (none): the text starts as the mechanical one.
   proposal?: PrText;
   // The title and body of the open pull request, when there is one: the proposal then replaces them.
   open?: { url: string; text: PrText };

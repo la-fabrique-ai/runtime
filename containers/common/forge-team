@@ -12,7 +12,7 @@
 // et ses tickets non bloquants (voir CONTROL_USAGE). Ailleurs,
 // celles d'un exécuteur, vers l'API de l'hôte :
 //
-//   forge-team done [--report-file <fichier>] [--qa-report-file <fichier>]
+//   forge-team done [--report-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]]
 //                                       ta mission est faite et commitée ; le compte rendu est gardé ;
 //                                       une QA rend son compte rendu structuré (JSON) par le second
 //   forge-team ask [--recommended-file <fichier>]
@@ -52,7 +52,7 @@ function readApiConfig() {
   process.stderr.write(`forge-team: cannot read ${API_CONFIG}: run forge team converge on the host\n`);
   process.exit(2);
 }
-const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file>]
+const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]]
        forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
        forge-team status`;
@@ -300,6 +300,7 @@ function request() {
     case "done": {
       let report = null;
       let qa;
+      let prs;
       for (let i = 0; i < args.length; i++) {
         if (args[i] === "--report-file" && report === null && args[i + 1] !== undefined) {
           freshForMission(args[i + 1]);
@@ -313,9 +314,25 @@ function request() {
           } catch {
             usage(`done: the --qa-report-file ${file} is not JSON`);
           }
+        } else if (args[i] === "--pr-texts-file" && prs === undefined && args[i + 1] !== undefined) {
+          // Les textes des pull requests de la pile (T-49) : un tableau JSON de
+          // {subtask, title, body}, que seule une QA réussie dépose ; l'hôte les valide.
+          const file = args[++i];
+          freshForMission(file);
+          try {
+            prs = JSON.parse(readFile(file, "pull request texts file"));
+          } catch (e) {
+            if (e instanceof SyntaxError) usage(`done: the --pr-texts-file ${file} is not JSON`);
+            throw e;
+          }
         } else {
           usage(`done: unexpected argument ${args[i]}`);
         }
+      }
+      if (prs !== undefined) {
+        if (qa === undefined) usage("done: --pr-texts-file goes with --qa-report-file: only the QA of a ticket gives pull request texts");
+        if (typeof qa !== "object" || qa === null || "prs" in qa) usage("done: the pull request texts come from --pr-texts-file only");
+        qa = { ...qa, prs };
       }
       // Sans compte rendu de QA, la requête de la partie 2, telle quelle.
       return qa === undefined ? { op: "done", report } : { op: "done", report, qa };

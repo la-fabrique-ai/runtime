@@ -246,7 +246,7 @@ test("qaInstruction : la pile de bas en haut, toutes les réponses, une descript
   assert.ok(text.includes("Which limit?\nAnswer:\n50"));
   assert.ok(text.includes("/etc/forge/mission/spec.md"));
   assert.ok(text.includes("Change no file and commit nothing"));
-  assert.ok(text.includes("forge-team done --qa-report-file <file>"));
+  assert.ok(text.includes("forge-team done --qa-report-file <file> --report-file <report>") && text.includes("--pr-texts-file"));
 });
 
 // Plan c des briefs, tâche 1 : une sous-tâche annulée sort de sa pile.

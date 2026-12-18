@@ -13,7 +13,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { handleMission, MISSION_FILES_DIR, MISSION_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -21,6 +21,7 @@ import { markPushed, markPushReceived } from "../host/src/services/project/pushe
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
+import { isReadRefusal, PROBABLY_A_READ } from "../shared/src/ticket/prepare-messages.ts";
 import { BASE_CONTAINS_MAX } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
@@ -48,6 +49,7 @@ const spec = (over: Partial<MissionSpec> = {}): MissionSpec => ({
   kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "origin/main",
   instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, briefs: [], ...over,
 });
+const PRS = [{ subtask: "T-1.1", title: "feat: x", body: "b" }, { subtask: "T-1.2", title: "feat: y", body: "b" }];
 const held = (over: Partial<MissionSpec> = {}): HeldMission => {
   const { instruction: _, files: _f, briefs: _b, ...rest } = spec(over);
   return rest;
@@ -68,9 +70,13 @@ let hangs: string[];
 // Avant de préparer un clone, l'hôte regarde si un git tourne (`ps`) puis lève les verrous orphelins
 // (un script dans la VM) : par container, les processus que `ps` rend et les verrous que le script retire.
 let processes: Record<string, string>;
+// Des réponses de `ps` servies une à une avant `processes` : l'exécuteur change d'un regard à l'autre.
+let psQueue: Record<string, string[]>;
 let locksRemoved: Record<string, string[]>;
 
 function setup(rules: ExecRule[] = []): void {
+  // L'état gardé d'un clone vit dans le module : un test ne lit pas celui du précédent.
+  forgetCloneStates(E1); forgetCloneStates(E2);
   ctx = fakeContext({ incus: fake, rules });
   const inner = ctx.exec;
   ctx.exec = async (argv, opts) => {
@@ -83,7 +89,8 @@ function setup(rules: ExecRule[] = []): void {
     const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
     if (argv.includes("comm=")) {
       ctx.calls.push(argv);
-      return processes[container] === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: processes[container] ?? "bash\nps\n", stderr: "" };
+      const out = psQueue[container]?.shift() ?? processes[container];
+      return out === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: out ?? "bash\nps\n", stderr: "" };
     }
     if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
       ctx.calls.push(argv);
@@ -130,6 +137,7 @@ beforeEach(() => {
   lsOut = {};
   hangs = [];
   processes = {};
+  psQueue = {};
   locksRemoved = {};
   setup();
 });
@@ -740,6 +748,23 @@ test("done with tracked changes in any of the executor's clones, or a clone that
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
 });
 
+// Règle 3 : un état gardé « propre » n'est jamais lu par un rendu ni après une libération.
+test("a kept clean clone state is not what done reads, and a release forgets it", async () => {
+  hold(E1, held());
+  setup([{ match: `${GIT} status --porcelain --untracked-files=no`, stdout: " M package-lock.json\n" },
+    { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  const clean = fakeContext();
+  clean.exec = async () => ({ code: 0, stdout: "", stderr: "" });
+  await cloneStates(clean, E1, cfg.project!);
+  refused(await call(E1, { op: "done" }), /uncommitted changes/);
+  // Kept clean again, then the release: the next read goes to the clone.
+  await cloneStates(clean, E1, cfg.project!);
+  assert.equal(await call(CONTROL, { op: "release", to: E1 }).then((r) => r.ok), true);
+  const before = joined().filter((c) => c.includes("status --porcelain")).length;
+  await cloneStates(ctx, E1, cfg.project!);
+  assert.ok(joined().filter((c) => c.includes("status --porcelain")).length > before);
+});
+
 test("done without a mission is refused", async () => {
   refused(await call(E1, { op: "done" }), /holds no mission/);
 });
@@ -1210,7 +1235,7 @@ test("a QA report is checked field by field, each refusal naming its field", () 
   assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: a ko report has 1 to 50 defects/);
   assert.throws(qa({ verdict: "maybe", defects: [] }), /qa\.verdict must be "ok" or "ko"/);
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [defect(), defect({ subtask: null })] }, "T-1", []),
-    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [] });
+    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [], prs: [] });
 });
 
 // Décision du mainteneur, après la recette des briefs : une QA ne rend pas ok
@@ -1218,23 +1243,75 @@ test("a QA report is checked field by field, each refusal naming its field", () 
 // Après T-21 : le compte rendu porte l'id de son ticket ; celui d'un autre ticket est refusé.
 test("a QA report names its ticket: another ticket's report is refused, naming the one expected", () => {
   const ran = ["npm start, then the page"];
-  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran }, "T-21", []),
+  const prs = [{ subtask: "T-21.1", title: "feat: x", body: "b" }];
+  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran, prs }, "T-21", []),
     /done: qa\.ticket is T-20: this mission is the QA of T-21/);
-  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran }, "T-21", []), /qa\.ticket must be T-21/);
-  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran }, "T-21", []), { verdict: "ok", defects: [], ran });
+  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran, prs }, "T-21", []), /qa\.ticket must be T-21/);
+  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran, prs }, "T-21", []), { verdict: "ok", defects: [], ran, prs });
 });
 
 test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it empty", () => {
-  const qa = (v: unknown) => () => parseQaReport({ ticket: "T-1", ...(v as object) }, "T-1", ["tok-123"]);
+  const qa = (v: unknown) => () => parseQaReport({ ticket: "T-1", prs: PRS, ...(v as object) }, "T-1", ["tok-123"]);
   for (const ok of [{ verdict: "ok", defects: [] }, { verdict: "ok", defects: [], ran: [] }]) {
     assert.throws(qa(ok), /qa\.ran: an ok verdict lists/);
   }
   const ran = ["npm run dev, then the cart page in Chrome: added two items, removed one", "curl POST /api/cart: 201"];
-  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran }, "T-1", []), { verdict: "ok", defects: [], ran });
+  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: PRS }, "T-1", []), { verdict: "ok", defects: [], ran, prs: PRS });
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran: [] }, "T-1", []).ran, []);
   assert.throws(qa({ verdict: "ok", defects: [], ran: ["two\nlines"] }), /qa\.ran\[0\] must be one line/);
   assert.throws(qa({ verdict: "ok", defects: [], ran: Array.from({ length: 21 }, () => "x") }), /qa\.ran holds at most 20 entries/);
   assert.throws(qa({ verdict: "ok", defects: [], ran: ["ran with tok-123"] }), /qa\.ran\[0\].*secret/);
+});
+
+// T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
+// vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
+test("a QA report's pull request texts: an ok carries them, once per sub-task of its ticket, one-line title, bounded, no secret; a ko writes none", () => {
+  const ran = ["npm start, then the page"];
+  const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
+  const text = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", title: "feat: x", body: "why and what", ...over });
+  assert.throws(ok(undefined), /qa\.prs: .*none given.*--pr-texts-file/);
+  assert.throws(ok([]), /qa\.prs: .*none given/);
+  assert.throws(ok([text({ subtask: "T-2.1" })]), /qa\.prs\[0\]\.subtask is not a sub-task of T-1/);
+  assert.throws(ok([text(), text({ title: "again" })]), /qa\.prs\[1\]: T-1\.1 has two texts/);
+  assert.throws(ok([text({ title: "two\nlines" })]), /qa\.prs\[0\]\.title must be one non-empty line/);
+  assert.throws(ok([text({ title: "x".repeat(201) })]), /title is longer than 200/);
+  assert.throws(ok([text({ body: "x".repeat(20_001) })]), /body is longer than 20000/);
+  assert.throws(ok([text({ body: " " })]), /qa\.prs\[0\]\.body must be a non-empty string/);
+  assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
+  // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
+  assert.throws(ok([text({ title: "# feat: x" })]), /qa\.prs\[0\]\.title must be the title itself.*starts with #/);
+  assert.throws(ok([text({ title: "Title: feat: x" })]), /qa\.prs\[0\]\.title must be the title itself/);
+  assert.throws(ok([text({ extra: 1 })]), /unknown field: "extra"/);
+  assert.throws(ok(Array.from({ length: 51 }, (_, i) => text({ subtask: `T-1.${i + 1}` }))), /at most 50 texts/);
+  assert.deepEqual(ok([text()])().prs, [text()]);
+  const ko = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], prs }, "T-1", []);
+  assert.throws(ko([text()]), /a ko report writes no pull request text/);
+  assert.deepEqual(ko([])().prs, []);
+});
+
+test("a dev done cannot carry pull request texts: only the QA of a ticket deposits them", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), { ok: false, error: "this is not a QA mission" });
+  hold(E1, held({ kind: "qa", ticket: "T-2", subtask: "T-2.2", branch: "agent/T-2.2", base: "agent/T-2.1" }));
+  refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
+});
+
+// T-49 (règle 2) : la pile de la mission de QA est tenue par l'hôte, qui refuse au done un ok sans
+// le texte d'une de ses sous-tâches, en la nommant ; un ok complet passe.
+test("a QA ok without the text of a sub-task of its stack is refused at done, naming it; a complete ok passes", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  keys(E1)[QA_SHIPS_KEY] = JSON.stringify(["T-1.1", "T-1.2"]);
+  setup([]);
+  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs });
+  refused(await call(E1, { op: "done", qa: ok([PRS[0]]) }), /qa\.prs: the pull request text of T-1\.2 is missing/);
+  assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
+});
+
+test("a QA assign records its stack, and one that is not a QA's or not the ticket's is refused", () => {
+  const assign = (m: unknown) => () => parseMissionRequest(JSON.stringify({ op: "assign", to: E1, mission: m }), "control", []);
+  assert.throws(assign(spec({ ships: ["T-1.1"] })), /ships goes with a QA mission only/);
+  assert.throws(assign(spec({ kind: "qa", ships: ["T-2.1"] })), /mission\.ships must be a list/);
 });
 
 const qaHeld = () => held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
@@ -1247,7 +1324,7 @@ test("a QA done with a valid ko report copies nothing, and its event carries the
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, last: 1, events: [{
-    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [] },
+    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [], prs: [] },
   }] });
   await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], (ev as { events: unknown[] }).events[0]));
 });
@@ -1907,13 +1984,66 @@ test("an orphan git lock is cleared before the clone is prepared, the mission st
 
 test("a git still running in the executor: no lock touched, nothing prepared, the refusal says so and the key stays empty", async () => {
   setup([absent("refs/remotes/team/agent/T-1.1"), absent("refs/heads/agent/T-1.1")]);
-  processes[E1] = "bash\ngit\nps\n";
+  processes[E1] = "    1 bash\n  300 git\n    0 ps\n";
   const r = await call(CONTROL, { op: "assign", to: E1, mission: spec() }) as { ok: boolean; error: string };
   assert.equal(r.ok, false);
   assert.match(r.error, /cannot prepare the clone of web: a git is still running in agent-executor-1/);
+  assert.equal(isReadRefusal(r.error), false, "a git older than any read is a real git: it counts against the executor");
+  assert.equal(psCalls(), 1, "an old git is refused at once, no waiting");
   assert.equal(lockScripts().length, 0);
   assert.equal(prepareCalls().length, 0);
   assert.equal(keys(E1)[MISSION_KEY], undefined);
+});
+
+// T-58.2 : le bug arrivé. Un `git status` de forge (jeune, court) en cours au moment de la préparation
+// ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
+const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
+const QUICK = { looks: 4, everyMs: 1 };
+
+test("a read by forge running while the guard looks does not stop the preparation: it looks again, then clears", async () => {
+  setup();
+  psQueue[E1] = ["    1 bash\n    1 git\n", "    2 git\n", "    0 ps\n"];
+  locksRemoved[E1] = [".git/index.lock"];
+  assert.deepEqual(await clearStaleLocks(ctx, E1, "web", QUICK), [".git/index.lock"]);
+  assert.equal(psCalls(), 3);
+});
+
+// Frontière : un git qui reste là n'est jamais passé sous silence, et aucun verrou n'est retiré sous lui.
+test("a young git still there at the last look: refused as probably a read, nothing cleared, bounded looks; an old one is refused at the first", async () => {
+  setup();
+  processes[E1] = "    1 git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
+  assert.equal(psCalls(), QUICK.looks);
+  assert.equal(lockScripts().length, 0);
+  // Un git jeune au premier regard, vieux au suivant (l'agent en a un qui dure) : un vrai git.
+  setup();
+  psQueue[E1] = ["    1 git\n"];
+  processes[E1] = "   99 git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
+  assert.equal(lockScripts().length, 0);
+  // Un git sans âge lisible compte pour vieux.
+  setup();
+  processes[E1] = "git\n";
+  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
+  assert.equal(psCalls(), 1);
+});
+
+// T-58.7 : le garde tourne sous exclusive() et sous le verrou de mission : sa borne en temps coupe avant
+// la borne en regards quand les `ps` sont lents, et le message ne dit pas « seen N times » alors.
+test("the guard's wait is bounded in time: slow looks cut it before the number of looks, and the refusal says so", async () => {
+  setup();
+  processes[E1] = "    1 git\n";
+  let clock = 0;
+  const realNow = Date.now;
+  Date.now = () => (clock += 1_000); // each look costs one second of the guard's time
+  try {
+    await assert.rejects(clearStaleLocks(ctx, E1, "web", { looks: 100, everyMs: 1 }),
+      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && !/seen \d+ times/.test(e.message));
+  } finally {
+    Date.now = realNow;
+  }
+  assert.ok(psCalls() < 5, `looked ${psCalls()} times`);
+  assert.equal(lockScripts().length, 0);
 });
 
 test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {

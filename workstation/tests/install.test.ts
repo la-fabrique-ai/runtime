@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { cmdInstall } from "../src/commands/machine/install.ts";
+import { writeAgentChoice } from "../src/services/config/agent-choice.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { HostUnreachable } from "../src/services/host/remote.ts";
 import { loadCloudSettings, saveCloudSettings, type CloudSettings } from "../src/services/install/cloud.ts";
@@ -237,6 +238,36 @@ test("a finished host without a token file is asked for it on the next install",
   const ctx = laptop(world, { rules: [NO_TOKEN], answers: [2, "tok-456", 1, 1] });
   assert.equal(await cmdInstall(ctx, OPTS), 0);
   assert.equal(tokenInput(ctx), "tok-456\n");
+});
+
+// The credential step asks for the agent the host already runs (agents.read),
+// not the laptop's stored choice (agent.json), which stays a proposal for
+// forge init only.
+test("forge install --host reads the agent the host runs (agents.read): opencode here, not the laptop's claude", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  const AGENTS = JSON.stringify({ v: 1, ok: true, data: { settings: { roles: {
+    pilot: { agent: "opencode", model: null, effort: null },
+    dev: { agent: "opencode", model: null, effort: null },
+    qa: { agent: "opencode", model: null, effort: null },
+  }, tickets: {} }, credentials: { claude: true, codex: false, opencode: true }, running: {} } });
+  const OPENCODE_PROBE = "'test' '-s' '.config/agent-forge/opencode-auth.json'";
+  const ctx = laptop(world, { rules: [{ match: "'forge-host' 'rpc'", input: '"agents.read"', stdout: `${AGENTS}\n` }, { match: OPENCODE_PROBE, code: 0 }] });
+  assert.equal(await cmdInstall(ctx, { ...OPTS, host: "forge-local" }), 0);
+  assert.ok(called(ctx).some((c) => c.includes(OPENCODE_PROBE)), "opencode's file probed");
+  assert.ok(!called(ctx).some((c) => c.includes(TOKEN_PROBE)), "the Claude token is not probed");
+  assert.match(ctx.out_lines.join("\n"), /credential: opencode: already there/);
+});
+
+test("a host that does not answer agents.read falls back to the laptop's stored choice", async () => {
+  const world: World = { vm: null };
+  await finishedLocal(world);
+  writeAgentChoice("codex");
+  const CODEX_PROBE = "'test' '-s' '.config/agent-forge/codex-auth.json'";
+  const ctx = laptop(world, { rules: [{ match: CODEX_PROBE, code: 0 }] });
+  assert.equal(await cmdInstall(ctx, { ...OPTS, host: "forge-local" }), 0);
+  assert.ok(called(ctx).some((c) => c.includes(CODEX_PROBE)));
+  assert.match(ctx.out_lines.join("\n"), /credential: codex: already there/);
 });
 
 test("--ssh-persist is kept on the host and written to forge's SSH file; a bad value is refused", async () => {

@@ -231,6 +231,23 @@ test("done --qa-report-file sends the parsed report as qa; a file that is not JS
   assert.equal((await run(["status"], "")).stdout, "ok\nmission: qa T-1 (web) branch=agent/T-1.2 base=agent/T-1.1\n");
 });
 
+test("done --pr-texts-file puts the texts in the QA report as qa.prs; without a QA report, twice, or as non-JSON it exits 64 and sends nothing", async () => {
+  const qa = join(dir, "qa2.json");
+  const prs = join(dir, "prs.json");
+  writeFileSync(qa, '{"verdict":"ok","defects":[],"ran":["x"]}\n');
+  writeFileSync(prs, '[{"subtask":"T-1.1","title":"feat: x","body":"b"}]\n');
+  const before = received.length;
+  const r = await run(["done", "--qa-report-file", qa, "--pr-texts-file", prs], "");
+  assert.equal(r.code, 0);
+  assert.equal(received[before], JSON.stringify({ op: "done", report: null, qa: { verdict: "ok", defects: [], ran: ["x"], prs: [{ subtask: "T-1.1", title: "feat: x", body: "b" }] } }));
+  assert.equal((await run(["done", "--pr-texts-file", prs], "")).code, 64);
+  writeFileSync(qa, '{"verdict":"ok","defects":[],"ran":["x"],"prs":[]}\n');
+  assert.equal((await run(["done", "--qa-report-file", qa, "--pr-texts-file", prs], "")).code, 64);
+  writeFileSync(prs, "nope");
+  assert.equal((await run(["done", "--qa-report-file", qa, "--pr-texts-file", prs], "")).code, 64);
+  assert.equal(received.length, before + 1);
+});
+
 test("control: create-fixes sends the stdin array, create-ticket the stdin object; anything else on stdin exits 64", async () => {
   answer = '{"ok":true,"subtasks":["T-1.3"]}';
   const fixes = [{ fixes: "T-1.1", text: "empty" }];

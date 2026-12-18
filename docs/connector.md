@@ -250,6 +250,11 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
+> Required checks (#380) add nothing to the connector: the orchestrator reads the
+> spec (`readMission`), the reports (comments) and the requests it already keeps,
+> and opens a request with `openRequest`. An adapter that knows nothing of them
+> works as before, and a spec without the section requires nothing.
+
 ## The twenty-three operations, and three optional
 
 ### Read
@@ -347,7 +352,7 @@ priority stays whatever `createTicket` was given.
 
 ### The review report and the pull request text (no operation)
 
-forge keeps the review report and the proposed title and body of each pull request as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>` and `[forge pr] <sub-task>`. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
+forge keeps the review report and the proposed title and body of each pull request (written by the successful QA of the ticket only) as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>` and `[forge pr] <sub-task>`. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
 
 ## The vocabulary of statuses
 

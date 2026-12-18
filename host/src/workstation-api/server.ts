@@ -19,6 +19,7 @@ export type RpcDeps = {
   handlers: Handlers;
   project: () => ProjectConfig | null;
   commit: () => string | null;
+  commitDate?: () => string | null;
   budgetMs?: (verb: VerbName) => number;
 };
 
@@ -64,7 +65,7 @@ async function answer(ctx: Context, input: string, deps: RpcDeps): Promise<{ lin
     const spec = VERBS[verb];
     const params = spec.params.safeParse(req.data.params);
     if (!params.success) throw new RpcError("usage", firstIssue(params.error.issues, "params"));
-    if (verb === "hello") return { line: okLine(helloData(deps.commit()), id), timedOut: false };
+    if (verb === "hello") return { line: okLine(await helloData(deps.commit(), deps.commitDate?.() ?? null), id), timedOut: false };
     const project = deps.project();
     // The agents' settings live on the host, project or not (forge agents before forge project); their
     // handlers never read the project. project.read answers without one too (`project: null`): it reads
@@ -109,11 +110,21 @@ function releaseCommit(): string | null {
   }
 }
 
+// La date du commit de la release (son fichier COMMIT_DATE, ISO 8601) ; null dans un checkout.
+function releaseCommitDate(): string | null {
+  try {
+    return readFileSync(join(repoRoot(), "COMMIT_DATE"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function cmdRpc(ctx: Context, stdin: () => Promise<string> = readRequest): Promise<number> {
   const { line, timedOut } = await answer(ctx, await stdin(), {
     handlers: HANDLERS,
     project: () => loadConfig(configPath()).project,
     commit: releaseCommit,
+    commitDate: releaseCommitDate,
   });
   ctx.out(line);
   // Un handler en retard peut tenir la boucle d'évènements (un enfant encore

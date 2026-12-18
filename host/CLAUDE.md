@@ -36,3 +36,9 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
 - Sortie réseau : ouverte par défaut (plages privées bloquées par
   `forge-egress`) ; mode strict pour les exécuteurs (`strict: true` dans `project.executors`) ou par container
   (`forge egress`), à travers `forge-proxy` et la liste blanche.
+
+## Les capacités de l'hôte (`hello`)
+- `hello` rend, en plus des verbes, `capabilities` (des noms courts et stables, `domaine.sujet`) et `commitDate`, deux champs optionnels qu'un poste plus ancien ignore. La liste décrit ce que l'hôte sait faire, elle n'autorise rien : chaque demande reste validée comme avant.
+- **Une capacité se déclare à côté du code qui la porte** : un fichier `<code>.capabilities.ts` qui exporte `CAPABILITIES`, par exemple `src/services/project/studio-write.capabilities.ts`. `src/workstation-api/capabilities.ts` les rassemble ; il n'y a pas de liste centrale, et aucun numéro de version n'est tenu dans le dépôt.
+- **Quand en ajouter une** : quand le poste doit connaître, avant d'agir, un champ, un verbe ou un comportement nouveau de l'hôte (ou une commande de l'hôte hors protocole, tant qu'elle existe). Le poste la demande par le contrôle commun ; il ne reconnaît jamais un hôte ancien à un message, à un code détourné ou à l'absence d'un verbe.
+- Les noms sont stables : on n'en renomme pas, on en ajoute. Le protocole et son client sont des fichiers critiques.

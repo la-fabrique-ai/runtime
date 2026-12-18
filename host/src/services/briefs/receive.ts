@@ -55,13 +55,17 @@ function restoreAside(store: string, set: string): void {
     for (const entry of readdirSync(aside)) {
       if (lstatSync(join(store, set, entry), { throwIfNoEntry: false }) === undefined) renameSync(join(aside, entry), join(store, set, entry));
     }
+    // Ce qui reste (un brief déjà remplacé par un dépôt plus récent) n'est plus à personne : le dossier part.
+    rmSync(aside, { recursive: true, force: true });
   }
 }
 
 // Ce que l'hôte répond à un dépôt : pour chaque brief reçu, son numéro de version d'après le dépôt, et s'il a
 // changé (`pushed`) ou était déjà tel quel (`same`, le numéro ne monte pas).
 export type PushedEntry = { version: number; outcome: "pushed" | "same" };
-export type Pushed = Received & { entries: Record<string, PushedEntry> };
+// `recreated` : les briefs reçus que l'hôte avait supprimés (leur numéro reste, sans fichier) et que ce dépôt
+// recrée ; absent quand il n'y en a aucun (un poste plus ancien l'ignore).
+export type Pushed = Received & { entries: Record<string, PushedEntry>; recreated?: string[] };
 
 // La version qu'un poste dit avoir vue de chaque brief qu'il pousse : un numéro, ou null (il n'en a jamais vu).
 export type Seen = Record<string, number | null>;
@@ -140,8 +144,10 @@ export function pushEntries(store: string, set: string, archive: string, seen: S
       if (force && Object.keys(marks).some((path) => names.includes(entryOf(path)))) {
         writePilotMarks(store, set, Object.fromEntries(Object.entries(marks).filter(([path]) => !names.includes(entryOf(path)))));
       }
+      // Un brief que l'hôte avait supprimé (un numéro, plus de fichier) et qu'un dépôt recrée : accepté, mais dit.
+      const recreated = changedNames.filter((n) => (versions[n] ?? 0) > 0 && !hostFiles.some((f) => entryOf(f.path) === n));
       return {
-        ...d, change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
+        ...d, ...(recreated.length > 0 ? { recreated } : {}), change: record === null ? null : { number: record.change, tickets: record.tickets.map((t) => t.ticket) },
         entries: Object.fromEntries(names.map((n) => [n, changedNames.includes(n)
           ? { version: bumped[n]!, outcome: "pushed" as const } : { version: versions[n] ?? 0, outcome: "same" as const }])),
       };

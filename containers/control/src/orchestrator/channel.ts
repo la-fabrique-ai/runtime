@@ -33,6 +33,8 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
+import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
@@ -653,7 +655,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -674,7 +676,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -808,6 +810,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // En revue aussi : un correctif qui change la spec la met d'abord à jour
       // (skill review), pour que la QA d'après teste contre la bonne.
       await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
+      if (file === "spec") refuseUnreadChecks(body, "write-mission");
+      if (file === "spec") await traceWeakened(tickets, id, body);
       await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true };
@@ -825,6 +829,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Une question du Pilote se répond sur un écran, jamais par le Pilote.
       if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && r.subtask === null)) {
         throw new ChannelError(`answer-request: request ${req.request} is a question of the Pilot: the human answers it on a screen`);
+      }
+      // La demande des vérifications exigées se dispense : l'humain seul y répond.
+      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isChecksRequest(r))) {
+        throw new ChannelError(`answer-request: request ${req.request} asks for required checks: only the human answers it (Dispense)`);
       }
       await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
       d.log(`answer-request ${id}: request ${req.request}`);
@@ -1716,10 +1724,35 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   if (last === null || last.revision !== revision) {
     throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
   }
+  if (file === "spec" && last.text !== null) refuseUnreadChecks(last.text, "approve");
   const v = await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
   const extra = await afterApproval(d, id, v);
   d.log(`approve ${id}: ${file} ${revision}`);
   return gestureReply(tickets, id, { already: false, ...extra });
+}
+
+// Une section de vérifications exigées qui ne se lit pas rendrait la vérification
+// non exigée sans que personne le sache : la spec est refusée, avec les lignes en cause.
+function refuseUnreadChecks(spec: string, verb: string): void {
+  const issues = requiredChecksIssues(spec);
+  if (issues.length > 0) throw new ChannelError(`${verb}: the required checks of the spec do not read:\n${issues.map((i) => `- ${i}`).join("\n")}`);
+}
+
+// Une spec qui retire ou affaiblit une vérification exigée n'est pas refusée : la
+// note au ticket nomme les lignes, avant l'écriture (un tour rejoué la reprend, il
+// ne la perd pas), et le compte rendu de relecture la met en tête. Écrite en
+// `human-review` ou en `pr-review`, le compte rendu est déjà rangé : il est réécrit
+// avec la note en tête de l'attention (un tour rejoué ne l'ajoute pas deux fois).
+async function traceWeakened(tickets: Connector, id: string, next: string): Promise<void> {
+  const lines = weakenedChecks((await tickets.readMission({ ticket: id })).spec, next);
+  if (lines.length === 0) return;
+  const note = specChangedNote(lines);
+  await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: note });
+  if (!["human-review", "pr-review"].includes((await tickets.getTicket({ id })).status)) return;
+  const review = reviewOf((await tickets.listComments({ ticket: id })).comments);
+  if (review === null) return;
+  const text = withAttention(review.text, note);
+  if (text !== review.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text });
 }
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
@@ -1727,6 +1760,7 @@ const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await t
 async function afterApproval(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
   const { tickets } = d;
   if (v.file === "spec") {
+    await traceWeakened(tickets, id, v.text!);
     await tickets.writeMission({ ticket: id, file: "spec", text: v.text! });
     await tickets.setPreparation({ ticket: id, phase: "splitting" });
     return {};

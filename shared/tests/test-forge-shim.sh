@@ -115,6 +115,22 @@ chmod 700 "$cache_home/agent-forge/node-compile"
 chmod 500 "$cache_home/agent-forge/node-compile"
 [ "$(id -u)" = "0" ] || assert_eq "a cache that cannot be written is not used" "$(run_host)" "none"
 chmod 700 "$cache_home/agent-forge/node-compile"
+# macOS: stat has no -c, and its %Lp drops the sticky bit. A stand-in with that behaviour: the cache under /tmp
+# (a parent root owns, sticky) must give the same result as on Linux.
+mkdir -p "$tmp/bsdbin"
+cat > "$tmp/bsdbin/stat" <<'STUB'
+#!/bin/bash
+[ "$1" = "-f" ] || exit 1
+/usr/bin/stat -c '%u %a' -- "$4" | awk '{ print $1, substr($2, length($2) - 2) }'
+STUB
+chmod +x "$tmp/bsdbin/stat"
+# the stand-in needs a GNU stat behind it; on macOS the real BSD stat already is the case
+if stat -c %a / >/dev/null 2>&1; then
+  assert_eq "a cache under a sticky parent root owns is used with a BSD stat" "$(PATH="$tmp/bsdbin:$PATH" run_host)" "$cache_home/agent-forge/node-compile"
+  chmod 777 "$cache_home/agent-forge/node-compile"
+  assert_eq "a cache others can write is not used with a BSD stat" "$(PATH="$tmp/bsdbin:$PATH" run_host)" "none"
+  chmod 700 "$cache_home/agent-forge/node-compile"
+fi
 printf x > "$tmp/notadir"
 assert_eq "a cache that cannot be made is not used, the program runs" "$(env -u NODE_COMPILE_CACHE XDG_CACHE_HOME="$tmp/notadir" "$tmp/usr/forge" list)" "none"
 # Fail closed: a parent others can write, an environment value, a relative base, a symlinked cache.

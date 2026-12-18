@@ -1,10 +1,12 @@
 // forge team ticket <ticket> (hôte) : lu par forge fetch, forge ship et forge comments.
-import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import { dispensedChecks, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
+import type { Request, Run } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
@@ -23,6 +25,27 @@ function hasLaunch(): boolean {
   } catch {
     return true;
   }
+}
+
+// Les demandes et les passages du contrôle sont lus après avoir vérifié leur forme : une
+// dispense illisible n'est jamais « aucune dispense » (même règle que les commentaires).
+const text = (v: unknown): boolean => typeof v === "string";
+const textOrNull = (v: unknown): boolean => v === null || v === undefined || typeof v === "string";
+function requestsOf(id: string, t: unknown): Request[] {
+  const list = (t as { requests?: unknown }).requests;
+  // Un contrôle d'avant ne dit pas `requests` : aucune dispense, comme avant.
+  if (list === undefined) return [];
+  const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null &&
+    text(r.text) && text(r.at) && textOrNull(r.answer) && textOrNull(r.answeredAt) && textOrNull(r.context) && textOrNull(r.subtask));
+  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable requests: the waived checks cannot be read`);
+  return list as Request[];
+}
+function runsOf(id: string, t: unknown): Run[] {
+  const list = (t as { runs?: unknown }).runs;
+  if (list === undefined) return [];
+  const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null && text(r.kind) && text(r.startedAt) && text(r.subtask) && text(r.executor));
+  if (!readable) throw new ForgeError(`${id}: the control's reply has unreadable runs: the waived checks cannot be read`);
+  return list as Run[];
 }
 
 export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
@@ -53,6 +76,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   const comments = ticketComments(id, t);
   // Le dernier commit vu en aperçu de chaque pile, dans son dépôt (null : aucun).
   const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository) }));
+  const requests = requestsOf(id, t);
+  const runs = runsOf(id, t);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
@@ -63,6 +88,9 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     lastQa: lastVerdict(comments)?.verdict ?? null,
     // Si le projet a de quoi faire un aperçu : forge ship compare alors le haut de chaque pile au commit vu.
     launch: hasLaunch(),
+    // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
+    proofsLeft: proofsLeft(comments),
+    dispensed: dispensedChecks(mission.spec, comments, requests, runs),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));

@@ -399,6 +399,30 @@ test("push --force names the briefs it replaces and the tickets that come from t
   assert.ok(!calm.calls.find((c) => c.join(" ").includes("'briefs-push'"))!.join(" ").includes("'force'"));
 });
 
+// T-53.1, raison 3 : l'hôte tient un fichier du Pilote jamais tiré, dans un brief à la version que ce poste a vue
+// (rien à remplacer d'après les numéros) et changé ici : --force est la sortie, après un oui ; sans --force, le refus la nomme.
+test("a brief changed here, at the version seen, with a file the Pilot wrote and nobody pulled: --force asks, then sends with force; a no sends nothing; without --force the refusal names the way out", async () => {
+  const dir = folder("specs", { "a.md": "a" });
+  savedRecord(dir, { "a.md": "a.md" }, { "a.md": 0 });
+  writeFileSync(join(dir, "a.md"), "mine");
+  const refusal = "Error: the deposit is refused: a.md was written by the Pilot and never pulled: forge briefs pull first";
+  const rules = [
+    ...hostHolding({ "a.md": { version: 0, files: { "a.md": "theirs" } } }),
+    { match: `'{"a.md":0}' 'force'`, stdout: JSON.stringify({ added: [], changed: ["a.md"], removed: [], entries: { "a.md": { version: 1, outcome: "pushed" } } }) },
+    { match: "'briefs-push' 'specs'", code: 1, stderr: refusal },
+  ];
+  const plain = hybridContext({ rules, answers: [] });
+  await assert.rejects(cmdBriefs(plain, ["push", dir], { host: "forge-local" }), /push --brief <brief> --force/);
+  const no = hybridContext({ rules, answers: [false] });
+  assert.equal(await cmdBriefs(no, ["push", dir], { host: "forge-local", force: true }), 1);
+  assert.ok(!no.calls.some((c) => c.join(" ").includes("'force'")), "a no sends no force");
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions["a.md"], 0);
+  const yes = hybridContext({ rules, answers: [true] });
+  assert.equal(await cmdBriefs(yes, ["push", dir], { host: "forge-local", force: true }), 0, yes.out_lines.join("\n"));
+  assert.equal(yes.calls.filter((c) => c.join(" ").includes("'briefs-push'")).length, 2);
+  assert.equal(JSON.parse(readFileSync(recordOf("forge-local", "specs"), "utf8")).versions["a.md"], 1);
+});
+
 test("--force only goes with push", async () => {
   await assert.rejects(cmdBriefs(hybridContext(), ["pull", folder("specs", { "a.md": "a" })], { host: "forge-local", force: true }), /--force only goes with push/);
 });

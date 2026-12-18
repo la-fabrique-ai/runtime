@@ -21,6 +21,9 @@ import { type BriefsOptions, type Record_, briefOf, changedBriefs, checkBounds, 
 // Up to this many paths of each kind after a push.
 const SHOWN = 20;
 
+// The host's refusal of a brief that holds a file the Pilot wrote and nobody pulled (receive.ts).
+const PILOT_REFUSAL = /was written by the Pilot and never pulled/;
+
 export async function push(ctx: Context, dir: string, set: string, opts: BriefsOptions): Promise<number> {
   let attempted = false;
   let work: string | undefined;
@@ -77,16 +80,34 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
     }
     ctx.out(`Sending ${pushed.length} brief${pushed.length === 1 ? "" : "s"} (${paths.length} file${paths.length === 1 ? "" : "s"}) to ${host.name} as ${set}: ${pushed.map(printable).join(", ")}…`);
     attempted = true;
-    const r = await remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : [])], { inputFile: archive });
+    const send = () => remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : [])], { inputFile: archive });
+    let r = await send();
+    // The way out of a deadlock: the host holds a file the Pilot wrote and nobody pulled, in a brief at the version this
+    // machine saw (so the versions above gave nothing to replace) and changed here, where a pull leaves it as it is.
+    // --force then says it, asks, and sends again with force; without --force, the refusal names that command.
+    const pilotRefusal = r.code !== 0 && PILOT_REFUSAL.test(r.stderr);
+    if (pilotRefusal && !forced && opts.force) {
+      ctx.out(`${host.name} holds something the Pilot wrote in these briefs that was never pulled: ${r.stderr.trim()}`);
+      ctx.out("--force replaces it with yours: what the Pilot wrote there is lost.");
+      const yes = await ctx.prompt.confirm(`Replace it on ${host.name}?`);
+      if (yes !== true) {
+        ctx.out("Nothing pushed.");
+        return 1;
+      }
+      forced = true;
+      r = await send();
+    }
     if (r.code !== 0) {
       // A refusal of the deposit (nothing written) is said as one; a failure of the connection is not.
-      const why = `${host.name} refused the push: ${r.stderr.trim() || `exit code ${r.code}`}`;
+      const hint = pilotRefusal && !forced ? ` (a pull leaves a brief changed here as it is: to replace what the Pilot wrote, forge briefs push --brief <brief> --force)` : "";
+      const why = `${host.name} refused the push: ${r.stderr.trim() || `exit code ${r.code}`}${hint}`;
       throw new ForgeError(/the deposit is refused/.test(r.stderr) ? `brief_push_refused: ${why}` : why);
     }
     const d = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "null") as SetDiff & {
-      entries?: Record<string, { version: number; outcome: string }>; tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string;
+      entries?: Record<string, { version: number; outcome: string }>; tickets?: { ticket: string; outcome: string }[]; pilot?: string; pilotDelivery?: string; recreated?: string[];
     };
     for (const n of pushed) if (d.entries?.[n]?.outcome === "same") ctx.out(`${printable(n)}: already as on the host (version ${d.entries[n]!.version}).`);
+    for (const n of d.recreated ?? []) ctx.out(`${printable(n)}: recreated, it had been removed on the host.`);
     ctx.out(`${set}: ${d.added.length} added, ${d.changed.length} changed, ${d.removed.length} removed`);
     for (const kind of ["added", "changed", "removed"] as const) {
       for (const p of d[kind].slice(0, SHOWN)) ctx.out(`  ${kind}: ${printable(p)}`);
