@@ -824,7 +824,7 @@ request is still validated and authorised as before.
 - `capabilities`: short, stable names (`domain.subject`, lower case), one for
   each novelty a machine may need to know before it sends: a new field of a
   verb, a new verb, a behaviour, or a command of the host outside the protocol
-  (`forge-host studio-write`, the capability `studio.write`, as long as the command
+  (`forge-host team studio-write`, the capability `studio.write`, as long as the command
   exists). Each is declared beside the code that carries it, in a
   `<code>.capabilities.ts` of the host; `hello` assembles the list, and no file
   lists them all. No version number is kept in the repository: the order of two

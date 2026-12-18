@@ -264,7 +264,7 @@ need root on the host (the admin account's `sudo`).
   it, for example the Studio bridge of `forge connect studio`). Run
   `forge update --host <host>`, then the command again. `forge --version`
   prints the commit and date of this machine and of each host, so you can see
-  which one is behind; a host that "does not give its version" is older than
+  which one is behind; a host that "does not say its version" is older than
   the capabilities.
 - **`forge remove` says it cannot tell whether work was left on a host:** the
   host, or its control container, did not answer (exit code 2). Start it (a
