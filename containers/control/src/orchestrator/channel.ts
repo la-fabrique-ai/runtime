@@ -35,7 +35,7 @@ import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
-import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
+import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
@@ -1477,10 +1477,15 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown, rawAlignments?:
     throw new ChannelError("shipped: prs must be a list of 1 to 100 {subtask, url}");
   }
   const t = await tickets.getTicket({ id });
-  if (t.status !== "human-review" && t.status !== "pr-review") {
-    throw new ChannelError(`${id} is ${t.status}: only a reviewed ticket is shipped`);
-  }
   const subtasks = await tickets.listSubtasks({ ticket: id });
+  if (t.status !== "human-review" && t.status !== "pr-review") {
+    // Un ticket à moitié livré que le replacement a renvoyé en `dev` ou en `qa` reste livrable (T-72) tant que ce que la
+    // revue a vu n'a pas bougé : le canal le relit lui-même dans le ticket, jamais sur la parole du poste.
+    const seen = reviewSeen(t, subtasks, (await tickets.listComments({ ticket: id })).comments);
+    if (!seen.unchanged) {
+      throw new ChannelError(`${id} is ${t.status}: only a reviewed ticket is shipped${seen.changed.length > 0 ? ` (changed since the review: ${seen.changed.join("; ")})` : ""}`);
+    }
+  }
   const prs = raw.map((item, i): { subtask: string; url: string } => {
     const n = i + 1;
     if (!isObj(item) || Object.keys(item).some((k) => k !== "subtask" && k !== "url")) {

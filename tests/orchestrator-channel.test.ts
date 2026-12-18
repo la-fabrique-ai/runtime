@@ -1773,3 +1773,25 @@ test("cancel-subtask refuses a sub-task whose branch is in the base, and names t
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === s2.id)!.status, "in-dev");
   assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true })).ok, true);
 });
+
+// T-72 point 5 : le canal relit lui-même dans le ticket ce que la revue a vu, jamais sur la parole du poste.
+test("shipped on a ticket the replacement sent back to qa: shipped when the review's ok still holds, refused naming what moved otherwise", async () => {
+  const { d, tickets } = await reviewed();
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null,
+    text: verdictText(1, { verdict: "ok", defects: [], ran: [] }, "to human review", 2) });
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  // A sub-task opened since the review: what the review saw has moved.
+  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 3, rank: 3, kind: "implementation", title: "Late", text: "s3" });
+  refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", new RegExp(`changed since the review: ${fix.id.replace(".", "\\.")} is not done`));
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.pr), [null, null, null]);
+  await tickets.setSubtaskStatus({ id: fix.id, status: "cancelled" });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+});
+
+test("shipped on a ticket in qa that no review ever passed is refused", async () => {
+  const { d, tickets } = await reviewed();
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", /only a reviewed ticket/);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});

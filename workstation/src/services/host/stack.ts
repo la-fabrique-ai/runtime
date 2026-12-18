@@ -21,6 +21,10 @@ export type TicketStack = {
   fixes: number; unfinished: string[]; spec: string | null; answers: string | null;
   // The last QA verdict of the ticket, null without one.
   lastQa: "ok" | "ko" | null;
+  // T-72: what the review saw, as the host reads it in the ticket. `unchanged`: a ticket the replacement sent back to dev or
+  // qa still holds what the last ok verdict decided, so forge ship delivers what is left; `changed` says what moved.
+  // A host from before says neither: nothing is held as seen.
+  review: { unchanged: boolean; changed: string[] };
   // The last commit the human previewed in this repository (null: none), and whether this repository has a launch
   // list (an older host answers one for the project). A host older than the preview answers neither: none, and no list.
   previewed: string | null; launch: boolean;
@@ -50,6 +54,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (!raw.unfinished.every((u) => isStr(u) && SUBTASK_ID.test(u)) || !nullableStr(raw.spec) || !nullableStr(raw.answers)) return bad();
   // Absent ou inconnu, le dernier verdict est illisible : jamais « aucune QA ».
   if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
+  const review = raw.review ?? { unchanged: false, changed: [] };
+  if (!isObj(review) || typeof review.unchanged !== "boolean" || !Array.isArray(review.changed) || !review.changed.every(isStr)) return bad();
   const launch = raw.launch ?? false;
   if (typeof launch !== "boolean") return bad();
   const id = raw.id;
@@ -100,7 +106,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   return {
     id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
-    lastQa: raw.lastQa as "ok" | "ko" | null, previewed: mine.previewed, launch: mine.launch,
+    lastQa: raw.lastQa as "ok" | "ko" | null, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     proofsLeft: lines(raw.proofsLeft), dispensed: lines(raw.dispensed),
   };
 }
