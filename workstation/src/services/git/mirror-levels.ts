@@ -13,24 +13,27 @@ import { chooseLevel, endPushed, knownClone, pushRepository, withinBudget, COMMA
 
 const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
 
-// null when gh can read GitHub; the reason otherwise.
+// null when gh can read GitHub; the reason otherwise. "Logged in" is decided without the network, by whether gh
+// holds a token for github.com (`gh auth token`, exit code 0; the token itself is never read into a message).
+// `gh auth status` then checks it against GitHub: its failure with a token present is a passing one (a network
+// cut, whatever gh says on however many lines), and the reason says so (see `ghUnreachable`).
 export async function ghReady(ctx: Context): Promise<string | null> {
   const version = await ctx.exec(["gh", "--version"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
   if (version.timedOut === true) return `gh --version timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   if (version.code !== 0) return "gh is not installed (https://cli.github.com)";
+  const token = await ctx.exec(["gh", "auth", "token", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
+  if (token.code !== 0) return "gh is not logged in to github.com (run gh auth login)";
   const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
-  if (auth.timedOut === true) return `gh auth status timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
-  // Logged out, or GitHub out of reach: gh says which.
-  if (auth.code !== 0) return `gh auth status failed: ${auth.timedOut === true ? "timed out" : said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
+  if (auth.code !== 0) return `${TRANSIENT}${auth.timedOut === true ? "timed out" : said(auth.stderr, auth.code)}`;
   return null;
 }
 
-// Whether the reason `ghReady` gave is GitHub out of reach (a network cut, a timeout) rather than gh missing or
-// logged out: the first passes by itself, so a repository the host notes as pushed by this machine keeps its
-// note (and is said late) instead of falling to level 3.
-export const ghUnreachable = (reason: string | null): boolean =>
-  reason !== null && reason.startsWith("gh auth status failed: ") &&
-  /error connecting|dial tcp|no such host|could not resolve|network is unreachable|connection (refused|reset|timed out)|i\/o timeout|timed out|tls handshake|temporary failure|\beof\b/i.test(reason);
+const TRANSIENT = "gh auth status failed with a token present (GitHub out of reach?): ";
+
+// Whether the reason `ghReady` gave is a passing failure (a token is held, `gh auth status` did not pass) rather
+// than gh missing or logged out: it passes by itself, so a repository the host notes as pushed by this machine
+// keeps its note (and is said late) instead of falling to level 3.
+export const ghUnreachable = (reason: string | null): boolean => reason !== null && reason.startsWith(TRANSIENT);
 
 // What the host declares (`forge team repositories`); a host that does not answer is Unreachable.
 export async function readDeclared(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {

@@ -146,7 +146,7 @@ test("a ticket on two repositories is named only beside the one that is behind",
 
 test("gh logged out: the repositories are refreshed, no pull request read and no pr-states sent", async () => {
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
-    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   const calls = joined(ctx);
   assert.ok(calls.some((c) => c.includes("'sync' 'web'")));
@@ -199,7 +199,7 @@ test("--json: tickets is null with the reason when gh could not read them; a dep
   assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
   const pass = JSON.parse(ctx.out_lines[0]!);
   assert.equal(pass.tickets, null);
-  assert.match(pass.ticketsError, /gh auth status failed: error connecting to api\.github\.com/);
+  assert.match(pass.ticketsError, /gh auth status failed with a token present.*error connecting to api\.github\.com/);
   assert.deepEqual(pass.repositories[1], { name: "api", refreshed: null, by: "deploy-key", error: null });
 });
 
@@ -311,7 +311,7 @@ test("a host naming another repository than the clone's is not read: the reposit
 test("gh logged out: a level-2 repository is not read, and a watch leaves it alone", async () => {
   withClone();
   const ctx = fakeContext({ rules: [...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE,
-    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "no" }] });
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com" }, { match: "gh auth status", code: 1, stderr: "no" }] });
   const stop = new AbortController();
   stop.abort();
   await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });

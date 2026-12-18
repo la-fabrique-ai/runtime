@@ -144,9 +144,10 @@ test("a URL of another repository is refused before gh sees it; a pull request g
 
 test("gh logged out: the command fails before any call, with forge sync's sentence", async () => {
   const ctx = fakeContext({ rules: [
+    { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com\n" },
     { match: "gh auth status", code: 1, stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login\n" },
     hostSays(whole([{ id: "T-1.1", position: 1, pr: URL(40) }])),
   ] });
-  await assert.rejects(cmdTicketPrs(ctx, "T-1", { host: "forge-local", json: true }), /gh auth status failed: .*\(logged out\? run gh auth login\)/);
+  await assert.rejects(cmdTicketPrs(ctx, "T-1", { host: "forge-local", json: true }), /gh is not logged in to github\.com \(run gh auth login\)/);
   assert.equal(ctx.calls.filter((c) => c.join(" ").includes("'forge-host' 'rpc'") || c[1] === "api").length, 0);
 });
