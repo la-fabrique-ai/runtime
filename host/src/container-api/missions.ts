@@ -106,11 +106,13 @@ export type MissionRequest =
   | { op: "stack"; branches: StackBranch[] }
   // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
   // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
-  | { op: "replace"; repository: string; branch: string; base: string }
   // T-74 : aligner les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés,
   // d'après la correspondance (commit de l'équipe, commit signé) du poste, que l'hôte vérifie entière
   // (services/git/align.ts). Un verbe du contrôle seul ; tout ou rien.
   | { op: "align"; repository: string; branches: { branch: string; pairs: [string, string][] }[] }
+  // `check` (T-72) : la même lecture, sans rien déplacer ni refuser sur la base de la fiche ou un exécuteur : la branche
+  // est-elle dans le socle (`no-object`) ? Le geste « ce ticket est fusionné » s'appuie dessus.
+  | { op: "replace"; repository: string; branch: string; base: string; check?: true }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -144,7 +146,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], replace: ["repository", "branch", "base"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], replace: ["repository", "branch", "base", "check"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -415,7 +417,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       }
       if (typeof base !== "string") throw new ForgeError("replace: base must be a string");
       checkBase(base, branch.slice("agent/".length), "replace");
-      return { op: "replace", repository, branch, base };
+      if (json.check !== undefined && json.check !== true) throw new ForgeError("replace: check must be true when present");
+      return json.check === true ? { op: "replace", repository, branch, base, check: true } : { op: "replace", repository, branch, base };
     }
     case "align": {
       const { repository, branches } = json;
@@ -973,6 +976,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts). Les
       // refus se lisent dans la section, après le dernier assign : l'orchestrateur
       // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
+      // `check` : une lecture, hors du verrou des exécuteurs ; la fusion se lit dans le socle donné, jamais dans une fiche.
+      if (req.check === true) {
+        const read = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base, { dryRun: true }));
+        return { reply: () => ({ ok: true, ...read }) };
+      }
       const r = await exclusive(async () => {
         const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
         const record = branchRecord(req.repository, req.branch);

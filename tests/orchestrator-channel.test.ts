@@ -813,6 +813,8 @@ function hostSeeing(seen: string[], held: { name: string; subtask: string }[] = 
     base: async () => ({ base: "main", present: true }),
     status: async () => held.map((h) => ({ name: h.name, mission: { kind: "dev", ticket: h.subtask.split(".")[0]!, subtask: h.subtask, repository: "web", branch: `agent/${h.subtask}`, base: "origin/main" }, session: "working" })),
     seen: async (bs: { branch: string }[]) => bs.map((b) => ({ branch: b.branch, seen: seen.includes(b.branch) })),
+    // T-72 : aucune branche n'est dans le socle, sauf mention contraire du test.
+    inBase: async () => ({ kind: "replaced", onto: "a", oldTip: "b", tip: "c", commits: 1 }),
   } as unknown as HostApi;
 }
 async function stopped(): Promise<{ d: ChannelDeps; tickets: Connector }> {
@@ -1699,4 +1701,75 @@ test("pr-states from dev: a host that does not release leaves the sub-task as it
   fail = false;
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: true });
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "done");
+});
+
+// T-72.3, règle 4 et 3 : « ce ticket est fusionné », dans tout état. Il lit d'abord (ce qu'il défait), un non ne fait
+// rien, il refuse en nommant la branche qui n'est pas dans le socle, il remet le ticket d'aplomb avec le oui.
+type InBase = (b: { branch: string; base: string }) => Promise<unknown>;
+async function mergedFrom(status: "dev" | "qa" | "human-review" | "pr-review", inBase: InBase) {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  const s2 = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", title: "Two", text: "s2" });
+  await tickets.setSubtaskLinks({ id: s2.id, branch: `agent/${s2.id}`, pr: "https://github.com/o/web/pull/2" });
+  await tickets.setSubtaskStatus({ id: s2.id, status: status === "dev" ? "in-dev" : "done", ...(status === "dev" ? { reason: "rebase" as const } : {}) });
+  await tickets.setTicketStatus({ id: "T-1", status: status });
+  const executors: { name: string; session: string; mission: unknown }[] =
+    status === "dev" ? [{ name: "a", session: "working", mission: { kind: "rebase", ticket: "T-1", subtask: s2.id } }]
+      : status === "qa" ? [{ name: "q", session: "working", mission: { kind: "qa", ticket: "T-1", subtask: s2.id } }] : [];
+  const released: string[] = [];
+  d.host = {
+    status: async () => executors, release: async (to: string) => { released.push(to); executors.splice(0); }, inBase,
+  } as unknown as HostApi;
+  return { d, tickets, released, s2: s2.id };
+}
+const squashed = { kind: "no-object", onto: "a", commits: 2 };
+const notIn = { kind: "replaced", onto: "a", oldTip: "b", tip: "c", commits: 1 };
+
+for (const status of ["dev", "qa", "human-review", "pr-review"] as const) {
+  test(`merge-ticket from ${status}: the preview changes nothing, the yes ends the ticket done without QA, its executor released`, async () => {
+    const { d, tickets, released } = await mergedFrom(status, async () => squashed);
+    const preview = await human(d, { op: "merge-ticket", id: "T-1" }) as { ok: boolean; confirmed: boolean; undoes: string[] };
+    assert.deepEqual([preview.ok, preview.confirmed], [true, false]);
+    assert.equal(preview.undoes.length, status === "dev" || status === "qa" ? 2 : 1);
+    // A no changes nothing: the preview wrote nothing.
+    assert.deepEqual(released, []);
+    assert.equal((await tickets.getTicket({ id: "T-1" })).status, status);
+    const yes = await human(d, { op: "merge-ticket", id: "T-1", confirm: true }) as { ok: boolean; confirmed: boolean };
+    assert.deepEqual([yes.ok, yes.confirmed], [true, true]);
+    assert.deepEqual(released, status === "dev" ? ["a"] : status === "qa" ? ["q"] : []);
+    assert.equal((await tickets.getTicket({ id: "T-1" })).status, "done");
+    assert.ok((await tickets.listSubtasks({ ticket: "T-1" })).every((s) => s.status === "done"));
+  });
+}
+
+test("merge-ticket refuses, naming the branch that is not in the base, and writes nothing, with or without the yes", async () => {
+  const { d, tickets, released, s2 } = await mergedFrom("dev", async (b) => (b.branch === `agent/${"T-1.1"}` ? squashed : notIn));
+  for (const req of [{ op: "merge-ticket", id: "T-1" }, { op: "merge-ticket", id: "T-1", confirm: true }]) {
+    refusal(await human(d, req), "refused", new RegExp(`agent/${s2.replace(".", "\\.")} is not in origin/main`));
+  }
+  assert.deepEqual(released, []);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === s2)!.status, "in-dev");
+});
+
+test("merge-ticket does not take a host that cannot say (an older one): refused, nothing merged", async () => {
+  const { d, tickets } = await mergedFrom("qa", async () => { throw new HostError("replace: unknown field check"); });
+  refusal(await human(d, { op: "merge-ticket", id: "T-1", confirm: true }), "refused", /unknown field check/);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});
+
+test("merge-ticket is a gesture of the human, never the Pilot's", async () => {
+  const { d } = await mergedFrom("qa", async () => squashed);
+  assert.equal((await ask(d, { op: "merge-ticket", id: "T-1", confirm: true })).ok, false);
+});
+
+// Point 6 : une sous-tâche fusionnée ne s'annule pas.
+test("cancel-subtask refuses a sub-task whose branch is in the base, and names the gesture; one that is not goes on", async () => {
+  const { d, tickets } = await mergedFrom("dev", async (b) => (b.branch === "agent/T-1.1" ? notIn : squashed));
+  const s2 = (await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id !== "T-1.1")!;
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: s2.id, reason: "x", confirm: true }), "refused", /forge ticket T-1 merged/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === s2.id)!.status, "in-dev");
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true })).ok, true);
 });
