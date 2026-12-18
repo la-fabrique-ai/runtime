@@ -14,14 +14,18 @@ import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { isAgentKind, ROLES, type AgentKind } from "../../../../shared/src/config/agent.ts";
+import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
+import { request } from "../../services/host/answered.ts";
 import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../../services/install/paths.ts";
 import {
   applyInteractive, askCloudSettings, askRelaySettings, checkNestedVirt, currentPublicIp, infraFor, infraOutputs,
   loadCloudSettings, saveCloudSettings,
 } from "../../services/install/cloud.ts";
 import {
-  ensureClaudeToken, ensureGitIdentity, ensureImage, ensureRelayCredentials, runSetup,
+  ensureClaudeToken, ensureCodexAuth, ensureGitIdentity, ensureImage, ensureOpencodeAuth, ensureRelayCredentials, runSetup,
 } from "../../services/install/host-steps.ts";
+import { loadAgentChoice } from "../../services/config/agent-choice.ts";
 import { renderInventory, renderRelayInventory, writeInventoryOnce } from "../../services/install/inventory.ts";
 import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../../services/install/keys.ts";
 import {
@@ -53,7 +57,7 @@ export type InstallOptions = {
   sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
 };
 
-type Outcome = "done" | "already there";
+type Outcome = "done" | "already there" | "declined";
 type Target = { kind: LaptopHost["kind"]; listed?: LaptopHost; address: string };
 
 const STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
@@ -83,10 +87,14 @@ const CLOUD_ADMIN = "ubuntu";
 const SSH_WAIT_MS = 5000;
 const SSH_TRIES = 36;
 
-// A remote's VM step is its first connection (it has no VM to create).
-// The image step names the images the host builds: the VM image too on a host that starts VM executors.
-const label = (step: InstallStep, kind: LaptopHost["kind"], vmImage = false): string =>
+// A remote's VM step is its first connection (it has no VM to create). The
+// credential step keeps its id "claude" in the done list (resume
+// compatibility); its label names the chosen agent (spec
+// 2026-12-14-opencode-first-init-design). The image step names the images
+// the host builds: the VM image too on a host that starts VM executors.
+const label = (step: InstallStep, kind: LaptopHost["kind"], agent: string, vmImage = false): string =>
   step === "vm" && kind === "remote" ? "first SSH connection"
+    : step === "claude" ? `credential: ${agent}`
     : step === "image" && vmImage ? "agent-base and agent-base-vm images" : LABELS[step];
 
 // The command that resumes a host's install.
@@ -94,6 +102,20 @@ export const resumeCommand = (host: LaptopHost): string =>
   host.kind === "remote" ? `forge install --host ${host.name}`
     : host.kind === "cloud" ? `forge cloud create --host ${host.name}`
     : "forge install";
+
+// The agent a host already runs, read on the host (agents.read): every role
+// must name the same one, else null (a mixed host falls back to the laptop's
+// choice). A host that does not answer — not installed yet — is null too.
+async function hostAgentKind(ctx: Context, host: LaptopHost): Promise<AgentKind | null> {
+  try {
+    const read = (await request(ctx, host, "agents.read", {})) as unknown as AgentsRead;
+    const agents = ROLES.map((r) => read.settings?.roles?.[r]?.agent);
+    const first = agents[0];
+    return first !== undefined && isAgentKind(first) && agents.every((a) => a === first) ? first : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promise<number> {
   // The admin's connection forge opens (once, before the playbook) is closed when the install ends, however it ends.
@@ -129,6 +151,11 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   else if (target.kind === "cloud") host = target.listed ?? (await newCloudHost(ctx, key, agent));
   else host = target.listed ?? (await newRemoteHost(ctx, target.address, key, agent));
 
+  // The agent this host already runs (agents.read on the host): forge install
+  // --host asks for that agent's credential, not the laptop's last choice. The
+  // laptop's agent.json stays a proposal for forge init only.
+  const agentKind = (await hostAgentKind(ctx, host)) ?? loadAgentChoice();
+
   // The shared SSH connection's duration, kept on the host record: the ssh
   // step below writes it into forge's SSH file.
   if (opts.sshPersist !== undefined && host.sshPersist !== opts.sshPersist) {
@@ -156,7 +183,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
       const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
-      throw new Failure(`${e.message}\nThe ${label(s, host.kind)} step failed: ${next(s)}`);
+      throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind, host.vmSupport === true)} step failed: ${next(s)}`);
     }
     host.done = steps.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
@@ -211,10 +238,17 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   await ensureConnection(ctx, host);
   // 10. The host's account and runtime, over the alias.
   await step("identity", async () => ((await ensureGitIdentity(ctx, host)) === "set" ? "done" : "already there"));
-  // Every run: a host installed before the token has this step recorded done
-  // with a login and no token file. The call probes first, so a host that has
-  // its token is not asked again.
-  await step("claude", async () => ((await ensureClaudeToken(ctx, host)) === "stored" ? "done" : "already there"), true);
+  // Every run: a host installed before the credential has this step recorded
+  // done with a login and no file. The call probes first, so a host that has
+  // its credential is not asked again. Which credential: the agent this host
+  // runs (agents.read), else the one chosen by forge init on this machine
+  // (default claude).
+  await step("claude", async () => {
+    const r = agentKind === "opencode" ? await ensureOpencodeAuth(ctx, host)
+      : agentKind === "codex" ? await ensureCodexAuth(ctx, host)
+      : await ensureClaudeToken(ctx, host);
+    return r === "stored" ? "done" : r === "none" ? "declined" : "already there";
+  }, true);
   await step("setup", async () => { await runSetup(ctx, host); return "done"; });
   await step("image", async () => ((await ensureImage(ctx, host, checkout)) === "built" ? "done" : "already there"));
   // A cloud host's relay: the bot's token, then its setup, as the admin.
@@ -233,7 +267,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   // 12. What was done, what was already there, what was declined; then what
   // comes next. Nothing is opened (decision 59).
   ctx.out(`${host.name}:`);
-  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, host.vmSupport === true)}: ${outcome}`);
+  for (const [s, outcome] of outcomes) ctx.out(`  ${label(s, host.kind, agentKind, host.vmSupport === true)}: ${outcome}`);
   ctx.out(`  Herdr App telemetry: ${telemetry}`);
   ctx.out(`  Herdr App forge mod: ${mod}`);
   ctx.out(`  Herdr App forge bar: ${bar}`);

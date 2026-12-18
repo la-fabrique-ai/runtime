@@ -4,7 +4,8 @@ import { createServer } from "node:net";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
-import { limaHome } from "./paths.ts";
+import { copyFileRangeSupported, fsTypeAt, parseProcMounts, readProcMounts, realAncestor } from "./lima-fs.ts";
+import { limaCacheDir, limaHome } from "./paths.ts";
 import { sshOption } from "./ssh-config.ts";
 import { knownHostsPath } from "../host/state.ts";
 
@@ -77,6 +78,9 @@ export type LimaOptions = {
   size?: LimaSize;
   sleep?: (ms: number) => Promise<void>;
   freePort?: (preferred: number) => Promise<number>;
+  // Test seam: the /proc/mounts content the filesystem probe reads; absent:
+  // the real one (null off Linux, which disables the probe).
+  procMounts?: string | null;
 };
 
 export async function ensureLimaVm(
@@ -88,6 +92,34 @@ export async function ensureLimaVm(
   const pick = opts.freePort ?? freePort;
 
   const existing = await limaInstance(ctx, LIMA_NAME);
+  // A VM that is created or started may download its image, and limactl then
+  // copies it into the VM's directory with copy_file_range(2): on a filesystem
+  // without that syscall (a shared mount: virtiofs, 9p, NFS…) the start fails
+  // with "copy_file_range failed: invalid argument". Say so before downloading,
+  // and keep the download cache on the VM's own filesystem when only the
+  // cache's is shared.
+  let childEnv: Record<string, string> | undefined;
+  if (!existing || existing.status !== "Running") {
+    const mounts = opts.procMounts !== undefined ? opts.procMounts : readProcMounts();
+    const home = limaHome();
+    const homeFs = mounts === null ? null : fsTypeAt(realAncestor(home), parseProcMounts(mounts));
+    if (!copyFileRangeSupported(homeFs)) {
+      throw new ForgeError(
+        `Lima cannot keep its VM in ${home}: it is on a ${homeFs} filesystem, which does not support copy_file_range(2); ` +
+        'limactl fails there with "copy_file_range failed: invalid argument" when it copies the downloaded image into the VM\'s directory.\n' +
+        "Point LIMA_HOME at a directory on a local filesystem (df -T shows the types; ecryptfs, virtiofs, 9p, NFS and SMB mounts do not work), for example:\n" +
+        '  sudo mkdir -p /srv/forge-lima && sudo chown "$USER" /srv/forge-lima\n' +
+        "  export LIMA_HOME=/srv/forge-lima   # add it to your shell's rc file to keep it\n" +
+        "then run forge install again.",
+      );
+    }
+    const cache = limaCacheDir();
+    const cacheFs = mounts === null ? null : fsTypeAt(realAncestor(cache), parseProcMounts(mounts));
+    if (!copyFileRangeSupported(cacheFs)) {
+      childEnv = { XDG_CACHE_HOME: join(home, ".cache") };
+      ctx.err(`Lima's download cache (${cache}) is on a ${cacheFs} filesystem, which limactl cannot copy from: forge points XDG_CACHE_HOME at ${childEnv.XDG_CACHE_HOME} for its limactl calls.`);
+    }
+  }
   let expected: number;
   if (!existing) {
     // Port fixé pour la vie de la VM : le "0" de Lima en changerait à chaque
@@ -99,7 +131,7 @@ export async function ensureLimaVm(
     // puis limactl delete) : on les oublie avant de la créer.
     await forgetHostKeys(ctx, [LIMA_NAME, HOST_KEY_ALIAS]);
     const size = opts.size ? ["--memory", String(opts.size.memoryGiB), "--cpus", String(opts.size.cpus)] : [];
-    await run(ctx, "limactl create", ["limactl", "create", "--tty=false", "--name", LIMA_NAME, "--set", `.ssh.localPort = ${expected}`, ...size, template]);
+    await run(ctx, "limactl create", ["limactl", "create", "--tty=false", "--name", LIMA_NAME, "--set", `.ssh.localPort = ${expected}`, ...size, template], childEnv);
   } else {
     if (existing.port === 0) {
       throw new ForgeError(`${LIMA_NAME} picks a new SSH port at each start: it was not created by forge install`);
@@ -107,7 +139,7 @@ export async function ensureLimaVm(
     expected = existing.port;
   }
   if (!existing || existing.status !== "Running") {
-    await run(ctx, "limactl start", ["limactl", "start", "--tty=false", LIMA_NAME]);
+    await run(ctx, "limactl start", ["limactl", "start", "--tty=false", LIMA_NAME], childEnv);
   }
 
   const vm = await limaInstance(ctx, LIMA_NAME);
@@ -162,8 +194,9 @@ export async function forgetHostKeys(ctx: Context, entries: string[]): Promise<v
 }
 
 // Longue et bavarde (téléchargement de l'image à la première création) : elle
-// garde le terminal.
-async function run(ctx: Context, step: string, argv: string[]): Promise<void> {
-  const code = await ctx.attach(argv);
+// garde le terminal. `env` se superpose à l'environnement hérité (XDG_CACHE_HOME
+// quand le cache de téléchargement de Lima est sur un montage partagé).
+async function run(ctx: Context, step: string, argv: string[], env?: Record<string, string>): Promise<void> {
+  const code = await ctx.attach(argv, env ? { env } : undefined);
   if (code !== 0) throw new ForgeError(`${step} failed (exit code ${code})`);
 }

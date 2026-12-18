@@ -4,6 +4,7 @@
 // et forge regarde de nouveau. Rien qui demande sudo n'est jamais lancé :
 // la commande est écrite.
 import type { Context } from "../../../../shared/src/system/context.ts";
+import type { AgentKind } from "../../../../shared/src/config/agent.ts";
 import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 import { allPrerequisites, type HostKind, type Prerequisite } from "./prereqs.ts";
 
@@ -21,7 +22,7 @@ export function printPrerequisites(ctx: Context, list: Prerequisite[]): void {
 const lacking = (list: Prerequisite[]) => list.filter((p) => p.state !== "present");
 
 export async function installMissing(
-  ctx: Context, list: Prerequisite[], kind: HostKind, platform: NodeJS.Platform = process.platform,
+  ctx: Context, list: Prerequisite[], kind: HostKind, platform: NodeJS.Platform = process.platform, agent: AgentKind = "claude",
 ): Promise<Prerequisite[]> {
   let current = list;
   if (lacking(current).length === 0) return current;
@@ -33,7 +34,7 @@ export async function installMissing(
     if ((await ctx.prompt.pick(`Install what Homebrew can? It runs: ${command.join(" ")}`, ["yes", "no"])) === 1) {
       const code = await ctx.attach(command);
       if (code !== 0) ctx.err(`${command.join(" ")} failed (exit code ${code}).`);
-      current = await allPrerequisites(ctx, kind, platform);
+      current = await allPrerequisites(ctx, kind, platform, agent);
     }
   }
 
@@ -51,7 +52,7 @@ export async function installMissing(
     }
     if (required.length === 0) return current;
     if ((await ctx.prompt.pick("Done?", ["check again", "stop"])) !== 1) return current;
-    current = await allPrerequisites(ctx, kind, platform);
+    current = await allPrerequisites(ctx, kind, platform, agent);
     printPrerequisites(ctx, current);
   }
 }

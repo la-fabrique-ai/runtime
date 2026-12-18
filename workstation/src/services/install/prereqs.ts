@@ -5,6 +5,7 @@
 // faire. Aucune sonde n'ouvre de connexion vers GitHub (chacune serait une
 // touche de la clé matérielle) : la clé se voit dans l'agent, pas à l'essai.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { AGENT_KINDS, type AgentKind } from "../../../../shared/src/config/agent.ts";
 import { HC_MIN_VERSION, compareVersions, parseHcVersion } from "../herdr/hc.ts";
 import { githubAgent } from "./keys.ts";
 
@@ -39,7 +40,17 @@ function atLeast(found: string, floor: string): boolean {
 // Ce que forge install vérifie, dans cet ordre ; le reste ne sert qu'à forge init.
 const INSTALL_IDS = ["lima", "tofu", "aws", "ansible-playbook", "ansible-galaxy", "herdr", "git", "ssh"];
 
-async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, only?: string[]): Promise<Prerequisite[]> {
+// Les trois CLI d'agent (spec 2026-12-14-opencode-first-init-design) : celle
+// que forge init a choisie est requise ; les deux autres restent listées,
+// optionnelles, pour voir ce qui est installé. Codex n'a pas d'entrée binaire
+// quand il est choisi : sa connexion est un fichier (auth.json), pas un binaire.
+const AGENT_CLIS: Record<AgentKind, { id: string; label: string; manual: string; argv: string[]; re: RegExp }> = {
+  claude: { id: "claude", label: "claude (Claude Code)", manual: "Claude Code: https://claude.com/claude-code", argv: ["claude", "--version"], re: /(\d+\.\d+\.\d+)/ },
+  codex: { id: "codex", label: "codex (Codex)", manual: "Codex: https://developers.openai.com/codex/cli/", argv: ["codex", "--version"], re: /(\d+\.\d+\.\d+)/ },
+  opencode: { id: "opencode", label: "opencode (OpenCode)", manual: "OpenCode: https://opencode.ai", argv: ["opencode", "--version"], re: /(\d+\.\d+\.\d+)/ },
+};
+
+async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, only?: string[], agent: AgentKind = "claude"): Promise<Prerequisite[]> {
   const list: Prerequisite[] = [];
   const mac = platform === "darwin";
   const wanted = (id: string) => !only || only.includes(id);
@@ -128,8 +139,13 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
     ["gh", "auth", "status", "--hostname", "github.com"]);
   await present({ id: "gh-stack", label: "gh-stack (optional: links the pull requests of a ticket)", required: false, brew: null, manual: "gh extension install github/gh-stack" },
     ["gh", "stack", "--help"]);
-  await present({ id: "claude", label: "claude (Claude Code)", required: true, brew: null, manual: "Claude Code: https://claude.com/claude-code" },
-    ["claude", "--version"], /(\d+\.\d+\.\d+)/);
+  for (const cli of AGENT_KINDS) {
+    // Le binaire de l'agent choisi est requis même pour codex : l'installation
+    // propose `codex login --with-api-key` (clé dédiée à l'hôte), qui a besoin
+    // du binaire pour écrire auth.json.
+    const c = AGENT_CLIS[cli];
+    await present({ id: c.id, label: c.label, required: cli === agent, brew: null, manual: c.manual }, c.argv, c.re);
+  }
   // Le navigateur de la console (docs/console.md), cherché comme la console le
   // cherche : aussi là où Homebrew et son propre installeur le posent.
   await present({
@@ -139,8 +155,8 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
   return list;
 }
 
-export function allPrerequisites(ctx: Context, kind: HostKind, platform: NodeJS.Platform = process.platform): Promise<Prerequisite[]> {
-  return probe(ctx, kind, platform);
+export function allPrerequisites(ctx: Context, kind: HostKind, platform: NodeJS.Platform = process.platform, agent: AgentKind = "claude"): Promise<Prerequisite[]> {
+  return probe(ctx, kind, platform, undefined, agent);
 }
 
 // La phrase d'un outil qui manque ou qui est trop ancien.

@@ -11,6 +11,8 @@ import { ForgeError } from "../shared/src/system/context.ts";
 import { cmdInit, type InitDeps } from "../workstation/src/commands/machine/init.ts";
 import type { Prerequisite } from "../workstation/src/services/install/prereqs.ts";
 import { loadHosts, saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
+import { readAgentChoice, writeAgentChoice } from "../workstation/src/services/config/agent-choice.ts";
+import { agentChoicePath } from "../workstation/src/services/install/paths.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -20,6 +22,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "forge-init-"));
   process.env.FORGE_HOME = join(dir, "home");
   mkdirSync(process.env.FORGE_HOME);
+  // Un choix d'agent déjà stocké : les tests existants ne posent pas la question.
+  writeAgentChoice("claude");
 });
 afterEach(() => {
   for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -35,12 +39,12 @@ const LOCAL: LaptopHost = {
 };
 
 // Une machine qui avance à mesure que les fausses étapes tournent.
-function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null }> = {}) {
+function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null; agentsToWrite: string[] }> = {}) {
   const ran: string[] = [];
-  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false };
+  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false, agent: null as string | null };
   const deps: InitDeps = {
     machine: () => ({ memoryBytes: 32 * GIB, cpus: 10 }),
-    prerequisites: async () => over.tools ?? [tool("git"), tool("lima")],
+    prerequisites: async (_c, _k, _p, agent) => { state.agent = agent; return over.tools ?? [tool("git"), tool("lima")]; },
     installMissing: async (_c, list) => { ran.push("tools"); return list; },
     limaVm: async () => (state.vm === null ? null : { memoryBytes: state.vm, cpus: 4 }),
     resizeVm: async (_c, size) => { ran.push(`resize ${size.memoryGiB}`); state.vm = size.memoryGiB * GIB; },
@@ -56,6 +60,8 @@ function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmB
     project: async (_c, opts) => { ran.push(`project ${opts.size ? opts.size.executors : "-"}`); state.project = true; return 0; },
     teamReady: async () => state.team,
     teamUp: async () => { ran.push("team"); state.team = true; return 0; },
+    agentsToWrite: async () => (over.agentsToWrite ?? []) as never,
+    agentsWrite: async (_c, _h, role, profile) => { ran.push(`agents ${role} ${profile.agent}${profile.model ? ` ${profile.model}` : ""}`); },
     briefsPush: async () => { ran.push("push"); return 0; },
     pilot: async (_c, _h, brief) => { ran.push(`pilot ${brief ?? "-"}`); state.pilot.push(brief ?? null); return 0; },
     typeText: async () => "",
@@ -84,7 +90,7 @@ test("a second run prints the steps already done and asks nothing but the last q
   const ctx = fakeContext({ answers: [] });
   assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
   const done = ctx.out_lines.filter((l) => /: already done \(/.test(l));
-  assert.equal(done.length, 7, ctx.out_lines.join("\n"));
+  assert.equal(done.length, 8, ctx.out_lines.join("\n"));
   assert.deepEqual(ran, ["pilot -", "open console"]);
   assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
 });
@@ -150,7 +156,7 @@ test("--json prints the steps and asks nothing, runs nothing", async () => {
   assert.equal(await cmdInit(ctx, { json: true, deps, platform: "darwin" }), 0);
   const r = JSON.parse(ctx.out_lines.at(-1)!);
   assert.equal(r.version, 1);
-  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "console", "brief"]);
+  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "agents", "console", "brief"]);
   assert.equal(r.steps[0].done, true);
   assert.equal(r.steps[1].done, false);
   assert.deepEqual(ran, []);
@@ -302,4 +308,104 @@ test("without Herdr App, or after a no, forge init sends to Herdr App and opens 
     assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
     assert.deepEqual(ran, ["pilot -"]);
   }
+});
+
+// --- Le choix de l'agent (spec 2026-12-14-opencode-first-init-design) ---
+
+test("--agent validates, stores the choice, and drives the run; a re-run reads the stored choice", async () => {
+  rmSync(agentChoicePath());
+  const { deps, state } = world();
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { json: true, deps, platform: "darwin", agent: "opencode" }), 0);
+  assert.equal(readAgentChoice(), "opencode");
+  assert.equal(state.agent, "opencode");
+  // Re-run without --agent, without a terminal: the stored choice is read, nothing asked.
+  const again = world();
+  const ctx2 = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx2, { json: true, deps: again.deps, platform: "darwin" }), 0);
+  assert.equal(again.state.agent, "opencode");
+  assert.equal(ctx2.err_lines.filter((l) => l.includes("> [")).length, 0);
+});
+
+test("--agent refuses an unknown kind", async () => {
+  const { deps } = world();
+  const ctx = fakeContext({ answers: [] });
+  await assert.rejects(cmdInit(ctx, { json: true, deps, platform: "darwin", agent: "gemini" }), /--agent takes claude, codex or opencode/);
+  assert.equal(readAgentChoice(), "claude"); // the beforeEach's stored choice, untouched
+});
+
+test("at a terminal with nothing stored, forge init asks which agent runs the forge once and stores the answer", async () => {
+  rmSync(agentChoicePath());
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  state.console = true;
+  const ctx = fakeContext({ answers: [3] }); // opencode
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.equal(readAgentChoice(), "opencode");
+  assert.equal(state.agent, "opencode");
+  assert.match(ctx.err_lines.join("\n"), /Which agent runs the forge\?/);
+  assert.deepEqual(ran, ["pilot -", "open console"]);
+});
+
+// --- L'étape Agents (écriture de agents.json pour pilot/dev/qa) ---
+
+test("the Agents step writes each role whose agent differs; for opencode the model is asked once", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB, agentsToWrite: ["pilot", "dev", "qa"] });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  state.console = true;
+  writeAgentChoice("opencode");
+  const ctx = fakeContext({ answers: ["mistral/devstral-2512"] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran.filter((r) => r.startsWith("agents ")), [
+    "agents pilot opencode mistral/devstral-2512",
+    "agents dev opencode mistral/devstral-2512",
+    "agents qa opencode mistral/devstral-2512",
+  ]);
+  assert.match(ctx.out_lines.join("\n"), /Agents: pilot, dev, qa set to opencode \(mistral\/devstral-2512\)/);
+});
+
+test("an invalid OpenCode model is refused, an empty answer leaves the model null", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB, agentsToWrite: ["dev"] });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  state.console = true;
+  writeAgentChoice("opencode");
+  const ctx = fakeContext({ answers: ["devstral-2512", "", ] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.match(ctx.err_lines.join("\n"), /not provider\/model/);
+  assert.deepEqual(ran.filter((r) => r.startsWith("agents ")), ["agents dev opencode"]);
+});
+
+test("a partial agents write is resumed: only the roles that still differ are written, no model question for claude", async () => {
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB, agentsToWrite: ["qa"] });
+  saveHost(LOCAL);
+  state.project = true;
+  state.team = true;
+  state.console = true;
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.deepEqual(ran.filter((r) => r.startsWith("agents ")), ["agents qa claude"]);
+  assert.equal(ctx.err_lines.filter((l) => l.includes("OpenCode model")).length, 0);
+});
+
+test("the agents step is done in --json when the three roles name the chosen agent, not done otherwise", async () => {
+  const done = world({ agentsToWrite: [] });
+  saveHost(LOCAL);
+  done.state.project = true;
+  done.state.team = true;
+  const j1 = fakeContext({ answers: [] });
+  await cmdInit(j1, { json: true, deps: done.deps, platform: "darwin" });
+  assert.equal(JSON.parse(j1.out_lines.at(-1)!).steps.find((s: { id: string }) => s.id === "agents").done, true);
+  const todo = world({ agentsToWrite: ["pilot"] });
+  saveHost(LOCAL);
+  todo.state.project = true;
+  todo.state.team = true;
+  const j2 = fakeContext({ answers: [] });
+  await cmdInit(j2, { json: true, deps: todo.deps, platform: "darwin" });
+  assert.equal(JSON.parse(j2.out_lines.at(-1)!).steps.find((s: { id: string }) => s.id === "agents").done, false);
 });

@@ -2,6 +2,9 @@
 // `forge setup` to the proxy as squid `dstdomain` entries. Validation is
 // strict: a line squid would read differently from what the user meant (an
 // uppercase name, a port, a wildcard) must stop forge, never be ignored.
+// This list is a security boundary: a strict container reaches nothing
+// outside it. Any change to it carries the security-reviewer's verdict line in
+// the PR description.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
@@ -33,6 +36,8 @@ downloads.claude.ai    # Claude Code's apt repository (refresh at provisioning) 
 # above, OpenAI through the hosts of Codex above; OpenCode Zen, OpenRouter and
 # GitHub Copilot through these. The last one is OpenCode's model catalog:
 # optional, OpenCode falls back on the copy it ships with.
+# Mistral login of \`forge add opencode\` (opencode auth login, Mistral account or API key)
+#api.mistral.ai
 #opencode.ai
 #openrouter.ai
 #api.githubcopilot.com
@@ -157,6 +162,7 @@ export function allowlistReaches(entries: readonly string[], host: string): bool
 // what it needs is up to the person who chose it.
 const OPENCODE_PROVIDER_HOSTS: Record<string, string[]> = {
   anthropic: ["api.anthropic.com"],
+  mistral: ["api.mistral.ai"],
   opencode: ["opencode.ai"],
   openrouter: ["openrouter.ai"],
   "github-copilot": ["api.githubcopilot.com"],

@@ -123,20 +123,59 @@ const ALL: ExecRule[] = [
   { match: "gh auth status", stdout: "" },
   { match: "gh stack --help", code: 127 },
   { match: "claude --version", stdout: "2.1.0 (Claude Code)\n" },
+  { match: "codex --version", stdout: "codex 0.58.0\n" },
+  { match: "opencode --version", stdout: "opencode 1.0.0\n" },
 ];
 
 test("allPrerequisites lists every tool with its state, gh-stack not required", async () => {
   const list = await allPrerequisites(fakeContext({ rules: ALL }), "lima", "darwin");
   const ids = list.map((p) => p.id);
-  for (const id of ["git", "ssh", "ssh-key", "lima", "ansible-playbook", "ansible-galaxy", "hc", "gh", "gh-auth", "gh-stack", "claude"]) {
+  for (const id of ["git", "ssh", "ssh-key", "lima", "ansible-playbook", "ansible-galaxy", "hc", "gh", "gh-auth", "gh-stack", "claude", "codex", "opencode"]) {
     assert.ok(ids.includes(id), id);
   }
   const stack = list.find((p) => p.id === "gh-stack")!;
   assert.equal(stack.state, "missing");
   assert.equal(stack.required, false);
-  assert.ok(list.filter((p) => p.id !== "gh-stack").every((p) => p.state === "present" && p.required), JSON.stringify(list));
+  // The default agent is claude: required; the other two CLIs are optional.
+  assert.ok(list.filter((p) => !["gh-stack", "codex", "opencode"].includes(p.id)).every((p) => p.state === "present" && p.required), JSON.stringify(list));
+  assert.equal(list.find((p) => p.id === "claude")!.required, true);
+  assert.equal(list.find((p) => p.id === "codex")!.required, false);
+  assert.equal(list.find((p) => p.id === "opencode")!.required, false);
   assert.equal(list.find((p) => p.id === "lima")!.found, "2.1.2");
   assert.equal(list.find((p) => p.id === "lima")!.needs, "2.1.2");
+});
+
+// The agent chosen by forge init drives which CLI is required (spec
+// 2026-12-14-opencode-first-init-design, §6.2).
+test("with agent=opencode, opencode is required and claude and codex optional", async () => {
+  const list = await allPrerequisites(fakeContext({ rules: ALL }), "lima", "darwin", "opencode");
+  assert.equal(list.find((p) => p.id === "opencode")!.required, true);
+  assert.equal(list.find((p) => p.id === "opencode")!.state, "present");
+  assert.equal(list.find((p) => p.id === "claude")!.required, false);
+  assert.equal(list.find((p) => p.id === "codex")!.required, false);
+  assert.equal(list.find((p) => p.id === "opencode")!.manual, "OpenCode: https://opencode.ai");
+});
+
+test("with agent=codex, the codex binary is required: the install offers codex login --with-api-key, which needs it", async () => {
+  const list = await allPrerequisites(fakeContext({ rules: ALL }), "lima", "darwin", "codex");
+  assert.equal(list.find((p) => p.id === "codex")!.required, true);
+  assert.equal(list.find((p) => p.id === "codex")!.state, "present");
+  assert.equal(list.find((p) => p.id === "claude")!.required, false);
+  assert.equal(list.find((p) => p.id === "opencode")!.required, false);
+  // A missing codex binary then stops the tools step.
+  const missing = await allPrerequisites(fakeContext({ rules: [{ match: "codex --version", code: 127 }, ...ALL] }), "lima", "darwin", "codex");
+  assert.equal(missing.find((p) => p.id === "codex")!.state, "missing");
+  assert.equal(missing.find((p) => p.id === "codex")!.required, true);
+});
+
+test("a missing required agent CLI stops forge init's tools; a missing optional one does not", async () => {
+  const noOpencode = ALL.map((r) => (r.match === "opencode --version" ? { match: r.match, code: 127 } : r));
+  const list = await allPrerequisites(fakeContext({ rules: noOpencode }), "lima", "darwin", "opencode");
+  const opencode = list.find((p) => p.id === "opencode")!;
+  assert.equal(opencode.state, "missing");
+  assert.equal(opencode.required, true);
+  const claude = list.find((p) => p.id === "claude")!;
+  assert.equal(claude.required, false);
 });
 
 test("allPrerequisites: an empty agent, an old hc and a gh not logged in", async () => {
