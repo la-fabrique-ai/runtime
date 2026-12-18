@@ -21,6 +21,7 @@ import { markPushed, markPushReceived } from "../host/src/services/project/pushe
 import { recordBase } from "../host/src/services/git/repo-base.ts";
 import { socketHost } from "../containers/control/src/orchestrator/host-client.ts";
 import type { HeldMission, MissionSpec } from "../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../host/src/services/project/project.ts";
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
@@ -716,7 +717,7 @@ test("an executor's status is its mission", async () => {
 test("done with nothing beyond the base is refused", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "nothing committed on agent/T-1.1 beyond origin/main" });
+  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
   assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
 });
 
@@ -962,6 +963,73 @@ test("ask on a dirty clone, without a mission, from the control, or holding a se
   assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
 });
 
+// T-48.10, règle 3 : un retrait par l'orchestrateur (`release` avec `publish`) ne perd pas un travail commité.
+test("release with publish copies the unreturned commits to the team mirror first; an ordinary release copies nothing", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1, publish: true }), { ok: true });
+  assert.ok(mirrorFetch());
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  // Rien de commité : rien n'est copié, et la mission part.
+  hold(E2, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E2, publish: true }), { ok: true });
+  assert.ok(!mirrorFetch());
+  // Un `release` ordinaire ne copie rien.
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.ok(!mirrorFetch());
+  refused(await call(CONTROL, { op: "release", to: E1, publish: "yes" }), /publish must be true/);
+  // Une copie refusée : la mission reste tenue, rien n'est libéré.
+  hold(E1, held());
+  hangs = ["fetch --no-tags src"];
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  assert.equal((await call(CONTROL, { op: "release", to: E1, publish: true })).ok, false);
+  assert.notEqual(keys(E1)[MISSION_KEY], undefined);
+  hangs = [];
+});
+
+// --------------------------------------------------------------- no-object : rien à changer (T-48)
+
+// Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la
+// cible n'existe plus : `done` refuse, `ask` n'est pas « rien à faire ». `no-object` les accepte, sans rien copier.
+test("no-object with nothing committed (a dev, a rebase whose commit was skipped) is accepted, copies nothing, and its event carries the reason", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  const r = await call(E1, { op: "no-object", text: "The limit is already enforced in api.ts:12." }) as unknown as { ok: boolean; id: number };
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(!mirrorFetch());
+  const ev = await call(CONTROL, { op: "events", after: 0 });
+  assert.deepEqual(ev, { ok: true, events: [{
+    id: r.id, kind: "no-object", executor: E1, ticket: "T-1", subtask: "T-1.1", text: "The limit is already enforced in api.ts:12.", mission: "dev",
+  }], last: r.id });
+  // L'hôte ne libère pas : c'est l'orchestrateur qui le fait.
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
+  // Le même cas, pour un rebase.
+  hold(E2, rebaseHeld());
+  setup([{ match: "rev-list --count", stdout: "0\n" }]);
+  assert.equal((await call(E2, { op: "no-object", text: "Its only commit was skipped: already in its base." })).ok, true);
+});
+
+// Règle 1 : un exécuteur ne rend que sa propre mission ; la requête ne nomme aucune sous-tâche, l'hôte lit la sienne.
+test("no-object: only the mission the caller holds; no mission, a QA, the control, an empty reason, a secret, a named sub-task: refused, nothing journaled as ok", async () => {
+  hold(E1, held());
+  setup();
+  refused(await call(E2, { op: "no-object", text: "nothing to do" }), /holds no mission/);
+  assert.equal((await call(E1, { op: "no-object", text: "nothing to do", subtask: "T-9.9" })).ok, false);
+  assert.equal((await call(E1, { op: "no-object", text: "  " })).ok, false);
+  assert.equal((await call(E1, { op: "no-object", text: "use tok-123" })).ok, false);
+  assert.deepEqual(await call(CONTROL, { op: "no-object", text: "x" }), { ok: false, error: "no-object is not a verb of the control container" });
+  hold(E2, qaHeld());
+  refused(await call(E2, { op: "no-object", text: "nothing to test" }), /QA mission/);
+  assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("tok-123"));
+  assert.ok(d.journal.entries().every((e) => e.outcome === "refused"));
+  // Un clone avec des changements suivis n'est pas rendu sans objet : le travail non commité se tranche d'abord.
+  setup([{ match: "/workspace/web -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
+  refused(await call(E1, { op: "no-object", text: "nothing to do" }), /uncommitted changes/);
+});
+
 // ------------------------------------------------------- les trois genres
 
 test("a qa assign detaches the clone on team/<branch> as aiuser, records no branch, starts the session", async () => {
@@ -1200,7 +1268,7 @@ test("a rebase done must stand on its base's tip, with a commit beyond it: refus
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
   // Rendu vide : rien au-delà de la base, rien de copié.
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error: "nothing committed on agent/T-1.2 beyond agent/T-1.1" });
+  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch") && c.includes("src")));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
   // Les refus d'avant ont pris les ids 1 et 2 du journal.
@@ -1289,11 +1357,14 @@ test("a fix done with nothing beyond what the team mirror holds of its branch is
   const TIP = "4".repeat(40);
   const inTeam = tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TIP);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "0\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error:
-    "nothing committed on agent/T-1.1 beyond team/agent/T-1.1: a fix adds its own commits" });
+  refused(await call(E1, { op: "done" }), /beyond team\/agent\/T-1\.1.*no-object/);
+  assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
+  // Le second cas du 17 décembre : sa cible n'existe plus, le correctif n'a rien à commiter : il se rend sans objet.
+  assert.equal((await call(E1, { op: "no-object", text: "The code this fix targets was removed by T-1.1's second commit." })).ok, true);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 2 });
+  setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
+  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 3 });
 });
 
 
@@ -1623,23 +1694,47 @@ test("refresh: a fetch that times out is reported under failed with its time lim
 test("base: the repository's default branch and whether the origin mirror has it, without a journal line; an executor may not ask", async () => {
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA), tipRule(repoOriginMirror("web"), "refs/heads/release", null)]);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null });
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", branch: "release" }), { ok: true, base: "develop", present: false, fetchedAt: null, deployKey: false, refreshWithinMs: null });
   recordBase("api", null);
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "api" }), { ok: true, base: null, present: false, fetchedAt: null, deployKey: false, refreshWithinMs: null });
   assert.deepEqual(await call(CONTROL, { op: "base", repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
   assert.deepEqual(await call(E1, { op: "base", repository: "web" }), { ok: false, error: "base is not a verb of the executor container" });
   assert.deepEqual(d.journal.entries().filter((e) => e.op === "base" && e.outcome !== "refused"), []);
-  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null }));
+  await withHost(async (host) => assert.deepEqual(await host.base("web"), { base: "develop", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null }));
 });
 
 test("base: a repository the human's machine pushes says when the last push was received (pushedAt), null before the first; another one has no such field", async () => {
   recordBase("web", "develop");
   setup([tipRule(repoOriginMirror("web"), "refs/heads/develop", SHA)]);
   markPushed("web", new Date("2026-12-16T10:00:00.000Z"));
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: null, deployKey: false, refreshWithinMs: null });
   markPushReceived("web", new Date("2026-12-16T11:00:00.000Z"));
-  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z") });
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web" }), { ok: true, base: "develop", present: true, fetchedAt: null, pushedAt: Date.parse("2026-12-16T11:00:00.000Z"), deployKey: false, refreshWithinMs: null });
+});
+
+// T-28 : ce que le miroir contient, dit par l'hôte (merge-base --is-ancestor), pour l'orchestrateur.
+test("base with contains says which of the merge commits the mirror's branch holds, and only when asked", async () => {
+  const HELD = "1".repeat(40);
+  const LACKING = "2".repeat(40);
+  const anc = (oid: string, code: number): ExecRule => ({ match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor ${oid} refs/heads/main`, code });
+  recordBase("web", "main");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), anc(HELD, 0), anc(LACKING, 1)]);
+  assert.deepEqual(await call(CONTROL, { op: "base", repository: "web", contains: [HELD, LACKING] }),
+    { ok: true, base: "main", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null, contains: [HELD] });
+  assert.equal((await call(CONTROL, { op: "base", repository: "web", contains: ["main"] })).ok, false);
+  await withHost(async (host) => assert.deepEqual(await host.base("web", "main", [HELD, LACKING]),
+    { base: "main", present: true, fetchedAt: null, deployKey: false, refreshWithinMs: null, contains: [HELD] }));
+});
+
+// T-28 : une pile de plus de BASE_CONTAINS_MAX commits se demande par morceaux, que l'hôte accepte chacun.
+test("base with more commits than the host's limit is asked in chunks and the answers are joined", async () => {
+  const ids = Array.from({ length: BASE_CONTAINS_MAX + 5 }, (_, i) => i.toString(16).padStart(40, "0"));
+  const anc = (oid: string): ExecRule => ({ match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor ${oid} refs/heads/main`, code: 0 });
+  recordBase("web", "main");
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), ...ids.map(anc)]);
+  assert.equal((await call(CONTROL, { op: "base", repository: "web", contains: [...ids, ids[0]!] })).ok, false);
+  await withHost(async (host) => assert.deepEqual((await host.base("web", "main", ids)).contains, ids));
 });
 
 test("assign on a base missing from the executor's origin says so, with the command to run, in place of git's message", async () => {
@@ -1753,6 +1848,24 @@ test("tell: only the control has it, and only with ids; the executor's session g
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+// T-48.3 : la relance d'un tour fini sans rendre ne va qu'à l'exécuteur qui tient une mission de
+// développement ou de replacement de ce ticket, jamais à une QA ni à un autre ticket.
+test("tell unreturned: only the session that holds a development mission of that ticket gets the host's line", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, { ...held(), kind: "qa" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
+  const sent = joined().find((c) => c.includes("send --json"));
+  assert.ok(sent !== undefined && sent.includes("forge-team no-object"), String(sent));
+  // Ni le Pilote ni un exécuteur n'ont ce verbe.
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
 });
 
 test("tell: an accepted tell is journaled like the other verbs that act (who, which session, what and which ticket), never the typed line", async () => {

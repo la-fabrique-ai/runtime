@@ -26,6 +26,19 @@ script). It changes no status. Two lines you may meet:
   ticket's base branch is not on GitHub (or not in the host's mirror yet).
   A ticket made without a base takes the repository's default branch, so
   this happens with a base named by hand.
+- `its mirror does not have the merged work of the tickets it waits for yet`: the
+  ticket waits for a merged ticket and the origin mirror does not hold its merge
+  commit yet. A repository with a deploy key is refreshed by the host alone (at
+  most every five minutes, checked at each orchestrator turn): the ticket shows
+  `held back, not launched` with the delay, and it is listed under PROBLEMS only
+  when the host did not refresh it within that delay (then read the
+  `repository-refresh` problems, or run `forge team sync <repository>` on the
+  host). One without a deploy key needs `forge sync` from your machine, and the
+  problem says so at once. A host from before this rule does not say which
+  repository has a key: the advice then gives both gestures. `its mirror was not fetched since the
+  tickets it waits for were merged` is the same wait when forge has no merge
+  commit to look for (a ticket merged before `forge sync` recorded them, or a
+  host to update): it ends at the next fetch.
 
 One executor refuses every mission (`executor-failing`, `cannot prepare the clone of
 web: …`): the host could not prepare its clone, and the mission went to another executor.
@@ -39,6 +52,20 @@ runs there, or a git times out, nothing is touched: wait for it to end, or stop 
 a row is set aside for 15 minutes and signalled by one line under its own name; fix
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
 and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
+
+A sub-task whose agent finished its turn without handing in the mission
+(`agent-silent`): after 2 minutes forge types one reminder line in the
+session (hand in with `forge-team done`, ask with `forge-team ask`, or return
+the sub-task with `forge-team no-object` and its reason). Ten minutes after,
+with no answer, the mission is released and a note in the ticket says so; the
+commits already made are first copied to the team mirror and the sub-task is
+given again once. If a second mission ends the same way, forge sets the
+sub-task aside and the problem repeats each turn: read the screen
+(`hc read <machine>/agent`), fix what stopped the agent, then open the ticket in
+`forge` and choose **Retry what is stuck**. Tracked changes the agent left
+uncommitted stay in the old clone, which takes no new mission until they are
+committed or discarded. The counts are in the orchestrator's memory: restarting
+it starts them again.
 
 A problem that names no ticket (a refresh that failed, an executor whose
 state is unknown) is under `PROBLEMS` in `forge team status`, and at the end
@@ -92,6 +119,17 @@ The host is there; your SSH agent said no: the PIN of a hardware key was not
 entered, or its touch was missed. forge says so instead of "does not answer".
 Run the command again, enter the PIN if one is asked and touch the key when it
 blinks (`ssh-add -L` shows whether the agent still holds the key).
+
+### An agent ended its turn without handing in
+
+`forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
+session finished while it still held a development or rebase mission, and neither
+`forge-team done`, `ask` nor `no-object` came. forge already reminded it once and
+gave the sub-task again once; this is the second time, so the executor is released
+and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).
+If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
+closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
+A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
 
 ### `forge team up` says WAITING
 

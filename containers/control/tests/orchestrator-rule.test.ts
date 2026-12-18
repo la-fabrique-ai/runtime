@@ -272,14 +272,13 @@ test("with A and C done and B cancelled, the ticket is a QA candidate whose stac
   assert.match(empty.problems[0]!, /^T-1: every sub-task is cancelled/);
 });
 
-test("a fix of a cancelled sub-task is not handed out and is a problem", () => {
+test("a fix of a cancelled sub-task is not handed out and is no problem: it goes with its sub-task (T-48.12)", () => {
   const t = ticket("T-1");
   const subs = [sub("T-1", 1, { status: "done" }), sub("T-1", 2, { status: "cancelled" }),
     sub("T-1", 3, { kind: "fix", fixes: "T-1.2", position: 2, rank: 3 })];
   const r = candidates([{ ticket: t, subtasks: subs }], new Set());
   assert.deepEqual(r.candidates, []);
-  assert.equal(r.problems.length, 1);
-  assert.match(r.problems[0]!, /^T-1: T-1\.3 fixes T-1\.2, which is cancelled/);
+  assert.deepEqual(r.problems, []);
 });
 
 // Conflits et rafraîchissement, tâche 3 (décision 50) : une sous-tâche fusionnée sort de la pile.

@@ -145,14 +145,26 @@ forge briefs show shop         # a brief set's files; shop/<path> prints a text 
 
 A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
 while T-5 is not launched. Its preparation goes on as usual; its launch waits
-until every ticket it waits for is `done` (merged), then forge refreshes the
-mirrors and launches it by itself, from the main that holds that work. Until
+until every ticket it waits for is `done` (merged), then forge launches it by
+itself, as soon as the origin mirror holds that work. `forge sync` reads the
+merge commit of each merged pull request on GitHub (whether it was merged,
+squashed or rebased, it is the commit that landed in the base) and hands it to
+the host: the ticket starts when the base branch of the mirror contains it,
+whenever the mirror was last fetched. When forge has no merge commit for the
+work (a ticket marked merged without `forge sync`, a host from before this
+rule), the ticket starts once the mirror was fetched after the last wait was
+seen satisfied. Until
 then `forge tickets`, `forge ticket`, `forge team status` and the console say
 `held back, not launched: waits for T-3 dev`, which is not the same as a
-ticket waiting for an executor. (For the moment between the last wait
-being merged and the mirror being refreshed, the ticket reads as waiting
-for tickets that are all `done`, and the orchestrator's notice says why it is
-not launched yet.) A waited ticket that is cancelled stops the
+ticket waiting for an executor. A wait that is satisfied says nothing on a
+ticket's line any more (it reads as a block): `forge ticket T-5` keeps the
+trace (`waited for T-3 done`), and a ticket held back only by its mirror says
+`held back, not launched:` and why. The advice is the one that works for the
+repository: with a deploy key the host refreshes the mirror by itself, within
+the delay the message gives (about ten minutes at most), and that wait is shown
+on the ticket, not under PROBLEMS; it becomes a problem when it lasts longer
+than that. Without a deploy key only `forge sync` from your machine refreshes
+it, and the problem says so at once. A waited ticket that is cancelled stops the
 ticket, in any phase (`dev`, `qa`, `human-review`, `pr-review`): forge asks you
 once, as a request of its first sub-task, and nothing is thrown away before your
 answer. Three choices: start from the default branch (`undepend`: the ticket is
@@ -370,6 +382,43 @@ writing that answer file yourself. At its next turn the orchestrator hands the
 sub-task out again, as a mission that resumes, with every answer given so far.
 Nothing a developer writes reaches the control container.
 
+When a sub-task has nothing to change (a replacement whose only commit is
+already in its base, a fix whose target an earlier commit of the stack
+removed), the developer returns it with `forge-team no-object`, the reason on
+standard input, instead of ending its turn with nothing handed in. The
+orchestrator writes the reason in the ticket as a note whose first line is
+`[forge no-object] <sub-task>`, answers the sub-task's open requests (a
+question it asked before no longer holds the ticket), sets the sub-task
+`cancelled` (it leaves its stack: with no commit there is no pull request),
+frees the executor, and the ticket goes on. The QA is given each reason as
+quoted data, not as a fact, and checks in the code that what the sub-task
+asked for is held; a sub-task it finds not held is a defect. A fix you asked
+for that is returned this way comes first in the review report, under "needs
+your attention", with the agent's reason. The replacement the host makes
+without an agent follows the same rule: a branch whose commits are all in its
+base is closed as without object, with no mission, unless it has a pull
+request, which then waits for `forge sync` to note the merge.
+
+### A turn ended without handing in
+
+An agent whose turn ended while it still holds a development or rebase mission,
+with no question or hand-in sent, gets one reminder line written by forge (after
+2 minutes). If it ends again 10 minutes after, the mission is released and the
+sub-task given again, once. A second time, the executor is released, the sub-task
+is set aside and the ticket shows the problem `agent-silent` (which executor,
+which mission, since when) in `forge tickets`, `forge team status` and the console,
+until you read its screen and **Retry what is stuck**. Nothing is reminded more than
+once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-problem)).
+
+### Cancel a sub-task
+
+You can cancel a sub-task of a ticket in development, under way or not, with a reason,
+from the ticket's menu in `forge` or from its page in the console, after a yes
+(the sub-tasks stacked on it are named first). The reason is written on the ticket,
+its executor is released, and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
+`cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
+stopped by a changed brief.
+
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
 a comment whose first line, `[forge report] <sub-task>`, names its sub-task:
@@ -429,6 +478,7 @@ development, the QA delay, your answer to a request, or the next orchestrator tu
 still deposited when the ticket is cancelled or done is closed: `forge ticket` and `forge tickets` show it as closed, never as
 deposited, and its fixes are not created. The Pilot's `create-fixes` then answers `pending: true` and creates nothing yet;
 the whole list is the key, so the same list sent twice is one review.
+A fix you ask for on a sub-task that is cancelled (returned as without object, for one) is created as a new sub-task at the top of the stack, never silently: the ticket's `[forge fixes] note:` and the answer of `create-fixes` (`onClosed`, one `{subtask, names, noObject}` per fix, present only when the fixes are created in the gesture, not when it answers `pending: true`) say which fix was created for which sub-task.
 The review comment is at most 262144 bytes; a larger one, or one the ticket base does not keep as written, is refused with its cause, never deposited silently.
 
 ## Get the work back

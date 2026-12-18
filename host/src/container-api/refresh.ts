@@ -18,6 +18,11 @@ export const REFRESH_MS = 300_000;
 export const FETCH_MS = 120_000;
 export const LFS_FETCH_MS = 75_000;
 
+// Le délai au plus entre deux rafraîchissements d'un miroir à clé de déploiement, que l'orchestrateur annonce :
+// la période, le fetch, et les deux appels du fetch LFS d'un dépôt qui en a, plus une minute de marge (le tour du
+// contrôle).
+export const refreshWithinMs = (lfs: boolean): number => REFRESH_MS + FETCH_MS + (lfs ? 2 * LFS_FETCH_MS : 0) + 60_000;
+
 // La dernière tentative de chaque miroir, dans ce processus : un fetch qui
 // échoue n'écrit pas FETCH_HEAD, et ne se retente pas avant cinq minutes ; un
 // tour qui arrive pendant un fetch ne le relance pas.

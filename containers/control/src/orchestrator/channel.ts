@@ -24,7 +24,7 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isTicketId, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -35,11 +35,12 @@ import { applyReview, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
-import { activeSubtask, RuleError } from "./rule.ts";
+import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
+import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
-import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -59,7 +60,7 @@ import {
 const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}\n`);
 
 export type ChannelDeps = {
-  tickets: Connector; problems: () => Problem[]; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
+  tickets: Connector; problems: () => Problem[]; mirrorWaits?: () => Map<string, string>; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
   studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
 };
@@ -106,10 +107,13 @@ const HUMAN_VERBS: VerbSet = {
   "depends-add": { need: ["id", "on"], may: ["by"] },
   "depends-remove": { need: ["id", "on"], may: ["by"] },
   answer: { need: ["id", "request", "text"] },
-  "pr-states": { need: ["id", "merged"] },
+  // `commits` (T-28) : le commit de fusion de chaque sous-tâche fusionnée, que lit l'orchestrateur pour savoir que le miroir a la fusion.
+  "pr-states": { need: ["id", "merged"], may: ["commits"] },
   // Le commit que l'humain a vu en aperçu, que forge ship compare (spec de l'aperçu, §6.3).
   previewed: { need: ["id", "commit", "repository"] },
   retry: { need: ["id"] },
+  // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
+  "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // Une passe du Studio maintenant (forge start) : aucun ticket visé.
   "studio-sync": { need: [] },
   // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
@@ -657,6 +661,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           commentsOf.set(t.id, comments);
           const subs = await tickets.listSubtasks({ ticket: t.id });
           subsOf.set(t.id, subs);
+          // Les demandes d'une sous-tâche annulée n'attendent plus l'humain (T-48.12).
+          open[i] = askedByLive(subs, open[i]!);
+          waiting[i] = open[i]!.length;
           runsOf.set(t.id, (await tickets.listRuns({ ticket: t.id })).length);
           const count = (s: string) => subs.filter((x) => x.status === s).length;
           // `stack` : le bas de la pile (sans les sous-tâches fusionnées) et la base
@@ -710,6 +717,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
         fromOf.set(t.id, await candidateOf(tickets, t));
         placedOf.set(t.id, (await stackedOn(tickets, t, begun)) !== null);
       }));
+      // T-28.8 : la même garde que `ticket` : `dev` et non commencé ; le dernier tour peut dater d'avant le lancement.
+      const beganOf = (t: { id: string }, i: number): boolean => more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0;
+      const mirrorWaitOf = (t: { id: string; status: string }, i: number): string | null =>
+        t.status === "dev" && !beganOf(t, i) ? (d.mirrorWaits?.().get(t.id) ?? null) : null;
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
       return {
         ok: true,
@@ -735,7 +746,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
             dependsOn: waitLines(t, byId),
             // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
-            retained: !placedOf.get(t.id) && isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0),
+            retained: !placedOf.get(t.id) && (isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0) || mirrorWaitOf(t, i) !== null),
+            // T-28.2 : retenu par son miroir, que l'hôte rafraîchit seul (une attente) ; null sinon.
+            mirrorWait: mirrorWaitOf(t, i),
             startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
@@ -766,9 +779,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Le contrôle ne décide pas de la limite : `forge ship`, `fetch` et `review` la décident (T-23.2).
       const from = await candidateOf(tickets, ticket);
       // Retenu : ce que le tick décide (`stackedOn`) ; un ticket posé sur la pile attendue n'est plus retenu.
-      const retained = (await stackedOn(tickets, ticket, begun)) === null && isRetained(ticket, waits, begun);
-      return { ok: true, ticket, subtasks, requests: requests.filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
-        questions: questionsOf(requests), revisions, dependsOn: waits, retained,
+      const mirrorWait = ticket.status === "dev" && !begun ? (d.mirrorWaits?.().get(id) ?? null) : null;
+      const retained = (await stackedOn(tickets, ticket, begun)) === null && (isRetained(ticket, waits, begun) || mirrorWait !== null);
+      return { ok: true, ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
+        questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
         startsFrom: from === null ? null : { ticket: ticket.dependsOn![0]!, branch: from } };
     }
     case "mission":
@@ -888,7 +902,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "brief-changed":
       return briefChanged(d, ticketId(req.id), req.change, req.paths);
     case "pr-states":
-      return prStates(d, ticketId(req.id), req.merged);
+      return prStates(d, ticketId(req.id), req.merged, req.commits);
     case "answer": {
       // La réponse de l'humain depuis sa machine (request.answer). Une demande
       // absente ou déjà répondue est refusée ici, avec son code.
@@ -969,6 +983,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`cancel ${id}`);
       return { ok: true, already: t.status === "cancelled", phase, wake: false };
     }
+    case "cancel-subtask":
+      return cancelSubtask(d, req);
     case "priority": {
       // Le geste de l'humain (ticket.priority) ou du Pilote : de tout statut sauf
       // `done` et `cancelled`. Une mission en cours n'est jamais retirée : la
@@ -1083,6 +1099,86 @@ async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise
   return { ok: true, cancelled: list.map((s) => s.id) };
 }
 
+// `cancel-subtask` (T-48), le geste de l'humain (ticket.cancel-subtask) : une sous-tâche d'un ticket en
+// développement, en cours ou non, close avec sa raison. Seul ce canal réservé le porte : le Pilote n'a que
+// `cancel-subtasks`, borné aux sous-tâches jamais lancées. Les sous-tâches posées dessus (celles qui la
+// suivent dans la pile du dépôt, ses correctifs) ne sont jamais annulées sans `confirm` : l'écran qui l'envoie
+// les a montrées. Tout est vérifié avant d'écrire ; dans cet ordre, chaque étape sans effet si on la rejoue :
+// la raison écrite, les passages fermés, la sous-tâche `cancelled`, l'exécuteur qui la tient libéré, le ticket
+// qui passe en QA quand il ne reste plus rien à faire.
+async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const id = ticketId(req.id);
+  label(req.by, "cancel-subtask");
+  if (typeof req.subtask !== "string" || !isSubtaskId(req.subtask)) throw new ChannelError("cancel-subtask: subtask must be a sub-task id");
+  const reason = text(req.reason, "cancel-subtask: reason").trim();
+  if (reason === "") throw new ChannelError("cancel-subtask: the reason is empty");
+  if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("cancel-subtask: confirm is true or absent");
+  const ticket = await tickets.getTicket({ id });
+  if (ticket.status !== "dev") throw new ChannelError(`${id} is ${ticket.status}: a sub-task is cancelled while the ticket is in dev`, "phase");
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const s = subtasks.find((x) => x.id === req.subtask);
+  if (!s) throw new ChannelError(`cancel-subtask: ${req.subtask} is not a sub-task of ${id}`, "not-found");
+  if (s.status === "done") throw new ChannelError(`cancel-subtask: ${s.id} is done`, "phase");
+  const comments = (await tickets.listComments({ ticket: id })).comments;
+  const merged = mergedOf(comments);
+  const dependents = [
+    ...(s.kind === "implementation" ? stackOf(subtasks, s.repository, merged).filter((x) => x.position > s.position) : []),
+    ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id),
+  ];
+  if (s.status !== "cancelled" && dependents.length > 0 && req.confirm !== true) {
+    throw new ChannelError(`cancel-subtask: ${dependents.map((x) => x.id).join(", ")} ${dependents.length === 1 ? "is" : "are"} stacked on ${s.id}; ` +
+      "send confirm once you have seen them: they go on without it", "refused");
+  }
+  // Le dernier travail vivant du ticket : sans lui, rien ne le ferait avancer. Ce geste-là est `ticket.cancel`.
+  // Ses correctifs sortent avec elle (`live`) : on compte ce qui reste une fois elle annulée.
+  if (s.status !== "cancelled" && live(subtasks.map((x) => (x.id === s.id ? { ...x, status: "cancelled" as const } : x))).length === 0) {
+    throw new ChannelError(`cancel-subtask: ${s.id} is the last live sub-task of ${id}: cancel the ticket instead`, "refused");
+  }
+  if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer", "refused");
+  let holder: string | undefined;
+  try {
+    const mine = new Set([s.id, ...subtasks.filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
+    holder = (await d.host.status()).find((e) => mine.has(e.mission?.subtask ?? ""))?.name;
+  } catch (e) {
+    throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`, "refused");
+  }
+  const already = s.status === "cancelled";
+  const fixesOf = new Set([s.id, ...subtasks.filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => x.id)]);
+  if (!already) {
+    if (cancelledReasonOf(comments, s.id) !== reason) {
+      await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: "note", subtask: s.id, text: cancelledText(s.id, reason) });
+    }
+    // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
+    // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain), une fois.
+    const started = subtasks.filter((x) => x.kind === "fix" && x.status === "in-dev" && fixesOf.has(x.id)).map((x) => x.id);
+    if (started.length > 0 && !comments.some((c) => c.text.startsWith(`${KEPT_COMMITS_MARK} ${s.id}\n`))) {
+      await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: `${KEPT_COMMITS_MARK} ${s.id}\n\n${keptCommitsText(started)}` });
+    }
+    try {
+      for (const r of await tickets.listRuns({ ticket: id })) if (r.endedAt === null && fixesOf.has(r.subtask ?? "")) await tickets.closeRun({ ticket: id, id: r.id, outcome: "released" });
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+    }
+    await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
+    s.status = "cancelled";
+  }
+  if (holder !== undefined) {
+    try {
+      await d.host.release(holder);
+    } catch (e) {
+      throw new ChannelError(`${s.id} is cancelled, but its executor was not released: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
+    }
+  }
+  // Il ne reste rien à faire : le ticket va en QA, comme quand la dernière sous-tâche finit.
+  if (finished(subtasks)) {
+    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: id, open: true })).some(fromDeveloper);
+    if (!waits) await tickets.setTicketStatus({ id, status: "qa" });
+  }
+  d.log(`cancel-subtask ${id}: ${s.id}${already ? " (already)" : ""}`);
+  return { ok: true, already, released: holder ?? null, dependents: dependents.map((x) => x.id), phase: await phaseOf(tickets, id), wake: false };
+}
+
 // `pr-states` (décision 50), le geste de l'hôte que lance `forge sync` : les
 // sous-tâches du ticket dont la PR est fusionnée. Chacune est une sous-tâche
 // d'implémentation du ticket qui a une PR ; tout est vérifié avant d'écrire.
@@ -1090,7 +1186,7 @@ async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise
 // quand toutes les sous-tâches d'implémentation vivantes sont fusionnées, le
 // ticket est `done`.
 const PR_STATES_STATUSES = ["pr-review", "human-review", "qa", "dev"];
-async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+async function prStates(d: ChannelDeps, id: string, raw: unknown, rawCommits: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   if (!Array.isArray(raw) || raw.length > STACK_MAX || !raw.every((x) => typeof x === "string")) {
     throw new ChannelError(`pr-states: merged must be a list of at most ${STACK_MAX} sub-task ids`);
@@ -1105,11 +1201,31 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown): Promise<Chann
       throw new ChannelError(`pr-states: ${/^[A-Za-z0-9.-]{1,40}$/.test(sid) ? sid : "something"} is not an implementation sub-task of ${id} with a pull request`);
     }
   }
+  // Les commits de fusion (T-28), facultatifs : un objet { sous-tâche fusionnée: [oid] }, vérifié avant d'écrire.
+  const commits = new Map<string, string[]>();
+  if (rawCommits !== undefined) {
+    if (typeof rawCommits !== "object" || rawCommits === null || Array.isArray(rawCommits)) throw new ChannelError("pr-states: commits must be an object of sub-task ids to merge commits");
+    for (const [sid, oids] of Object.entries(rawCommits as Record<string, unknown>)) {
+      if (!(raw as string[]).includes(sid)) throw new ChannelError("pr-states: commits are only taken for merged sub-tasks");
+      if (!Array.isArray(oids) || oids.length > COMMITS_MAX || !oids.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o))) {
+        throw new ChannelError("pr-states: a merge commit is 40 hexadecimal digits, at most " + COMMITS_MAX + " per sub-task");
+      }
+      if (oids.length > 0) commits.set(sid, [...new Set(oids as string[])]);
+    }
+  }
   const { comments } = await tickets.listComments({ ticket: id });
   const known = mergedOf(comments);
   const fresh = [...new Set(raw as string[])].filter((x) => !known.has(x));
+  // Seuls les commits que le ticket ne garde pas encore sont écrits ; un ticket déjà noté fusionné les reçoit aussi.
+  const have = commitsOf(comments);
+  const newCommits = new Map<string, string[]>();
+  for (const [sid, oids] of commits) {
+    const missing = oids.filter((o) => !(have.get(sid) ?? []).includes(o)).slice(0, Math.max(0, COMMITS_MAX - (have.get(sid) ?? []).length));
+    if (missing.length > 0) newCommits.set(sid, missing);
+  }
   // Sur une seule sous-tâche, il en parle ; sur plusieurs, il parle du ticket (#240, lot 3).
-  if (fresh.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
+  const noted = fresh.length > 0 ? fresh : [...newCommits.keys()];
+  if (noted.length > 0) await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: noted.length === 1 ? noted[0]! : null, text: mergedText(noted, newCommits) });
   for (const x of fresh) known.add(x);
   d.log(`pr-states ${id}: ${fresh.length} merged`);
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
@@ -1340,9 +1456,10 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
     d.log(`create-fixes ${id}: ${items.length} fixes deposited, ticket ${ticket.status}: created at the first safe moment`);
     return { ok: true, subtasks: [], pending: true };
   }
-  const ids = await applyReview(tickets, ticket, review);
+  const closed: { subtask: string; names: string; noObject: boolean }[] = [];
+  const ids = await applyReview(tickets, ticket, review, closed);
   d.log(`create-fixes ${id}: ${items.length} sub-tasks, ticket to dev`);
-  return { ok: true, subtasks: ids, pending: false };
+  return { ok: true, subtasks: ids, pending: false, ...(closed.length > 0 ? { onClosed: closed } : {}) };
 }
 
 // ---------------------------------------------------------------- la préparation sur un écran (#240, lot 4)

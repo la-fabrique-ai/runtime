@@ -152,6 +152,8 @@ export type StatusTicketLine = {
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
   // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux. Absents d'un contrôle d'avant.
   dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
+  // T-28.2 : pourquoi il est retenu alors que tout ce qu'il attend est fini (son miroir, que l'hôte rafraîchit seul) ; absent sinon.
+  mirrorWait?: string | null;
   // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
   pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
   // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.

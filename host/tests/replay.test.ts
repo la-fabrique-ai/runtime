@@ -113,8 +113,21 @@ test("un conflit : la branche reste à l'ancien état et la main passe à un age
   assert.equal(branchRecord(REPO, s.branch)?.builtOn, main1);
 });
 
-test("un commit devenu vide va à un agent, la branche ne bouge pas", async () => {
+// T-48, règle 6 : le replacement dont le seul commit devient vide (le cas du 17 décembre) allait à un
+// agent qui ne pouvait ni commiter ni rendre ; il est maintenant sans objet, sans mission, branche intacte.
+test("tous les commits devenus vides : sans objet, sans agent, la branche ne bouge pas", async () => {
   const s = scenario("empty", { file: "e.txt", text: "same\n" }, [{ file: "e.txt", text: "same\n", msg: "feat: already there" }]);
+  setBuilt(s.branch, main1);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "no-object");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});
+
+test("un commit vide parmi d'autres va à un agent : la sous-tâche change", async () => {
+  const s = scenario("half-empty", { file: "h.txt", text: "same\n" }, [
+    { file: "h.txt", text: "same\n", msg: "feat: already there" },
+    { file: "h2.txt", text: "new\n", msg: "feat: still needed" },
+  ]);
   setBuilt(s.branch, main1);
   const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
   assert.equal(r.kind === "needs-agent" && r.reason, "empty-commit");

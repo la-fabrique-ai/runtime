@@ -457,6 +457,16 @@ test("adding and removing a wait send their gesture once, with the ticket waited
   assert.deepEqual(r.calls().map((c) => [c.verb, c.params]), [["ticket.depends-add", { id: "T-7", on: "T-2" }], ["ticket.depends-remove", { id: "T-7", on: "T-2" }]]);
 });
 
+test("cancelling a sub-task sends the human's gesture with its reason, and confirm only when it was given", async (t) => {
+  const r = runtime(t, ["forge-local"]);
+  assert.deepEqual(await r.action("tickets.cancelSubtask", { issueKey: "T-7", subtask: "T-7.2", reason: "Nothing to change.", host: "forge-local" }), { data: null });
+  assert.deepEqual(await r.action("tickets.cancelSubtask", { issueKey: "T-7", subtask: "T-7.1", reason: "Gone.", confirm: true, host: "forge-local" }), { data: null });
+  assert.deepEqual(r.calls().map((c) => [c.verb, c.params]), [
+    ["ticket.cancel-subtask", { id: "T-7", subtask: "T-7.2", reason: "Nothing to change." }],
+    ["ticket.cancel-subtask", { id: "T-7", subtask: "T-7.1", reason: "Gone.", confirm: true }],
+  ]);
+});
+
 test("a message to the Pilot goes with its conversation, and a refusal keeps its code", async (t) => {
   const r = runtime(t);
   const conversation = "00000000-0000-4000-8000-000000000001";

@@ -15,7 +15,7 @@ import { execAdapter } from "./tickets/adapter-protocol.ts";
 import { spawnExec } from "./tickets/spawn.ts";
 import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
-import { clearWaits, fileCursor, tick, type PrepareFault } from "./orchestrator/tick.ts";
+import { clearWaits, fileCursor, tick, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
@@ -125,6 +125,8 @@ async function main(): Promise<number> {
     console.log(`[orchestrator] state: after event ${from.after}${from.seen.length > 0 ? `, seen ${from.seen.join(",")}` : ""}`);
     // Les problèmes du dernier tour, que le canal local sert.
     let lastProblems: Problem[] = [];
+    // T-28.2 : les tickets retenus par un miroir que l'hôte rafraîchit seul, du dernier tour.
+    let lastMirrorWaits = new Map<string, string>();
     let studioProblems: Problem[] = [];
     const problems = () => [...lastProblems, ...studioProblems];
     // Une passe du Studio demandée par l'humain (forge start), servie par la boucle.
@@ -149,13 +151,14 @@ async function main(): Promise<number> {
     const refusals = new Map<string, number>();
     const why = new Map<string, Problem>();
     const restarts = new Map<string, number>();
+    const unreturned = new Map<string, Unreturned>();
     const qaStopping = new Map<string, number>();
     const prep = new Map<string, PrepareFault>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
       channel = serveChannel({
-        tickets, problems, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
+        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
       }, { path: args.channel, group: args.channelGroup }, stopChannel.signal);
       // Un canal qui ne s'ouvre pas arrête le processus : systemd le relance.
       channel.catch((e) => {
@@ -167,8 +170,8 @@ async function main(): Promise<number> {
     let human: Promise<void> = Promise.resolve();
     if (args.human !== null) {
       human = serveChannel({
-        tickets, problems, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
-        retry: (id) => clearWaits(refusals, why, id, restarts),
+        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
+        retry: (id) => clearWaits(refusals, why, id, restarts, unreturned),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
@@ -199,8 +202,9 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, qaStopping, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, unreturned, qaStopping, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
+      lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
       for (const s of r.completed) console.log(`[orchestrator] completed ${s}`);
       for (const s of r.recovered) console.log(`[orchestrator] recovered ${s}`);

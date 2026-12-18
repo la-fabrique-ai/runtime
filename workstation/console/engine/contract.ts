@@ -427,6 +427,8 @@ export interface Payloads {
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
+  /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
+  "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
   "tickets.depend": OfMission & { on: string };
   /** Stop waiting for the ticket `on` (ticket.depends-remove); removing the last wait not satisfied launches the ticket. */
@@ -509,6 +511,8 @@ export interface Results {
   "tickets.retry": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
+  /** forge cancelled the sub-task. The ticket is read again. */
+  "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */
   "tickets.depend": null;
   "tickets.undepend": null;

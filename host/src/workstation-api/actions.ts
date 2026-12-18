@@ -11,6 +11,7 @@ type Reading = {
   ticket: { status: string };
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
+  subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null }[];
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
     spec: { revisions: { revision: number }[] }; split: { revisions: { revision: number }[] };
@@ -60,6 +61,20 @@ export function actionsOf(t: Reading): Action[] {
   }
   // 6. Quelque chose attend.
   if (t.problems.length > 0) out.push({ verb: "ticket.retry", params: {} });
+  // 6b. Une sous-tâche vivante d'un ticket en développement s'annule (T-48), en cours ou non. Celles posées
+  // dessus (la pile au-dessus d'elle, ses correctifs) se confirment : `confirm` est rempli, la boucle les nomme.
+  if (t.ticket.status === "dev") {
+    const alive = (t.subtasks ?? []).filter((s) => s.status !== "cancelled");
+    for (const s of alive.filter((x) => x.status !== "done")) {
+      const above = alive.filter((x) => (s.kind === "implementation" && x.kind === "implementation" && x.repository === s.repository && x.position > s.position) || (x.kind === "fix" && x.fixes === s.id));
+      // Un correctif commencé (le sien, ou ceux de la sous-tâche) laisse ses commits sur la branche corrigée.
+      const partial = [s, ...above].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
+      out.push({ verb: "ticket.cancel-subtask", params: {
+        subtask: s.id, ...(above.length === 0 ? {} : { confirm: true, stacked: above.map((x) => x.id).join(", ") }),
+        ...(partial.length === 0 ? {} : { partial: partial.join(", ") }),
+      } });
+    }
+  }
   // 7. Tout ticket ni fini ni annulé.
   if (t.ticket.status !== "done" && t.ticket.status !== "cancelled") out.push({ verb: "ticket.cancel", params: {} });
   return out;

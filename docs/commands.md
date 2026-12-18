@@ -19,7 +19,7 @@ Esc or Ctrl-C goes back one level; at the home, it quits:
 A ticket's menu reads the ticket, then offers what the host says the ticket
 accepts now (answer a request or a question, review the spec or the split
 and approve it or ask for a change, ask for the spec, tell the Pilot something, add a note,
-retry what is stuck, cancel the ticket…), then what runs on this machine
+retry what is stuck, cancel the ticket, **Cancel sub-task** for a ticket in development…), then what runs on this machine
 (fetch, preview, ship for a ticket in `human-review`, and **Review the diff**
 when you set a review command, **Set up a review command** otherwise; the pull requests'
 comments and ship in `pr-review`). It asks for what each action lacks, asks
@@ -200,17 +200,34 @@ link):
 | `forge ticket <id> depend <ticket>` / `forge ticket <id> undepend <ticket>` `[--json] [--host <name>]` | Make `<id>` wait for another ticket (it counts as satisfied once that ticket is `done`; a ticket that waits for that one alone, of the same repository, starts from its branch once it has passed its QA), or stop waiting. Only while `<id>` is not launched (a started ticket only while it waits for a cancelled ticket). Refused: an unknown ticket, a ticket of another repository (for a started ticket), the ticket itself, a loop, a cancelled ticket, or a ticket base that does not keep the data ([the connector](connector.md#what-a-ticket-waits-for-optional)) |
 | `forge ticket <id> priority <0-4> [--json] [--host <name>]` | Change a ticket's priority (`ticket.priority`): 1 the most urgent, 4 the least, 0 none. It counts at the next hand-out; a mission under way keeps its executor. Refused, saying where to change it, when the ticket manager's adapter does not take it. `forge tickets` shows it and lists the tickets in the order they will go |
 | `forge ticket <id> prs [--json] [--host <name>]` | Each pull request of a ticket: open, merged or closed, its checks one by one, its review and what keeps it from merging, read with `gh` on your machine at that moment, kept nowhere ([reading](reading.md#forge-ticket-id-prs---json)) |
-| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors, by level for each repository: with a deploy key the host refreshes it alone; else, with `gh` logged in and a working clone the project knows, your machine reads GitHub over HTTPS with the `gh` credential (only its `refs/forge/mirror/*` references move in your clone: never your working tree or local branches) and pushes branches, tags, deletions and the default branch to the host's mirror (`forge team receive`), with no touch and no agent; else on demand, through your SSH agent forwarded in a connection of its own (a hardware key asks for a touch). It then tells the host which pull requests are merged; needs `gh auth login` for the pull requests. `--watch` repeats every 5 minutes (1 to 60 minutes, or 10s to 3600s): it refreshes the deploy-key and the pushed-by-your-machine repositories, never forwards your agent, so it leaves the on-demand ones alone, and says which, why, and the remedy (`gh auth login` and a clone, a deploy key, or a `forge sync` by hand). A cloud host and a repository with `lfs` stay at levels 1 and 3 |
+| `forge sync [--watch [<minutes>\|<seconds>s]] [--json] [--host <name>]` | Refresh the host's mirrors, by level for each repository: with a deploy key the host refreshes it alone; else, with `gh` logged in and a working clone the project knows, your machine reads GitHub over HTTPS with the `gh` credential (only its `refs/forge/mirror/*` references move in your clone: never your working tree or local branches) and pushes branches, tags, deletions and the default branch to the host's mirror (`forge team receive`), with no touch and no agent; else on demand, through your SSH agent forwarded in a connection of its own (a hardware key asks for a touch). It then tells the host which pull requests are merged, with the merge commit of each (the host keeps them, so a ticket that waits for this one starts as soon as the mirror holds that commit); needs `gh auth login` for the pull requests. `--watch` repeats every 5 minutes (1 to 60 minutes, or 10s to 3600s): it refreshes the deploy-key and the pushed-by-your-machine repositories, never forwards your agent, so it leaves the on-demand ones alone, and says which, why, and the remedy (`gh auth login` and a clone, a deploy key, or a `forge sync` by hand). A cloud host and a repository with `lfs` stay at levels 1 and 3 . It says what it did for each repository (`refreshed`, `not refreshed: <why>`, or `nothing to do, the host refreshes it by itself`), and, for a repository that holds a ticket back on its mirror alone, which ticket and what lifts it |
 
 A command that leaves something for you to do ends on a separate final block: a blank line, a title, then one action per command (what to do and why, its cost, whether it can wait), the full command alone on its line, the host named. Several reasons for one command are one action; nothing to do, no block. `forge update`, `forge install`, `forge project`, `forge team up` (a VM that waits for a restart because it holds a mission), `forge fetch <ticket>` (how to review the stack), `forge ship` (when the host did not mark the ticket shipped) and `forge sync` (a repository not refreshed, a host to update) write it. It is coloured only on a terminal, never when piped, with `NO_COLOR` or with `--json`; with `--json` it goes to standard error, so what a program reads does not change.
 
 With `--json`, the commands on the protocol (`tickets`, `ticket`, `briefs show` and `agents`) print the protocol's answer line, as `forge call` does, a refusal included, with its exit codes; the others that fail end their standard error with one JSON line, `{"version": 1, "error": {"code", "message"}}`, in place of their `Error:` line (see [Reading from your machine](reading.md#the-json)).
+
+Cancelling a sub-task under way (**Cancel sub-task** in the menu of a ticket in `dev`) asks which one, why, and a yes that
+names the sub-tasks stacked on it; they go on without it. When a fix is under way (the one cancelled, or one that goes with its target), the yes also says that the commits it already made stay on the branch it fixes: nothing is undone, and the ticket keeps a note saying so. If the executor could not be released, the next turn of the orchestrator releases it, again each turn while it still holds the cancelled sub-task. It is not a command of its own either; a script sends
+`forge call ticket.cancel-subtask` (see [Reading from your machine](reading.md)).
 
 Answering, cancelling, retrying and the gestures of a screen (preparing a
 ticket, a note, telling the Pilot, asking for the spec, a change or an
 approval, a new ticket, writing to the Pilot or reading it) are entries of
 the loop: no command of their own. A script sends them with `forge call
 <verb>`, `--by <name>` naming who acted.
+
+**Retry what is stuck** (`ticket.retry`) also lifts `agent-silent`: when an
+agent's turn ended twice without handing in the mission (no `forge-team done`,
+`ask` or `no-object`), forge releases it, gives the sub-task out once more, then
+sets it aside and gives it out no more until this gesture
+([reading](reading.md#the-codes-of-a-problem)).
+
+**Cancel a sub-task** is one of them, in the menu of a ticket in development
+(`ticket.cancel-subtask`): choose a sub-task that is not done, give a reason,
+say yes. The reason is written on the ticket, the executor holding the sub-task
+is released and the ticket goes on. The sub-tasks stacked on it are named
+before the yes and go on without it; the last live sub-task is refused (cancel the ticket). Only you can do this: the Pilot, asked to
+cancel a sub-task under way, tells you this gesture and applies nothing.
 
 ### Your review command
 
