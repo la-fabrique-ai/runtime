@@ -524,6 +524,11 @@ test("team ticket refuses a reply whose requests or runs are unreadable, and dro
   const dev = (startedAt: string) => ({ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "x", kind: "dev", startedAt, endedAt: null, outcome: null });
   assert.equal((await said([dev("2026-01-01T00:00:00Z")])).length, 1);
   assert.deepEqual(await said([dev("2026-01-03T00:00:00Z")]), []);
+  // A request whose answer is absent (not null) is an unanswered one, never a waiver and never a refusal.
+  const { answer: _a, ...unanswered } = waiver;
+  const ctx = run({ ...TICKET_REPLY, requests: [unanswered], runs: [] });
+  assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")).dispensed, []);
 });
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
