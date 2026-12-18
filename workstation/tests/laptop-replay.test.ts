@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ForgeError } from "../../shared/src/system/context.ts";
-import { replayAndPush } from "../src/services/git/replay.ts";
+import { findReplayConflict, replayAndPush, ReplayStop } from "../src/services/git/replay.ts";
 import { planTask, type Base, type TaskPlan } from "../src/services/git/ship-plan.ts";
 import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
@@ -104,6 +104,36 @@ test("a conflicting replay rejects, leaves GitHub as it was and no temporary wor
   // The abort and its reads ran without hooks too.
   assert.ok(ctx.calls.some((c) => c.includes("--abort")));
   assert.ok(ctx.calls.every((c) => hooksOff(c)), ctx.calls.map((c) => c.join(" ")).join("\n"));
+});
+
+// T-60.3: what forge knows when a replay stops (a value, not a sentence).
+async function conflictingPlan() {
+  layout.commit(layout.container, "agent/t", "a");
+  await ship(await plan());
+  git(layout.container, "checkout", "-q", "agent/t");
+  fs.writeFileSync(path.join(layout.container, "a"), "agent\n");
+  git(layout.container, "commit", "-q", "-am", "edit a");
+  git(layout.container, "checkout", "-q", "main");
+  pushElsewhere("a", "someone\n");
+  return plan();
+}
+
+test("a conflicting replay stops as a conflict, with its files; the dry run says it first, touching nothing", async () => {
+  const p = await conflictingPlan();
+  const before = snapshot();
+  const found = await findReplayConflict(hybridContext(), layout.clone, [p]);
+  assert.deepEqual(found, { branch: "agent/t", commit: p.commits[0], files: ["a"] });
+  assert.deepEqual(snapshot(), before);
+  await assert.rejects(ship(p), (e: unknown) => e instanceof ReplayStop && e.kind === "conflict" && e.files.join() === "a");
+});
+
+test("a signing failure stops as a signature, not a conflict", async () => {
+  layout.commit(layout.container, "agent/t", "a");
+  const p = await plan();
+  git(layout.clone, "config", "gpg.program", "/bin/false");
+  assert.equal(await findReplayConflict(hybridContext(), layout.clone, [p]), null);
+  await assert.rejects(ship(p, true), (e: unknown) => e instanceof ReplayStop && e.kind === "signature" && e.files.length === 0);
+  assert.equal(git(layout.clone, "ls-remote", "origin", "refs/heads/agent/t"), "");
 });
 
 test("the conflict message names the commit without its subject's control characters", async () => {

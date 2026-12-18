@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { whatLeft } from "../src/commands/git/ship.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { cmdFetch, fetchAgents } from "../src/commands/git/fetch.ts";
 import { cmdShip } from "../src/commands/git/ship.ts";
@@ -212,7 +213,7 @@ test("a sub-task's text holding an escape sequence reaches gh without it", async
   assert.equal(create[create.indexOf("--title") + 1], "Paginate]0;pwned the list");
 });
 
-test("a conflict in the second branch leaves the first one shipped, marks nothing and cleans up", async () => {
+test("a conflict in the second branch is found before anything is signed or pushed, and says no question was asked", async () => {
   layout.commit(layout.container, "agent/T-1.1", "a1.txt");
   git(layout.container, "push", "-q", "origin", "agent/T-1.1");
   // A shipped by this clone: it records what it pushed (the lease of a rewrite).
@@ -220,14 +221,15 @@ test("a conflict in the second branch leaves the first one shipped, marks nothin
   git(layout.clone, "update-ref", "refs/forge/shipped/agent/T-1.1", git(layout.github, "rev-parse", "agent/T-1.1"));
   // On GitHub, someone adds the b.txt that the agent's B adds as well.
   pushElsewhere("agent/T-1.1", "b.txt", "outside\n");
+  const moved = git(layout.github, "rev-parse", "agent/T-1.1");
   layout.commit(layout.container, "agent/T-1.1", "a2.txt");
   git(layout.container, "branch", "agent/T-1.2", "agent/T-1.1");
   layout.commit(layout.container, "agent/T-1.2", "b.txt");
   const ctx = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] });
   const before = snapshot();
   await assert.rejects(ship(ctx), (e: unknown) =>
-    e instanceof ForgeError && /^agent\/T-1\.2: replaying [0-9a-f]{7,} add b\.txt onto origin\/agent\/T-1\.1 stopped/.test(e.message));
-  assert.equal(git(layout.github, "log", "-1", "--format=%s", "agent/T-1.1"), "add a2.txt");
+    e instanceof ForgeError && /^agent\/T-1\.2: replaying [0-9a-f]{7} would conflict in b\.txt/.test(e.message) && !/by hand|your clone/.test(e.message));
+  assert.equal(git(layout.github, "rev-parse", "agent/T-1.1"), moved);
   assert.equal(onGithub("agent/T-1.2"), null);
   assert.ok(!shippedSent(ctx));
   assert.deepEqual(snapshot(), before);
@@ -858,4 +860,12 @@ test("ship bounds the proofs it says: twenty lines of three hundred characters",
   assert.equal(shown.length, 20);
   assert.equal(Math.max(...shown.map((l) => l.length)), 2 + 300);
   assert.ok(!said.out_lines.some((l) => l.startsWith("  V21:")));
+});
+
+// T-60.3: what is said of a stop depends on what already left.
+test("a stop says nothing was pushed only when no branch of the run left", () => {
+  const steps = [{ plan: { task: "T-1.1", commits: ["x"], rewrite: false } }, { plan: { task: "T-1.2", commits: ["y"], rewrite: false } }] as never;
+  assert.match(whatLeft("T-1", steps, 0, []), /^Nothing was pushed/);
+  const left = whatLeft("T-1", steps, 1, ["agent/T-1.1"]);
+  assert.ok(!/Nothing was pushed/.test(left) && left.includes("agent/T-1.1") && left.includes("agent/T-1.2"));
 });

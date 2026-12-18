@@ -14,7 +14,7 @@ import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrTe
 import { cleanPrText } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
-import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
+import { findReplayConflict, replayAndPush, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
@@ -137,6 +137,14 @@ export async function cmdShip(
 
   // 4. What will be signed and replaced, then the one question.
   const specCommit = spec !== null && !(await specThere(ctx, root, steps.at(-1)?.plan, spec));
+  // Nothing is asked, signed or pushed for a replay known to conflict.
+  const conflict = await findReplayConflict(ctx, root, steps.map((s) => s.plan));
+  if (conflict) {
+    const files = conflict.files.slice(0, 10).map((f) => printable(f)).join(", ");
+    throw new ForgeError(`${conflict.branch}: replaying ${conflict.commit.slice(0, 7)} would conflict${files ? ` in ${files}` : ""}, ` +
+      `so nothing was signed or pushed. The team's stack does not sit on GitHub's: ask for ${t.id} to be restacked ` +
+      `(the orchestrator replaces its branches, not you), then forge fetch ${t.id} and forge ship ${t.id} again`);
+  }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
   const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
@@ -144,12 +152,20 @@ export async function cmdShip(
 
   // 5. Bottom first: replay, push, fetch, the pull request.
   const branches = t.subtasks.map((s) => s.branch);
+  const sentOut: string[] = [];
   for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
     const branch = `agent/${plan.task}`;
     const top = i === steps.length - 1;
-    const pushed = (await replayAndPush(ctx, root, plan, {
-      sign, ticket: { id: t.id, branches }, ...(top && spec ? { spec } : {}),
-    })) === "pushed";
+    let pushed: boolean;
+    try {
+      pushed = (await replayAndPush(ctx, root, plan, {
+        sign, ticket: { id: t.id, branches }, ...(top && spec ? { spec } : {}),
+      })) === "pushed";
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      throw new ForgeError(`${e.message}. ${whatLeft(t.id, steps, i, sentOut)}`);
+    }
+    if (pushed) sentOut.push(branch);
     const what = pushed ? (plan.rewrite ? "rewritten" : "pushed") : "nothing new";
     if (!pushed && merged) { ctx.out(`${branch}: nothing new, PR merged`); continue; }
     if (!pushed && !plan.shipped) { ctx.out(`${branch}: nothing to ship`); continue; }
@@ -201,6 +217,15 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// After a replay stopped at steps[i]: what already went to GitHub in this run
+// and what did not. Only "nothing was pushed" when nothing left; running the
+// command again takes up from the branch that stopped.
+export function whatLeft(ticket: string, steps: { plan: TaskPlan }[], i: number, sentOut: string[]): string {
+  if (sentOut.length === 0) return "Nothing was pushed";
+  const rest = steps.slice(i).filter((s) => s.plan.commits.length > 0 || s.plan.rewrite).map((s) => `agent/${s.plan.task}`);
+  return `Pushed: ${sentOut.join(", ")}. Not pushed: ${rest.join(", ")}. forge ship ${ticket} again resumes there`;
 }
 
 // The pull requests that have a text to show: a new one (the proposal, or the
