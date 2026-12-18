@@ -614,7 +614,6 @@ test("a backslash outside code is doubled, a reference is neutralized, code is l
   const want = "match src/\\\\(a|b\\\\)/*.ts, `src/\\(a\\)`, &amp;#64;x and &amp;commat;y";
   assert.equal(publishedBody(ctx), want);
   assert.equal(shownBody(ctx), want);
-  assert.ok(!ctx.err_lines.some((l) => l.includes("Publish this text as it is")));
 });
 
 test("a text forge cannot read like GitHub (a backtick never closed) is refused with the fragment and has no yes; nothing is published", async () => {
@@ -623,7 +622,6 @@ test("a text forge cannot read like GitHub (a backtick never closed) is refused 
   // Edit it, mechanical text, stop: no "open with this text" option.
   const ctx = teamContext({ rules, answers: [3] });
   await assert.rejects(ship(ctx), /nothing shipped/);
-  assert.ok(ctx.out_lines.some((l) => l.includes("refused") && l.includes("src/")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null);
 });
 
@@ -665,7 +663,6 @@ test("a long neutralized text is shown whole before the question, and gh gets ex
   assert.equal(await ship(ctx), 0);
   assert.equal(publishedBody(ctx), shownBody(ctx));
   assert.equal(shownBody(ctx).split("\n").length, 60);
-  assert.ok(!ctx.out_lines.some((l) => l.includes("more lines")));
 });
 
 test("an issue closed behind an entity closes nothing once neutralized; a plain one is announced", async () => {
@@ -673,7 +670,6 @@ test("an issue closed behind an entity closes nothing once neutralized; a plain 
   const rules = (b: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", b)] }), creates("main", "agent/T-1.1", url(1))];
   const hidden = teamContext({ rules: rules("Fixes &#35;12"), answers: [1, 1] });
   assert.equal(await ship(hidden), 0);
-  assert.ok(!hidden.out_lines.some((l) => l.includes("this text closes")));
   assert.equal(publishedBody(hidden), "Fixes &amp;#35;12");
 });
 

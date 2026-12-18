@@ -137,6 +137,8 @@ function neutralizeLine(line: string): { out: string; count: number; refusal: st
         j += m;
       }
       if (end < 0) return refuse("a backtick is never closed on its line, forge cannot tell where the code ends", i);
+      // In a table row the pipes split the cells before the code spans are read: forge cannot tell.
+      if (line.slice(i, end).includes("|")) return refuse("a pipe inside code, forge cannot tell whether GitHub reads a table cell", i);
       out += line.slice(i, end);
       i = end;
     } else if (c === "\\") {
@@ -176,6 +178,8 @@ export function neutralizePrText(t: PrText): Neutralized {
     const m = OPEN_FENCE.exec(line);
     // A backtick fence whose info string holds a backtick is an inline span, not a fence; four spaces without a container is indented code.
     if (m && !(m[2][0] === "`" && m[3].includes("`")) && !(!/[>\-*+\d]/.test(m[1]) && /^(?: {4}|\t)/.test(m[1]))) {
+      // GitHub ends a fence in a quote at the first line without `>`, and a marker followed by five spaces opens indented code: forge does not follow either.
+      if (m[1].includes(">") || /(?:[-*+]|\d{1,9}[.)]) {5,}/.test(m[1])) return { text: t, count: 0, refusal: `${where} a code block in a quote or deep in a list, forge cannot tell where it ends «${fragment(line, 0)}»` };
       if (/[\\&<]/.test(m[3])) return { text: t, count: 0, refusal: `${where} the info string of a code block holds a character GitHub may decode «${fragment(line, 0)}»` };
       fence = { ch: m[2][0], len: m[2].length, at: k };
       out.push(line);

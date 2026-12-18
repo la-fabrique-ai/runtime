@@ -140,6 +140,10 @@ test("a fenced block is left alone; a block never closed, raw HTML and a backsla
   assert.ok(published("fix", "<!-- x -->").refusal?.includes("raw HTML"));
   assert.ok(published("fix", "a \\` b").refusal);
   assert.equal(published("fix", "a < b and a<-b").refusal, null);
+  // a block forge cannot delimit like GitHub: in a quote, deep in a list; a pipe inside code (table cell)
+  assert.ok(published("fix", "> ```\nghp\n```").refusal?.includes("cannot tell"));
+  assert.ok(published("fix", "-      ```\nx\n```").refusal?.includes("cannot tell"));
+  assert.ok(published("fix", "| `a|b` |").refusal?.includes("pipe"));
 });
 test("the title is not markdown: it is checked as written and never changed", () => {
   const n = published("fix: match src/\\(a\\) &amp; `x`", "ok");
