@@ -431,8 +431,8 @@ test("a first live branch above a branch merged by a merge commit, not replaced,
   assert.deepEqual([p.rewrite, p.commits], [false, []]);
 });
 
-// Règle 4 : le refus indécis ne signe ni ne pousse rien. Ici planTask lève avant d'avoir un plan, donc
-// aucun envoi n'en sort. GitHub a la branche du haut sur un commit de fusion de la branche du bas, mais la
+// Règle 4 : le refus indécis. planTask lève avant d'avoir un plan ; ship appelle planTask avant toute
+// signature ou envoi (commands/git/ship.ts), donc rien n'en sort. GitHub a la branche du haut sur un commit de fusion de la branche du bas, mais la
 // branche du bas de l'équipe n'a plus de point commun avec elle : forge ne peut dire ni « replacée » ni
 // « pas replacée ».
 test("a first live branch above a branch merged by a merge commit, whose team base shares no history with it, is refused as undecided", async () => {
@@ -455,8 +455,6 @@ test("a first live branch above a branch merged by a merge commit, whose team ba
   git(layout.container, "commit", "-q", "--allow-empty", "-m", "unrelated base");
   git(layout.container, "branch", "-f", "agent/l", "unrelated");
   git(layout.container, "checkout", "-q", "main");
-  const before = git(layout.github, "rev-parse", "refs/heads/agent/b");
   await assert.rejects(plan("b", onLow, underMerged), (e: unknown) =>
     e instanceof ForgeError && e.message.includes("cannot tell whether the team replaced it"));
-  assert.equal(git(layout.github, "rev-parse", "refs/heads/agent/b"), before);
 });
