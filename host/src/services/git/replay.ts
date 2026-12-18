@@ -26,9 +26,9 @@ import { repoOriginMirror, repoTeamMirror } from "../project/project.ts";
 const GIT_MS = 20_000;
 // Le fetch de la base tourne dans la section exclusive de l'hôte (missions.ts), où
 // `assign` et `done` attendent : il y tient 30 s au plus. Avec le budget du rejeu
-// (60 s) et un dernier `merge-tree` (GIT_MS), la section dure moins que le délai
-// du client de l'orchestrateur (120 s), qui ne perd plus la réponse d'un
-// replacement fini. Sortir le fetch de la section l'aurait fait lire une base qui
+// (60 s) et les git courts (GIT_MS chacun), la section dure en pratique moins que
+// le délai du client de l'orchestrateur (120 s) ; ce n'est pas une garantie
+// stricte (le budget du rejeu ne se lit qu'entre deux commits). Sortir le fetch de la section l'aurait fait lire une base qui
 // peut bouger avant le rejeu ; un fetch trop lent échoue, et le tour suivant réessaie.
 const FETCH_MS = 30_000;
 // Une branche plus longue, ou un rejeu plus long, va à un agent.
