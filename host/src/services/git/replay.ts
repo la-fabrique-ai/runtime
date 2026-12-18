@@ -50,7 +50,8 @@ const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: 
 // aucune question, rien d'hérité qui redirige git (GIT_DIR, GIT_EXEC_PATH…).
 const UNSET = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_EXEC_PATH", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NAMESPACE", "GIT_SSH_COMMAND",
-  "GIT_EXTERNAL_DIFF", "GIT_ATTR_SOURCE", "GIT_REPLACE_REF_BASE"];
+  "GIT_EXTERNAL_DIFF", "GIT_REPLACE_REF_BASE"]
+// GIT_ATTR_SOURCE n'est pas ici : `unsetEnv` s'applique après `env`, et la fusion le fixe elle-même.;
 const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
@@ -131,6 +132,15 @@ export async function replayBranch(
     if (record !== null && record.builtOn !== onto) setBuiltOn(repository, branch, onto);
     return { kind: "current", onto };
   }
+  // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
+  // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
+  // des arbres fusionnés. Une autre version de git pourrait le lire ; un
+  // `merge=union` posé par un agent résoudrait alors un conflit en silence. La
+  // source d'attributs est donc fixée à l'arbre vide (git ≥ 2.40 ; ignorée avant).
+  const emptyTree = (await must("empty tree", git(GIT_MS, ["hash-object", "-t", "tree", "--stdin"], { input: "" }))).trim();
+  if (!isSha(emptyTree)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a tree id`);
+  const mergeEnv = { GIT_ATTR_SOURCE: emptyTree };
+
   const upstream = record?.builtOn ?? null;
   if (upstream === null) return needs("no-base-record", `${branch} has no record of the base it stands on`);
   if ((await git(GIT_MS, ["merge-base", "--is-ancestor", upstream, oldTip])).code !== 0) {
@@ -157,7 +167,7 @@ export async function replayBranch(
 
     // La fusion à trois voies de ce commit sur le nouveau parent, la base étant
     // son parent d'origine : ce que `git rebase` fait, sans arbre de travail.
-    const merged = await git(GIT_MS, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${parents[0]!}`, parent, sha!]);
+    const merged = await git(GIT_MS, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${parents[0]!}`, parent, sha!], { env: mergeEnv });
     if (merged.timedOut) throw new ForgeError(`cannot replace ${branch}: merge-tree timed out`);
     if (merged.code === 1) return needs("conflict", `${sha!.slice(0, 12)} conflicts with ${parent.slice(0, 12)}`);
     if (merged.code !== 0) throw new ForgeError(`cannot replace ${branch}: merge-tree: ${merged.stderr.trim().split("\n")[0] || `exit code ${merged.code}`}`);
@@ -184,7 +194,9 @@ export async function replayBranch(
     parent = (await must("commit-tree", git(GIT_MS, ["commit-tree", tree, "-p", parent, "-F", "-"], {
       input: commit.message,
       env: {
-        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!, GIT_AUTHOR_DATE: `${at} ${az}`,
+        GIT_AUTHOR_NAME: an!, GIT_AUTHOR_EMAIL: ae!,
+        // `@` : sans lui, git lit un nombre court (avant 1973) comme une date écrite.
+        GIT_AUTHOR_DATE: `@${at} ${az}`,
         GIT_COMMITTER_NAME: cn!, GIT_COMMITTER_EMAIL: ce!,
       },
     }))).trim();

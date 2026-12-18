@@ -312,6 +312,16 @@ test("interrompu entre la réf et la fiche : la reprise ne rejoue rien et met la
   assert.equal(branchRecord(REPO, s.branch)?.builtOn, s.newMain);
 });
 
+test("une branche déjà sur son socle est current, sans que git soit interrogé sur l'arbre vide", async () => {
+  const s = scenario("current0", { file: "c.txt", text: "c\n" }, [{ file: "c1.txt", text: "1\n", msg: "feat: c" }]);
+  setBuilt(s.branch, main1);
+  assert.equal((await replayBranch(ctx, REPO, s.branch, "origin/main")).kind, "replaced");
+  const asked: string[][] = [];
+  const r = await replayBranch({ ...ctx, exec: async (argv, opts) => { asked.push(argv); return ctx.exec(argv, opts); } }, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "current");
+  assert.equal(asked.some((a) => a.includes("hash-object")), false);
+});
+
 test("hostile : un commit à en-tête inconnu (gpgsig, mergetag…) ne se rejoue pas, rien ne se perdrait en silence", async () => {
   g(work, "checkout", "-q", "-B", "hd", main1);
   write("hd.txt", "1\n");
@@ -326,4 +336,40 @@ test("hostile : un commit à en-tête inconnu (gpgsig, mergetag…) ne se rejoue
   const r = await replayBranch(ctx, REPO, "agent/hd", "origin/main");
   assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", "refs/heads/agent/hd"), sha);
+});
+
+test("un merge=union posé par un agent ne résout pas un conflit : il reste un conflit", async () => {
+  const s = scenario("union", { file: "a.txt", text: "from main\n" }, [
+    { file: ".gitattributes", text: "a.txt merge=union\n", msg: "chore: attributes" }, { file: "a.txt", text: "from branch\n", msg: "feat: clash" },
+  ]);
+  setBuilt(s.branch, main1);
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind === "needs-agent" && r.reason, "conflict");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});
+
+test("une date d'auteur avant 1973 est rejouée telle quelle", async () => {
+  g(work, "checkout", "-q", "-B", "tmp-old2", main1);
+  write("old.txt", "1\n");
+  g(work, "add", "-A");
+  execFileSync("git", ["commit", "-q", "-m", "feat: old"], { cwd: work, env: { ...ENV, GIT_AUTHOR_DATE: "@86400 +0000" } });
+  publish("agent/old2");
+  recordBranch({ branch: "agent/old2", repository: REPO, ticket: "T-1", subtask: "old2", base: "origin/main", executor: null });
+  setBuilt("agent/old2", main1);
+  assert.equal((await replayBranch(ctx, REPO, "agent/old2", "origin/main")).kind, "replaced");
+  assert.equal(bare(repoTeamMirror(REPO), "log", "-1", "--format=%at", "refs/heads/agent/old2"), "86400");
+});
+
+test("la fusion part avec une source d'attributs vide, que rien n'efface (git qui lirait .gitattributes)", async () => {
+  const s = scenario("attrenv", { file: "z.txt", text: "z\n" }, [{ file: "y.txt", text: "y\n", msg: "feat: y" }]);
+  setBuilt(s.branch, main1);
+  const seen: { source?: string; unset: boolean }[] = [];
+  const r = await replayBranch({ ...ctx, exec: async (argv, opts) => {
+    if (argv.includes("merge-tree")) seen.push({ source: opts?.env?.GIT_ATTR_SOURCE, unset: !!opts?.unsetEnv?.includes("GIT_ATTR_SOURCE") });
+    return ctx.exec(argv, opts);
+  } }, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "replaced");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.source, bare(repoTeamMirror(REPO), "hash-object", "-t", "tree", "/dev/null"));
+  assert.equal(seen[0]!.unset, false);
 });
