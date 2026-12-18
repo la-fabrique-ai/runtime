@@ -1398,11 +1398,11 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
   const { cleanPrText, prTextProblems } = await import("../workstation/src/services/git/pr-text.ts");
   const ran = ["npm start"];
   const send = (title: string, body: string) => () =>
-    parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: [{ subtask: "T-1.1", title, body }] }, "T-1", []);
+    parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, prs: [{ subtask: "T-1.1", title, body }] }, "T-1", []);
   // A title that cleans to nothing is refused with its reason.
   for (const t of ["\u200b\u200d", "\u001b\u0007", "\u2060 \ufeff", "\u034f\ufe0e"]) {
     assert.equal(cleanPrText({ title: t, body: "b" }).title, "");
-    assert.throws(send(t, "b"), /title is empty once its control and invisible characters are removed/);
+    assert.throws(send(t, "b"), /title says nothing: once cleaned it is empty/);
   }
   // At the bound, accepted on both sides; one past it, refused on both sides. Outside the basic plane a character counts one.
   for (const unit of ["x", "\u{1F600}"]) {
@@ -1413,7 +1413,7 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
       assert.deepEqual([host, ship], [ok, ok], `${unit} x ${n}`);
     }
     for (const [n, ok] of [[200, true], [201, false]] as const) {
-      const title = unit.repeat(n);
+      const title = (unit === "x" ? "x" : "\u{10400}").repeat(n); // a letter: a title of symbols only says nothing
       const host = (() => { try { send(title, "b")(); return true; } catch { return false; } })();
       const ship = prTextProblems(cleanPrText({ title, body: "b" }), "o/r").length === 0;
       assert.deepEqual([host, ship], [ok, ok], `title ${unit} x ${n}`);

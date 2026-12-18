@@ -702,10 +702,9 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (typeof title !== "string" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
     if (typeof body !== "string") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
     // The text `forge ship` will read: cleaned as it cleans it (control and invisible characters
-    // removed), then counted in code points as it counts. A title that cleans to nothing is
-    // refused here, with the reason, not found empty at ship.
+    // removed), then counted in code points as it counts. A title that cleans to nothing (or to
+    // punctuation only) is refused here, with the reason, not found empty at ship.
     const clean = cleanPrText({ title, body });
-    if (clean.title === "") throw new ForgeError(`done: ${where}.title is empty once its control and invisible characters are removed: write a visible title`);
     // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
     if (isEmptyTitle(clean.title)) throw new ForgeError(`done: ${where}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
     if (/^\s*(#|title:)/i.test(clean.title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
