@@ -1250,7 +1250,7 @@ test("a QA report is checked field by field, each refusal naming its field", () 
   assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: at most 50 defects/);
   assert.throws(qa({ verdict: "maybe", defects: [] }), /qa\.verdict must be "ok" or "ko"/);
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [defect(), defect({ subtask: null })] }, "T-1", []),
-    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [], prs: [] });
+    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [] });
 });
 
 // Décision du mainteneur, après la recette des briefs : une QA ne rend pas ok
@@ -1298,7 +1298,7 @@ test("a QA report's review: an ok without it is refused, a ko needs none, a find
   assert.throws(parse({ verdict: "ko", prs: undefined, review: REVIEW }), /a ko report has 1 to 50 defects/);
   // Un ko peut n'avoir rien relu (arrêt de la QA) ; un rapport d'avant garde sa forme.
   assert.deepEqual(parse({ verdict: "ko", prs: undefined, defects: [{ subtask: null, text: "slow" }] })(),
-    { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran, prs: [] });
+    { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran });
 });
 
 test("a QA report's required reviews, attention points and follow-up are checked; a ko required review gives its findings", () => {
@@ -1372,8 +1372,9 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   const ran = ["npm start, then the page"];
   const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
   const text = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", title: "feat: x", body: "why and what", ...over });
-  assert.throws(ok(undefined), /qa\.prs: .*none given.*--pr-texts-file/);
-  assert.throws(ok([]), /qa\.prs: .*none given/);
+  // Que la pile attende un texte, `handBack` le tranche contre ses `ships` (une pile vide n'en attend aucun).
+  assert.equal("prs" in ok(undefined)(), false);
+  assert.throws(ok("nope"), /qa\.prs must be a list/);
   assert.throws(ok([text({ subtask: "T-2.1" })]), /qa\.prs\[0\]\.subtask is not a sub-task of T-1/);
   assert.throws(ok([text(), text({ title: "again" })]), /qa\.prs\[1\]: T-1\.1 has two texts/);
   assert.throws(ok([text({ title: "two\nlines" })]), /qa\.prs\[0\]\.title must be one non-empty line/);
@@ -1390,7 +1391,9 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.deepEqual(ok([text()])().prs, [text()]);
   const ko = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], prs }, "T-1", []);
   assert.throws(ko([text()]), /a ko report writes no pull request text/);
-  assert.deepEqual(ko([])().prs, []);
+  // Contract with an older orchestrator (rule 2): an empty list is not journaled, it would be an unknown field for it.
+  assert.equal("prs" in ko([])(), false);
+  assert.equal("prs" in ko(undefined)(), false);
 });
 
 // The boundary and `forge ship` read one text the same way (spec T-59, rule 2): same cleaning, same unit.
@@ -1442,6 +1445,30 @@ test("a QA ok without the text of a sub-task of its stack is refused at done, na
   assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
 });
 
+// T-59 point 7 (rule 2): a stack with nothing left to ship (all merged) expects no text; a mission that
+// records no stack keeps the old rule, an ok carries at least one text.
+test("a QA ok on an empty stack passes without text; with no recorded stack it still needs one", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  keys(E1)[QA_SHIPS_KEY] = "[]";
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...(prs === undefined ? {} : { prs }) });
+  assert.equal((await call(E1, { op: "done", qa: ok() })).ok, true);
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  delete keys(E1)[QA_SHIPS_KEY];
+  refused(await call(E1, { op: "done", qa: ok() }), /qa\.prs: .*none given.*--pr-texts-file/);
+  assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
+});
+
+// T-59 point 6 (rule 3): the stack key is set inside the `try` that clears the mission key: an Incus
+// failure there leaves neither key behind.
+test("a QA assign whose stack key cannot be recorded leaves no mission key and no stack key", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.2"), absent("refs/heads/agent/T-1.2"), { match: `${E1} ${QA_SHIPS_KEY}`, code: 1, stderr: "incus down" }]);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1", ships: ["T-1.1", "T-1.2"] }) });
+  assert.equal(r.ok, false);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.equal(keys(E1)[QA_SHIPS_KEY], undefined);
+});
+
 test("a QA assign records its stack, and one that is not a QA's or not the ticket's is refused", () => {
   const assign = (m: unknown) => () => parseMissionRequest(JSON.stringify({ op: "assign", to: E1, mission: m }), "control", []);
   assert.throws(assign(spec({ ships: ["T-1.1"] })), /ships goes with a QA mission only/);
@@ -1458,9 +1485,10 @@ test("a QA done with a valid ko report copies nothing, and its event carries the
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, last: 1, events: [{
-    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [], prs: [] },
+    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [] },
   }] });
-  await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], (ev as { events: unknown[] }).events[0]));
+  // T-59 (rule 2): the journaled ko has no `prs`; the orchestrator's reader fills an empty list.
+  await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], { ...(ev as { events: { qa: object }[] }).events[0], qa: { ...(ev as { events: { qa: object }[] }).events[0]!.qa, prs: [] } }));
 });
 
 test("a QA done without its report, a dev done carrying a report of QA: refused", async () => {

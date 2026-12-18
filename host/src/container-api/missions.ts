@@ -537,7 +537,9 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
-  const out: QaReport = { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+  // `prs` vide est omis : un orchestrateur plus ancien, qui ne connaît pas ce champ, lit un ko (ou une pile vide) sans refuser le done.
+  const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets);
+  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
   parseStackReview(v, out, ticket, secrets);
   // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
   const found = allDefects(out).length;
@@ -688,7 +690,9 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     return [];
   }
   const fix = "give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>";
-  if (!Array.isArray(v) || v.length === 0) throw new ForgeError(`done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; ${fix}`);
+  // Un ok sans texte passe ici : que la pile en demande un (ou aucun, tout étant fusionné), `handBack` le tranche contre `ships`.
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: qa.prs must be a list: ${fix}`);
   if (v.length > PR_TEXTS_MAX) throw new ForgeError(`done: qa.prs holds at most ${PR_TEXTS_MAX} texts`);
   const seen = new Set<string>();
   return (v as unknown[]).map((t, i) => {
@@ -1148,17 +1152,19 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   }
   await mustSucceed("record the mission",
     inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
-  if (m.kind === "qa" && m.ships !== undefined) {
-    await mustSucceed("record the stack of the QA",
-      inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
-  } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
-    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
-  }
   // Claude Code reçoit l'id de sa conversation ; une autre session (Codex, OpenCode) laisse sa
   // marque sans id, pour qu'un passage ne prenne jamais la consommation d'une session d'avant.
   const sessionId = profile.agent === "claude" ? randomUUID() : null;
   await markSession(ctx, to, target.config[SESSIONS_KEY], sessionId);
   try {
+    // La pile de la QA se pose et se retire dans ce `try` : une panne d'Incus ici ne laisse pas
+    // l'exécuteur marqué occupé (MISSION_KEY posée) sans session.
+    if (m.kind === "qa" && m.ships !== undefined) {
+      await mustSucceed("record the stack of the QA",
+        inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
+    } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+      await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+    }
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
@@ -2035,7 +2041,11 @@ async function handBack(
     if (qa.verdict === "ok") {
       let ships: unknown;
       try { ships = JSON.parse(await configRead(d.ctx, caller.name, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { ships = null; }
-      if (Array.isArray(ships) && ships.every((x) => typeof x === "string")) {
+      if (!Array.isArray(ships) || !ships.every((x) => typeof x === "string")) {
+        // Pile inconnue (mission d'avant `ships`) : un ok porte au moins un texte, comme avant.
+        if ((qa.prs ?? []).length === 0) throw new ForgeError("done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>");
+      } else {
+        // Une pile vide (tout est fusionné) n'attend aucun texte.
         const missing = (ships as string[]).filter((id) => !(qa!.prs ?? []).some((t) => t.subtask === id));
         if (missing.length > 0) {
           throw new ForgeError(`done: qa.prs: the pull request text of ${missing.join(", ")} is missing: give its title and description (forge-team done --pr-texts-file), then report done again`);
