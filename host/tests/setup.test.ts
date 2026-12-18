@@ -63,6 +63,9 @@ test("an empty Incus gives every creation, in order", async () => {
     "profile forge-proxy: created",
     "allowlist: created (default list, 3 entries)",
     "instance forge-proxy: created",
+    "network acl forge-relay: created",
+    "profile forge-relay: created",
+    "instance forge-relay: created",
   ]);
   assert.equal(profile(fake).config["raw.idmap"], "uid 501 1001\ngid 20 1001");
   assert.ok(profile(fake).config["raw.lxc"]);
@@ -83,7 +86,7 @@ test("a second run reports only unchanged and makes no mutating call", async () 
 test("every object goes to Incus as JSON on stdin", async () => {
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
-  assert.equal(objectWrites(fake).length, 7);
+  assert.equal(objectWrites(fake).length, 9);
   for (const w of objectWrites(fake)) assert.doesNotThrow(() => JSON.parse(w.input ?? ""), w.argv.join(" "));
 });
 

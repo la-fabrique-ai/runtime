@@ -54,6 +54,8 @@ Start
                                     what team up does (forge install also updates the system)
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
                                     clones here, its size, where the briefs live (--json: the project as it is)
+  project app-link <organisation>   Contributor mode: the link that creates the GitHub App, filled in (creates nothing)
+  project app-key <key-file>        Contributor mode: send the App's key to the host over SSH, never shown or kept
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge

@@ -37,6 +37,8 @@ strict), `docs/superpowers/specs/2026-10-17-v2-orchestration-herdr-design.md`
   `forge-egress`) ; mode strict pour les exécuteurs (`strict: true` dans `project.executors`) ou par container
   (`forge egress`), à travers `forge-proxy` et la liste blanche.
 
+- **Conteneur relais** (mode contributeur) : `forge-relay`, créé et convergé par `forge setup` (jamais par Ansible), seul à tenir la clé de l'App GitHub ; son ACL ne joint que le port relais de `forge-proxy` (3129), où une règle fixe laisse passer `github.com` et `api.github.com`. Sans `forge-proxy` (Incus trop ancien), aucun conteneur relais et aucun repli ouvert.
+
 ## Les capacités de l'hôte (`hello`)
 - `hello` rend, en plus des verbes, `capabilities` (des noms courts et stables, `domaine.sujet`) et `commitDate`, deux champs optionnels qu'un poste plus ancien ignore. La liste décrit ce que l'hôte sait faire, elle n'autorise rien : chaque demande reste validée comme avant.
 - **Une capacité se déclare à côté du code qui la porte** : un fichier `<code>.capabilities.ts` qui exporte `CAPABILITIES`, par exemple `src/services/project/studio-write.capabilities.ts`. `src/workstation-api/capabilities.ts` les rassemble ; il n'y a pas de liste centrale, et aucun numéro de version n'est tenu dans le dépôt.
