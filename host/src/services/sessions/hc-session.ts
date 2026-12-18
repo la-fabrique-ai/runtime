@@ -4,6 +4,7 @@
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { configSet, execAsAgentArgv, incus, INSTANCE_CALL_MS, INSTANCE_OUTPUT_MAX, writeAsAgent } from "../incus/incus.ts";
+import { missionTmpDir } from "./mission-tmp.ts";
 import { profileArgs } from "../project/agents.ts";
 import { CONTROL } from "../project/project.ts";
 import type { AgentProfile } from "../../../../shared/src/config/agent.ts";
@@ -180,6 +181,8 @@ export async function startSession(
       // L'ordre que forge-agent lit : --forge-task, puis --instruction-file, puis
       // l'outil choisi (--forge-agent…), puis les arguments de claude.
       "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
+      // Un exécuteur (une tâche) a son dossier temporaire (T-77) ; le Pilote garde le /tmp.
+      ...(task !== null ? ["--forge-tmpdir", missionTmpDir(task)] : []),
       ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
       // Claude Code seulement : la conversation a l'id que l'hôte a choisi, d'où sa transcription connue (agent-usage.ts).
       ...(opts.sessionId ? ["--session-id", opts.sessionId] : []),

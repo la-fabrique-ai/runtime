@@ -26,6 +26,7 @@ import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/sessions/mission-tmp.ts";
 import { clearMessages, hcArgv, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
@@ -1232,6 +1233,9 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
+    // Le dossier temporaire de la mission (T-77) ; ce qu'avaient laissé les missions d'avant part une fois.
+    if (!(await sweepLeftovers(ctx, to, INCUS_MS).catch(() => false))) ctx.err(`WARNING: could not sweep the old test folders of ${to}'s /tmp: the next assign tries again.`);
+    await createMissionTmp(ctx, to, m.subtask, INCUS_MS);
     await startSession(ctx, { name: to }, m.subtask, m.instruction, {
       cwd: cloneDir(m.repository), timeoutMs: INCUS_MS, permissionMode: "bypassPermissions", profile, ...(sessionId && { sessionId }),
     });
@@ -1241,6 +1245,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
     await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
     await resetMissionFiles(ctx, to).catch(() => {});
+    await removeMissionTmp(ctx, to, INCUS_MS).catch(() => {});
     throw e;
   }
   return cleared;
@@ -1845,6 +1850,14 @@ async function release(ctx: Context, to: string): Promise<void> {
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(`WARNING: could not empty ${to}'s mission files: the next assign replaces them.`);
+  }
+  // Le dossier temporaire de la mission part avec elle, quelle que soit la façon dont elle revient (T-77).
+  // Un exécuteur en pause est arrêté (retour plus haut) : le prochain assign retire ce qu'il garde.
+  try {
+    await removeMissionTmp(ctx, to, INCUS_MS);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: could not remove ${to}'s mission temp folder: the next assign removes it.`);
   }
 }
 
