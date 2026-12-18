@@ -634,10 +634,14 @@ is signed: its stack still moves. It fetches again, then, bottom first:
 - lists every commit it will sign, branch by branch, and asks once before
   signing (the agent may have committed since your review); each signature
   may need a touch of your key;
-- re-signs the commits that are not on GitHub yet with your own git signing
-  configuration, in a temporary worktree (your checkout is never touched, and
-  no git hook runs there: the tree is the agent's), and pushes each
-  `agent/<sub-task>`;
+- says how many commits it will sign and that your key must be touched, then
+  re-signs every commit that is not on GitHub yet, of every branch, in one run
+  with your own git signing configuration, in a temporary worktree (your
+  checkout is never touched, and no git hook runs there: the tree is the
+  agent's); each branch is replayed on the signed tip of the one below. Only
+  then does it push each `agent/<sub-task>`. A signing failure leaves nothing
+  pushed, and the message says so; a push that stops says which branches left
+  and which did not, and running the command again resumes there;
 - shows the text of each pull request before anything is signed. When the team
   proposed a title and body for a pull request (`forge ticket` shows them), you
   choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
@@ -649,7 +653,37 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   edit**: a title over 200 characters or a body over 20000, a mention of an
   account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
   a github.com URL) and what looks like a secret are refused, and the
-  question then offers no way to publish it as it is. A text that closes an
+  question then offers no way to publish it as it is. What GitHub would decode
+  is **neutralized by forge**, not refused (the body only; the title is not
+  markdown, GitHub shows it as written, so forge leaves it and checks it as
+  written). Outside a code span or a fenced block, a backslash before a
+  punctuation mark is doubled (`src/\(a|b\)/*.ts` is published as
+  `src/\\(a|b\\)/*.ts`, which GitHub shows as written) and an ampersand that
+  opens a character reference (`&#64;`, `&#x40;`, `&commat;`, with or without
+  the semicolon, of any length) is written as `&amp;`, so GitHub shows the
+  reference in letters instead of decoding it. Inside a code span or a fenced
+  block nothing is touched: GitHub decodes nothing there. Forge recognizes code
+  under two forms only: a block fenced in column 0 (opening and closing), and
+  a span closed on its line, on a line without link syntax and with no line
+  carrying link syntax since the last blank line. The text shown to you
+  is the neutralized text, whole, never cut, the one that goes out, with a line
+  saying how many characters forge neutralized; you publish it by the usual
+  choice (open with this text, replace), nothing else, and there is no
+  "publish as it is" question. The checks (secret, mention, reference to
+  another repository, closed issues) read that published text and its decoded readings (a closed issue behind a character reference in code is announced), so a mention
+  hidden behind a backslash is still refused. Where forge cannot tell as
+  CommonMark does where code starts and ends (a backtick never closed on its
+  line, a code block never closed, a block in a list, a quote or indented, an
+  indented fence, any backtick after a line with a link or image syntax up to
+  the next blank line, a pipe inside code, raw HTML such as `<file>` outside
+  code, a backslash before a backtick or a pipe, a `$` next to a change, an
+  indented line, an info string with a character GitHub decodes) it refuses,
+  shows the exact fragment, and no answer lets the text pass: edit it. The
+  mechanical text follows the same rule. A closed issue is
+  announced before the question, on the published text. Edit it says why when it gives nothing (no editor: `$VISUAL` and
+  `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the file is pre-filled and read back: the text
+  comes back unchanged, never empty, and says so) and, when your edited text is refused again, says why and
+  shows the fragment. A text that closes an
   issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
   or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
   says so apart (`this text closes #12`) before it asks. A pull request that is

@@ -22,7 +22,7 @@ export type FakeOptions = {
   answers?: (number | string | boolean | null)[];
   tty?: boolean;
   // Vrai : le faux prompt offre un éditeur (`edit`), qui rend la prochaine réponse texte.
-  editor?: boolean;
+  editor?: boolean | "unchanged";
   // Faux incus à état : reçoit tout appel `incus …` qu'aucune règle n'a pris,
   // par exec comme par attach.
   incus?: FakeIncus;
@@ -100,9 +100,11 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     },
-    ...(opts.editor ? { async edit(label: string) {
+    // "unchanged": an editor that hands the file back as it was (code without -w).
+    ...(opts.editor ? { async edit(label: string, initial?: string) {
       err_lines.push(`${label} (editor)> `);
       if (!tty) return null;
+      if (opts.editor === "unchanged") return initial ?? "";
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     } } : {}),

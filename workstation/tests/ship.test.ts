@@ -601,6 +601,95 @@ test("a text that closes an issue by its full address says so too; another repos
   assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
 });
 
+// forge neutralizes what GitHub would decode: the human sees, and gh gets, the neutralized text, whole (rules 1 and 4).
+const publishedBody = (ctx: ReturnType<typeof teamContext>) => { const c = created(ctx, "agent/T-1.1")!; return c[c.indexOf("--body") + 1]; };
+const shownBody = (ctx: ReturnType<typeof teamContext>) => ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4)).join("\n");
+
+test("a backslash outside code is doubled, a reference is neutralized, code is left alone: what is shown is what gh gets, no question beyond the usual", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const body = "match src/\\(a|b\\)/*.ts, `src/\\(a\\)`, &#64;x and &commat;y";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  const want = "match src/\\\\(a|b\\\\)/*.ts, `src/\\(a\\)`, &amp;#64;x and &amp;commat;y";
+  assert.equal(publishedBody(ctx), want);
+  assert.equal(shownBody(ctx), want);
+});
+
+test("a text forge cannot read like GitHub (a backtick never closed) is refused with the fragment and has no yes; nothing is published", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "see `src/\\(a")] }), creates("main", "agent/T-1.1", url(1))];
+  // Edit it, mechanical text, stop: no "open with this text" option.
+  const ctx = teamContext({ rules, answers: [3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null);
+});
+
+test("a mention or a secret behind an escape is not published: refused on the neutralized text", async () => {
+  chain(["T-1.1", "a.txt"]);
+  for (const body of ["cc \\@octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
+    // The menu is: edit, mechanical, stop.
+    const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] })], answers: [3] });
+    await assert.rejects(ship(ctx), /nothing shipped/);
+    assert.ok(!ran(ctx, "create"), body);
+  }
+});
+
+test("Edit it: no editor changes nothing; a text refused again publishes nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const none = teamContext({ rules, answers: [1, 3] });
+  await assert.rejects(ship(none), /nothing shipped/);
+  assert.ok(!ran(none, "create"));
+  const ed = teamContext({ editor: true, rules, answers: [1, "feat: api\n\nsee other/repo#4", 3] });
+  await assert.rejects(ship(ed), /nothing shipped/);
+  assert.ok(!ran(ed, "create"));
+});
+
+test("an editor that hands the file back unchanged (code without -w) leaves the text as it was and publishes nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [1, 3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create"));
+});
+
+test("an editor that changes nothing leaves the state of the choice as it was: the mechanical text taken stays taken, and is not offered again", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  // Refused proposal: options are edit, mechanical, stop. Take the mechanical text (options: use, edit, stop), edit with an editor that
+  // changes nothing, then answer 3: stop. If the unchanged text reset the choice, 3 would offer the mechanical text again, 1 would use it and the last 1 would sign.
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [2, 2, 3, 1, 1] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create"));
+});
+
+test("a long neutralized text is shown whole before the question, and gh gets exactly what was shown", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  lines[55] = "match src/\\(a|b\\)/*.ts";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", lines.join("\n"))] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  assert.equal(publishedBody(ctx), shownBody(ctx));
+  assert.equal(shownBody(ctx).split("\n").length, 60);
+});
+
+test("an issue closed behind an entity closes nothing once neutralized; a plain one is announced", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (b: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", b)] }), creates("main", "agent/T-1.1", url(1))];
+  const hidden = teamContext({ rules: rules("Fixes &#35;12"), answers: [1, 1] });
+  assert.equal(await ship(hidden), 0);
+  assert.equal(publishedBody(hidden), "Fixes &amp;#35;12");
+});
+
+test("the mechanical text (commit subjects) is neutralized like a proposal: a subject with a backslash does not block the shipment", async () => {
+  chain(["T-1.1", "x\\(1\\).txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  assert.ok(publishedBody(ctx).includes("add x\\\\(1\\\\).txt"), publishedBody(ctx));
+});
+
 test("an edited text is checked again before it is published", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({

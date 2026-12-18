@@ -46,7 +46,8 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
     // L'éditeur de l'humain sur un fichier temporaire (mode 600, dossier neuf) : le texte entier, sans collage.
     async edit(label, initial) {
       const editor = process.env.VISUAL || process.env.EDITOR;
-      if (!input.isTTY || !editor) return null;
+      if (!input.isTTY) return null;
+      if (!editor) { process.stderr.write("no editor is defined: $VISUAL and $EDITOR are empty\n"); return null; }
       const dir = await mkdtemp(join(tmpdir(), "forge-answer-"));
       const file = join(dir, "answer.md");
       try {
@@ -58,6 +59,7 @@ export function createClackPrompt(input: MaybeTTY = process.stdin): Prompt {
           c.on("error", () => resolve(1));
           c.on("close", (n) => resolve(n ?? 1));
         });
+        if (code !== 0) process.stderr.write(`the editor exited with code ${code}\n`);
         return code === 0 ? await readFile(file, "utf8") : null;
       } finally {
         await rm(dir, { recursive: true, force: true });
