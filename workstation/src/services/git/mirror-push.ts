@@ -167,7 +167,13 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
   const target = `ssh://${host.name}/${r.name}`;
   const resolved = await ctx.exec(safe("ls-remote", "--get-url", target), { cwd: clone });
   if (resolved.code !== 0) return why(resolved);
-  if (resolved.stdout.trim() !== target) {
+  // `ls-remote --get-url` applies `insteadOf` only; `git push <url>` applies `pushInsteadOf` as well.
+  const pushRules = await ctx.exec(safe("config", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
+  const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\n").some((l) => {
+    const prefix = l.slice(l.indexOf(" ") + 1);
+    return l.includes(" ") && prefix !== "" && target.startsWith(prefix);
+  });
+  if (resolved.stdout.trim() !== target || pushRewritten) {
     return `pushing to ${host.name} failed: the git configuration of ${printableText(clone)} rewrites ${printableText(target)} (an insteadOf rule); ` +
       `remove that rule (git config --show-origin --get-regexp 'url\\..*\\.insteadof'), or ${fallback(r.name)}`;
   }

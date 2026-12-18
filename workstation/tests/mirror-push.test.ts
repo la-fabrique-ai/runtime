@@ -84,3 +84,17 @@ test("no program is asked for a password by the git runs in the clone", async ()
   assert.ok(gits.every((g) => g.includes("core.askPass=")), gits.map((g) => g.join(" ")).join("\n"));
   assert.ok(ctx.execOptions.every((o) => o?.env === undefined || o.env.GIT_ASKPASS === ""));
 });
+
+test("a pushInsteadOf rule of the clone that covers the host's address gets no push either", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof ssh://forge-local/\n" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
+  assert.ok(!ctx.calls.some((c) => c.includes("push")));
+});
+
+test("the reads and the push set the switches the security page lists: hooks, fsmonitor, askPass, and no extra http header", async () => {
+  const ctx = fakeContext({ rules: OK });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const gits = ctx.calls.filter((c) => c[0] === "git").map((g) => g.join(" "));
+  for (const g of gits) for (const k of ["core.fsmonitor=false", "core.askPass="]) assert.ok(g.includes(k), g);
+  assert.ok(gits.filter((g) => g.includes(" fetch ") || g.includes("ls-remote --symref")).every((g) => g.includes("http.extraHeader=")));
+});

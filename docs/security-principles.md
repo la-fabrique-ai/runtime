@@ -99,7 +99,8 @@ one of those places, it is said in the report and a human reviews it.
     - `url.<base>.insteadOf` on the push address: neutralized, the push
       refuses when git resolves the host's address to another one; on the
       read address the rule is reported (the read is HTTPS only), and
-      `pushInsteadOf` does not apply, the push having no remote;
+      a `pushInsteadOf` rule covering the host's address
+      is refused the same way;
     - `http.proxy` and the `http.<url>.*` settings: accepted, because
       people reach GitHub through a proxy set in that very file, and
       emptying it would break them; writing the clone's configuration is
