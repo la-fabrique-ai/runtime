@@ -914,6 +914,9 @@ case.
   nothing reads the pull requests, `forge ticket <id> merged` is the same
   gesture by hand: the host checks every branch in its repository, says what
   it undoes, asks, and refuses naming the branch that is not in the base.
+  Outside `pr-review` the host does not take the machine's word for a merge
+  that `forge sync` reports: it acts only on the branches it finds in its own
+  repository's base, and the next pass retries the others.
   A merged sub-task is never cancelled, it is marked merged. If the
   replacement sent a half-delivered ticket (the bottom merged, a branch never
   pushed) back to `dev` or `qa`, `forge ship` still delivers what is missing,
