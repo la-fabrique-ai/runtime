@@ -102,7 +102,7 @@ const SECRETS: [string, RegExp][] = [
 // (i) a fenced block whose opening and closing fences both begin in column 0,
 // outside any list or quote; (ii) a passage between backticks on ONE line that
 // holds no link or image syntax (`](`, `][`, a reference definition) and that
-// no link left open on the line before. Anything else is refused, with the
+// follows no line with link syntax since the last blank line. Anything else is refused, with the
 // fragment, and no answer lets it pass: an indented fence, a block in a list or
 // a quote, a backtick on a line that carries a link, a backtick never closed on
 // its line, a block never closed, raw HTML, a backslash before a backtick or a
@@ -122,18 +122,6 @@ const OPEN_FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$
 // Link or image syntax on a line: the destination and the title of a link are
 // read by GitHub as they are written, backticks included.
 const LINK_SYNTAX = /\]\s*[(\[]|^ {0,3}\[[^\]]*\]:/;
-// A link whose destination or title is still open at the end of the line, or a
-// definition whose title is: the next line may hold the rest of it.
-function leavesLinkOpen(line: string): boolean {
-  const k = line.lastIndexOf("](");
-  if (k >= 0 && !line.slice(k + 2).includes(")")) return true;
-  if (/^ {0,3}\[[^\]]*\]:/.test(line)) {
-    const q = (c: string) => line.split(c).length - 1;
-    return q('"') % 2 === 1 || q("'") % 2 === 1 || q("(") !== q(")");
-  }
-  return false;
-}
-
 function fragment(line: string, at: number): string {
   return printable(line.slice(Math.max(0, at - 25), at + 35));
 }
@@ -145,7 +133,7 @@ function neutralizeLine(line: string, linkOpen: boolean): { out: string; count: 
   while (i < line.length) {
     const c = line[i];
     if (c === "`") {
-      if (linkOpen || LINK_SYNTAX.test(line)) return refuse("a backtick on a line that holds a link, forge cannot tell where GitHub reads code", i);
+      if (linkOpen || LINK_SYNTAX.test(line)) return refuse("a backtick near a link (up to the next blank line), forge cannot tell where GitHub reads code", i);
       let n = 1;
       while (line[i + n] === "`") n++;
       // The closing run has exactly as many backticks.
@@ -211,8 +199,8 @@ export function neutralizePrText(t: PrText): Neutralized {
     }
     const r = neutralizeLine(line, linkOpen);
     if (r.refusal) return { text: t, count: 0, refusal: `${where} ${r.refusal}` };
-    // A blank line ends the paragraph; a line with link syntax says itself whether the link stays open; any other line continues what was open.
-    linkOpen = line.trim() === "" ? false : LINK_SYNTAX.test(line) ? leavesLinkOpen(line) : linkOpen;
+    // From a line that carries link syntax to the next blank line, any backtick is refused: forge does not try to tell whether the link is closed (a title may hold a parenthesis and go on).
+    linkOpen = line.trim() === "" ? false : LINK_SYNTAX.test(line) ? true : linkOpen;
     out.push(r.out);
     count += r.count;
   }

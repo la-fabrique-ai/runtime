@@ -181,6 +181,10 @@ test("refused code: a backtick on a line that holds a link, an image or a refere
     "[r]: http://x \"`t\" \\(",
     "[a](http://x\n`y` &#64;octocat `)",
     "[r]: http://x \"t\n`u` \"",
+    // a title that holds a closing parenthesis and goes on, a parenthesis in the destination, two links on the line
+    "[a](/u \"t )\nx`y\")<b>\\*`",
+    "[a](/u(v \"t\n`y\")<b>\\*`",
+    "[a](/u) [b](/v \"t )\nx`y\")<b>\\*`",
   ]) {
     const n = published("fix", body);
     assert.ok(n.refusal?.includes("link") && n.refusal.includes("`"), body);
@@ -188,6 +192,12 @@ test("refused code: a backtick on a line that holds a link, an image or a refere
   // a link without a backtick, and a span after the paragraph of an open link, pass
   assert.equal(published("fix", "[a](http://x) \\(").refusal, null);
   assert.equal(published("fix", "[a](http://x\n\n`y`").refusal, null);
+  assert.equal(published("fix", "[a](http://x)\n\nx `y` \\(").refusal, null);
+  assert.equal(published("fix", "x `y` \\(\n[a](http://x)").refusal, null);
+});
+test("refused: the info string of a block that holds a character GitHub may decode, and a $ next to a change", () => {
+  assert.ok(published("fix", "```a&#64;b\nx\n```").refusal?.includes("info string"));
+  assert.ok(published("fix", "costs $5 and \\(").refusal?.includes("$"));
 });
 test("refused code: an indented block and a span the line does not close", () => {
   assert.ok(published("fix", "a\n    &#64;x").refusal?.includes("indented"));

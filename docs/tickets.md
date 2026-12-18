@@ -630,16 +630,22 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   opens a character reference (`&#64;`, `&#x40;`, `&commat;`, with or without
   the semicolon, of any length) is written as `&amp;`, so GitHub shows the
   reference in letters instead of decoding it. Inside a code span or a fenced
-  block nothing is touched: GitHub decodes nothing there. The text shown to you
+  block nothing is touched: GitHub decodes nothing there. Forge recognizes code
+  under two forms only: a block fenced in column 0 (opening and closing), and
+  a span closed on its line, on a line without link syntax and with no line
+  carrying link syntax since the last blank line. The text shown to you
   is the neutralized text, whole, never cut, the one that goes out, with a line
   saying how many characters forge neutralized; you publish it by the usual
   choice (open with this text, replace), nothing else, and there is no
   "publish as it is" question. The checks (secret, mention, reference to
-  another repository, closed issues) read that published text, so a mention
+  another repository, closed issues) read that published text and its decoded readings (a closed issue behind a character reference in code is announced), so a mention
   hidden behind a backslash is still refused. Where forge cannot tell as
   CommonMark does where code starts and ends (a backtick never closed on its
-  line, a code block never closed, raw HTML such as `<file>` outside code, a
-  backslash before a backtick or a pipe, a `$`, an indented line) it refuses,
+  line, a code block never closed, a block in a list, a quote or indented, an
+  indented fence, any backtick after a line with a link or image syntax up to
+  the next blank line, a pipe inside code, raw HTML such as `<file>` outside
+  code, a backslash before a backtick or a pipe, a `$` next to a change, an
+  indented line, an info string with a character GitHub decodes) it refuses,
   shows the exact fragment, and no answer lets the text pass: edit it. The
   mechanical text follows the same rule. A closed issue is
   announced before the question, on the published text. Edit it says why when it gives nothing (no editor: `$VISUAL` and
