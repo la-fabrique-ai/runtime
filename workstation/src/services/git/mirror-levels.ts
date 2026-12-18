@@ -28,7 +28,7 @@ export async function ghReady(ctx: Context): Promise<string | null> {
   return null;
 }
 
-const TRANSIENT = "gh auth status failed with a token present (GitHub out of reach?): ";
+const TRANSIENT = "gh auth status failed with a token present (GitHub out of reach, or a token no longer valid: gh auth login): ";
 
 // Whether the reason `ghReady` gave is a passing failure (a token is held, `gh auth status` did not pass) rather
 // than gh missing or logged out: it passes by itself, so a repository the host notes as pushed by this machine
