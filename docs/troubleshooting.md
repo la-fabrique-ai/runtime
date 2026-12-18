@@ -69,7 +69,8 @@ and it takes a trial mission when the delay passes (the delay is the only thing 
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
 session (hand in with `forge-team done`, ask with `forge-team ask`, or return
-the sub-task with `forge-team no-object` and its reason; a QA is told to hand in its verdict with `forge-team done --qa-report-file` or to ask). Ten minutes after,
+the sub-task with `forge-team no-object` and its reason; a QA is told to hand in its verdict with `forge-team done --qa-report-file` or to ask), and `forge tickets`
+already shows `agent-silent` (QA missions too). Ten minutes after,
 with no answer, the mission is released and a note in the ticket says so; the
 commits already made are first copied to the team mirror and the sub-task is
 given again once. If a second mission ends the same way, forge sets the
@@ -137,9 +138,11 @@ blinks (`ssh-add -L` shows whether the agent still holds the key).
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
 session finished while it still held a development, rebase or QA mission, and neither
-`forge-team done`, `ask` nor `no-object` came. forge already reminded it once and
-gave the sub-task again once; this is the second time, so the executor is released
-and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).
+`forge-team done`, `ask` nor `no-object` came. Right after forge's reminder the
+problem says the mission is silent and will be released. If it names a second
+mission, or says that releasing failed three times in a row (the copy of the
+commits was refused or too slow), forge no longer tries: the sub-task is set aside
+and, in the second case, the mission stays on its executor. Read what the agent said (`hc read <machine>/agent`).
 If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
 closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
 A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
@@ -184,6 +187,11 @@ A VM that holds a mission stayed stopped because its limit would pass the host's
 or lower `project.executors.memory`; the host starts the VM by itself within a minute (`forge team up` does it at
 once). A VM you paused is not in this list: `forge team resume <executor>` checks the room and says what is
 missing.
+
+A paused VM stays stopped through `forge project` and `forge team apply`: they treat it as busy, mark it, and
+never start it, so they never check its memory. The one gesture that starts it without `resume`, and without the
+memory check, is your `git fetch` of its clone (`forge-host upload-pack`): resume it first when the host is short
+of memory.
 
 ### The host refuses the connection
 

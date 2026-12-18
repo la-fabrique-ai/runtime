@@ -246,6 +246,18 @@ test("answer-request refuses the required-checks request, which only the human a
   assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
 });
 
+// Règle 1 : la réponse de l'humain à la question de forge compte vers la borne de deux ; le Pilote ne la donne pas.
+test("answer-request refuses forge's no-object question, which only the human answers", async () => {
+  const { d, tickets } = await setup();
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge no-object] T-1.1\nT-1.1 was returned as having no object, but it carries: a PR.\n" });
+  const r = await ask(d, { op: "answer-request", id: "T-1", request: q.id, text: "Cancel it" });
+  assert.equal(r.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
+  // Une demande de développeur qui copie la marque d'une autre sous-tâche reste ordinaire.
+  const other = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge no-object] T-1.2\nx" });
+  assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
+});
+
 // T-1 en revue : A (T-1.1) et B (T-1.2) finies, dans web.
 async function inReview(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[] }> {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-channel-review-")));
@@ -1283,6 +1295,17 @@ test("cancel-subtask is a reserved verb: the Pilot's channel does not take it", 
   const { d } = await underway();
   const r = await ask(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true });
   assert.equal(r.ok, false);
+});
+
+test("cancel-subtask: a sub-task with a pull request is refused without confirm, nothing written, and cancelled with it", async () => {
+  const { d, tickets } = await underway();
+  await tickets.setSubtaskStatus({ id: "T-1.2", status: "cancelled" });
+  await tickets.createSubtask({ ticket: "T-1", repository: "api", position: 1, rank: 3, kind: "implementation", title: "Elsewhere", text: "s3" });
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  refusal(await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x" }), "refused", /pull request/);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.some((c) => c.text.startsWith("[forge cancelled]")), false);
+  assert.equal((await human(d, { op: "cancel-subtask", id: "T-1", subtask: "T-1.1", reason: "x", confirm: true })).ok, true);
 });
 
 test("cancel-subtask: a fix of the sub-task counts as stacked on it and needs confirm too", async () => {

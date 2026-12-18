@@ -382,6 +382,13 @@ writing that answer file yourself. At its next turn the orchestrator hands the
 sub-task out again, as a mission that resumes, with every answer given so far.
 Nothing a developer writes reaches the control container.
 
+A sub-task that carries pending fixes or a pull request is never cancelled by
+`no-object` alone: forge opens a request that names what it carries and the
+agent's reason, sets the sub-task `ready` and frees the executor. You then
+cancel it yourself (**Cancel sub-task**, with its yes), or answer the request to
+send it back to an agent. A `no-object` logged by an executor that no longer
+holds the sub-task (it was released, and another holds it now) is ignored.
+
 When a sub-task has nothing to change (a replacement whose only commit is
 already in its base, a fix whose target an earlier commit of the stack
 removed), the developer returns it with `forge-team no-object`, the reason on
@@ -394,7 +401,11 @@ frees the executor, and the ticket goes on. The QA is given each reason as
 quoted data, not as a fact, and checks in the code that what the sub-task
 asked for is held; a sub-task it finds not held is a defect. A fix you asked
 for that is returned this way comes first in the review report, under "needs
-your attention", with the agent's reason. The replacement the host makes
+your attention", with the agent's reason. Your own answers stay in what the QA
+is given, also for a sub-task returned this way (only the answers forge wrote
+itself are left out), and your answer to a brief change that a cancelled
+sub-task carried reaches the next developer and the QA. A cancelled sub-task's
+open request no longer shows `awaits answer` in `forge tickets`. The replacement the host makes
 without an agent follows the same rule: a branch whose commits are all in its
 base is closed as without object, with no mission, unless it has a pull
 request, which then waits for `forge sync` to note the merge.
@@ -403,8 +414,10 @@ request, which then waits for `forge sync` to note the merge.
 
 An agent whose turn ended while it still holds a development, rebase or QA mission,
 with no question or hand-in sent, gets one reminder line written by forge (after
-2 minutes; a QA's line asks for its verdict or a question). If it ends again 10 minutes after, the mission is released and the
-sub-task given again, once. A second time, the executor is released, the sub-task
+2 minutes; a QA's line asks for its verdict or a question), and the ticket shows the problem `agent-silent` from then on. If it ends again 10 minutes after, the mission is released and the
+sub-task given again, once. A release that fails (the copy of the commits is
+refused, or the host does not answer within its delay) is counted: after three in
+a row forge keeps the mission, stops trying and says so. A second time, the executor is released, the sub-task
 is set aside and the ticket shows the problem `agent-silent` (which executor,
 which mission, since when) in `forge tickets`, `forge team status` and the console,
 until you read its screen and **Retry what is stuck**. Nothing is reminded more than
