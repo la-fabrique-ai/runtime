@@ -368,6 +368,18 @@ if realpath -m / > /dev/null 2>&1 || grealpath -m / > /dev/null 2>&1; then
   expect_block_in "$C" "rm -[r] -[f] $RM_SANDBOX/outside"
   expect_block_in "$C" "rm -r $RM_SANDBOX/outside"
   expect_allow_in "$C" "rm -r $T/forge-x"
+  # Continuation dans un mot, échappements $'…', ${IFS} collé aux drapeaux, nom caché (revue de sécurité).
+  expect_block_in "$C" "r\\
+m -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -\\
+rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "\$'\\x72m'\${IFS}-rf\${IFS}$RM_SANDBOX/outside"
+  expect_block_in "$C" "\$'\\162m'\${IFS}-rf\${IFS}$RM_SANDBOX/outside"
+  expect_block_in "$C" "\$'\\x72m' -r $RM_SANDBOX/outside"
+  expect_block_in "$C" "\$(printf '\\x72m') -r $RM_SANDBOX/outside"
+  expect_block_in "$C" "x=\$'\\x72m'; \$x -r $RM_SANDBOX/outside"
+  expect_allow_in "$C" "grep -rn 'a\\.b' src"
+  expect_allow_in "$C" "FOO=1 ls -r src"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"
   expect_block_in "$C" "rm -rf $T/link-out/x"

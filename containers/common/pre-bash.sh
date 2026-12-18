@@ -276,7 +276,7 @@ RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--f[a-z]*)([[:space:]]|$)'
 RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
 RM_SEG_INDEX=0
 RM_INITED=0
-RM_JOINED="${COMMAND//\\$'\n'/ }"
+RM_JOINED="${COMMAND//\\$'\n'/}"
 while IFS= read -r SEGMENT; do
   case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
   RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
@@ -290,11 +290,18 @@ while IFS= read -r SEGMENT; do
     # ou rm dont un argument se développe après coup (accolades, variable, $'…', substitution,
     # crochets) : ses drapeaux ne se lisent pas, donc le doute joue.
     RM_TRIGGER=1
-  elif printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" && printf '%s\n' "$NORM" | grep -qE "$RM_FORCE_RE"; then
-    # Premier mot illisible (variable, substitution, parenthèse…) : le hook ne sait pas ce qu'il lance.
-    FIRST="${NORM#"${NORM%%[![:space:]]*}"}"
+  else
+    # Aucun `rm` lisible. Le nom de la commande peut pourtant s'écrire autrement
+    # (variable, substitution, $'\x72m', accolades…) : si le premier mot du segment
+    # ne se lit pas tel quel, ou si le segment porte un échappement $'…' / $"…", et
+    # qu'un drapeau récursif y paraît (collé ou non à ${IFS}), le hook le vérifie
+    # comme un rm, et le refuse puisqu'il ne commence pas par `rm`.
+    FIRST="${SEGMENT#"${SEGMENT%%[![:space:]]*}"}"
     FIRST="${FIRST%%[[:space:]]*}"
-    [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || RM_TRIGGER=1
+    if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
+       && { ! [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,=-]+$ ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
+      RM_TRIGGER=1
+    fi
   fi
   if [ "$RM_TRIGGER" = 1 ]; then
     if [ "$RM_INITED" = 0 ]; then rm_roots_init || true; RM_INITED=1; fi
