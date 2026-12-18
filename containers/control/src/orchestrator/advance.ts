@@ -12,7 +12,8 @@
 // ticket n'a pas changé) : aucune lecture des dispenses ne la regarde.
 import type { Comment } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
-import { printable } from "../../../../shared/src/safe-text/printable.ts";
+// Le dossier safe-text de shared/ n'est pas copié dans le contrôle : le même filtre, ici.
+const printable = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 
 export const VERIFIED_MARK = "[forge verified] ";
 // La ligne que la machine relit : la base, le commit regardé, et le commit sur lequel la pile était posée.
@@ -54,13 +55,14 @@ export function verifiedPoint(comments: Comment[], base: string, builtOn: string
 // Un « rien à faire » devient une note `[forge verified]` (le point vérifié avance) ; « à replacer » repasse le
 // ticket en QA, qui reçoit ce que l'agent a relevé. Le verdict ne peut rien d'autre.
 export const RECHECK_STARTED = "[forge recheck] started";
+export const RECHECK_RUNNING = "[forge recheck] running";
 export const RECHECK_RESULT = "[forge recheck] result";
 export type Result = "nothing" | "replace" | "none";
 export type Exam = { since: string; tip: string; at: number; result: Result | null; reason: string };
 
 const note = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
 // Une note qui ne dit rien d'un passage de code : elle n'annule pas la clôture des vérifications.
-export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RESULT));
+export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RUNNING || first(c) === RECHECK_RESULT));
 
 // Le verdict de l'agent (la première ligne non vide de son compte rendu) : `Verdict: nothing to do` ou
 // `Verdict: replace`, puis sa raison. Une raison absente d'un « rien à faire », un autre libellé, un compte

@@ -3012,7 +3012,7 @@ async function devDone(tickets: Connector, host: FakeHost, subtask: string, repo
   await tickets.setSubtaskStatus({ id: subtask, status: "in-dev" });
   host.executors[0].mission = { kind: "dev", ticket: "T-2", subtask, repository: "web", branch: `agent/${subtask}`, base: "origin/main" };
   host.executors[0].session = "working";
-  host.finish("a", { report });
+  host.finish("a", report === null ? {} : { report });
 }
 
 test("T-49: a dev report's Pull request section writes nothing: the QA is the only source of the texts", async () => {
@@ -4660,8 +4660,8 @@ const SHARED = { tip: TIP1, sharedCount: 2, shared: ["a.txt", "b.txt"] };
 const execNotes = async (tickets: Connector, start: string) =>
   (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith(start));
 const replacedByProgram = (host: FakeHost) => {
-  host.replies.set("agent/T-2.1", { kind: "replaced", commits: 1, oldTip: "a".repeat(40), tip: "b".repeat(40) });
-  host.replies.set("agent/T-2.2", { kind: "replaced", commits: 1, oldTip: "c".repeat(40), tip: "d".repeat(40) });
+  host.replies.set("agent/T-2.1", { kind: "replaced", commits: 1, oldTip: "a".repeat(40), tip: "b".repeat(40), onto: BUILT });
+  host.replies.set("agent/T-2.2", { kind: "replaced", commits: 1, oldTip: "c".repeat(40), tip: "d".repeat(40), onto: BUILT });
 };
 async function exam(status: "human-review" | "pr-review" = "human-review") {
   const c = await finished(status);
@@ -4715,7 +4715,7 @@ for (const [name, report] of [["replace", "Verdict: replace\nReason: foo() was r
   test(`${name}: back to QA after the replacement, which gets what the agent found as quoted data`, async () => {
     const { tickets, host, cursor } = await exam();
     replacedByProgram(host);
-    host.finish("a", { report });
+    host.finish("a", report === null ? {} : { report });
     await turn({ tickets, host, cursor });
     assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
     assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
@@ -4741,6 +4741,7 @@ test("a recheck whose session is lost gave no verdict: replace", async () => {
 test("a recheck that rendered nothing in time is released and counts as replace; a ticket that left the review frees it", async () => {
   const late = await exam();
   replacedByProgram(late.host);
+  // Waiting in the queue is not lateness: before the launch note a long delay costs nothing (the launch note is the start).
   await tick({ ...late, now: () => Date.now() + 30 * 60_000 });
   assert.equal((await late.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(late.host.executors[0]!.mission, null);

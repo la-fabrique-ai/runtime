@@ -1540,7 +1540,7 @@ test("a recheck done copies nothing and carries its report and its kind; it take
   refused(await call(E1, { op: "no-object", text: "nothing" }), /recheck mission ends with forge-team done/);
   assert.deepEqual(await call(E1, { op: "done", report: "Verdict: replace\nReason: x" }), { ok: true, id: 4 });
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
-  const ev = (await call(CONTROL, { op: "events", after: 0 })) as { events: { mission: string; qa: unknown; report: string }[] };
+  const ev = (await call(CONTROL, { op: "events", after: 0 })) as unknown as { events: { mission: string; qa: unknown; report: string }[] };
   assert.deepEqual(ev.events.map((e) => [e.mission, e.qa, e.report]), [["recheck", null, "Verdict: replace\nReason: x"]]);
 });
 
