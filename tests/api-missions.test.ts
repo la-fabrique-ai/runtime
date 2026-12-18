@@ -14,7 +14,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, humanRelease, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { arrivedSince, clearStaleLocks, cloneStates, forgetCloneStates, handleMission, humanRelease, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -1878,6 +1878,39 @@ test("stack: a conflict that comes only from the top sub-task marks the bottom b
   assert.deepEqual([bottom!.behind, bottom!.current], [true, false]);
   await assert.rejects(stackStates(ctx, [{ repository: "web", branch: "agent/T-1.1", base: "origin/gone", top: "agent/T-1.2" }]),
     /cannot try the merge of agent\/T-1\.1 with origin\/gone/);
+});
+
+// ------------------------------------------------------------- le verbe arrived (T-56)
+
+test("arrived: files that came since the verified point against the files of the stack; none in common, some, a rewritten base, since equal to the tip", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  const ctx = createContext();
+  const ask = (since: string, base = "origin/main") => arrivedSince(ctx, { repository: "web", base, top: "agent/T-1.1", since });
+  // Nothing moved: the tip is the point, no list is read.
+  assert.deepEqual(await ask(m.base), { tip: m.base, advanced: true, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  // The base moves on another file: arrived, nothing in common.
+  const t1 = m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual(await ask(m.base), { tip: t1, advanced: true, commits: 1, files: 1, sharedCount: 0, shared: [] });
+  // Then on a file of the stack: only the new advance is looked at from the later point, the whole span from the first.
+  const t2 = m.moveBase("a.txt", "uno\ntwo\nthree\n");
+  assert.deepEqual(await ask(t1), { tip: t2, advanced: true, commits: 1, files: 1, sharedCount: 1, shared: ["a.txt"] });
+  assert.deepEqual(await ask(m.base), { tip: t2, advanced: true, commits: 2, files: 2, sharedCount: 1, shared: ["a.txt"] });
+  // A point that is not an ancestor of the tip (a rewritten base) says nothing else.
+  assert.deepEqual(await ask("0".repeat(40)), { tip: t2, advanced: false, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  // A base that is not in the mirror is an error, not a verdict.
+  await assert.rejects(ask(m.base, "origin/gone"), /origin\/gone is not in the origin mirror/);
+});
+
+test("arrived: a control verb only, read-only (no journal line), with its fields checked", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", OLD)]);
+  const req = { op: "arrived", repository: "web", base: "origin/main", top: "agent/T-1.1", since: SHA };
+  assert.deepEqual(await call(CONTROL, req), { ok: true, tip: SHA, advanced: true, commits: 0, files: 0, sharedCount: 0, shared: [] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, req), { ok: false, error: "arrived is not a verb of the executor container" });
+  for (const [field, value] of [["since", "--output=x"], ["top", "main"], ["base", "agent/T-1.1"], ["repository", "../x"]] as const) {
+    assert.equal(((await call(CONTROL, { ...req, [field]: value })) as { ok: boolean }).ok, false, field);
+  }
 });
 
 // ------------------------------------------------------------- le verbe refresh
