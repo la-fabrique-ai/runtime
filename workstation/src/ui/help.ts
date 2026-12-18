@@ -128,9 +128,9 @@ Ship
   fetch [<ticket>] [--json] [--host <name>]
                                     Fetch the agents' branches into this clone and list the sub-tasks (with a
                                     ticket, its stack; --json: its clone and the two commits of its stack)
-  preview <ticket>|--main [--yes] [--host <name>]
-                                    After a yes (--yes: no question), run a ticket's stack, or the project's base,
-                                    on the host in its preview container, by its launch list; forward its ports to
+  preview <ticket> [--yes] [--host <name>]
+                                    After a yes (--yes: no question), run a ticket's stack on the host in
+                                    its preview container, by its repository's launch list; forward its ports to
                                     this Mac and show the first page in the console. Ctrl-C stops it
   review <ticket> [--host <name>]   Fetch a ticket's stack, then run your review command on it (docs/commands.md)
   review setup                      Set your review command: a tool that takes a range, one run in the folder

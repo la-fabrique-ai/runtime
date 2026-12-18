@@ -22,3 +22,11 @@ export function lastPreviewed(comments: Comment[], ticket: string, repository: s
   }
   return last;
 }
+
+// Le dépôt qu'un aperçu de ticket lance : le premier des dépôts du ticket qui a une sous-tâche d'implémentation non
+// annulée (la règle de la pile que l'hôte lit), null sans aucun. Lu par l'hôte et par le Mac, qui doivent s'accorder.
+export function previewRepository(
+  repositories: { name: string }[], subtasks: { kind: string; repository: string; status: string }[],
+): string | null {
+  return repositories.find((r) => subtasks.some((s) => s.kind === "implementation" && s.repository === r.name && s.status !== "cancelled"))?.name ?? null;
+}

@@ -5647,54 +5647,6 @@ test("the settings' tabs read the launch list, then the agents' models, of the s
   assert.deepEqual(read().at(-1), ["agents.read", "forge-a"]);
 });
 
-// Prévisualiser on the Issues page: the base branch's preview, without a ticket, runs the engine's argv as Voir does;
-// a project without a launch list is sent to the setting that writes one.
-test("Prévisualiser runs the engine's forge preview --main, and without a launch list opens the Prévisualisation settings", async () => {
-  const h = harness();
-  const argv = ["/f/forge", "preview", "--main", "--yes", "--host", "forge-a"];
-  let reply: unknown = { data: { launch: LAUNCH, previewMain: argv } };
-  h.state.engine = (action: string) => action === "launch.read" ? reply : new Promise(() => {});
-  H.home = () => "/home";
-  const page = h.view({ part: "page" }) as any;
-  page.page = "issues";
-  page.project = "forge-a";
-  h.act(page, () => page.refresh(h.cx));
-  await flush();
-  await h.click(page, "preview-main");
-  assert.deepEqual(h.hcCalls.at(-1)?.[0], deliveryStart(argv, "/home"));
-  reply = { data: { launch: null } };
-  h.act(page, () => page.readLaunch("forge-a", h.cx));
-  await flush();
-  const before = h.hcCalls.length;
-  await h.click(page, "preview-main");
-  assert.equal(h.hcCalls.length, before); // nothing runs
-  assert.deepEqual([page.page, page.settingsTab], ["settings", "preview"]);
-});
-
-// The bugs that happened: launch.sh reloaded the screens while the base branch's preview ran, and the next click
-// started a second one, which forge refused (`a preview of forge-local already runs from this Mac`); then the
-// terminal of that refusal, live on its shell, was shown at each click instead of a new preview.
-test("Prévisualiser ends the last preview's terminal, kept across a reload of the screens, then starts a new one", async () => {
-  const h = harness();
-  const argv = ["/f/forge", "preview", "--main", "--yes", "--host", "forge-a"];
-  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH, previewMain: argv } } : new Promise(() => {});
-  H.home = () => "/home";
-  const ran: unknown[][] = [];
-  H.hc = async (args: unknown[]) => { ran.push(args); return args[0] === "kill" ? { code: 0 } : { code: 0, stdout: JSON.stringify({ address: "local/t9" }) }; };
-  h.store.set("console.mainPreviews", { "forge-a": "local/t7" }); // what the copy before the reload kept
-  H.terminals = () => [{ address: "local/t7", name: "t7", state: "live" }];
-  const page = h.view({ part: "page" }) as any; // a fresh copy: it knows nothing but the store
-  page.page = "issues";
-  page.project = "forge-a";
-  h.act(page, () => page.refresh(h.cx));
-  await flush();
-  await h.click(page, "preview-main");
-  assert.deepEqual(ran[0], ["kill", "local/t7"]);
-  assert.deepEqual(ran.at(-1), deliveryStart(argv, "/home"));
-  assert.deepEqual(h.store.get("console.mainPreviews"), { "forge-a": "local/t9" });
-  H.terminals = () => [];
-});
-
 // ---------------------------------------------------------------- the settings under the rail, and the two places that set the agents
 
 const agentsView = (host: string, roles: Record<string, { agent: string; model: string | null; effort: string | null }>) => ({
@@ -5901,20 +5853,6 @@ test("the rail brings a server's page back as it was left, a project's page incl
   assert.equal(page.launchEdit?.host, "forge-b");
   h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx)); // another server: the draft is B's, it goes
   assert.equal(page.launchEdit, null);
-});
-
-// The bug: at start the page was drawn before the inventory, and Prévisualiser stayed greyed, its launch list never read.
-test("the launch list of the page on screen is read once the inventory names its host", async () => {
-  const h = harness();
-  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-a", name: "A", reachable: true }] }
-    : action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
-  const page = h.view({ part: "page" }) as any;
-  page.page = "issues";
-  const reads = () => h.calls.filter((call) => call.action === "launch.read").map((call) => call.payload.host);
-  h.act(page, () => page.refresh(h.cx)); // no host yet: nothing to read
-  await flush();
-  await flush();
-  assert.deepEqual(reads(), ["forge-a"]);
 });
 
 // The bug: an acknowledgement lost left the count of writes as it was, and a reading sent before the write, back after

@@ -270,13 +270,9 @@ same three roles.
 - **Supprimer la liste** asks first; **Supprimer** removes it (`null`), and
   **Voir** is greyed again.
 
-**Prévisualiser**, at the top right of a project's page, previews the project's
-base branch without a ticket: a terminal running `forge preview --main --yes
---host <host>` opens over the console, as **Voir** does for a ticket, and the
-click is your yes. Clicked again, it ends the last preview's terminal first
-(one preview per host at a time; the console keeps that terminal across a
-relaunch), then starts a new one. Without a launch list, it opens the **Prévisualisation** tab of
-**Paramètres** instead.
+There is no preview of the project's base branch any more: what is previewed is
+a ticket, with the launch list of its repository. Until the tab shows one list
+per repository, it reads and writes the project's first repository's.
 
 ## Follow a ticket
 
@@ -358,8 +354,8 @@ executable and check that the host and ID match the ticket on screen.
 Mac: the host runs it in the project's preview container, `agent-preview`,
 by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
 ticket's stack as the agents pushed it. The click is your yes (run by hand,
-`forge preview` asks first; `--yes` skips the question; `forge preview
---main` runs the project's base branch).
+`forge preview` asks first; `--yes` skips the question; `forge preview`
+takes a ticket, never the base branch).
 
 Your Mac first opens, for each port the launch list forwards, a listener on
 `127.0.0.1` at a port the system picks, so nothing of yours is in the way and
@@ -390,8 +386,7 @@ Once its pages answer, the host notes the commit on the ticket, with its
 repository and once per commit (`[forge preview] T-24 at <commit> in web`, a
 note of the orchestrator). `forge ship` compares the note of its clone's
 repository with the top of the stack it signs: another commit, or none
-previewed while the host has a launch list, and it asks first. A preview of
-`--main` notes nothing. One preview runs at a time on a host; another is
+previewed while the host has a launch list, and it asks first. One preview runs at a time on a host; another is
 refused until it stops.
 
 Ctrl-C, or closing the terminal, stops the services, the container and the

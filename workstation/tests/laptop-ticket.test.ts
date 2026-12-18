@@ -55,3 +55,14 @@ test("parseTicket reads the commit previewed in the clone's repository only, ref
   const t = parseTicket(REPLY, "web", "forge-local");
   assert.deepEqual([t.previewed, t.launch], [null, false]);
 });
+
+// Raison 3 : forge ship demande avant de livrer un commit non vu quand le dépôt du clone a une liste de lancement : la
+// liste de ce dépôt, pas celle d'un autre dépôt du ticket ; un hôte d'avant, qui n'en dit qu'une pour le projet, vaut pour tous.
+test("parseTicket reads whether the clone's own repository has a launch list, an older host's one answer for all", () => {
+  const other = { repository: "api", base: "origin/main", specDir: null, previewed: null, launch: true,
+    subtasks: [{ id: "T-3.3", branch: "agent/T-3.3", text: "The server", pr: null }] };
+  const reply = { ...REPLY, launch: true, stacks: [{ ...REPLY.stacks[0]!, previewed: null, launch: false }, other] };
+  assert.equal(parseTicket(reply, "web", "forge-local").launch, false);
+  assert.equal(parseTicket(reply, "api", "forge-local").launch, true);
+  assert.equal(parseTicket({ ...REPLY, launch: true }, "web", "forge-local").launch, true);
+});

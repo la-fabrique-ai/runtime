@@ -287,29 +287,40 @@ test("the agents' settings are read and written through the protocol", async (t)
 // and only an explicit null removes it.
 const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [{ name: "Web", dir: "apps/web", run: "pnpm dev", url: "http://localhost:3000/" }] };
 
-test("the launch list is read and written through the protocol", async (t) => {
+test("the launch list is read and written through the protocol, for a repository of the project", async (t) => {
   const r = runtime(t);
-  r.put("launch.read", { launch: null });
-  r.put("launch.write", { launch });
-  assert.deepEqual((await r.action("launch.read", {})).data, { launch: null }); // no list, no preview of main
-  assert.deepEqual((await r.action("launch.write", { launch })).data.launch, launch);
-  assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("launch.")).map((c) => [c.verb, c.params]), [["launch.read", {}], ["launch.write", { launch }]]);
-  // With a list, the base branch's preview: forge preview --main, on this host, the click being the yes.
-  r.put("launch.read", { launch });
-  assert.deepEqual((await r.action("launch.read", {})).data.previewMain?.slice(1), ["preview", "--main", "--yes", "--host", "forge-dev"]);
+  r.put("launch.read", { repository: "web", launch: null });
+  r.put("launch.write", { repository: "web", launch });
+  assert.deepEqual((await r.action("launch.read", { repository: "web" })).data, { repository: "web", launch: null });
+  assert.deepEqual((await r.action("launch.write", { repository: "web", launch })).data.launch, launch);
+  assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("launch.")).map((c) => [c.verb, c.params]),
+    [["launch.read", { repository: "web" }], ["launch.write", { repository: "web", launch }]]);
+  // With a list, nothing offers the base branch's preview: it is gone.
+  r.put("launch.read", { repository: "web", launch });
+  assert.equal((await r.action("launch.read", { repository: "web" })).data.previewMain, undefined);
+});
+
+// Raison 3 : sans dépôt nommé, c'est le premier du projet (l'écran d'avant), jamais un dépôt que le projet ne dit pas.
+test("a launch list asked without a repository is the project's first repository's", async (t) => {
+  const r = runtime(t);
+  r.put("project.read", { project: { repositories: { api: { repo: "o/api", deployKey: false, base: null }, web: { repo: "o/web", deployKey: false, base: null } },
+    executors: { count: 1, memory: null }, control: { memory: null } }, vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null });
+  r.put("launch.read", { repository: "api", launch });
+  assert.equal((await r.action("launch.read", {})).data.repository, "api");
+  assert.deepEqual(r.calls().filter((c) => c.verb === "launch.read").map((c) => c.params), [{ repository: "api" }]);
 });
 
 test("a launch list the host's schema refuses, or a payload without one, never reaches the host", async (t) => {
   const r = runtime(t);
-  r.put("launch.write", { launch: null });
+  r.put("launch.write", { repository: "web", launch: null });
   const outside = { ...launch, services: [{ ...launch.services[0], dir: "../elsewhere" }] };
-  assert.match((await r.action("launch.write", { launch: outside })).error.message, /services\.0\.dir/);
+  assert.match((await r.action("launch.write", { repository: "web", launch: outside })).error.message, /services\.0\.dir/);
   const twice = { setup: [], services: [{ name: "A", run: "a", ports: [4000] }, { name: "B", run: "b", ports: [4000] }] };
-  assert.match((await r.action("launch.write", { launch: twice })).error.message, /same port/);
-  assert.equal((await r.action("launch.write", {})).error.code, "failed"); // never read as a removal
+  assert.match((await r.action("launch.write", { repository: "web", launch: twice })).error.message, /same port/);
+  assert.equal((await r.action("launch.write", { repository: "web" })).error.code, "failed"); // never read as a removal
   assert.equal(r.calls().filter((c) => c.verb === "launch.write").length, 0);
-  assert.equal((await r.action("launch.write", { launch: null })).data.launch, null);
-  assert.deepEqual(r.calls().filter((c) => c.verb === "launch.write").map((c) => c.params), [{ launch: null }]);
+  assert.equal((await r.action("launch.write", { repository: "web", launch: null })).data.launch, null);
+  assert.deepEqual(r.calls().filter((c) => c.verb === "launch.write").map((c) => c.params), [{ repository: "web", launch: null }]);
 });
 
 // ---------------------------------------------------------------- the writes

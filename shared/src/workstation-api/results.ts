@@ -169,8 +169,8 @@ export type StatusTicketLine = {
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
 
-// Ce que rendent launch.read et launch.write : la liste de lancement du projet, null quand il n'en a pas.
-export const launchResult = z.looseObject({ launch: launchSchema.nullable() });
+// Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
+export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });
 // Les variables d'un dépôt pour la prévisualisation (null : aucune) et, par emplacement, ce que le dernier lancement a
 // vu de git : true ignoré, false non ignoré (un avertissement), absent jamais vérifié.
 export const previewEnvResult = z.looseObject({

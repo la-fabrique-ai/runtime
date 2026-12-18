@@ -24,7 +24,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 ## The launch list
 
-The launch list says what to run. It is kept on the host (`launch.json`), so
+Each repository has a launch list, which says what to run for a ticket of that repository; a repository without one is not previewed. It is kept on the host (`launch.json`), so
 it is written once and every machine of the team reads it. Write it in the
 console, in the **Prévisualisation** tab of the project's **Paramètres** page ([the console](console.md#project-settings)),
 or with `forge call launch.write`:
@@ -37,6 +37,7 @@ with a file such as:
 
 ```json
 {
+  "repository": "web",
   "launch": {
     "setup": [
       { "name": "install", "run": "pnpm install --frozen-lockfile" }
@@ -62,20 +63,16 @@ with a file such as:
 - `forge call launch.read` prints it; `{"launch": null}` removes it, and
   **Voir** is then greyed.
 
-The services read the environment file the executors read
-(`project.executors.env`, see [the project](project.md)): put test values in
-it, never a production key.
+The preview no longer reads `project.executors.env` (see [the project](project.md)):
+the variables of a repository's preview are kept apart, with that repository.
 
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal
-  opens over the console; the click is your yes. **Prévisualiser**, at the top
-  of a project's page, does the same for the project's base branch, without a
-  ticket (`forge preview --main`).
-- **By hand**: `forge preview T-24` asks first (`--yes` skips the question);
-  `forge preview --main` shows the project's base branch.
+  opens over the console; the click is your yes. The base branch has no preview.
+- **By hand**: `forge preview T-24` asks first (`--yes` skips the question).
 
-The terminal first shows the commit it runs (`T-24 at 6c579b72a99f`), then
+The terminal first shows the repository, the ticket and the commit it runs (`web: T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every
 page answers, it prints which port of your machine goes to which port of the
 container, and the first page opens. Ctrl-C, or closing the terminal, stops
@@ -133,8 +130,8 @@ preview whose steps fail, or whose page never answers, counts as not seen.
 repository with the stack it is about to sign: when the top is another commit,
 when a sub-task below moved since, or when nothing was previewed while the
 host has a launch list, it says so and asks first. A ticket that touches
-several repositories previews the first one's stack. A preview of `--main`
-notes nothing.
+several repositories previews the first one's stack, with the launch list of that
+repository.
 
 ## Known limits
 
@@ -165,7 +162,7 @@ above).
 
 ## When something goes wrong
 
-- **Voir is greyed**: the host has no launch list (`forge call launch.read`).
+- **Voir is greyed**: the ticket's repository has no launch list (`forge call launch.read --params '{"repository":"web"}'`); a preview of a repository without one is refused.
 - **`the preview needs … and this host has …`**: answer yes to the pause, or
   free memory yourself, or lower `preview.memory`.
 - **A page never answers**: the terminal shows the service's lines; a service

@@ -71,9 +71,10 @@ test("a strict project's preview container gets the strict ACL and marker", asyn
   assert.equal(c.config["user.forge.egress"], "strict");
 });
 
-// Raison 1 : chaque aperçu repart de l'état propre ; ce qu'un aperçu a écrit n'atteint pas le suivant.
-// Le fichier d'environnement des exécuteurs est donné après la remise à zéro, mode 600, à aiuser.
-test("each start restores the clean state, then gives the executors' environment file", async () => {
+// Raison 1 : chaque aperçu repart de l'état propre ; ce qu'un aperçu a écrit n'atteint pas le suivant. Le fichier
+// d'environnement des exécuteurs n'est jamais donné à l'aperçu (T-46) : ses valeurs sont celles de l'exécuteur ; le projet
+// qui s'en servait est prévenu.
+test("each start restores the clean state, and never gives the executors' environment file to the preview", async () => {
   const env = join(home, "executors.env");
   writeFileSync(env, "DATABASE_URL=postgres://test\n");
   chmodSync(env, 0o600);
@@ -81,7 +82,7 @@ test("each start restores the clean state, then gives the executors' environment
   const fake = host();
   assert.equal(await cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), 0);
   const pushedEnv = () => fake.files.get(`agent-forge/${PREVIEW}${ENV_PATH}`);
-  assert.deepEqual([pushedEnv()?.content, pushedEnv()?.uid, pushedEnv()?.mode], ["DATABASE_URL=postgres://test\n", "1001", "600"]);
+  assert.equal(pushedEnv(), undefined);
   // Ce que le code d'un ticket laisse : un fichier, une clé changée.
   fake.files.set(`agent-forge/${PREVIEW}/home/aiuser/.npmrc`, { content: "registry=x", uid: "1001", gid: "1001", mode: "644" });
   preview(fake)!.config["limits.memory"] = "64GiB";
@@ -89,20 +90,9 @@ test("each start restores the clean state, then gives the executors' environment
   assert.equal(await cmdTeam(ctx, ["preview", "start"]), 0);
   assert.equal(fake.files.get(`agent-forge/${PREVIEW}/home/aiuser/.npmrc`), undefined);
   assert.equal(preview(fake)!.config["limits.memory"], "2GiB");
-  assert.ok(pushedEnv() !== undefined);
+  assert.equal(pushedEnv(), undefined);
   // Rien n'est reconstruit : le container est restauré, pas recréé.
   assert.ok(!flat(ctx).some((c) => / (launch|delete) /.test(c)), flat(ctx).join("\n"));
-});
-
-// Raison 1 : un fichier d'environnement lisible par d'autres est refusé avant de rien toucher.
-test("an environment file readable by others is refused before anything is built", async () => {
-  const env = join(home, "executors.env");
-  writeFileSync(env, "A=1\n");
-  chmodSync(env, 0o644);
-  previewProject({ env });
-  const fake = host();
-  await assert.rejects(() => cmdTeam(fakeContext({ incus: fake, rules: RULES }), ["preview", "start"]), /readable by group or others/);
-  assert.equal(preview(fake), undefined);
 });
 
 // Raison 3 : un réglage changé (la mémoire, le mode strict, les dépôts, l'image) reconstruit le container ;

@@ -423,18 +423,35 @@ test("agents.write: a profile is written and the settings answered; an unknown t
   assert.equal(back.data.settings.tickets["T-3"], undefined);
   assert.equal((await rpc(project(inControl()), { v: 1, verb: "agents.write", params: { target: "nobody", profile } })).error?.code, "usage");
 });
-// Raison 2 : la liste de lancement, gardée sur l'hôte ; ce qu'elle dit tourne dans le container d'aperçu.
-test("launch.write then launch.read: the list is kept on the host, null removes it; an unreadable file is internal", async () => {
+// Raison 2 : la liste de lancement, gardée sur l'hôte, une par dépôt ; ce qu'elle dit tourne dans le container d'aperçu.
+test("launch.write then launch.read: each repository's list is kept on the host, null removes it; an unreadable file is internal", async () => {
   const launch = { setup: [{ name: "install", run: "pnpm install" }], services: [
     { name: "Portail externe", dir: "apps/external", run: "pnpm dev --port 3000", url: "http://localhost:3000" },
     { name: "Mailpit", run: "mailpit", ports: [8025] },
   ] };
-  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null });
-  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch } })).data, { launch });
-  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch });
-  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: null } })).data, { launch: null });
+  const other = { setup: [], services: [{ name: "Api", run: "pnpm dev", url: "http://localhost:4000" }] };
+  const call = (verb: string, params: object) => rpc(project(inControl()), { v: 1, verb, params });
+  assert.deepEqual((await call("launch.read", { repository: "web" })).data, { repository: "web", launch: null });
+  assert.deepEqual((await call("launch.write", { repository: "web", launch })).data, { repository: "web", launch });
+  // Une liste écrite pour un dépôt ne bouge pas celle d'un autre.
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({ project: { ...PROJECT.project, repositories: { web: { repo: "o/web" }, api: { repo: "o/api" } } } }));
+  assert.deepEqual((await call("launch.write", { repository: "api", launch: other })).data, { repository: "api", launch: other });
+  assert.deepEqual((await call("launch.read", { repository: "web" })).data, { repository: "web", launch });
+  assert.deepEqual((await call("launch.write", { repository: "web", launch: null })).data, { repository: "web", launch: null });
+  assert.deepEqual((await call("launch.read", { repository: "api" })).data, { repository: "api", launch: other });
   writeFileSync(join(home, "agent-forge", "launch.json"), "{ not json");
-  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).error?.code, "internal");
+  assert.equal((await call("launch.read", { repository: "web" })).error?.code, "internal");
+});
+// Raison 2 : un dépôt que le projet ne déclare pas n'a pas de liste à lire ni à écrire ; une console d'avant, qui n'en
+// nomme pas, est refusée sans rien écrire (jamais la liste d'un autre dépôt).
+test("launch.read and launch.write refuse a repository the project does not declare, or none at all", async () => {
+  const launch = { setup: [], services: [{ name: "web", run: "pnpm dev" }] };
+  const call = (verb: string, params: object) => rpc(project(inControl()), { v: 1, verb, params });
+  assert.equal((await call("launch.read", { repository: "nowhere" })).error?.code, "not-found");
+  assert.equal((await call("launch.write", { repository: "nowhere", launch })).error?.code, "not-found");
+  assert.equal((await call("launch.read", {})).error?.code, "usage");
+  assert.equal((await call("launch.write", { launch })).error?.code, "usage");
+  assert.deepEqual((await call("launch.read", { repository: "web" })).data, { repository: "web", launch: null }); // nothing written
 });
 // Raison 1 : un dossier hors du projet, une commande de plusieurs lignes, une page distante sont refusés.
 test("launch.write refuses what would run outside the project, over several lines, or open a remote page", async () => {
@@ -445,12 +462,12 @@ test("launch.write refuses what would run outside the project, over several line
     { url: "https://example.com:3000" }, { url: "http://localhost.example.com:3000" }, { url: "file:///etc/passwd" },
     { name: " web" },
   ]) {
-    const a = await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [{ ...service, ...bad }] } } });
+    const a = await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { repository: "web", launch: { setup: [], services: [{ ...service, ...bad }] } } });
     assert.equal(a.error?.code, "usage", JSON.stringify(bad));
   }
-  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [] } } })).error?.code, "usage");
-  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [service, service] } } })).error?.code, "usage");
-  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null }); // nothing written
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { repository: "web", launch: { setup: [], services: [] } } })).error?.code, "usage");
+  assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { repository: "web", launch: { setup: [], services: [service, service] } } })).error?.code, "usage");
+  assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read", params: { repository: "web" } })).data, { repository: "web", launch: null }); // nothing written
 });
 test("pilot.start with fresh starts a new session at rest, and on a working Pilot asks first: no cut without `cut`", async () => {
   const f = pilotUp();
