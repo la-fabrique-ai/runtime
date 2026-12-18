@@ -32,7 +32,7 @@ import { pendingReviews, type Review } from "../../../../shared/src/ticket/depos
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, notRunChecks, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { sharedLine } from "./overlap.ts";
-import { examOf, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
+import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -991,7 +991,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Avant lui (T-74.3) : une pile livrée dont les commits ont été re-signés reprend d'abord les commits signés ;
   // le contrôle d'ancienneté lit alors des branches alignées, et ne replace pas ce qui n'a qu'un autre identifiant.
   await alignShipped(tickets, host, report);
-  await settleRechecks(tickets, host, executors, report, now());
+  await settleRechecks(tickets, host, executors, report, now(), held);
   await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams);
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
@@ -1047,7 +1047,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
-    const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
+    const holdFirst = q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket));
+    let stale = staleIndex(states, holdFirst);
+    // Renvoyé en QA par une note de retour (geste de l'humain, examen « à replacer », arrêt entre le statut et le
+    // replacement) : la première branche en retard est replacée même si l'hôte la dit `current` (elle se rejoue
+    // sans conflit), sinon la QA repartirait sur les mêmes commits.
+    if (stale < 0 && !holdFirst && states[0]?.behind === true && replayPending((await tickets.listComments({ ticket: q.ticket.id })).comments)) stale = 0;
     // Un replacement dont la réponse s'est perdue est repris avant tout : s'il va à un agent, ne tient
     // pas ou attend, la QA ne part pas sur cette pile ce tour-ci.
     if (stale < 0 && !settled.has(q.ticket.id)) {
@@ -2518,7 +2523,7 @@ async function onRecheckDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
 // ticket qui en est sorti (correctifs, annulation), ou un agent qui ne rend rien, libère l'exécuteur ; sans
 // verdict, « à replacer ».
 export const RECHECK_MAX_MS = 20 * 60_000;
-async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number): Promise<void> {
+async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number, held: Set<string>): Promise<void> {
   for (const ex of executors) {
     const m = ex.mission;
     if (!m || m.kind !== "recheck") continue;
@@ -2527,6 +2532,7 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
       if (status !== "human-review" && status !== "pr-review") {
         await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
+        held.delete(m.subtask);
         continue;
       }
       // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
@@ -2542,6 +2548,8 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
         await noteResult(tickets, m.ticket, ex.name, "none", "");
         await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
+        // Libérée avant `watchStacks` : le replacement de ce tour ne la trouve plus tenue.
+        held.delete(m.subtask);
       }
     } catch (e) {
       if (e instanceof HostError) { say(report, "host-error", `${m.ticket}: recheck on ${ex.name}: ${e.message}`); continue; }
