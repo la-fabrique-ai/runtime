@@ -47,9 +47,12 @@ mid-write (`index.lock`, `HEAD.lock`, `config.lock`, `shallow.lock`, `packed-ref
 and the `*.lock` under `refs/`, in the clone's `.git`, its submodules and its worktrees),
 but only when no git runs in the executor, and it follows no link. It writes what it
 removed in the journal and in a `[forge host]` note on the ticket. Forge itself runs short
-`git status` reads in an executor (the console, `forge team status`, the orchestrator), so
-the host looks again, for about 2 seconds (4 looks, 0.5 s apart; never more than 3 seconds of waiting plus the look in progress, which is cut after 8 seconds), before it concludes that a git runs. This wait happens while the host serves one command at a time, so it is kept short. A git that
-is still there and is older than 10 seconds is not a read by forge (a read is cut after 8
+`git status` reads in an executor (the orchestrator's turn, `forge team status`; the console
+does not read clones), so the host looks again, for about 2 seconds (4 looks, 0.5 s apart;
+never more than 3 seconds of waiting plus the look in progress, which is cut after 8
+seconds), before it concludes that a git runs. This wait happens while the host serves one
+command at a time, so it is kept short. A git that is still there and is older than 10
+seconds is not a read by forge (a read is cut after 8
 seconds): the refusal says `a git is still running … for more than 10 s`, nothing is touched,
 and it counts against the executor: wait for it to end, or stop it
 (`incus exec <executor> -- pkill -u 1001 git`). A young git that is still there at the last look
