@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createContext } from "../../shared/src/system/context.ts";
 import {
   authorityKey, certificateServes, ensureHostCertificate, trustAuthority,
-  distrustAuthority,
+  distrustAuthority, writeCertificateVars, certificateVarsPath,
 } from "../src/services/install/host-cert.ts";
 import { forgeKeyPath, knownHostsPath, type LaptopHost } from "../src/services/host/state.ts";
 
@@ -164,4 +164,51 @@ test("an address that ssh would read as a pattern or a list is never signed nor 
       assert.equal(trustAuthority(host), "no key");
     }
   } finally { r.stop(); }
+});
+
+// Règle 6 (un bug qui est arrivé, T-73) : ssh-keygen écrit en commentaire le chemin du fichier qu'il signe ; sur
+// macOS ce chemin est celui d'un dossier temporaire à barres obliques, et la règle d'Ansible refusait la ligne.
+// Le chemin réel : un vrai ssh-keygen signe, `writeCertificateVars` écrit le fichier que `-e @` lit, et un vrai
+// ansible-playbook passe la valeur à la règle du rôle forge_users (lue dans host_certificate.yml, non copiée).
+function ansibleAccepts(varsFile: string, dir: string): { code: number; out: string } {
+  const tasks = readFileSync(new URL("../../host/ansible/roles/forge_users/tasks/host_certificate.yml", import.meta.url), "utf8");
+  const rule = /^\s+- (forge_host_certificate is match\(.*\))$/m.exec(tasks)?.[1];
+  assert.ok(rule, "the certificate rule is in host_certificate.yml");
+  const pb = join(dir, "rule.yml");
+  writeFileSync(pb, JSON.stringify([{ hosts: "localhost", connection: "local", gather_facts: false,
+    tasks: [{ name: "rule", "ansible.builtin.assert": { that: [rule] } }] }]));
+  try {
+    const out = execFileSync("ansible-playbook", ["-i", "localhost,", pb, "-e", `@${varsFile}`], { env: { ...process.env, ANSIBLE_LOCALHOST_WARNING: "False" }, stdio: "pipe" });
+    return { code: 0, out: out.toString() };
+  } catch (e) {
+    const x = e as { status: number; stdout: Buffer };
+    return { code: x.status, out: x.stdout.toString() };
+  }
+}
+
+for (const route of ["signed", "kept"] as const) {
+  test(`a certificate whose comment is a path (${route}) reaches forge_host_certificate as type and blob only, and the host's rule accepts it`, async () => {
+    const r = rig();
+    try {
+      const host = hostOf(r, "login-ed25519");
+      pinHostKey(r, host);
+      const ctx = createContext();
+      // The workstation's temporary directory, as on macOS: a path with slashes.
+      const first = await ensureHostCertificate(ctx, host, NOW);
+      assert.equal(first.status, "signed");
+      assert.match((first as { certificate: string }).certificate, / \/\S+$/, "ssh-keygen commented the certificate with a path");
+      const res = route === "signed" ? first : await ensureHostCertificate(ctx, host, NOW);
+      assert.equal(res.status, route);
+      const vars = JSON.parse(readFileSync(writeCertificateVars(host.name, (res as { certificate: string }).certificate), "utf8"));
+      assert.match(vars.forge_host_certificate, /^ssh-ed25519-cert-v01@openssh\.com [A-Za-z0-9+/=]+$/);
+      assert.equal(ansibleAccepts(certificateVarsPath(host.name), r.dir).code, 0);
+    } finally { r.stop(); }
+  });
+}
+
+test("the host's rule still refuses a certificate carrying a path comment", () => {
+  const d = mkdtempSync(join(tmpdir(), "forge-hc-"));
+  const vars = join(d, "v.json");
+  writeFileSync(vars, JSON.stringify({ forge_host_certificate: "ssh-ed25519-cert-v01@openssh.com AAAA /tmp/x/key.pub" }));
+  assert.notEqual(ansibleAccepts(vars, d).code, 0);
 });

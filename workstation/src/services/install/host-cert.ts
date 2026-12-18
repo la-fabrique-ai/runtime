@@ -171,9 +171,12 @@ export async function ensureHostCertificate(ctx: Context, host: LaptopHost, now:
 }
 
 // The Ansible variables of a certificate, all of it public. Returns the file `-e @` reads.
+// Only the type and the blob leave the workstation, for a certificate just signed as for one kept:
+// ssh-keygen writes the path of the file it signed as the comment (a temporary directory, slashes
+// included), and what it puts there is no business of the host's, whose rule stays strict (T-73).
 export function writeCertificateVars(name: string, certificate: string): string {
   const path = certificateVarsPath(name);
-  writePrivate(path, JSON.stringify({ forge_host_certificate: certificate }) + "\n");
+  writePrivate(path, JSON.stringify({ forge_host_certificate: keyOf(certificate) }) + "\n");
   return path;
 }
 
