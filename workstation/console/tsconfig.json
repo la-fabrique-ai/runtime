@@ -18,6 +18,7 @@
   },
   "include": [
     "screen/**/*.ts",
+    "trial/**/*.ts",
     "herdr-types/gpui-kit.d.ts"
   ]
 }
