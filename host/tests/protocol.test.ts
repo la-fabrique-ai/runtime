@@ -6,7 +6,9 @@ import { answerLine, type RpcDeps } from "../src/workstation-api/server.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { declaredCapabilities } from "../src/workstation-api/capabilities.ts";
 import { join } from "node:path";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
@@ -52,9 +54,33 @@ const deps: RpcDeps = { handlers: HANDLERS, project: () => someProject, commit: 
 const line = async (input: unknown, over: Partial<RpcDeps> = {}) =>
   JSON.parse(await answerLine(fakeContext(), typeof input === "string" ? input : JSON.stringify(input), { ...deps, ...over }));
 
-test("hello answers the protocol, the commit and the verbs, without a project", async () => {
+test("hello answers the protocol, the commit, the verbs and the declared capabilities, without a project", async () => {
   const a = await line({ v: 1, verb: "hello" }, { project: () => null, commit: () => "abc" });
-  assert.deepEqual(a, { v: 1, ok: true, data: { protocol: 1, commit: "abc", verbs: Object.keys(VERBS) } });
+  assert.deepEqual(a, { v: 1, ok: true, data: { protocol: 1, commit: "abc", verbs: Object.keys(VERBS), capabilities: await declaredCapabilities() } });
+  assert.ok(a.data.capabilities.includes("studio.write"));
+});
+test("hello carries the commit's date when the host knows it, and omits the field otherwise", async () => {
+  const known = await line({ v: 1, verb: "hello" }, { commit: () => "abc", commitDate: () => "2026-12-17T10:00:00+01:00" });
+  assert.equal(known.data.commitDate, "2026-12-17T10:00:00+01:00");
+  assert.equal(Object.hasOwn((await line({ v: 1, verb: "hello" })).data, "commitDate"), false);
+});
+test("the client's schema reads hello with and without the optional fields", () => {
+  const without = { protocol: 1, commit: null, verbs: ["hello"] };
+  assert.equal(VERBS.hello.result.safeParse(without).success, true);
+  const withThem = VERBS.hello.result.safeParse({ ...without, capabilities: ["a.b", "unknown.to-this-client"], commitDate: "2026-12-17T10:00:00Z", later: 1 });
+  assert.equal(withThem.success, true);
+  assert.equal(VERBS.hello.result.safeParse({ ...without, capabilities: "studio.write" }).success, false);
+});
+// A capability is declared beside its code; the list is assembled, never central.
+test("capabilities are assembled from the declaring files, sorted and without duplicates", async () => {
+  const root = mkdtempSync(join(tmpdir(), "caps-"));
+  mkdirSync(join(root, "a"));
+  writeFileSync(join(root, "a", "x.capabilities.ts"), 'export const CAPABILITIES = ["b.two", "a.one"];\n');
+  writeFileSync(join(root, "y.capabilities.ts"), 'export const CAPABILITIES = ["a.one", "c.three-x"];\n');
+  writeFileSync(join(root, "other.ts"), 'export const CAPABILITIES = ["ignored.x"];\n');
+  assert.deepEqual(await declaredCapabilities(root), ["a.one", "b.two", "c.three-x"]);
+  writeFileSync(join(root, "z.capabilities.ts"), 'export const CAPABILITIES = ["Bad Name"];\n');
+  await assert.rejects(declaredCapabilities(root), /not a capability name/);
 });
 // The agents' settings live on the host, project or not (forge agents before forge project): only
 // hello and the agents' verbs answer without one.

@@ -2,9 +2,14 @@
 import { PROTOCOL } from "../../../shared/src/workstation-api/envelope.ts";
 import { VERBS } from "../../../shared/src/workstation-api/verbs.ts";
 import type { Handlers } from "./server.ts";
+import { hostCapabilities } from "./capabilities.ts";
 
 // Ce que rend hello : ni projet ni état, seulement ce que ce forge sait de lui-même.
-export const helloData = (commit: string | null) => ({ protocol: PROTOCOL as 1, commit, verbs: Object.keys(VERBS) });
+// `capabilities` et `commitDate` sont optionnels pour le poste (un hôte plus ancien ne les rend pas) ;
+// la date est omise quand l'hôte ne la connaît pas (un checkout). La liste décrit, elle n'autorise rien.
+export const helloData = async (commit: string | null, commitDate: string | null = null) => ({
+  protocol: PROTOCOL as 1, commit, ...(commitDate === null ? {} : { commitDate }), verbs: Object.keys(VERBS), capabilities: await hostCapabilities(),
+});
 
 // Chaque module de handlers est chargé au premier verbe qui en a besoin : un `hello` ou une lecture
 // ne charge pas le reste (docs/reading.md, « Cost of a call »).

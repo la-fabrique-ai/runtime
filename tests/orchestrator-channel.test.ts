@@ -132,6 +132,50 @@ test("Review Focus 3: write-mission on a spec ticket is read back by mission; on
   assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
 });
 
+test("write-mission refuses a spec whose required checks do not read, and keeps the file as it was", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec\n" });
+  for (const bad of ["## Vérifications à faire\n- V1 [équipe] a\n", "## Vérifications exigées\n- V1 [dev] a\n", "## Autre\n- V1 [équipe] a\n"]) {
+    refusal(await ask(d, { op: "write-mission", id, file: "spec", text: bad }), "refused", /required checks/);
+  }
+  assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec\n", answers: null, split: null } });
+  assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "## Vérifications exigées\n- **V1** [equipe] a\n" }), { ok: true });
+});
+
+test("write-mission accepts a spec that weakens a required check, and writes the trace note", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  const w = (text: string) => ask(d, { op: "write-mission", id, file: "spec", text });
+  const notes = async () => (await tickets.listComments({ ticket: id })).comments.filter((c) => c.text.startsWith("[forge checks] spec changed:"));
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [équipe] c\n");
+  assert.equal((await notes()).length, 0);
+  // Tightening and adding are not reported.
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [équipe] c\n- V4 [humain] d\n");
+  assert.equal((await notes()).length, 0);
+  assert.deepEqual(await w("## Vérifications exigées\n- V1 [humain] a\n- V3 [équipe] c\n- V4 [humain] d\n"), { ok: true });
+  const [n] = await notes();
+  assert.match(n!.text, /V1 weakened[^\n]*\n- V2 removed/);
+});
+
+test("a weakening written in human-review enters the review report already filed (once, even replayed)", async () => {
+  const { d, tickets } = await setup();
+  const id = await fresh(tickets);
+  await ask(d, { op: "open", id });
+  const w = (text: string) => ask(d, { op: "write-mission", id, file: "spec", text });
+  await w("## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n");
+  await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text: "[forge review] " + id + "\n\n## Needs your attention\n\nNothing was reported.\n\n## What was done\n\nx\n" });
+  await tickets.setTicketStatus({ id, status: "human-review" });
+  await w("## Vérifications exigées\n- V1 [équipe] a\n");
+  await w("## Vérifications exigées\n- V1 [équipe] a\n");
+  const reviews = (await tickets.listComments({ ticket: id })).comments.filter((c) => c.text.startsWith("[forge review]"));
+  const last = reviews.at(-1)!.text;
+  assert.match(last, /## Needs your attention\n\n- \[forge checks\] spec changed:\n  - V2 removed/);
+  assert.ok(last.includes("## What was done\n\nx"));
+});
+
 const STACK = [{ repository: "web", title: "T one", text: "one" }, { repository: "api", title: "T two", text: "two" }, { repository: "web", title: "T three", text: "three" }];
 
 test("create-stack: ranks 1, 2, 3, positions 1, 1, 2, all ready, ticket dev", async () => {
@@ -188,6 +232,18 @@ test("answer-request writes the answer, ending with a newline (#197)", async () 
   assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: "1", text: "50" }), { ok: true });
   assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0].answer, "50\n");
   assert.equal((await ask(d, { op: "answer-request", id: "T-1", request: "1", text: "60" })).ok, false);
+});
+
+// Règle 1 : le Pilote ne dispense pas, la demande des vérifications est celle de l'humain.
+test("answer-request refuses the required-checks request, which only the human answers", async () => {
+  const { d, tickets } = await setup();
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge checks] Required checks not done:\n- V1 [équipe] t\n", context: "required checks" });
+  const r = await ask(d, { op: "answer-request", id: "T-1", request: q.id, text: "Dispense: all" });
+  assert.equal(r.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
+  // Une demande de développeur qui en copie la première ligne reste une demande ordinaire.
+  const other = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge checks] Required checks not done:\nx" });
+  assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
 });
 
 // T-1 en revue : A (T-1.1) et B (T-1.2) finies, dans web.
@@ -1237,4 +1293,20 @@ test("cancel-subtask: a fix under way, cancelled alone or with its target, leave
   const notes = await kept();
   assert.equal(notes.length, 1);
   assert.ok(notes[0]!.text.includes(second.id) && notes[0]!.text.includes("stay on the branch"));
+});
+
+// #380 : la liste dit combien de preuves restent à l'humain, jusqu'à ce que le Pilote les dise faites.
+test("tickets says how many proofs a ticket in human-review still leaves to the human", async () => {
+  const { d, tickets } = await reviewed();
+  const count = async () => ((await ask(d, { op: "tickets" })) as unknown as { tickets: { id: string; proofsLeft: number }[] }).tickets.find((t) => t.id === "T-1")!.proofsLeft;
+  assert.equal(await count(), 0);
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: "[forge proofs] 2 left for the human\n- V3: a key — à essayer : sign\n- V4: a host\n" });
+  assert.equal(await count(), 2);
+  await tickets.addComment({ ticket: "T-1", author: "pilot", kind: "note", text: "[forge proofs] done V3" });
+  assert.equal(await count(), 1);
+  // Look-alikes count for nothing: a list by another author, a "done" line by anyone but the Pilot.
+  await tickets.addComment({ ticket: "T-1", author: "pilot", kind: "note", text: "[forge proofs] 9 left for the human\n- V1: x\n" });
+  await tickets.addComment({ ticket: "T-1", author: "a", kind: "note", text: "[forge proofs] done all" });
+  await tickets.addComment({ ticket: "T-1", author: "peer", kind: "note", text: "[forge proofs] abandoned all" });
+  assert.equal(await count(), 1);
 });

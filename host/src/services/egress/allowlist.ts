@@ -2,6 +2,9 @@
 // `forge setup` to the proxy as squid `dstdomain` entries. Validation is
 // strict: a line squid would read differently from what the user meant (an
 // uppercase name, a port, a wildcard) must stop forge, never be ignored.
+// This list is a security boundary: a strict container reaches nothing
+// outside it. Any change to it carries the security-reviewer's verdict line in
+// the PR description.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";

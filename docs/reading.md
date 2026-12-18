@@ -223,6 +223,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
+| `proofsLeft` | integer | the proofs only the human can make that the ticket still leaves to them (a `[humain]` line of the spec's required checks, listed by the orchestrator when the ticket enters `human-review`), until the human says them done or abandoned; `0` when none. Absent from an older host: read it as `0` |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait, and 0 on a cancelled or done ticket (the review is closed); absent from an older host |
 | `pendingWait` | string or `null` | what those fixes wait for: `replacement` (a rebase not finished), `development` (the current development), `qa` (the QA delay), `answer` (the human's answer to a request), `creation` (the ticket is in review: the next orchestrator turn creates them) or `closed` (the ticket is cancelled or done); `null` when no review is deposited; absent from an older host |
@@ -252,7 +253,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained` and `startsFrom` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom` and `proofsLeft` are absent from an older host's answer.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -266,7 +267,7 @@ the rest. A problem's `code` is absent from an older host's answer.
 |---|---|
 | `branch-missing` | the repository has no commit, or not its base branch: push it, then `forge sync` |
 | `repository-refresh` | the host could not refresh a repository with its deploy key: check the key (`forge project`) or run `forge sync` |
-| `executor-failing` | the host could not prepare an executor's clone (a git still running there, a git that timed out, a lock it could not clear). The mission went to another executor; after three missions in a row the executor is set aside for 15 minutes (one line for the executor, none per ticket) and then gets a single trial mission. The text says what to do: wait for the git to end, or clear the clone by hand, then wait for its trial mission |
+| `executor-failing` | the host could not prepare an executor's clone (a git running there for more than 10 seconds, a git that timed out, a lock it could not clear; a young git that may be a read by forge is not counted and sets nothing aside; 3 such cuts in a row on one executor give one line, still without setting it aside). The mission went to another executor; after three missions in a row the executor is set aside for 15 minutes (one line for the executor, none per ticket) and then gets a single trial mission. The text says what to do: wait for the git to end, or clear the clone by hand, then wait for its trial mission |
 | `executor-down` | a free executor whose state is unknown gets no mission: `forge team up`, then `forge team status` |
 | `session-blocked` | an agent waits for an answer on its screen: `hc read <machine>/agent` |
 | `session-silent` | a session announces nothing for minutes: read its screen |
@@ -283,6 +284,17 @@ the rest. A problem's `code` is absent from an older host's answer.
 | `other` | none of the above |
 
 The list is open: a console reads a code it does not know as `other`.
+
+**Clone reads are kept for 5 seconds.** The host reads a free executor's clones with
+one `git status` each (for the orchestrator's `status` and for `forge team status`). A
+clone read clean less than 5 seconds ago is served again, and a read already running is
+shared, so a caller waits no longer than its own read would. The kept value lives in the memory
+of one host program: the orchestrator's calls share it, while `forge team status`, which runs
+as its own program, always reads again.
+Only `clean` is kept; a dirty or unreadable clone is read again. A mission's preparation,
+its hand-in (`done`, `ask`) and a release never use a kept value: they read the real state.
+No field is added to the protocol: the age of a kept value stays inside the host, and a
+reader that sees a free executor's state sees at most a 5-second-old `clean`.
 
 ### `forge sync --json`
 
@@ -338,13 +350,17 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "actions": [{"verb": "request.answer", "params": {"request": 2}}]}
 ```
 
-- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before): what needs the human first, then what was done, then what was verified, assembled from the sections of the agents' reports. `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning (a fix updates its target's). Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
+- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before), the same whether the QA's verdict or the human's dispensation of a required check let it in: the proofs only the human can make first (`## Proofs left for you`, when the spec lists any), then what needs the human, then what was done, then what was verified, assembled from the sections of the agents' reports. `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning. Since T-49 only a successful QA of the ticket writes them (one text per sub-task still to ship; a QA run again replaces them); the shape of `prProposals` is unchanged, and a fix has none of its own. Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
 - `actions`: what the ticket accepts now, each `{verb, params}`: a verb of the
   protocol and the parameters the ticket already gives (§4 of [the
   design](superpowers/specs/2026-12-06-host-rpc-design.md)), so that a screen
   never works the ticket's state machine out again.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
+- The proofs that stay for the human (`proofsLeft` in the list) are read from
+  `comments`: the orchestrator's note `[forge proofs] <n> left for the human`,
+  one `- V<n>: <text>` line each, and the Pilot's later `[forge proofs] done V3`
+  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head, in the review report too (its stored section is replaced by what is left now).
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, wait, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment
@@ -912,6 +928,12 @@ per request with the same `id`, in the order they finish. What a session never c
   input. At most 16 requests run at once; one more is refused (`refused`), not queued. The client closes first
   (45 s, 9 minutes, 180 requests) so that it never sends a line the host is closing on;
 - a request without an `id`, or that is not valid JSON, is refused alone: the session goes on.
+- a read that outlives its budget is answered `timeout` and frees its place (one of the 16), but the work behind it is
+  not cancelled: it may still run on the host until it ends, while another request takes the place. A session never
+  holds more than 16 answers pending, yet a run of slow reads can leave more than 16 handlers running for a while.
+  That costs time and memory, never a right: a session serves reads only, so a late handler writes nothing. The
+  session itself ends within 10 minutes, and the process stops with it. A one-shot `forge-host rpc` stops its
+  process as soon as it has written a `timeout`.
 
 A client whose session fails (an older host, SSH refused, the session cut with a read pending) sends the read again
 as a request of its own and does not try a session on that host for a minute: it costs nothing but the time. A

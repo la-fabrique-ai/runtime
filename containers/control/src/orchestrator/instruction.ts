@@ -233,7 +233,8 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
       "## What to do",
       "Your clone is on the top of the stack: it holds the whole ticket. Test it against the spec, as a user would: " +
         "run the project's checks, then exercise what the ticket changes. Change no file and commit nothing. " +
-        "Write your report as the qa skill says, then run: forge-team done --qa-report-file <file>",
+        "Write your report as the qa skill says, then run: forge-team done --qa-report-file <file> --report-file <report>, and for an ok add --pr-texts-file <file>, " +
+        "the title and description of each pull request of the stack (a ko leaves it out)",
       "",
     ].join("\n");
   const stack = q.subtasks.map((s) => `${s.id}: ${firstLine(s.text)}`).join("\n");

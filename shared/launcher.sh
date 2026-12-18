@@ -75,7 +75,8 @@ export FORGE_INVOKED_AS="${BASH_SOURCE[0]}"
 # en 0700, jamais un dossier partagé ; Node ne reprend une entrée que si le contenu du source est le même.
 # Le contrôle est positif : le dossier et chacun de ses parents jusqu'à la racine doivent se lire par stat,
 # appartenir à l'utilisateur ou à root, et n'être écrits ni par le groupe ni par les autres (sauf un parent
-# à bit collant que root possède, comme /tmp). Tout ce qui ne se prouve pas sûr ne coûte que le cache : le
+# à bit collant que root possède, comme /tmp ;
+# le bit collant se lit par `test -k`, car le %Lp de stat BSD le perd). Tout ce qui ne se prouve pas sûr ne coûte que le cache : le
 # programme tourne sans. Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris tel quel : il serait
 # un dossier que ce contrôle n'a pas vu.
 cache_dir_safe() {
@@ -93,7 +94,7 @@ cache_dir_safe() {
     [ "$owner" = "$(id -u)" ] || [ "$owner" = "0" ] || return 1
     if [ $((8#$mode & 8#022)) -ne 0 ]; then
       # écrit par d'autres : seul un parent collant de root (/tmp) est admis
-      [ "$dir" != "$start" ] && [ "$owner" = "0" ] && [ $((8#$mode & 8#1000)) -ne 0 ] || return 1
+      [ "$dir" != "$start" ] && [ "$owner" = "0" ] && [ -k "$dir" ] || return 1
     fi
     [ "$dir" = "/" ] && return 0
     dir="$(dirname -- "$dir")"

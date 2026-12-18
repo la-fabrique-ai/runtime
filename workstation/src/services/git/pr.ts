@@ -152,17 +152,23 @@ export async function replacePrText(ctx: Context, root: string, ownerRepo: strin
 }
 
 type CommitText = { subject: string; body: string };
-function formatCommits(branch: string, commits: CommitText[]): { title: string; body: string; several: boolean } {
-  if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body, several: false };
-  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n"), several: true };
+function formatCommits(branch: string, commits: CommitText[]): { title: string; body: string } {
+  // Without a sub-task title (no `about`), a lone commit gives its own subject.
+  if (commits.length === 1) return { title: printable(commits[0].subject), body: commits[0].body };
+  return { title: branch.replace(/^agent\//, ""), body: commits.map((c) => `- ${printable(c.subject)}`).join("\n") };
 }
 
-// The ticket line the mechanical text ends with, and the title of a several-commit pull request.
-function withAbout(d: { title: string; body: string; several: boolean }, about?: PrAbout): PrText {
+// The ticket line the mechanical text ends with, and its title: the sub-task's
+// (T-49), with the commits' subjects as the body; never a line of a report or a
+// path of the mission.
+function withAbout(d: { title: string; body: string }, about?: PrAbout, commits: CommitText[] = []): PrText {
   let { title, body } = d;
   if (about) {
     const text = prTitle(about.text);
-    if (d.several && text !== "") title = text;
+    if (text !== "") {
+      title = text;
+      if (commits.length > 0) body = commits.map((c) => `- ${printable(c.subject)}`).join("\n");
+    }
     const carries = about.carries ?? 1;
     body = `${body}${body === "" ? "" : "\n\n"}Ticket ${about.ticket}, pull request ${about.n} of ${about.total}, ` +
       `carrying ${carries} sub-task${carries === 1 ? "" : "s"}.`;
@@ -183,8 +189,8 @@ export async function mechanicalPrText(
     const [subject, body = ""] = c.split("\x1f");
     return { subject: subject.trim(), body: body.trim() };
   });
-  if (commits.length === 0) return withAbout({ title: branch.replace(/^agent\//, ""), body: "", several: false }, about);
-  return withAbout(formatCommits(branch, commits), about);
+  if (commits.length === 0) return withAbout({ title: branch.replace(/^agent\//, ""), body: "" }, about);
+  return withAbout(formatCommits(branch, commits), about, commits);
 }
 
 // Links open pull requests as a GitHub stack, bottom first, with the optional

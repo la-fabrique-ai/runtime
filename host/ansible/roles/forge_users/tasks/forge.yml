@@ -13,6 +13,15 @@
   register: forge_users_head
   changed_when: false
 
+- name: Read the date of the controller's HEAD  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: git -C "{{ forge_users_repo_root }}" show -s --format=%cI HEAD
+  delegate_to: localhost
+  become: false
+  run_once: true
+  register: forge_users_head_date
+  changed_when: false
+
 - name: Read whether the controller's checkout has uncommitted changes  # noqa: command-instead-of-module
   ansible.builtin.command:
     cmd: git -C "{{ forge_users_repo_root }}" status --porcelain
@@ -164,6 +173,16 @@
       ansible.builtin.copy:
         content: "{{ forge_users_sha }}\n"
         dest: "{{ forge_users_release }}.partial/COMMIT"
+        mode: "0644"
+        owner: root
+        group: root
+
+    # The commit's date (ISO 8601), for `hello` and the displays: a date is read
+    # in git, never kept in a file of the repository.
+    - name: Record the release's commit date
+      ansible.builtin.copy:
+        content: "{{ forge_users_head_date.stdout }}\n"
+        dest: "{{ forge_users_release }}.partial/COMMIT_DATE"
         mode: "0644"
         owner: root
         group: root

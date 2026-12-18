@@ -13,7 +13,7 @@
 import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
-import { prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
+import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
 import { pushedNote } from "../services/project/pushed.ts";
 import { randomUUID } from "node:crypto";
@@ -31,7 +31,7 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, QaReport, SessionState, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
@@ -80,6 +80,10 @@ export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 
 // La mission tenue par un exécuteur : le JSON d'une HeldMission, absent quand il est libre.
 export const MISSION_KEY = "user.forge.mission";
+// La pile à livrer d'une mission de QA (T-49) : les sous-tâches dont la QA doit déposer le
+// texte de la pull request, en JSON ; posée à l'assign, retirée avec la mission. L'hôte ne
+// tient pas la pile des tickets : c'est l'orchestrateur qui la donne, et `done` la lit.
+export const QA_SHIPS_KEY = "user.forge.qa-ships";
 
 export type MissionRequest =
   | { op: "status" }
@@ -212,7 +216,7 @@ function parseSeenBranches(v: unknown): { repository: string; branch: string }[]
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
   // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs"]);
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -238,8 +242,19 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
   return {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
-    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs),
+    files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs), ships: parseShips(v.ships, m.kind, m.ticket),
   };
+}
+
+// La pile à livrer d'une QA : des sous-tâches du ticket, une fois chacune ; seule une QA en a.
+function parseShips(v: unknown, kind: string, ticket: string): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (kind !== "qa") throw new ForgeError("assign: mission.ships goes with a QA mission only");
+  if (!Array.isArray(v) || v.length > PR_TEXTS_MAX || new Set(v).size !== v.length ||
+    !v.every((x) => isSubtaskId(x) && x.slice(0, x.indexOf(".")) === ticket)) {
+    throw new ForgeError(`assign: mission.ships must be a list of at most ${PR_TEXTS_MAX} different sub-tasks of ${ticket}`);
+  }
+  return v as string[];
 }
 
 // Les chemins des briefs d'une mission : 0 à 50, chacun `<jeu>/<chemin>`.
@@ -482,7 +497,7 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs"]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -521,7 +536,44 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
-  return { verdict: v.verdict, defects, ran };
+  return { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+}
+
+// Les textes de pull request d'une QA réussie (T-49) : un titre d'une ligne et
+// une description par sous-tâche de ce ticket, une fois chacune, dans les bornes
+// de `forge ship` ; l'hôte ne juge ni la langue ni le contenu. Un ko n'en porte
+// aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, `handBack` le
+// vérifie au done contre la pile de la mission (`ships`) ; l'orchestrateur le revérifie à la réception.
+const PR_TITLE_MAX = 200;
+const PR_BODY_MAX = 20_000;
+const PR_TEXTS_MAX = 50;
+function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[]): PrText[] {
+  if (verdict === "ko") {
+    if (v !== undefined && !(Array.isArray(v) && v.length === 0)) throw new ForgeError("done: qa.prs: a ko report writes no pull request text");
+    return [];
+  }
+  const fix = "give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>";
+  if (!Array.isArray(v) || v.length === 0) throw new ForgeError(`done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; ${fix}`);
+  if (v.length > PR_TEXTS_MAX) throw new ForgeError(`done: qa.prs holds at most ${PR_TEXTS_MAX} texts`);
+  const seen = new Set<string>();
+  return (v as unknown[]).map((t, i) => {
+    const where = `qa.prs[${i}]`;
+    if (!isObj(t)) throw new ForgeError(`done: ${where} must be an object`);
+    unknownFields(`done: ${where}`, t, ["subtask", "title", "body"]);
+    const { subtask, title, body } = t;
+    if (!isSubtaskId(subtask) || subtask.slice(0, subtask.indexOf(".")) !== ticket) throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
+    if (seen.has(subtask)) throw new ForgeError(`done: ${where}: ${subtask} has two texts: the QA of the ticket gives one`);
+    seen.add(subtask);
+    if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
+    if (/^\s*(#|title:)/i.test(title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
+    if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
+    checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
+    if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    if ([...body].length > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
+    checkText(body, PR_BODY_MAX * 4, `${where}.body`, secrets);
+    return { subtask, title, body };
+  });
 }
 
 // ---------------------------------------------------------------- l'état tenu
@@ -847,6 +899,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
 export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS, hostMemory?: number): Promise<string[]> {
+  forgetCloneStates(to);
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -926,6 +979,12 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   }
   await mustSucceed("record the mission",
     inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
+  if (m.kind === "qa" && m.ships !== undefined) {
+    await mustSucceed("record the stack of the QA",
+      inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
+  } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+  }
   // Claude Code reçoit l'id de sa conversation ; une autre session (Codex, OpenCode) laisse sa
   // marque sans id, pour qu'un passage ne prenne jamais la consommation d'une session d'avant.
   const sessionId = profile.agent === "claude" ? randomUUID() : null;
@@ -941,6 +1000,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     // Une session qui ne démarre pas ne laisse pas l'exécuteur marqué occupé,
     // ni des briefs copiés à moitié.
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
     await resetMissionFiles(ctx, to).catch(() => {});
     throw e;
   }
@@ -998,15 +1058,55 @@ export function boundedNames(names: string[]): string[] {
 // précédente est finie, et un `ps` le vérifie juste avant), donc un verrou de git est orphelin et se retire. Un git
 // qui tourne, ou une sonde sans réponse, ne retire rien : la préparation échoue
 // avec ce motif, et la mission va à un autre exécuteur.
-export async function clearStaleLocks(ctx: Context, to: string, repository: string): Promise<string[]> {
-  const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "comm="], { timeoutMs: STATUS_MS });
-  if (ps.timedOut || ps.code !== 0) {
-    throw new CloneFault(`${to}: cannot tell whether a git runs there (ps failed or did not answer), so no git lock is cleared: look at ${to} with forge team status, then retry`);
-  }
-  const running = ps.stdout.split("\n").map((l) => l.trim()).filter((c) => /^git(-|$)/.test(c));
-  if (running.length > 0) {
-    throw new CloneFault(`a git is still running in ${to} (${[...new Set(running)].join(", ")}): nothing is touched; ` +
-      `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
+//
+// Les lectures de forge (`cloneStates`) lancent un `git status` dans l'exécuteur, depuis
+// plusieurs programmes de l'hôte : le garde ne les connaît ni par un nom ni par un argument
+// (l'agent les imiterait), ni par une mémoire d'un seul programme. Il se fonde sur ce qu'une
+// lecture ne peut pas faire : durer. Chaque git porte son âge (`etimes`, lu par `ps` dans
+// l'exécuteur, que l'agent ne règle pas) ; une lecture est coupée au plus tard à
+// STATUS_MS, donc un git plus vieux que READ_GIT_MAX_S est un vrai git : refus tout de suite,
+// compté contre l'exécuteur, conseil d'attendre ou d'arrêter. Un git plus jeune peut être
+// une lecture, ou le git d'un agent : rien n'est retiré tant qu'il tourne, mais le garde
+// regarde de nouveau, `looks` fois à `everyMs`, et ne conclut qu'à un instant sans git.
+// Toujours un git jeune au bout : refus « sans doute une lecture de forge », qui ne met
+// pas l'exécuteur de côté. Le garde tourne sous `exclusive()` et sous le verrou de mission : tout
+// `done`, `ask`, `release` et `replace` des autres exécuteurs attend pendant qu'il regarde. L'attente est
+// donc courte et bornée dans le temps : au plus `looks` regards espacés de `everyMs`, et jamais plus de
+// looks × everyMs × 1,5 de pause plus le dernier `ps` en cours (STATUS_MS) : 2 s de regards et 3 s de
+// borne en temps avec GUARD_LOOK, 11 s au pire (un `ps` qui n'ose pas répondre), contre 10 à 23 s avant.
+// Un git jeune encore là au bout est un refus qui ne coûte rien à l'exécuteur : mieux vaut le dire vite
+// que bloquer les autres. Un verrou n'est jamais retiré sous un git vu.
+export const GUARD_LOOK = { looks: 4, everyMs: 500 };
+export async function clearStaleLocks(
+  ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number } = GUARD_LOOK,
+): Promise<string[]> {
+  // Un `ps` lent ne rallonge pas l'attente : passé ce délai, le regard en cours est le dernier.
+  const started = Date.now();
+  const until = started + look.looks * look.everyMs * 1.5;
+  for (let i = 0; ; i++) {
+    const ps = await execAsAgentArgv(ctx, to, ["ps", "-u", "1001", "-o", "etimes=", "-o", "comm="], { timeoutMs: STATUS_MS });
+    if (ps.timedOut || ps.code !== 0) {
+      throw new CloneFault(`${to}: cannot tell whether a git runs there (ps failed or did not answer), so no git lock is cleared: look at ${to} with forge team status, then retry`);
+    }
+    // Un git sans âge lisible compte pour vieux : dans le doute, un vrai git.
+    const gits = ps.stdout.split("\n").map((l) => /^\s*(\d+)\s+(.*?)\s*$/.exec(l) ?? [l, "", l.trim()])
+      .map((m) => ({ age: m[1] === "" ? Infinity : Number(m[1]), comm: m[2] ?? "" }))
+      .filter((g) => /^git(-|$)/.test(g.comm));
+    if (gits.length === 0) break;
+    const names = [...new Set(gits.map((g) => g.comm))].join(", ");
+    if (gits.some((g) => g.age > READ_GIT_MAX_S)) {
+      throw new CloneFault(`a git is still running in ${to} (${names}) and has been for more than ${READ_GIT_MAX_S} s, longer than a read by forge lasts: nothing is touched; ` +
+        `wait for it to end, or stop it (incus exec ${to} -- pkill -u 1001 git), then retry`);
+    }
+    const byTime = i + 1 < look.looks && Date.now() >= until;
+    if (i + 1 >= look.looks || byTime) {
+      const seen = byTime
+        ? `still there after ${Math.round((Date.now() - started) / 1000)} s, the time the guard may wait`
+        : `seen ${look.looks} times in ${Math.round(look.looks * look.everyMs / 1000)} s`;
+      throw new CloneFault(`${PROBABLY_A_READ}: a git (${names}) started less than ${READ_GIT_MAX_S} s ago keeps running in ${to}, ` +
+        `${seen}: nothing is touched, the next try looks again`);
+    }
+    await new Promise((res) => setTimeout(res, look.everyMs));
   }
   const dir = cloneDir(repository);
   const r = await execAsAgentArgv(ctx, to, ["node", "-e", LOCK_SCRIPT, dir], { timeoutMs: STATUS_MS });
@@ -1046,6 +1146,8 @@ export const INCUS_MS = 30_000;
 // (host-client.ts), le reste de l'assign doit y tenir.
 export const VM_START_MS = 60_000;
 export const STATUS_MS = 8_000;
+// Un git de lecture vit au plus STATUS_MS (`timeout` le coupe avant) : au-delà, ce n'est pas une lecture.
+export const READ_GIT_MAX_S = Math.ceil(STATUS_MS / 1000) + 2;
 // La liste des instances de `status` : un hôte chargé la sert lentement, et le
 // reste de la réponse (STATUS_MS) doit tenir dans les 30 s de l'orchestrateur.
 const LIST_MS = 20_000;
@@ -1099,13 +1201,52 @@ const changeCount = (stdout: string) => stdout.split("\n").filter((l) => l.trim(
 // L'état de chaque clone d'un exécuteur, un `git status` par clone, en
 // parallèle, chacun avec son délai : ce que `status` (l'API) et `forge team
 // status` lisent d'un exécuteur libre.
+//
+// Un clone lu propre il y a moins de CLONE_STATE_TTL_MS resert, avec son âge (`ageMs`,
+// absent d'une lecture fraîche), à tous les appelants de l'hôte : le tour de l'orchestrateur,
+// ses gestes d'événements et `forge team status` ne lancent qu'un `git status` par clone et
+// par fenêtre. Seul « propre » se garde (un clone sale ou illisible se relit), et une
+// lecture déjà en cours se partage (son appelant attend donc au plus ce que la lecture
+// attend : tous lisent avec STATUS_MS, le délai du poste). `fresh` lit toujours l'état réel : un rendu
+// (`done`, `ask`) ne s'appuie jamais sur une valeur gardée ; la préparation et la libération
+// ne passent pas par ici et lisent le clone elles-mêmes. Une mission qui commence ou finit
+// sur l'exécuteur (`forgetCloneStates`) vide ce qui est gardé.
+export const CLONE_STATE_TTL_MS = 5_000;
+type CloneRead = { repository: string; state: CloneState; ageMs?: number };
+const cloneCache = new Map<string, { at: number; state: CloneState }>();
+const cloneReads = new Map<string, Promise<CloneState>>();
+const cloneKey = (container: string, repository: string) => `${container}\0${repository}`;
+export function forgetCloneStates(container: string): void {
+  for (const k of [...cloneCache.keys(), ...cloneReads.keys()]) if (k.startsWith(`${container}\0`)) { cloneCache.delete(k); cloneReads.delete(k); }
+}
 export async function cloneStates(
-  ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS,
-): Promise<{ repository: string; state: CloneState }[]> {
-  return Promise.all(Object.keys(p.repositories).map(async (repository) => {
-    const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS]), { timeoutMs });
-    if (r.timedOut || r.code !== 0) return { repository, state: "unreadable" };
-    return { repository, state: changeCount(r.stdout) > 0 ? "dirty" : "clean" };
+  ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS, opts: { fresh?: boolean } = {},
+): Promise<CloneRead[]> {
+  return Promise.all(Object.keys(p.repositories).map(async (repository): Promise<CloneRead> => {
+    const key = cloneKey(container, repository);
+    if (!opts.fresh) {
+      const kept = cloneCache.get(key);
+      const age = kept === undefined ? Infinity : Date.now() - kept.at;
+      if (kept !== undefined && age >= 0 && age < CLONE_STATE_TTL_MS) return { repository, state: kept.state, ageMs: age };
+      const running = cloneReads.get(key);
+      if (running !== undefined) return { repository, state: await running };
+    }
+    const read = (async (): Promise<CloneState> => {
+      const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS]), { timeoutMs });
+      if (r.timedOut || r.code !== 0) return "unreadable";
+      return changeCount(r.stdout) > 0 ? "dirty" : "clean";
+    })();
+    if (!opts.fresh) cloneReads.set(key, read);
+    try {
+      const state = await read;
+      // Une lecture lancée avant un `forgetCloneStates` ne regarde plus l'exécuteur tel qu'il est : rien n'est gardé.
+      if (opts.fresh || cloneReads.get(key) === read) {
+        if (state === "clean") cloneCache.set(key, { at: Date.now(), state }); else cloneCache.delete(key);
+      }
+      return { repository, state };
+    } finally {
+      if (cloneReads.get(key) === read) cloneReads.delete(key);
+    }
   }));
 }
 
@@ -1424,9 +1565,13 @@ function configuredModels(): Set<string> {
 // Libérer un exécuteur libre ne change rien et n'est pas un refus. Un échec de
 // l'arrêt de la session ne défait pas la libération.
 async function release(ctx: Context, to: string): Promise<void> {
+  forgetCloneStates(to);
   if ((await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await mustSucceed("clear the mission",
       inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
+  }
+  if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
   }
   // Un exécuteur en pause est arrêté : sa session n'est plus à reprendre (sa
   // mission vient de partir), et il n'y a rien à arrêter ni à vider dedans ;
@@ -1704,10 +1849,22 @@ async function handBack(
   if (req.op === "done" && m.kind === "qa") {
     if (req.qa === null) throw new ForgeError("a QA mission ends with forge-team done --qa-report-file <file>");
     qa = parseQaReport(req.qa, m.ticket, d.secrets);
+    // Un ok sans le texte d'une sous-tâche de la pile est refusé ici, avec la sous-tâche nommée :
+    // l'agent complète et redépose, sans que la QA soit rejouée.
+    if (qa.verdict === "ok") {
+      let ships: unknown;
+      try { ships = JSON.parse(await configRead(d.ctx, caller.name, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { ships = null; }
+      if (Array.isArray(ships) && ships.every((x) => typeof x === "string")) {
+        const missing = (ships as string[]).filter((id) => !(qa!.prs ?? []).some((t) => t.subtask === id));
+        if (missing.length > 0) {
+          throw new ForgeError(`done: qa.prs: the pull request text of ${missing.join(", ")} is missing: give its title and description (forge-team done --pr-texts-file), then report done again`);
+        }
+      }
+    }
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }
-  for (const c of await cloneStates(ctx, caller.name, requireProject(d))) {
+  for (const c of await cloneStates(ctx, caller.name, requireProject(d), STATUS_MS, { fresh: true })) {
     if (c.state === "dirty") {
       // Une QA ne commite rien : elle ne peut que les défaire.
       const fix = m.kind === "qa" ? "discard them" : "commit or discard them";

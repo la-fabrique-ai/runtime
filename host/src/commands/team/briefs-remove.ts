@@ -34,6 +34,17 @@ function linkedTickets(store: string, set: string, brief?: string): string[] {
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 }
 
+// Mis de côté d'un rename (le jeu disparaît d'un coup), puis effacé. Pas sous `.old-` : un dépôt y reprendrait le jeu.
+// Sous le verrou de la poussée : un dépôt en cours finit avant, ou commence après (et ne trouve alors plus le jeu).
+export function removeSet(store: string, set: string): void {
+  withBriefsLock(store, () => readable(() => {
+    const aside = join(store, `.removed-${set}-${randomUUID()}`);
+    renameSync(join(store, set), aside);
+    rmSync(pilotMarksPath(store, set), { force: true });
+    rmSync(aside, { recursive: true, force: true });
+  }));
+}
+
 export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target: string | undefined): Promise<number> {
   const store = briefsDir(p);
   // `<jeu>` : le jeu entier ; `<jeu>/<brief>` : un seul brief (T-41), jamais un chemin plus profond.
@@ -78,13 +89,7 @@ export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target
     ctx.out(JSON.stringify({ set, brief, removed: true, tickets: linked }));
     return 0;
   }
-  // Mis de côté d'un rename (le jeu disparaît d'un coup), puis effacé. Pas sous `.old-` : un dépôt y reprendrait le jeu.
-  readable(() => {
-    const aside = join(store, `.removed-${set}-${randomUUID()}`);
-    renameSync(join(store, set), aside);
-    rmSync(pilotMarksPath(store, set), { force: true });
-    rmSync(aside, { recursive: true, force: true });
-  });
+  removeSet(store, set);
   ctx.out(JSON.stringify({ set, removed: true, tickets: linked }));
   return 0;
 }

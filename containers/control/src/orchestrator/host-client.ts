@@ -194,10 +194,10 @@ const bad = (): never => {
   throw new Error("évènement invalide");
 };
 
-// Un `done` journalisé avant `ran` n'en a pas : une liste vide, jamais un
-// évènement invalide (qui bloquerait le tour).
+// Un `done` journalisé avant `ran` ou `prs` n'en a pas : une liste vide, jamais
+// un évènement invalide (qui bloquerait le tour).
 function parseQa(v: unknown): QaReport {
-  const keys = isObj(v) && "ran" in v ? ["verdict", "defects", "ran"] : ["verdict", "defects"];
+  const keys = ["verdict", "defects", ...(isObj(v) && "ran" in v ? ["ran"] : []), ...(isObj(v) && "prs" in v ? ["prs"] : [])];
   if (!exact(v, keys) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
   const r = v as Obj;
   const ran = r.ran === undefined ? [] : Array.isArray(r.ran) && r.ran.every(isStr) ? (r.ran as string[]) : bad();
@@ -206,7 +206,12 @@ function parseQa(v: unknown): QaReport {
     const o = d as Obj;
     return { subtask: o.subtask as string | null, text: o.text as string };
   });
-  return { verdict: r.verdict as "ok" | "ko", defects, ran };
+  const prs = r.prs === undefined ? [] : Array.isArray(r.prs) ? (r.prs as unknown[]).map((t) => {
+    if (!exact(t, ["subtask", "title", "body"]) || !isStr(t.subtask) || !isStr(t.title) || !isStr(t.body)) bad();
+    const o = t as Obj;
+    return { subtask: o.subtask as string, title: o.title as string, body: o.body as string };
+  }) : bad();
+  return { verdict: r.verdict as "ok" | "ko", defects, ran, prs };
 }
 
 function parseStack(r: Obj, asked: number): StackState[] {

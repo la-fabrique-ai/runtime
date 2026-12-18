@@ -12,7 +12,12 @@ const str = z.string();
 const strOrNull = z.string().nullable();
 const loose = z.looseObject({});
 
-export const helloResult = z.looseObject({ protocol: z.literal(1), commit: strOrNull, verbs: z.array(str) });
+// `capabilities` (noms courts et stables) et `commitDate` (ISO 8601) : absents d'un hôte plus ancien, que le
+// poste traite comme n'ayant aucune capacité. La liste décrit, elle n'autorise rien.
+export const helloResult = z.looseObject({
+  protocol: z.literal(1), commit: strOrNull, verbs: z.array(str),
+  capabilities: z.array(str).optional(), commitDate: str.optional(),
+});
 
 // Celui de `forge team status --json --quick` (ProjectStatus, plus bas).
 export const statusResult = z.looseObject({

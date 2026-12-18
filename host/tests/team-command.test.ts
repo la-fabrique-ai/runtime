@@ -1,3 +1,4 @@
+import { CHECKS_CONTEXT, CHECKS_LINE } from "../../shared/src/ticket/required-checks.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { recordBase } from "../src/services/git/repo-base.ts";
 import { home, inControl, project, PROJECT, RULES, useHome } from "../../tests/lib/control-fixture.ts";
 import { HANDLERS } from "../src/workstation-api/handlers.ts";
 import { answerLine } from "../src/workstation-api/server.ts";
+import { forgetCloneStates } from "../src/container-api/missions.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
 
@@ -205,6 +207,8 @@ test("status: the orchestrator of a control that does not answer in time is unkn
 });
 
 test("status warns of a free executor whose clone has tracked changes, naming it and the clone; a busy one is not looked at", async () => {
+  // Un état gardé par un test précédent pour le même exécuteur ne doit pas masquer la lecture de celui-ci.
+  forgetCloneStates("agent-executor-1");
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-executor-1", { status: "Running" });
   fake.addInstance("agent-forge", "agent-executor-2", { status: "Running", config: { "user.forge.mission": JSON.stringify(HELD) } });
@@ -460,8 +464,8 @@ test("status prints the tickets under way, by priority, and says when one waits 
 const TICKET_REPLY = {
   ticket: { id: "T-1", title: "Paginate", description: "d", status: "human-review", priority: 2, repositories: [{ name: "web", base: "main" }] },
   subtasks: [
-    { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, text: "The list\nmore" },
-    { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", text: "The API" },
+    { id: "T-1.2", ticket: "T-1", repository: "web", position: 2, rank: 2, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.2", pr: null, title: null, text: "The list\nmore" },
+    { id: "T-1.1", ticket: "T-1", repository: "web", position: 1, rank: 1, status: "done", kind: "implementation", fixes: null, reason: null, branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1", title: "Serve the API", text: "Spec T-1 (/etc/forge/mission/spec.md): the API" },
     { id: "T-1.3", ticket: "T-1", repository: "web", position: 1, rank: 3, status: "ready", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Fix it" },
     // Annulé : ni dans le compte des correctifs, ni dans les sous-tâches à finir.
     { id: "T-1.4", ticket: "T-1", repository: "web", position: 1, rank: 4, status: "cancelled", kind: "fix", fixes: "T-1.1", reason: null, branch: null, pr: null, text: "Dropped" },
@@ -479,10 +483,10 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")), {
     id: "T-1", title: "Paginate", status: "human-review",
     stacks: [{ repository: "web", base: "origin/main", startsFrom: null, specDir: null, subtasks: [
-      { id: "T-1.1", branch: "agent/T-1.1", text: "The API", pr: "https://github.com/o/web/pull/1", carries: 2 },
-      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", pr: null, carries: 1 },
+      { id: "T-1.1", branch: "agent/T-1.1", text: "Spec T-1 (/etc/forge/mission/spec.md): the API", title: "Serve the API", pr: "https://github.com/o/web/pull/1", carries: 2 },
+      { id: "T-1.2", branch: "agent/T-1.2", text: "The list", title: "The list", pr: null, carries: 1 },
     ], previewed: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, prProposals: [],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
@@ -503,6 +507,26 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   const missing = project(inControl(), [{ match: "forge-team ticket T-7 --json", code: 1, stderr: "forge-team: ticket not found: T-7\n" }]).ctx;
   assert.equal(await cmdTeam(missing, ["ticket", "T-7"]), 1);
   assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));
+});
+
+// Règle 3 : ce que le contrôle dit des demandes se lit après vérification de sa forme ; illisible, c'est un échec, jamais « aucune dispense ».
+test("team ticket refuses a reply whose requests or runs are unreadable, and drops a waiver the code has outlived", async () => {
+  const run = (reply: unknown) => project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify({ ...MISSION_REPLY, spec: "## Vérifications exigées\n- V1 [QA] a\n" }) },
+  ]).ctx;
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, requests: "none" }), ["ticket", "T-1"]), /no readable requests/);
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, requests: [{ text: 1 }] }), ["ticket", "T-1"]), /no readable requests/);
+  await assert.rejects(cmdTeam(run({ ...TICKET_REPLY, runs: [{ kind: 3 }] }), ["ticket", "T-1"]), /unreadable runs/);
+  const waiver = { id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer: "Dispense: V1", at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 1, answeredAt: "2026-01-02T00:00:00Z", answeredBy: "h" };
+  const said = async (runs: unknown[]) => {
+    const ctx = run({ ...TICKET_REPLY, requests: [waiver], runs });
+    assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
+    return JSON.parse(ctx.out_lines.join("\n")).dispensed as string[];
+  };
+  const dev = (startedAt: string) => ({ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "x", kind: "dev", startedAt, endedAt: null, outcome: null });
+  assert.equal((await said([dev("2026-01-01T00:00:00Z")])).length, 1);
+  assert.deepEqual(await said([dev("2026-01-03T00:00:00Z")]), []);
 });
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
@@ -1050,8 +1074,9 @@ test("ticket.read gives updatedAt, awaits, waitingSince, and each sub-task's tit
 });
 
 test("ticket.read of a control from before lot 3: updatedAt, titles and waitingSince null, no runs", async () => {
+  const before = { ...TICKET_REPLY, subtasks: TICKET_REPLY.subtasks.map(({ title: _t, ...s }) => s) };
   const { ctx } = project(inControl(), [
-    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(TICKET_REPLY) },
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(before) },
     { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
