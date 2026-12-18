@@ -10,6 +10,7 @@
 - **Critical files to review:**
   - `src/safe-text/` — the whole folder: the text boundaries.
   - `src/workstation-api/briefs-archive.ts` — the hardened reader of a briefs archive.
+  - `src/workstation-api/preview-env.ts` — what a preview environment file may be named, and its variables.
   - `src/workstation-api/pilot-checks.ts` — `checkPilotMessage` decides what is typed in the
     Pilot's terminal.
 

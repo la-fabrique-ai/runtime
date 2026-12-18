@@ -8,6 +8,7 @@
 - **Critical files to review:**
   - `forge-agent` — the agent's launcher: the token, for the agent's process only.
   - `forge-team` — how an agent talks to Runtime: one JSON line to a socket.
+  - `forge-preview-env` — writes a preview environment file in a clone an agent filled: under the root, no `..`, no link, no `.git`.
 
 A change to a critical file is said in the report and needs a human review.
 

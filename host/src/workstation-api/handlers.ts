@@ -17,6 +17,7 @@ const reads = () => import("./reads.ts");
 const workflow = () => import("./ticket-workflow.ts");
 const pilot = () => import("./pilot.ts");
 const agents = () => import("./agents.ts");
+const previewEnv = () => import("./preview-env.ts");
 const launch = () => import("./launch.ts");
 const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
@@ -66,4 +67,7 @@ export const HANDLERS: Handlers = {
   // La liste de lancement du projet.
   "launch.read": async () => (await launch()).readLaunch(),
   "launch.write": async (_ctx, _p, params) => (await launch()).writeLaunch(params),
+  // Les variables d'environnement de la prévisualisation d'un dépôt (des valeurs de test, chez l'hôte).
+  "preview-env.read": async (_ctx, p, params) => (await previewEnv()).readPreviewEnvVerb(p, params),
+  "preview-env.write": async (_ctx, p, params) => (await previewEnv()).writePreviewEnvVerb(p, params),
 };

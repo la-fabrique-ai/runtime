@@ -849,12 +849,15 @@ const previewRunnerSource = () => join(repoRoot(), "containers", "common", "forg
 // Le relais d'une connexion du Mac jusqu'à un service (containers/common/forge-pipe), posé lui aussi dans l'état propre.
 export const PREVIEW_PIPE = "/usr/local/bin/forge-pipe";
 const previewPipeSource = () => join(repoRoot(), "containers", "common", "forge-pipe");
+// Le geste qui pose un fichier d'environnement dans la copie du dépôt (containers/common/forge-preview-env), en aiuser.
+export const PREVIEW_ENV_WRITER = "/usr/local/bin/forge-preview-env";
+const previewEnvWriterSource = () => join(repoRoot(), "containers", "common", "forge-preview-env");
 // Le clone du commit de l'aperçu, dans le home d'aiuser : l'état propre n'en a pas.
 export const PREVIEW_DIR = "/home/aiuser/preview";
 
 function previewSpec(p: ProjectConfig, image: string): string {
   const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
-  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).digest("hex").slice(0, 16);
+  const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).update(readFileSync(previewEnvWriterSource())).digest("hex").slice(0, 16);
   return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
 }
 
@@ -917,6 +920,7 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
   await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
   await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
   await pushFile(ctx, "push forge-pipe", previewPipeSource(), PREVIEW, PREVIEW_PIPE, 0, "755");
+  await pushFile(ctx, "push forge-preview-env", previewEnvWriterSource(), PREVIEW, PREVIEW_ENV_WRITER, 0, "755");
   await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
   await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
   await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));

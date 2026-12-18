@@ -49,7 +49,7 @@ test("the preview container gets the mirrors read-only and nothing of an executo
   assert.deepEqual(Object.keys(c.devices).sort(), ["origin-web", "team-web"]);
   // Deux fichiers de forge seulement, sans aucune clé : le lanceur des étapes et des services, et le relais des ports.
   const pushed = [...fake.files.keys()].filter((k) => k.startsWith(`agent-forge/${PREVIEW}/`));
-  assert.deepEqual(pushed.sort(), [`agent-forge/${PREVIEW}/usr/local/bin/forge-pipe`, `agent-forge/${PREVIEW}/usr/local/bin/forge-preview-run`]);
+  assert.deepEqual(pushed.sort(), [`agent-forge/${PREVIEW}/usr/local/bin/forge-pipe`, `agent-forge/${PREVIEW}/usr/local/bin/forge-preview-env`, `agent-forge/${PREVIEW}/usr/local/bin/forge-preview-run`]);
   // Aucune commande d'un exécuteur : ni identité git, ni connexion d'agent, ni client de l'API, ni plugin.
   const execs = flat(ctx).filter((c) => c.includes(`exec ${PREVIEW}`) || c.includes(`file push`));
   assert.ok(!execs.some((c) => /git config --global|\.claude|claude plugin|codex|opencode|\/usr\/local\/bin\/forge-team/.test(c)), execs.join("\n"));

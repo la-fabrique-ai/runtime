@@ -21,7 +21,7 @@ import { markPushed, markPushReceived } from "../src/services/project/pushed.ts"
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "briefs.list", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "project.read", "request.answer", "status",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
     "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);

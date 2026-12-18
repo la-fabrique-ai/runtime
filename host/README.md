@@ -14,6 +14,7 @@
   - `src/services/project/provision.ts` — creating the control and the executors: mounts, ACLs,
     sockets.
   - `src/services/project/agent-files.ts` — what forge puts into a container.
+  - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
