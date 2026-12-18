@@ -1585,6 +1585,16 @@ test("replace: a branch already on its base is current, the verb is journaled; a
   assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
 });
 
+// T-65 : le geste `replace` appelle `refuseReplace` (les tests de la fonction ne le prouvent pas) ; un refus ne touche à rien.
+test("replace: a base that is not the noted one, and a branch an executor holds, are refused by the verb itself, with no git call", async () => {
+  recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }, { match: "cat-file", code: 0 }, { match: "merge-base", code: 0 }]);
+  refused(await call(CONTROL, { op: "replace", ...REPLACE }), /its base is origin\/main, not agent\/T-1\.1/);
+  hold(E1, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
+  refused(await call(CONTROL, { op: "replace", ...REPLACE, base: "origin/main" }), /holds T-1\.2, on this branch/);
+  assert.deepEqual(ctx.calls.filter((c) => c[0] === "git"), []);
+});
+
 test("a rebase mission stopped by a question (rebase aborted, so not on its base) may still ask", async () => {
   hold(E1, rebaseHeld());
   setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);

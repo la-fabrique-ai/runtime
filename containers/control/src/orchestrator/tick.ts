@@ -10,7 +10,7 @@ import type { Comment, Request, Run, RunKind, RunOutcome, Subtask, Ticket } from
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
-import { HostError, HostTimeout } from "./host-client.ts";
+import { HostError, HostLost, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
 import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
@@ -420,6 +420,10 @@ type TickDeps = {
   // Les tickets dont l'agent de QA a été prévenu que sa QA s'arrête (T-26), avec l'instant du
   // message (en mémoire : un redémarrage le redit, une fois).
   qaStopping?: Map<string, number>;
+  // Les tickets dont les marques de réponse perdue (`replaceFrom`) ont été lues et réglées depuis le
+  // démarrage du contrôle : `settleLostReplays` ne relit leurs commentaires qu'après une réponse perdue
+  // de ce processus (la marque retire le ticket) ; un redémarrage relit chaque ticket une fois.
+  settled?: Set<string>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -618,6 +622,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const unreturned = d.unreturned ?? new Map<string, Unreturned>();
   const errors = d.errors ?? new Map<string, ErrorRun>();
   const qaStopping = d.qaStopping ?? new Map<string, number>();
+  const settled = d.settled ?? new Set<string>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
   const now = d.now ?? Date.now;
 
@@ -949,7 +954,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
-  await watchStacks(tickets, host, report, touched, held);
+  await watchStacks(tickets, host, report, touched, held, settled);
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
   // demande est répondue et plus rien ne manque (l'humain a dispensé), le ticket
@@ -1005,12 +1010,17 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       continue;
     }
     const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
-    if (stale < 0) await settleLostReplays(tickets, host, q, report, held);
+    // Un replacement dont la réponse s'est perdue est repris avant tout : s'il va à un agent, ne tient
+    // pas ou attend, la QA ne part pas sur cette pile ce tour-ci.
+    if (stale < 0 && !settled.has(q.ticket.id)) {
+      const resumed = await settleLostReplays(tickets, host, q, report, held, settled);
+      if (resumed !== "all") continue;
+    }
     if (stale >= 0) {
       touched.add(q.ticket.id);
       // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
       // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
-      if ((await replaceFrom(tickets, host, q, stale, report, held)) !== "all") continue;
+      if ((await replaceFrom(tickets, host, q, stale, report, held, settled)) !== "all") continue;
     }
     // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
     for (;;) {
@@ -1982,7 +1992,7 @@ async function launch(
 type Replaced = "all" | "agent" | "held" | "failed" | "closed";
 
 async function replaceFrom(
-  tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>,
+  tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>, settled: Set<string>,
 ): Promise<Replaced> {
   for (let i = stale; i < q.stack.length; i++) {
     const b = q.stack[i]!;
@@ -1997,7 +2007,10 @@ async function replaceFrom(
       // La pile relue sera à jour, sans rien qui dise qu'un replacement a eu lieu :
       // la marque ci-dessous (écrite dans le ticket, qui survit à un arrêt du
       // contrôle) fait écrire la note à la reprise (`settleLostReplays`).
-      if (e instanceof HostTimeout) {
+      // Toute réponse perdue (délai, connexion fermée, réponse illisible), pas seulement le délai : l'hôte a
+      // pu replacer dans les deux cas. Un refus de l'hôte est une réponse : l'hôte n'a rien fait.
+      if (e instanceof HostLost) {
+        settled.delete(q.ticket.id);
         await markLostReplay(tickets, q, i, report, b);
         return "failed";
       }
@@ -2079,21 +2092,31 @@ async function markLostReplay(tickets: Connector, q: QaCandidate, i: number, rep
 // de `replaceFrom` sans note de résultat écrite après elle, l'hôte est redemandé.
 // Il répond `current` (posée, fiche à jour) ou refait le rejeu : `replaceFrom`
 // écrit alors la note qui manquait. Rien ne change quand tout est noté.
-async function settleLostReplays(tickets: Connector, host: HostApi, q: QaCandidate, report: TickReport, held: Set<string>): Promise<void> {
+// Renvoie ce que `replaceFrom` a rendu pour la première branche qui n'est pas posée (`all` quand rien
+// n'était ouvert ou que tout est réglé) ; `failed` quand les commentaires n'ont pas pu être lus.
+// Le ticket n'entre dans `settled` que sur `all` : une lecture en échec ou une reprise ouverte se refait.
+async function settleLostReplays(
+  tickets: Connector, host: HostApi, q: QaCandidate, report: TickReport, held: Set<string>, settled: Set<string>,
+): Promise<Replaced> {
   let comments;
   try {
     ({ comments } = await tickets.listComments({ ticket: q.ticket.id }));
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: notes: ${message(e)}`);
-    return;
+    return "failed";
   }
   for (let i = 0; i < q.stack.length; i++) {
     const b = q.stack[i]!;
-    if (!lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b) || held.has(q.subtasks[i]!.id)) continue;
+    if (!lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b)) continue;
+    // Une branche qu'un exécuteur tient n'est pas replacée sous lui : la marque reste ouverte, on revient.
+    if (held.has(q.subtasks[i]!.id)) return "held";
     // `replaceFrom` s'arrête à une branche qui va à un agent ou dont la réponse se perd encore.
-    if ((await replaceFrom(tickets, host, { ...q, stack: q.stack.slice(0, i + 1) }, i, report, held)) !== "all") return;
+    const r = await replaceFrom(tickets, host, { ...q, stack: q.stack.slice(0, i + 1) }, i, report, held, settled);
+    if (r !== "all") return r;
   }
+  settled.add(q.ticket.id);
+  return "all";
 }
 
 // Un commentaire de l'orchestrateur sur la sous-tâche `i` de la pile, écrit une
@@ -2101,7 +2124,10 @@ async function settleLostReplays(tickets: Connector, host: HostApi, q: QaCandida
 async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: TickReport, note: string): Promise<boolean> {
   try {
     const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-    if (comments.some((c) => c.author === "orchestrator" && c.text.split("\n", 1)[0] === note)) return true;
+    // Sa première ligne fait foi, de la note comme de ceux déjà écrits (une note à plusieurs lignes,
+    // comme le détail d'un git, ne se comparait jamais telle quelle) ; la sous-tâche en est aussi.
+    const first = note.split("\n", 1)[0];
+    if (comments.some((c) => c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
     await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
     return true;
   } catch (e) {
@@ -2134,7 +2160,7 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
-async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>): Promise<void> {
+async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>): Promise<void> {
   let listed;
   try {
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
@@ -2198,7 +2224,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         say(report, codeOf(e), `${q.ticket.id}: to qa: ${message(e)}`);
         continue;
       }
-      await replaceFrom(tickets, host, q, stale, report, held);
+      await replaceFrom(tickets, host, q, stale, report, held, settled);
     }
   }
 }
