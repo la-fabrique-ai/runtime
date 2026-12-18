@@ -112,9 +112,16 @@ const NAMED: Record<string, string> = {
   colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
   grave: "`", vert: "|", verbar: "|", Hat: "^",
 };
+// CommonMark decodes a numeric reference only with 1 to 7 decimal or 1 to 6
+// hexadecimal digits AND the semicolon; otherwise GitHub shows it as written,
+// and what follows it is read as plain text (a mention, a reference). Forge
+// decodes exactly those, and treats any other numeric form as unreadable: it
+// has no yes, since the text forge would show is not the one GitHub shows.
+const NUMERIC_EXACT = /^&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});$/;
 function decodeOne(m: string): string | null {
   if (m.startsWith("\\")) return m.slice(1);
   if (m.startsWith("&#")) {
+    if (!NUMERIC_EXACT.test(m)) return null;
     const hex = m[2] === "x" || m[2] === "X";
     const cp = Number.parseInt(m.slice(hex ? 3 : 2).replace(/;$/, ""), hex ? 16 : 10);
     // Not a control character (an HTML parser maps U+0080-U+009F to others), not a surrogate, not out of range.
@@ -216,8 +223,12 @@ const CLOSING = new RegExp(
   "gi",
 );
 
+// Read on the text as written and on the text as GitHub shows it (`Fixes &#35;12`).
 export function closedIssues(t: PrText): string[] {
   const found = new Set<string>();
-  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
+  const raw = `${t.title}\n${t.body}`;
+  for (const v of [raw, stripInvisible(printableText(decodeEscapes(raw).text))]) {
+    for (const m of v.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
+  }
   return [...found];
 }

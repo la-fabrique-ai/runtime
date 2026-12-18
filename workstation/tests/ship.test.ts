@@ -626,16 +626,49 @@ test("a mention or a secret behind an escape is never offered a yes", async () =
   }
 });
 
-test("Edit it: no editor, an empty file and a text refused again are each said", async () => {
+test("Edit it: no editor changes nothing; a text refused again is refused with its reason", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
   const none = teamContext({ rules, answers: [1, 3] });
   await assert.rejects(ship(none), /nothing shipped/);
-  assert.ok(none.out_lines.some((l) => l.includes("no editor")));
-  const ed = teamContext({ editor: true, rules, answers: [1, "", 1, "feat: api\n\nsee other/repo#4", 3] });
+  assert.ok(!ran(none, "create"));
+  const ed = teamContext({ editor: true, rules, answers: [1, "feat: api\n\nsee other/repo#4", 3] });
   await assert.rejects(ship(ed), /nothing shipped/);
-  assert.ok(ed.out_lines.some((l) => l.includes("came back empty") && l.includes("-w")), JSON.stringify(ed.out_lines));
   assert.ok(ed.out_lines.some((l) => l.includes("still refused: it refers to another repository")), JSON.stringify(ed.out_lines));
+});
+
+test("an editor that hands the file back unchanged (code without -w) is told so, and the text stays", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [1, 3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(ctx.out_lines.some((l) => l.includes("came back unchanged")), JSON.stringify(ctx.out_lines));
+  assert.ok(!ran(ctx, "create"));
+});
+
+test("a long text refused for an escape is shown whole before the question; the yes publishes only what was shown", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  lines[55] = "match src/\\(a|b\\)/*.ts";
+  const body = lines.join("\n");
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [true, 1] });
+  assert.equal(await ship(ctx), 0);
+  const shown = ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4));
+  const c = created(ctx, "agent/T-1.1")!;
+  assert.deepEqual(c[c.indexOf("--body") + 1].split("\n"), shown.slice(0, 60));
+  assert.ok(!ctx.out_lines.some((l) => l.includes("more lines")));
+});
+
+test("an issue closed behind an entity is announced before the yes question, and after a yes", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const body = "match src/\\(a\\)\n\nFixes &#35;12";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [true, 1] });
+  assert.equal(await ship(ctx), 0);
+  const at = ctx.out_lines.findIndex((l) => l.includes("this text closes #12"));
+  const ask = ctx.out_lines.findIndex((l) => l.includes("written «"));
+  assert.ok(at >= 0 && at < ask, JSON.stringify(ctx.out_lines));
 });
 
 test("an edited text is checked again before it is published", async () => {

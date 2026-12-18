@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrText, decodeBasicEntities, escapeFragments, onlyEscapesRefuse, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
+import { cleanPrText, closedIssues, decodeBasicEntities, escapeFragments, onlyEscapesRefuse, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
 
 const OR = "acme/widgets";
 const problems = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR);
@@ -150,4 +150,24 @@ test("without the yes the escapes are refused as before", () => {
 });
 test("an entity for an invisible or direction-control character has no yes", () => {
   for (const e of ["&#x202E;", "&#8203;", "&#x2028;"]) assert.ok(allowed("fix", `a ${e} b`).some((p) => p.includes("cannot read")), e);
+});
+
+// A numeric reference is decoded like CommonMark does: 1-7 decimal or 1-6 hexadecimal digits, with the semicolon.
+// Any other form stays literal on GitHub, so forge cannot show it and there is no yes. One test per form.
+test("a numeric reference too long to be one for GitHub has no yes", () => {
+  assert.ok(allowed("fix", "a &#00000064;octocat b").some((p) => p.includes("cannot read")));
+  assert.ok(allowed("fix", "a &#x0000040;octocat b").some((p) => p.includes("cannot read")));
+});
+test("a numeric reference without its semicolon has no yes", () => {
+  assert.ok(allowed("fix", "a &#64octocat b").some((p) => p.includes("cannot read")));
+  assert.ok(allowed("fix", "a &#x40octocat b").some((p) => p.includes("cannot read")));
+  assert.equal(onlyEscapesRefuse(cleanPrText({ title: "fix", body: "a &#64 b" }), OR), false);
+});
+test("the longest numeric references GitHub decodes are read, and refused for what they hide", () => {
+  assert.ok(allowed("fix", "&#0000064;octocat").some((p) => p.includes("mentions")));
+  assert.ok(allowed("fix", "&#x000040;octocat").some((p) => p.includes("mentions")));
+  assert.deepEqual(allowed("fix", "a &#x2A; b"), []);
+});
+test("a closing keyword behind an entity is read on the text as GitHub shows it", () => {
+  assert.deepEqual(closedIssues(cleanPrText({ title: "t", body: "Fixes &#35;12" })), ["#12"]);
 });
