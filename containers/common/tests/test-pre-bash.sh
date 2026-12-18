@@ -274,6 +274,94 @@ expect_allow 'cp -v /etc/hosts /workspace/hosts.bak'
 expect_block_as supervised 'docker run --privileged ubuntu'
 expect_allow_as supervised 'docker compose up -d'
 
+
+# --- suppression récursive forcée (T-77.4) : permise seulement strictement sous
+# /tmp (dossier temporaire de la mission compris) et sous le clone ; refusée
+# ailleurs et pour toute cible que le hook ne peut pas vérifier. Un cas par voie
+# d'entrée (règle 1). /tmp et /workspace sont ceux d'un dossier jetable de la suite.
+RM_SANDBOX=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -r "$RM_SANDBOX" 2>/dev/null; rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG" "$PLACE_FILE"' EXIT
+export FORGE_TMP_ROOT="$RM_SANDBOX/tmp" FORGE_WORKSPACE_ROOT="$RM_SANDBOX/workspace"
+mkdir -p "$FORGE_TMP_ROOT/forge-mission/T-1" "$FORGE_WORKSPACE_ROOT/clone/src" "$RM_SANDBOX/outside"
+git -C "$FORGE_WORKSPACE_ROOT/clone" init -q
+ln -s "$RM_SANDBOX/outside" "$FORGE_TMP_ROOT/link-out"
+ln -s "$RM_SANDBOX/outside" "$FORGE_WORKSPACE_ROOT/clone/link-out"
+T="$FORGE_TMP_ROOT"; C="$FORGE_WORKSPACE_ROOT/clone"
+if realpath -m / > /dev/null 2>&1 || grealpath -m / > /dev/null 2>&1; then
+  expect_allow_in() { # <cwd> <commande>
+    local rc=0
+    printf '{"cwd":%s,"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" "$(jq -Rn --arg c "$2" '$c')" \
+      | FORGE_MODE_FILE="$DEFAULT_MODE_FILE" bash "$HOOK" > /dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL (attendu ALLOW, rc=$rc, cwd $1): $2"; fi
+  }
+  expect_block_in() {
+    local rc=0
+    printf '{"cwd":%s,"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" "$(jq -Rn --arg c "$2" '$c')" \
+      | FORGE_MODE_FILE="$DEFAULT_MODE_FILE" bash "$HOOK" > /dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 2 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL (attendu BLOCK, rc=$rc, cwd $1): $2"; fi
+  }
+  # Permis : chaque forme, sous le dossier de la mission, sous /tmp, dans le clone.
+  for form in '-rf' '-fr' '-r -f' '-f -r' '--recursive --force' '-rfv'; do
+    expect_allow_in "$C" "rm $form $T/forge-mission/T-1/x"
+    expect_allow_in "$C" "rm $form $T/forge-tick-abc"
+    expect_allow_in "$C" "rm $form $C/src"
+  done
+  expect_allow_in "$C" "rm -rf $T/forge-tick-* $T/inv-*"
+  expect_allow_in "$C" "rm -rf $C/src/*"
+  expect_allow_in "$C" "rm -rf src"
+  expect_allow_in "$C" "cd $T && rm -rf $T/forge-x"
+  # Refusé : hors de ces endroits, la racine, /tmp et le clone eux-mêmes.
+  for form in '-rf' '-fr' '-r -f' '--recursive --force'; do
+    expect_block_in "$C" "rm $form $RM_SANDBOX/outside"
+    expect_block_in "$C" "rm $form /"
+    expect_block_in "$C" "rm $form $T"
+    expect_block_in "$C" "rm $form $C"
+  done
+  expect_block_in "$C" "rm -rf $T/"
+  expect_block_in "$C" "rm -rf /home/aiuser/.claude"
+  expect_block_in "$C" "rm -rf $T/ok $RM_SANDBOX/outside"
+  # Cible invérifiable : variable, substitution, guillemets, redirection, sous-shell.
+  expect_block_in "$C" 'rm -rf $HOME'
+  expect_block_in "$C" "rm -rf $T/\$X"
+  expect_block_in "$C" "rm -rf \$(echo $T/x)"
+  expect_block_in "$C" "rm -rf \`echo $T/x\`"
+  expect_block_in "$C" "rm -rf \"$T/x\""
+  expect_block_in "$C" "rm -rf '$T/x'"
+  expect_block_in "$C" "rm -rf $T/x > /dev/null"
+  expect_block_in "$C" "(rm -rf $T/x)"
+  expect_block_in "$C" "rm -rf ~"
+  expect_block_in "$C" "rm -rf $T/{a,b}"
+  # Un programme autre que rm en tête de segment.
+  expect_block_in "$C" "xargs rm -rf $T/x"
+  expect_block_in "$C" "/bin/rm -rf $T/x"
+  expect_block_in "$C" "sh -c 'rm -rf $T/x'"
+  expect_block_in "$C" "echo x | xargs rm -rf"
+  # `..` qui sort, motif hors du dernier composant ou qui sort.
+  expect_block_in "$C" "rm -rf $T/../outside"
+  expect_block_in "$C" "rm -rf $T/forge-mission/../../outside"
+  expect_block_in "$C" "rm -rf $T/*/x"
+  expect_block_in "$C" "rm -rf $T/../*"
+  expect_block_in "$C" "rm -rf $T/.."
+  expect_block_in "$C" "rm -rf ../outside"
+  expect_block_in "$C" "rm -rf ../*"
+  # Un lien qui sort.
+  expect_block_in "$C" "rm -rf $T/link-out"
+  expect_block_in "$C" "rm -rf $T/link-out/x"
+  expect_block_in "$C" "rm -rf $C/link-out"
+  # Un chemin relatif après une commande qui peut changer le dossier courant.
+  expect_block_in "$C" "cd $RM_SANDBOX/outside && rm -rf src"
+  # Sans dossier courant dans un clone sous /workspace : pas de clone, relatif refusé.
+  expect_block_in "$RM_SANDBOX/outside" "rm -rf src"
+  expect_block_in "$RM_SANDBOX/outside" "rm -rf $C/src"
+  # Un dépôt posé hors de l'espace de travail n'est pas « le clone ».
+  git -C "$RM_SANDBOX/outside" init -q
+  expect_block_in "$RM_SANDBOX/outside" "rm -rf $RM_SANDBOX/outside/x"
+else
+  echo "SKIP: realpath -m (GNU) absent, les cas de rm -rf permis ne tournent pas ici (le hook refuse alors tout)"
+  expect_block "rm -rf $FORGE_TMP_ROOT/x"
+fi
+unset FORGE_TMP_ROOT FORGE_WORKSPACE_ROOT
+
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"
 [ "$FAIL" -eq 0 ]

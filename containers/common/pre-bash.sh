@@ -165,10 +165,125 @@ if echo "$COMMAND" | grep -qE 'git[[:space:]]+config.*core\.(hooksPath|fsmonitor
   block "Modification de core.hooksPath/fsmonitor/sshCommand non autorisée."
 fi
 
-# Bloquer rm -rf (suppression récursive forcée)
-if echo "$COMMAND" | grep -qE 'rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'; then
-  block "rm -rf non autorisé."
-fi
+# Suppression récursive forcée (rm -rf, -fr, -r -f, --recursive --force) : refusée,
+# sauf quand chaque cible est strictement sous /tmp (le dossier temporaire de la
+# mission, /tmp/forge-mission/<mission>, y est) ou sous le clone du dépôt
+# (/workspace/<dépôt>), et jamais /tmp ni le clone eux-mêmes (T-77.4). Un exécuteur
+# n'a rien à protéger hors de ces endroits, mais sans cette porte il ne peut pas
+# vider ses propres dossiers. Règle de doute : tout ce que le hook ne sait pas
+# vérifier est refusé (variable, substitution, guillemets, redirection, sous-shell,
+# motif hors du dernier composant, chemin qui sort après `..` ou lien, programme
+# autre que `rm` en tête de segment). Les autres règles ne changent pas.
+# FORGE_TMP_ROOT et FORGE_WORKSPACE_ROOT ne sont surchargés que par les tests.
+RM_TMP_ROOT="${FORGE_TMP_ROOT:-/tmp}"
+RM_WORKSPACE_ROOT="${FORGE_WORKSPACE_ROOT:-/workspace}"
+RM_CWD=$(printf '%s' "$INPUT" | "$JQ" -r '.cwd // empty' 2> /dev/null || true)
+
+# realpath -m (GNU) : le chemin normalisé, ses liens résolus, même s'il n'existe
+# pas. Sans lui (BSD), rien ne peut être vérifié : le hook refuse.
+RM_REALPATH=""
+for c in realpath grealpath; do
+  if command -v "$c" > /dev/null 2>&1 && "$c" -m / > /dev/null 2>&1; then RM_REALPATH="$c"; break; fi
+done
+
+# Les endroits où la suppression passe (chemins résolus), calculés au premier besoin.
+RM_ROOTS=()
+rm_roots_init() {
+  [ -n "$RM_REALPATH" ] || return 1
+  local tmp ws top
+  tmp=$("$RM_REALPATH" -m -- "$RM_TMP_ROOT") || return 1
+  if [ "$tmp" != "/" ]; then RM_ROOTS+=("$tmp"); fi
+  # Le clone : la racine git du dossier courant de la session, seulement si elle
+  # est strictement sous l'espace de travail (jamais un dépôt posé ailleurs).
+  if [ -n "$RM_CWD" ] && [ "${RM_CWD:0:1}" = "/" ] && ws=$("$RM_REALPATH" -m -- "$RM_WORKSPACE_ROOT"); then
+    top=$(git -C "$RM_CWD" rev-parse --show-toplevel 2> /dev/null) || top=""
+    if [ -n "$top" ] && top=$("$RM_REALPATH" -m -- "$top") && [ "$ws" != "/" ] && [[ "$top" == "$ws"/* ]]; then
+      RM_ROOTS+=("$top")
+    fi
+  fi
+  return 0
+}
+
+# Vrai si $1 (résolu) est strictement sous un des endroits ; avec $2=dir, égal ou
+# sous l'un d'eux (le dossier d'un motif : /tmp/forge-* a /tmp pour dossier).
+rm_in_roots() {
+  local p="$1" mode="${2:-strict}" r
+  for r in "${RM_ROOTS[@]}"; do
+    if [[ "$p" == "$r"/* ]]; then return 0; fi
+    if [ "$mode" = "dir" ] && [ "$p" = "$r" ]; then return 0; fi
+  done
+  return 1
+}
+
+# Une cible de rm. $2=1 : un chemin relatif est permis (le dossier courant est
+# celui que le hook a lu : aucune commande avant n'a pu le changer).
+rm_target_ok() {
+  local t="$1" rel="$2" dir base
+  [[ "$t" =~ ^[A-Za-z0-9._/+@:,*?-]+$ ]] || return 1
+  if [ "${t:0:1}" != "/" ]; then
+    [ "$rel" = 1 ] || return 1
+    [ -n "$RM_CWD" ] && [ "${RM_CWD:0:1}" = "/" ] || return 1
+    t="$RM_CWD/$t"
+  fi
+  while [ "${#t}" -gt 1 ] && [ "${t: -1}" = "/" ]; do t="${t%/}"; done
+  base="${t##*/}"
+  dir="${t%/*}"
+  [ -n "$dir" ] || dir="/"
+  [ -n "$base" ] && [ "$base" != "." ] && [ "$base" != ".." ] || return 1
+  case "$dir" in *[*?]*) return 1 ;; esac
+  case "$base" in
+    *[*?]*)
+      # Un motif : seulement dans le dernier composant, sous un dossier vérifié.
+      dir=$("$RM_REALPATH" -m -- "$dir") || return 1
+      rm_in_roots "$dir" dir
+      ;;
+    *)
+      t=$("$RM_REALPATH" -m -- "$t") || return 1
+      rm_in_roots "$t"
+      ;;
+  esac
+}
+
+rm_segment_ok() {
+  local seg="$1" rel="$2" tok endopts=0 ntargets=0 tokens
+  [[ "$seg" =~ ^[A-Za-z0-9._/+@:,*?[:space:]-]+$ ]] || return 1
+  [ "${#RM_ROOTS[@]}" -gt 0 ] || return 1
+  set -f
+  IFS=$' \t' read -ra tokens <<< "$seg"
+  set +f
+  [ "${tokens[0]:-}" = "rm" ] || return 1
+  for tok in "${tokens[@]:1}"; do
+    [ -n "$tok" ] || continue
+    if [ "$endopts" = 0 ] && [ "$tok" = "--" ]; then endopts=1; continue; fi
+    if [ "$endopts" = 0 ] && [ "${tok:0:1}" = "-" ]; then
+      [[ "$tok" =~ ^-[A-Za-z]+$ || "$tok" =~ ^--(recursive|force|verbose|dir|one-file-system|interactive=never)$ ]] || return 1
+      continue
+    fi
+    rm_target_ok "$tok" "$rel" || return 1
+    ntargets=$((ntargets + 1))
+  done
+  [ "$ntargets" -gt 0 ]
+}
+
+RM_REC_RE='(^|[[:space:]])(-[A-Za-z]*[rR][A-Za-z]*|--recursive)([[:space:]]|$)'
+RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--force)([[:space:]]|$)'
+RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
+RM_SEG_INDEX=0
+RM_INITED=0
+while IFS= read -r SEGMENT; do
+  case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
+  RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
+  if printf '%s\n' "$SEGMENT" | grep -qE "$RM_LEGACY_RE" \
+     || { printf '%s\n' "$SEGMENT" | grep -qE '(^|[^A-Za-z0-9_])rm[[:space:]]' \
+          && printf '%s\n' "$SEGMENT" | grep -qE "$RM_REC_RE" && printf '%s\n' "$SEGMENT" | grep -qE "$RM_FORCE_RE"; }; then
+    if [ "$RM_INITED" = 0 ]; then rm_roots_init || true; RM_INITED=1; fi
+    REL=0
+    if [ "$RM_SEG_INDEX" = 1 ]; then REL=1; fi
+    if ! rm_segment_ok "$SEGMENT" "$REL"; then
+      block "rm -rf non autorisé hors de /tmp et du clone (cible invérifiable, ou hors de ces endroits)."
+    fi
+  fi
+done <<< "$(printf '%s\n' "$COMMAND" | tr ';&|' '\n\n\n')"
 
 # Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
 # des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.

@@ -195,5 +195,21 @@ is said in the report.
   only the verbs of its role (principle 3), so a poisoned memory can mislead
   its advice, not widen its power. Nothing in the memory leaves without the
   human's gesture.
+- An executor's session runs with
+  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, and the hook lets
+  `rm -rf` through under `/tmp` and the clone (the maintainer's decision, 18
+  December 2026). Why: an executor is a disposable machine with nobody to
+  answer, no key and no credential; a question from Claude Code (before
+  certain deletions) stops the mission and protects nothing. What it costs: a
+  hijacked agent deletes more widely inside its executor, which has nothing to
+  protect (its clone is a mirror, its branch is published only by
+  `forge-team done`). What still holds the line, none of it depending on the
+  permission mode: the isolation of the executor; the hook, which refuses a
+  recursive forced deletion outside `/tmp` and the clone and for any target it
+  cannot check (a variable, a substitution, a `..` or a link that leaves, the
+  root, `/tmp` or the clone themselves); and the launcher, which sets the
+  variable only for a session marked as an executor's (`--forge-executor`),
+  never the Pilot's nor any other role of the control container. The hook
+  stays default-deny on a doubt, and its other rules do not change.
 
 The full list is in [the security model](executors.md#security-model).

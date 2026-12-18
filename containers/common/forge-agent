@@ -5,7 +5,7 @@
 # l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
 # Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
 #   [--forge-agent claude|codex|opencode] [--forge-model <nom>] [--forge-effort <niveau>]
-#   [--forge-mission] [--forge-tmpdir <dossier>] [arguments de claude…]
+#   [--forge-mission] [--forge-executor] [--forge-tmpdir <dossier>] [arguments de claude…]
 # `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
 # message de claude (dernier argument). Un texte d'agent ne passe jamais par un
 # argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
@@ -27,6 +27,11 @@
 # `--forge-mission` : la session est une mission d'exécuteur, que l'outil fait
 # sans écran quand il le peut (opencode run) ; sans elle, c'est le Pilote, à
 # son écran. Les autres outils l'ignorent.
+# `--forge-executor` : la session est celle d'un exécuteur (jamais du Pilote ni d'un
+# autre rôle du contrôle). Seul ce marqueur pose, pour claude,
+# CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 (T-77, décision de l'humain) :
+# un exécuteur est une machine jetable sans personne pour répondre, et une question de
+# Claude Code y bloque la mission. docs/security-principles.md dit la raison et le coût.
 set -e
 
 # FORGE_TOKEN_FILE et FORGE_ENV_FILE ne sont surchargés que par les tests.
@@ -52,12 +57,14 @@ MODEL=""
 EFFORT=""
 MISSION=""
 TMPDIR_MISSION=""
+EXECUTOR=""
 while :; do
   case "${1:-}" in
     --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
     --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
     --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
     --forge-mission) MISSION=1; shift ;;
+    --forge-executor) EXECUTOR=1; shift ;;
     --forge-tmpdir) TMPDIR_MISSION="${2:-}"; shift 2 || shift ;;
     *) break ;;
   esac
@@ -100,6 +107,9 @@ if [ "$AGENT" = claude ]; then
   fi
   CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
   export CLAUDE_CODE_OAUTH_TOKEN
+  # Une valeur héritée ne passe jamais au Pilote : seul le marqueur la pose.
+  unset CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
+  if [ -n "$EXECUTOR" ]; then export CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1; fi
   extra=()
   if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
   if [ -n "$EFFORT" ]; then extra+=(--effort "$EFFORT"); fi
