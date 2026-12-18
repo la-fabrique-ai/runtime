@@ -14,7 +14,7 @@ import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrTe
 import { cleanPrText } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
-import { replayAndPush, type SpecFile } from "../../services/git/replay.ts";
+import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
@@ -138,25 +138,52 @@ export async function cmdShip(
 
   // 4. What will be signed and replaced, then the one question.
   const specCommit = spec !== null && !(await specThere(ctx, root, steps.at(-1)?.plan, spec));
+  // Nothing is asked, signed or pushed for a replay known to conflict.
+  const conflict = await findReplayConflict(ctx, root, steps.map((s) => s.plan));
+  if (conflict) {
+    const files = conflict.files.slice(0, 10).map((f) => printable(f)).join(", ");
+    throw new ForgeError(`${conflict.branch}: replaying ${conflict.commit.slice(0, 7)} would conflict${files ? ` in ${files}` : ""}, ` +
+      `so nothing was signed or pushed. ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), conflict.branch)}`);
+  }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
   const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
-  await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null);
+  await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null, sign);
 
-  // 5. Bottom first: replay, push, fetch, the pull request.
+  // 5. Every commit is signed in one run, and only then does anything leave
+  // the clone: bottom first, push, fetch, the pull request.
   const branches = t.subtasks.map((s) => s.branch);
+  let tips: Awaited<ReturnType<typeof signStack>>;
+  try {
+    tips = await signStack(ctx, root, steps.map((s) => s.plan), { sign, ticket: { id: t.id, branches }, ...(spec ? { spec } : {}) });
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    // The signed commits stay in the clone's objects, not on any branch: a new run signs them again.
+    const advice = e instanceof ReplayStop && e.kind === "conflict" ? ` ${await conflictAdvice(ctx, root, t.id, steps.map((s) => s.plan), e.branch)}` : "";
+    throw new ForgeError(`${e.message}. Nothing was pushed: nothing is before the last signature. ` +
+      `forge ship ${t.id} again signs everything again (what was signed is not kept).${advice}`);
+  }
+  const sentOut: string[] = [];
   for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
     const branch = `agent/${plan.task}`;
-    const top = i === steps.length - 1;
-    const pushed = (await replayAndPush(ctx, root, plan, {
-      sign, ticket: { id: t.id, branches }, ...(top && spec ? { spec } : {}),
-    })) === "pushed";
+    const tip = tips.get(branch);
+    const pushed = tip !== undefined;
+    if (pushed) {
+      try {
+        await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(branch);
+        throw new ForgeError(`${e.message}. ${saidLeft(t.id, leftOver(steps, i, sentOut))}`);
+      }
+      sentOut.push(branch);
+    }
     const what = pushed ? (plan.rewrite ? "rewritten" : "pushed") : "nothing new";
     if (!pushed && merged) { ctx.out(`${branch}: nothing new, PR merged`); continue; }
     if (!pushed && !plan.shipped) { ctx.out(`${branch}: nothing to ship`); continue; }
     try {
       // The explicit refspec creates origin/agent/<t> even with a narrower
-      // fetch refspec: the next branch's onto and the PR's description read it.
+      // fetch refspec: the PR's description reads it.
       // --no-prune-tags: the developer's fetch.prune and fetch.pruneTags would
       // otherwise delete their own tags here.
       if (pushed) {
@@ -202,6 +229,51 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// What to say after a stop, from leftOver: what left, what did not (nothing
+// is written for an empty list), and that running again takes up there.
+export function saidLeft(ticket: string, left: { pushed: string[]; notPushed: string[] }): string {
+  if (left.pushed.length === 0) return "Nothing was pushed";
+  return [`Pushed: ${left.pushed.join(", ")}.`, left.notPushed.length > 0 ? `Not pushed: ${left.notPushed.join(", ")}.` : "",
+    `forge ship ${ticket} again resumes there`].filter(Boolean).join(" ");
+}
+
+// What to do after a replay that conflicts. The commits GitHub's branch has
+// that the team's does not (someone else's) are never replaced: restacking
+// the team's branches does not take them away, so that advice is not given.
+async function conflictAdvice(ctx: Context, root: string, ticket: string, plans: TaskPlan[], branch: string): Promise<string> {
+  // The branch that conflicts, or the one below it that it is replayed onto.
+  const own = plans.find((p) => `agent/${p.task}` === branch);
+  let plan: TaskPlan | undefined;
+  let foreign = 0;
+  for (const p of [own, plans.find((q) => `agent/${q.task}` === own?.prBase)]) {
+    if (!p?.shipped) continue;
+    foreign = await foreignOnGithub(ctx, root, p);
+    if (foreign > 0) { plan = p; break; }
+  }
+  if (plan && foreign > 0) {
+    return `GitHub's agent/${plan.task} holds ${commits(foreign)} that are not the team's, and forge ship never replaces them: ` +
+      `see them with git log ${githubRef(`agent/${plan.task}`).replace("refs/remotes/", "")}, ` +
+      `have what they change taken into the team's branch (a fix on the sub-task) or remove them from GitHub yourself, ` +
+      `then forge fetch ${ticket} and forge ship ${ticket} again`;
+  }
+  return `The team's stack does not sit on GitHub's: ask for ${ticket} to be restacked ` +
+    `(the orchestrator replaces its branches, not you), then forge fetch ${ticket} and forge ship ${ticket} again`;
+}
+
+// How many commits of GitHub's branch have no patch-equivalent in the team's.
+async function foreignOnGithub(ctx: Context, root: string, plan: TaskPlan): Promise<number> {
+  const r = await ctx.exec(["git", "cherry", plan.tip, githubRef(`agent/${plan.task}`), plan.limit], { cwd: root });
+  return r.code === 0 ? r.stdout.split("\n").filter((l) => l.startsWith("+ ")).length : 0;
+}
+
+// After a push stopped at steps[i] (or after it, for the branch that stopped): what already went to GitHub in this run and what did not. Running
+// the command again takes up from the branch that did not leave.
+export function leftOver(steps: { plan: TaskPlan }[], i: number, sentOut: string[]): { pushed: string[]; notPushed: string[] } {
+  const notPushed = steps.slice(i).map((s) => `agent/${s.plan.task}`)
+    .filter((b, k) => !sentOut.includes(b) && (steps[i + k].plan.commits.length > 0 || steps[i + k].plan.rewrite));
+  return { pushed: [...sentOut], notPushed };
 }
 
 // The pull requests that have a text to show: a new one (the proposal, or the
@@ -324,7 +396,7 @@ async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): P
 // signed. The subjects are the agent's: printed without control characters, so
 // an escape sequence cannot erase a line of the list. The question carries the
 // count, which no subject can change.
-async function confirmSigning(ctx: Context, root: string, plans: TaskPlan[], spec: SpecFile | null): Promise<void> {
+async function confirmSigning(ctx: Context, root: string, plans: TaskPlan[], spec: SpecFile | null, sign: boolean): Promise<void> {
   const signing = plans.filter((plan) => plan.commits.length > 0 || plan.rewrite);
   const total = signing.reduce((n, plan) => n + plan.commits.length, 0) + (spec ? 1 : 0);
   if (total === 0) {
@@ -345,6 +417,8 @@ async function confirmSigning(ctx: Context, root: string, plans: TaskPlan[], spe
   if ((await ctx.prompt.pick(`Sign and push ${commits(total)}?`, ["yes", "no"])) !== 1) {
     throw new ForgeError("nothing shipped: signing was not confirmed");
   }
+  // Said before the first signature: the key is asked once per commit, in one run.
+  if (sign) ctx.out(`Signing ${commits(total)} now: touch your key when it asks. Nothing is pushed before the last one is signed.`);
 }
 
 async function confirmNewPr(ctx: Context, task: string, url: string, n: number): Promise<void> {

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ForgeError } from "../../shared/src/system/context.ts";
-import { replayAndPush } from "../src/services/git/replay.ts";
+import { findReplayConflict, replayAndPush, ReplayStop } from "../src/services/git/replay.ts";
 import { planTask, type Base, type TaskPlan } from "../src/services/git/ship-plan.ts";
 import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
@@ -106,6 +106,48 @@ test("a conflicting replay rejects, leaves GitHub as it was and no temporary wor
   assert.ok(ctx.calls.every((c) => hooksOff(c)), ctx.calls.map((c) => c.join(" ")).join("\n"));
 });
 
+// T-60.3: what forge knows when a replay stops (a value, not a sentence).
+async function conflictingPlan() {
+  layout.commit(layout.container, "agent/t", "a");
+  await ship(await plan());
+  git(layout.container, "checkout", "-q", "agent/t");
+  fs.writeFileSync(path.join(layout.container, "a"), "agent\n");
+  git(layout.container, "commit", "-q", "-am", "edit a");
+  git(layout.container, "checkout", "-q", "main");
+  pushElsewhere("a", "someone\n");
+  return plan();
+}
+
+test("a conflicting replay stops as a conflict, with its files; the dry run says it first, touching nothing", async () => {
+  const p = await conflictingPlan();
+  const before = snapshot();
+  const found = await findReplayConflict(hybridContext(), layout.clone, [p]);
+  assert.deepEqual(found, { branch: "agent/t", commit: p.commits[0], files: ["a"] });
+  assert.deepEqual(snapshot(), before);
+  await assert.rejects(ship(p), (e: unknown) => e instanceof ReplayStop && e.kind === "conflict" && e.files.join() === "a");
+});
+
+// T-60.3 point 5 (rule 1): an output that is not a tree id is "I do not know", never a conflict.
+test("a merge-tree that refuses its input (git before 2.45, a tree as a side) is not a conflict", async () => {
+  layout.commit(layout.container, "agent/t", "a", "b");
+  const p = await plan();
+  const ctx = hybridContext();
+  const exec = ctx.exec;
+  ctx.exec = (argv, o) => argv.includes("merge-tree") && argv.includes(`--merge-base=${p.commits[1]}^`)
+    ? Promise.resolve({ code: 1, stdout: "", stderr: "merge-tree: not something we can merge" })
+    : exec(argv, o);
+  assert.equal(await findReplayConflict(ctx, layout.clone, [p]), null);
+});
+
+test("a signing failure stops as a signature, not a conflict", async () => {
+  layout.commit(layout.container, "agent/t", "a");
+  const p = await plan();
+  git(layout.clone, "config", "gpg.program", "/bin/false");
+  assert.equal(await findReplayConflict(hybridContext(), layout.clone, [p]), null);
+  await assert.rejects(ship(p, true), (e: unknown) => e instanceof ReplayStop && e.kind === "signature" && e.files.length === 0);
+  assert.equal(git(layout.clone, "ls-remote", "origin", "refs/heads/agent/t"), "");
+});
+
 test("the conflict message names the commit without its subject's control characters", async () => {
   layout.commit(layout.container, "agent/t", "a");
   await ship(await plan());
@@ -174,7 +216,7 @@ test("a commit that becomes empty on the target stops like a conflict, naming it
   sync();
   // Built by hand: the planner's patch-id check would already drop this commit.
   const p: TaskPlan = { ...(await plan()), commits: [git(layout.container, "rev-parse", "agent/t")], onto: "refs/remotes/origin/agent/t" };
-  await assert.rejects(ship(p), (e: unknown) => e instanceof ForgeError && /add z/.test(e.message));
+  await assert.rejects(ship(p), (e: unknown) => e instanceof ReplayStop && e.kind === "empty" && e.commit === p.commits[0]);
   assert.equal(onGithub(), moved);
   assert.equal(git(layout.clone, "worktree", "list").split("\n").length, 1);
 });
