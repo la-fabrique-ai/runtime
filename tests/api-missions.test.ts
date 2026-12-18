@@ -1298,7 +1298,7 @@ test("a QA report's review: an ok without it is refused, a ko needs none, a find
   assert.throws(parse({ verdict: "ko", prs: undefined, review: REVIEW }), /a ko report has 1 to 50 defects/);
   // Un ko peut n'avoir rien relu (arrêt de la QA) ; un rapport d'avant garde sa forme.
   assert.deepEqual(parse({ verdict: "ko", prs: undefined, defects: [{ subtask: null, text: "slow" }] })(),
-    { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran, prs: [] });
+    { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran });
 });
 
 test("a QA report's required reviews, attention points and follow-up are checked; a ko required review gives its findings", () => {
@@ -1450,8 +1450,8 @@ test("a QA ok without the text of a sub-task of its stack is refused at done, na
 test("a QA ok on an empty stack passes without text; with no recorded stack it still needs one", async () => {
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   keys(E1)[QA_SHIPS_KEY] = "[]";
-  setup([]);
-  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], ...(prs === undefined ? {} : { prs }) });
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...(prs === undefined ? {} : { prs }) });
   assert.equal((await call(E1, { op: "done", qa: ok() })).ok, true);
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   delete keys(E1)[QA_SHIPS_KEY];
