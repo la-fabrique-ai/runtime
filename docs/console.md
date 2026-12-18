@@ -138,6 +138,8 @@ the engine lives (it closes by itself when nothing is read for a while), and the
 and the commands that need your SSH agent, each have their own connection, as before. A host whose forge does not know the
 session is read as before, one request per read ([reading](reading.md), « Cost of a call, and the session »).
 
+The budget (300 ms hot for a ticket's page) and the script that measures it are in [reading](reading.md), « The reading budget ».
+
 **When the engine dies.** The screen sees its heartbeat stop and starts another, and says so once. A read that was in flight is
 read again. A write that the dead engine had taken is not sent again: it shows as of unknown result (the same as a write
 that timed out); one it never took goes to the next engine. If no engine can be started, the console reads one program per

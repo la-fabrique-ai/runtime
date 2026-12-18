@@ -1034,14 +1034,41 @@ A session kept open across `forge update --host` still runs the old program: an 
 `version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
 and sends the read again as a request of its own, which starts the new program. Only that answer counts.
 
-**To measure it** (what this page's author could not do on a real host): on your machine, with the alias of your
-host, time each step apart. `time ssh <host> true` (the connection already shared: the SSH channel and shell),
+## The reading budget
+
+The budget is for the console only (the terminal's commands keep one call per launch): **300 ms, hot, to read a ticket
+and open its page**, from a machine against a remote host. "Hot" means the console is open, its engine has answered
+once, and the host's connection is shared. The list is expected at 600 to 750 ms at this stage, and the first read after
+the console opens may cost up to a second (it opens the session). These are the figures the script below checks; a
+figure over its budget needs a reason said in the report, not a bigger budget.
+
+**To measure it**, on your machine, against your host, with its alias (the shared connection open: `forge connection open`):
+
+```
+workstation/console/measure.sh <host-alias> [--ticket <id>] [--rounds 5] [--rest 60] [--json]
+```
+
+It reads only: the engine's own read actions (`issues.show`, which is one `ticket.read` and one `status`, what opening a
+ticket's page reads; and `issues.list`), and, on the host, `/proc/stat`. It sends no gesture and writes nothing on the
+host; its temporary files are on your machine and are removed at the end. It reads each twice over:
+
+- **cold**: one engine program per read (`engine.sh <action>`), what the console did before its engine stayed open;
+- **hot**: the engine that stays open, spoken to through files as the console does; the first read after it started is
+  given apart, then `--rounds` more (median, min, max), compared with the 300 ms of the page;
+- **at rest** (`--rest <seconds>`, 0 skips it): the programs the host starts per minute, from the `processes` counter of
+  `/proc/stat` over that time, less what the counting itself starts. **Leave the console open on a ticket page, and
+  nothing else reading, while it runs**; run it again with the console closed to see the floor.
+
+Send back the whole output (or `--json`), with the host's load at the time (the executors' tests running or not).
+
+**What was measured.** A stand-in host on the developer's machine (a fake `ssh`, which starts a program per call and so
+cannot show the session) showed the script and the engine's files working end to end, and nothing about the budget.
+The figures from a real remote host: *not yet measured; the human's run is written here.*
+
+To look at a step apart: `time ssh <host> true` (the connection already shared: the SSH channel and shell),
 `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"hello","params":{}}'` (plus the launcher, Node and the
-modules; run it twice to see the compile cache), `time ssh <host> -- forge-host rpc <<< '{"v":1,"verb":"status","params":{}}'`
-(plus the control container), then the same `hello` as two lines through `forge-host rpc --session` over one
-`ssh`. In the console, open a ticket, Suivi and Briefs and count, on the host, the processes started in a minute at
-rest with `ps -eo lstart,args | grep forge-host` (before: one `forge-host rpc` per read; after: a `forge-host rpc
---session` per open console), and `ss -tn state established '( sport = :22 )'` for the connections.
+modules; run it twice to see the compile cache), the same with `status` (plus the control container), then the same
+`hello` as two lines through `forge-host rpc --session` over one `ssh`.
 
 ## The only writes
 

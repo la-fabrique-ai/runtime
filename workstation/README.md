@@ -26,7 +26,7 @@ A change to a critical file is said in the report and needs a human review.
   help, diagnostics, the ticket picker, and the questions on `@clack/prompts`
   (`clack-prompt.ts`).
 - `console/`: Herdr App's console. `screen/` (the screens), `engine/` (a local engine the screens
-  call: one that stays open while the console does, `daemon.ts`, through files, `spool.ts`), `forge-bar/` (the forge bar mod), `install.ts` and `launch.sh`.
+  call: one that stays open while the console does, `daemon.ts`, through files, `spool.ts`; `measure.sh` measures its reads against a host), `forge-bar/` (the forge bar mod), `install.ts` and `launch.sh`.
 
 ## Whom it trusts
 

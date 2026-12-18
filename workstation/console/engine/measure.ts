@@ -1,0 +1,202 @@
+// The console's reading budget, measured (T-54.4; budget and method: docs/reading.md, « The reading budget »).
+// Run from your machine against your own host: `workstation/console/measure.sh <host-alias> [--ticket <id>] [--rounds <n>] [--rest <seconds>] [--json]`.
+//
+// It plays the console's two ways to read, with the engine's own code and a real host:
+//   cold: one program per action (`engine.sh <action> <json>`), the way a console that could not keep its engine reads;
+//   hot:  the engine that stays open (`engine.sh serve <dir>`) spoken to through files, the way the console reads. The
+//         first read after it started is said apart (it pays the session and the first answers), the rest is the hot figure.
+// For each: the page of a ticket (`issues.show`: one `ticket.read` and one `status`, what opening the page reads) and the
+// list (`issues.list`). Then, at rest, the programs the host started in a minute.
+//
+// What it writes: files in a temporary folder of this machine (the engine's spool and home), removed at the end. On the
+// host it only reads: the same read verbs the console sends, and, for the rest figure, `/proc/stat`. It never sends a gesture.
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { FILES, parseAlive, parsePid, reqFile, resFile } from "./spool.ts";
+
+/** The budget: a ticket read and its page, hot, from a machine against a remote host (docs/reading.md). */
+export const BUDGET_MS = 300;
+const POLL_MS = 30; // the screen's own polling of an answer (LINK.pollMs in screen/main.ts)
+const ENGINE = join(import.meta.dirname, "..", "engine.sh");
+const ID = /^[A-Za-z0-9._-]{1,64}$/;
+const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
+
+export type Options = { host: string; ticket: string | null; rounds: number; rest: number; json: boolean };
+
+export function parseArgs(argv: string[]): Options | string {
+  const usage = "usage: measure.sh <host-alias> [--ticket <id>] [--rounds <n>] [--rest <seconds>] [--json]";
+  const o: Options = { host: "", ticket: null, rounds: 5, rest: 60, json: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    const value = (): string | undefined => argv[++i];
+    if (a === "--json") o.json = true;
+    else if (a === "--ticket") { const v = value(); if (v === undefined || !TICKET.test(v)) return `--ticket takes a ticket id\n${usage}`; o.ticket = v; }
+    else if (a === "--rounds") { const n = Number(value()); if (!Number.isInteger(n) || n < 1 || n > 50) return `--rounds takes 1 to 50\n${usage}`; o.rounds = n; }
+    else if (a === "--rest") { const n = Number(value()); if (!Number.isInteger(n) || n < 0 || (n > 0 && n < 10) || n > 600) return `--rest takes 0 (skip) or 10 to 600 seconds\n${usage}`; o.rest = n; }
+    else if (!a.startsWith("-") && o.host === "") o.host = a;
+    else return usage;
+  }
+  if (!ID.test(o.host)) return usage;
+  return o;
+}
+
+export type Stats = { n: number; min: number; median: number; max: number };
+export function stats(ms: number[]): Stats {
+  const s = [...ms].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return { n: s.length, min: s[0]!, median: s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2, max: s.at(-1)! };
+}
+
+/** Programs started per minute from two counts of `/proc/stat`'s `processes` line, less what the counting itself starts. */
+export function perMinute(counted: number, over: number, floor: number, floorOver: number): number {
+  const own = floor * (over / floorOver);
+  return Math.max(0, Math.round(((counted - own) * 60) / over));
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const text = (path: string): string | null => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+
+type Reply = { error?: { code: string; message: string } } & Record<string, unknown>;
+
+function oneShot(env: NodeJS.ProcessEnv, action: string, payload: object): Promise<{ ms: number; reply: Reply | null }> {
+  const t = performance.now();
+  return new Promise((resolve) => {
+    const p = spawn("sh", [ENGINE, action, JSON.stringify(payload)], { env, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    p.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    p.on("close", () => {
+      const ms = performance.now() - t;
+      try { resolve({ ms, reply: JSON.parse(out.trim().split("\n").at(-1) ?? "") as Reply }); } catch { resolve({ ms, reply: null }); }
+    });
+  });
+}
+
+class Spool {
+  token = "";
+  private n = 0;
+  readonly dir: string;
+  constructor(dir: string) { this.dir = dir; }
+  async waitUp(): Promise<void> {
+    for (let i = 0; i < 200; i++) {
+      const alive = parseAlive(text(join(this.dir, FILES.alive)) ?? "");
+      if (alive !== null && Date.now() - alive.at < 7000) { this.token = alive.token; return; }
+      await sleep(50);
+    }
+    throw new Error(`the engine did not start (see ${join(this.dir, FILES.log)})`);
+  }
+  async ask(action: string, payload: object): Promise<{ ms: number; reply: Reply | null }> {
+    const id = `m${process.pid}-${++this.n}`;
+    const t = performance.now();
+    writeFileSync(join(this.dir, reqFile(id)), JSON.stringify({ v: 1, id, engine: this.token, action, payload }), { mode: 0o600 });
+    for (;;) {
+      const res = text(join(this.dir, resFile(id)));
+      if (res !== null) {
+        const ms = performance.now() - t;
+        try { return { ms, reply: (JSON.parse(res) as { reply: Reply }).reply }; } catch { return { ms, reply: null }; }
+      }
+      if (performance.now() - t > 120_000) return { ms: performance.now() - t, reply: null };
+      await sleep(POLL_MS);
+    }
+  }
+  stop(): void {
+    const pid = parsePid(text(join(this.dir, FILES.pid)) ?? "")?.pid;
+    if (pid !== undefined) try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+  }
+}
+
+/** Programs the host started in `seconds`, read from `/proc/stat` on one connection (it writes nothing there). */
+function hostForks(host: string, seconds: number): number | null {
+  const script = `a=$(awk '/^processes/{print $2}' /proc/stat); sleep ${seconds}; b=$(awk '/^processes/{print $2}' /proc/stat); echo $((b-a))`;
+  const r = spawnSync("ssh", ["-o", "BatchMode=yes", "--", host, script], { encoding: "utf8", timeout: (seconds + 30) * 1000 });
+  const n = Number(r.stdout.trim().split("\n").at(-1));
+  return r.status === 0 && Number.isInteger(n) ? n : null;
+}
+
+export async function measure(o: Options, say: (line: string) => void): Promise<Record<string, unknown> | string> {
+  if (spawnSync("ssh", ["-o", "BatchMode=yes", "--", o.host, "true"], { timeout: 30_000 }).status !== 0) return `ssh ${o.host} true failed: the alias must connect without a question (open the shared connection first: forge connection open)`;
+  const work = mkdtempSync(join(tmpdir(), "forge-measure-"));
+  const dir = join(work, "spool");
+  // A home of its own: this run keeps nothing in the console's own folder.
+  const env = { ...process.env, FORGE_CONSOLE_HOME: join(work, "home"), NODE_NO_WARNINGS: "1" };
+  const spool = new Spool(dir);
+  try {
+    let ticket = o.ticket;
+    const list = (): Promise<{ ms: number; reply: Reply | null }> => oneShot(env, "issues.list", { host: o.host });
+    say("cold: one program per read");
+    const firstList = await list();
+    if (firstList.reply === null || firstList.reply.error) return `the list could not be read from ${o.host}: ${firstList.reply?.error?.message ?? "no answer"}`;
+    if (ticket === null) {
+      const first = ((firstList.reply as { data?: { key?: string }[] }).data ?? [])[0]?.key;
+      if (typeof first !== "string") return `${o.host} has no ticket to read: pass --ticket <id>`;
+      ticket = first;
+    }
+    const page = () => oneShot(env, "issues.show", { key: ticket, host: o.host });
+    const coldPage: number[] = [], coldList: number[] = [firstList.ms];
+    for (let i = 0; i < o.rounds; i++) {
+      const p = await page();
+      if (p.reply === null || p.reply.error) return `ticket ${ticket} could not be read from ${o.host}: ${p.reply?.error?.message ?? "no answer"}`;
+      coldPage.push(p.ms);
+      if (i > 0) coldList.push((await list()).ms);
+    }
+
+    say("hot: the engine that stays open");
+    const server = spawnSync("sh", [ENGINE, "serve", dir], { env, encoding: "utf8", timeout: 30_000 });
+    if (server.status !== 0) return "the engine could not be started";
+    await spool.waitUp();
+    const hotPage: number[] = [], hotList: number[] = [];
+    const firstPage = await spool.ask("issues.show", { key: ticket, host: o.host });
+    if (firstPage.reply === null || firstPage.reply.error) return `ticket ${ticket} could not be read through the engine: ${firstPage.reply?.error?.message ?? "no answer"}`;
+    const firstHotList = await spool.ask("issues.list", { host: o.host });
+    for (let i = 0; i < o.rounds; i++) {
+      hotPage.push((await spool.ask("issues.show", { key: ticket, host: o.host })).ms);
+      hotList.push((await spool.ask("issues.list", { host: o.host })).ms);
+    }
+
+    let rest: number | null = null;
+    if (o.rest > 0) {
+      say(`rest: counting the programs the host starts in ${o.rest} s (leave the console open on a ticket page; close the other readers)`);
+      const floor = hostForks(o.host, 1);
+      const counted = hostForks(o.host, o.rest);
+      if (floor !== null && counted !== null) rest = perMinute(counted, o.rest, floor, 1);
+    }
+    const hot = stats(hotPage);
+    return {
+      host: o.host, ticket, rounds: o.rounds, budgetMs: BUDGET_MS,
+      coldPage: stats(coldPage), coldList: stats(coldList),
+      firstHotPage: Math.round(firstPage.ms), firstHotList: Math.round(firstHotList.ms),
+      hotPage: hot, hotList: stats(hotList),
+      withinBudget: hot.median <= BUDGET_MS,
+      programsPerMinuteAtRest: rest,
+    };
+  } finally {
+    spool.stop();
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const row = (name: string, s: Stats) => `${name.padEnd(28)} median ${String(Math.round(s.median)).padStart(5)} ms   min ${String(Math.round(s.min)).padStart(5)}   max ${String(Math.round(s.max)).padStart(5)}   (${s.n} reads)`;
+
+export function render(r: Record<string, unknown>): string {
+  const s = (k: string) => r[k] as Stats;
+  return [
+    `host ${String(r.host)}, ticket ${String(r.ticket)}, ${String(r.rounds)} rounds`,
+    row("page, cold (one program)", s("coldPage")),
+    row("list, cold (one program)", s("coldList")),
+    `${"first read, engine just open".padEnd(28)} page ${String(r.firstHotPage).padStart(5)} ms   list ${String(r.firstHotList).padStart(5)} ms`,
+    row("page, hot (budget 300 ms)", s("hotPage")),
+    row("list, hot", s("hotList")),
+    `budget: the hot page is ${r.withinBudget ? "within" : "OVER"} ${BUDGET_MS} ms`,
+    `programs started on the host per minute at rest: ${r.programsPerMinuteAtRest === null ? "not measured" : String(r.programsPerMinuteAtRest)}`,
+  ].join("\n");
+}
+
+export async function main(args: string[]): Promise<void> {
+  const o = parseArgs(args);
+  if (typeof o === "string") { console.error(o); process.exitCode = 2; return; }
+  const result = await measure(o, (line) => { if (!o.json) console.error(line); });
+  if (typeof result === "string") { console.error(result); process.exitCode = 1; return; }
+  console.log(o.json ? JSON.stringify(result) : render(result));
+}
