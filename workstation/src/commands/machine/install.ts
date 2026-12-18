@@ -131,10 +131,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   if (opts.sshPersist !== undefined && !PERSIST.test(opts.sshPersist)) {
     throw new ForgeError(`--ssh-persist takes a number and s, m, h, d or w (30m, 8h, 2d), not ${opts.sshPersist}`);
   }
-  // 1-3. Which host, the laptop's tools, the key GitHub accepts. The agent the
-  // forge runs, chosen by forge init and stored on this machine: the
-  // credential step reads it (a standalone forge install does not ask).
-  const agentKind = loadAgentChoice();
+  // 1-3. Which host, the laptop's tools, the key GitHub accepts.
   const target = await whichHost(ctx, opts);
   await checkPrerequisites(ctx, target.kind);
   // A remote only. A cloud host is never forgotten (its directory holds the
