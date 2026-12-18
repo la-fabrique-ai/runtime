@@ -19,9 +19,10 @@ import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolv
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
+import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
+
 const SAID_LINES = 20;
 const SAID_WIDTH = 300;
-import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
 
 const USAGE = "Usage: forge ship <ticket> [--host <name>]";
 // The spec copied into the repository: the limit of the ticket base's files.

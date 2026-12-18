@@ -3280,6 +3280,56 @@ test("un rebase par agent sans note (nouvelle base) après la clôture : le tick
   assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
 });
 
+// Chemin (c) : `replaceOnNewBase` (depends-remove, l'humain retire un ticket annulé) écrit sa note `[forge rebase]`
+// avant le statut, comme `sendBack` : le garde ne repose pas sur un passage que `openRunOf` laisse manquer.
+// Règle 3 (une machine à états), deux verdicts : un `ok` dispensé, et un `ko` retenu pour l'humain (held).
+for (const verdict of ["ok", "held"] as const) {
+  test(`un ticket en human-review replacé par depends-remove (${verdict}) : la note précède le statut, et le retour passe par la QA même sans passage écrit`, async () => {
+    const c = await inQaWithSpec(SPEC);
+    c.host.qaDone("a", verdict === "ok" ? { verdict: "ok", defects: [] } : { verdict: "ko", defects: [] }, "nothing");
+    await turn(c);
+    const [req] = await c.tickets.listRequests({ ticket: "T-2", open: true });
+    await c.tickets.answerRequest({ ticket: "T-2", id: req!.id, text: "Dispense: all" });
+    await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+    await pause();
+    // Le ticket attend T-1, annulé : l'humain retire l'attente.
+    await c.tickets.setTicketDependsOn!({ id: "T-2", dependsOn: ["T-1"] });
+    await c.tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+    const order: string[] = [];
+    const { addComment, setSubtaskStatus } = c.tickets;
+    c.tickets.addComment = async (a) => { if (a.text.startsWith("[forge rebase]")) order.push("note"); return addComment.call(c.tickets, a); };
+    c.tickets.setSubtaskStatus = async (a) => { if (a.status === "ready") order.push("status"); return setSubtaskStatus.call(c.tickets, a); };
+    const d = { tickets: c.tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+    const r = await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-2", on: "T-1" }), "human");
+    assert.equal((r as { ok: boolean }).ok, true);
+    assert.deepEqual(order, ["note", "status"]);
+    assert.equal(await status(c.tickets, "T-2.1"), "ready");
+    // Le rebase finit sans qu'aucun passage ne soit écrit (openRun a échoué) : la QA repasse quand même.
+    await pause();
+    await c.tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+    await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+    const next = await turn(c);
+    assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+    assert.equal(next.qa.filter((x) => x.verdict === "started").length, 1);
+  });
+}
+
+test("depends-remove : une note `[forge rebase]` qui ne s'écrit pas laisse la sous-tâche et le ticket où ils sont", async () => {
+  const c = await humanReviewAfterDispense();
+  await c.tickets.setTicketDependsOn!({ id: "T-2", dependsOn: ["T-1"] });
+  await c.tickets.setTicketStatus({ id: "T-1", status: "cancelled" });
+  const { addComment } = c.tickets;
+  c.tickets.addComment = async (a) => {
+    if (a.text.startsWith("[forge rebase]")) throw Object.assign(new Error("write failed"), { code: "ticket-invalid" });
+    return addComment.call(c.tickets, a);
+  };
+  const d = { tickets: c.tickets, problems: () => [], log: () => {} } as unknown as ChannelDeps;
+  await handleChannel(d, JSON.stringify({ op: "depends-remove", id: "T-2", on: "T-1" }), "human").catch(() => {});
+  assert.equal(await status(c.tickets, "T-2.1"), "done");
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+});
+
 // Chemin (b) : `watchStacks` écrit sa note avant le statut ; une note qui ne s'écrit pas laisse le ticket en revue.
 test("watchStacks : la note de replacement s'écrit avant le statut `qa` ; sans elle, le ticket reste en human-review", async () => {
   const c = await humanReviewAfterDispense();
