@@ -1072,7 +1072,7 @@ Send back the whole output (or `--json`), with the host's load at the time (the 
 fail2ban counts each SSH connection cut before authentication). That spacing is for starting connections: a read that goes
 over the session already open starts none, and waits for nothing. Before T-54.4 it waited anyway, so a page (two reads)
 paid at least a second whatever the host did, hot or cold; the first figures of a real host (page 1692 ms hot, 1426 ms
-cold) were that wait on top of the host's work.
+cold) most probably carried that wait on top of the host's work (to be confirmed by the next run).
 
 **What was measured.** A stand-in host on the developer's machine (a fake `ssh`, which starts a program per call and so
 cannot show the session) showed the script and the engine's files working end to end, and nothing about the budget.
