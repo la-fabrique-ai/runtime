@@ -36,7 +36,7 @@ mention. Les `chemin:ligne` sont ceux de ce commit.
    la fiche de la branche garde la base de son dernier `assign`
    (`host/src/container-api/missions.ts:1158`, seul appelant de `recordBranch`), soit
    `agent/<bas>`. `refuseReplace` répond alors « its base is agent/<bas>, not origin/<b> »
-   (`missions.ts:1877`), `replaceFrom` y voit une `HostError` et renvoie la branche
+   (`missions.ts:1879`), `replaceFrom` y voit une `HostError` et renvoie la branche
    à un agent (`containers/control/src/orchestrator/tick.ts:1908`). Je n'ai pas rejoué
    le cas vécu ; c'est la première cause lue par le code, qui existe **avec ou sans**
    alignement. T-74.4 doit la couvrir (la fiche suit la base de la pile, ou le
