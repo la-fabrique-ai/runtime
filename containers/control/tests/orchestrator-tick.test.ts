@@ -1,6 +1,6 @@
 import { askedByLive } from "../src/orchestrator/rule.ts";
 import { test } from "node:test";
-import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
+import { pendingReviews, receivedText, refusedReviews, discardedText } from "../../../shared/src/ticket/deposit.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2688,8 +2688,11 @@ test("a review deposited during a replacement is created when the replacement en
 test("a review of more than 50 fixes wakes the Pilot in batches of at most 50, none lost", async () => {
   const { tickets, host, cursor } = await finished("qa");
   await tickets.setTicketStatus({ id: "T-2", status: "dev" });
-  const fixes = Array.from({ length: 120 }, (_, i) => ({ fixes: "T-2.1", title: `T fix ${i}`, text: `fix ${i}` }));
-  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  // Une revue ne dépasse pas FIXES_MAX (20) : 120 correctifs, six revues créées dans le même tour.
+  for (let r = 0; r < 6; r++) {
+    const fixes = Array.from({ length: 20 }, (_, i) => ({ fixes: "T-2.1", title: `T fix ${r}.${i}`, text: `fix ${r}.${i}` }));
+    await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  }
   await turn({ tickets, host, cursor });
   assert.equal((await fixesOf(tickets)).length, 120);
   assert.deepEqual(host.notices.map((n) => n.subtasks.length), [50, 50, 20]);
@@ -3432,4 +3435,36 @@ test("une note de replay après la clôture des vérifications : le ticket repas
   assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(c.host.assigned.filter((a) => a.mission.kind === "qa").length, 1);
   assert.equal(r.qa.filter((x) => x.verdict === "started").length, 1);
+});
+
+// T-45, règle 3 : une revue refusée ne disparaît pas. Elle reste visible (avec sa raison) au tour
+// suivant et au troisième, le Pilote est prévenu une seule fois ; redéposée ou écartée, elle s'en va.
+const refusedList = async (tickets: Connector) => refusedReviews((await tickets.listComments({ ticket: "T-2" })).comments);
+const altered = (tickets: Connector) =>
+  tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText([{ fixes: "T-2.1", title: "two\nlines", text: "x" }]) });
+
+test("a refused review stays visible with its reason on the next turns, the Pilot is told once; discarded, it disappears", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  const c = await altered(tickets);
+  await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 0);
+  assert.deepEqual(host.notices.map((n) => n.what), ["fixes-refused"]);
+  for (let i = 0; i < 2; i++) {
+    await turn({ tickets, host, cursor });
+    const [r] = await refusedList(tickets);
+    assert.equal(r?.id, c.id);
+    assert.match(r?.refused ?? "", /title of fix 1/);
+  }
+  assert.equal(host.notices.length, 1, "told once");
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: discardedText(c.id) });
+  assert.deepEqual(await refusedList(tickets), []);
+});
+
+test("a refused review disappears from the readings when a new review is deposited", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  await altered(tickets);
+  await turn({ tickets, host, cursor });
+  assert.equal((await refusedList(tickets)).length, 1);
+  await deposit(tickets);
+  assert.deepEqual(await refusedList(tickets), []);
 });

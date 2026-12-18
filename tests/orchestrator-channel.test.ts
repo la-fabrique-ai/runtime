@@ -289,7 +289,7 @@ test("create-fixes: refused as a whole when one item names another ticket's sub-
 test("create-fixes: fixes that are each under the text limit but too long together are refused, nothing written in the ticket", async () => {
   const { d, tickets } = await inReview();
   const fixes = Array.from({ length: 6 }, (_, i) => ({ fixes: null, title: `T ${i}`, text: "x".repeat(60_000) }));
-  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes }), "refused", /together/);
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes }), "refused", /the review is longer/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
 });
 
@@ -331,14 +331,34 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   };
   refusal(await ask({ ...d, tickets: lossy }, { op: "create-fixes", id: "T-1", fixes }), "refused", /did not keep the review comment/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
+  // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas.
+  assert.deepEqual((await import("../shared/src/ticket/deposit.ts")).pendingReviews((await tickets.listComments({ ticket: "T-1" })).comments), []);
+  // Règle 3 : si la marque du refus ne s'écrit pas, l'échec remonte et rien n'est créé ; la note reste.
+  const { d: d2, tickets: t2 } = await inReview();
+  await t2.setTicketStatus({ id: "T-1", status: "dev" });
+  const stuck: Connector = Object.create(t2);
+  stuck.listComments = async (a) => {
+    const r = await t2.listComments(a);
+    return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
+  };
+  stuck.addComment = async (a) => {
+    if (a.text.startsWith("[forge fixes] refused")) throw new Error("base down");
+    return t2.addComment(a);
+  };
+  const r = await ask({ ...d2, tickets: stuck }, { op: "create-fixes", id: "T-1", fixes });
+  assert.equal(r.ok, false);
+  assert.equal((await t2.listSubtasks({ ticket: "T-1" })).length, 2);
+  const left = (await t2.listComments({ ticket: "T-1" })).comments;
+  assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] received")).length, 1);
+  assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] refused")).length, 0);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
-  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /together are longer than 262144/);
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /the review is longer than 262144/);
   // Le corps tient sous le plafond, mais le commentaire écrit (son en-tête en plus) le dépasse.
   const edge = [big[0], big[0], big[0], big[0], { fixes: null, title: "T big", text: "" }];
   const room = 262_144 - Buffer.byteLength(JSON.stringify(edge), "utf8");
   edge[4]!.text = "y".repeat(room);
   assert.equal(Buffer.byteLength(JSON.stringify(edge), "utf8"), 262_144);
-  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: edge }), "refused", /once written in the ticket, at most 262144/);
+  refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: edge }), "refused", /the review is longer than 262144/);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).length, 2);
 });
 
@@ -1309,4 +1329,15 @@ test("tickets says how many proofs a ticket in human-review still leaves to the 
   await tickets.addComment({ ticket: "T-1", author: "a", kind: "note", text: "[forge proofs] done all" });
   await tickets.addComment({ ticket: "T-1", author: "peer", kind: "note", text: "[forge proofs] abandoned all" });
   assert.equal(await count(), 1);
+});
+
+// T-45, règle 4 : écarter une revue refusée est un geste qui n'a d'effet que sur une revue refusée du ticket.
+test("discard-fixes: a refused review is discarded and leaves the readings; any other id is refused, nothing written", async () => {
+  const { d, tickets } = await setup();
+  const t = { id: "T-1" };
+  const bad = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: "[forge fixes] received\n[{\"fixes\":null,\"title\":\"a\\nb\",\"text\":\"x\"}]\n" });
+  await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: `[forge fixes] refused ${bad.id}: the title of fix 1 is not one line\n` });
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: "nope" }), "refused", /no refused review nope/);
+  assert.deepEqual(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), { ok: true });
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), "refused", /no refused review/);
 });

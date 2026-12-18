@@ -417,7 +417,11 @@ The conformance suite checks each of them:
   when it does not come back as written it refuses `create-fixes` with that cause
   and creates nothing, instead of answering `pending`. The comment is bounded to
   262144 bytes (the JSON list of fixes included); a larger review is refused, with the
-  size, before anything is written.
+  size, before anything is written. A review read back from the base is checked again
+  against the same bounds (at most 20 fixes, a one-line title of at most 200 bytes, a text
+  of at most 65536 bytes) before its fixes are created; one that does not fit, or that was
+  refused at the deposit, is marked by `[forge fixes] refused <comment id>: <reason>` and
+  never created. Nothing new is asked of the connector: it is one more note.
 - A sub-task's `title`, a comment's `subtask` and a request's `at` come back
   as they were given or set; a ticket's `updatedAt` never goes back after a
   write of the ticket.

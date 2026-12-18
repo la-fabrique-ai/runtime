@@ -8,6 +8,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import type { Ticket } from "../../../shared/src/ticket/model.ts";
 import { addFix, applyReview, resolveFixed } from "../src/orchestrator/fixes.ts";
 import { noObjectText } from "../../../shared/src/ticket/review.ts";
+import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
 
 // T-1 : A (T-1.1, position 1) et B (T-1.2, position 2), finies, dans web.
 async function setup(): Promise<{ tickets: Connector; t: Ticket; dir: string }> {
@@ -94,4 +95,51 @@ test("applyReview : un correctif sur une sous-tâche sans objet est dit dans la 
   assert.deepEqual(closed, [{ subtask: id, names: "T-1.2", noObject: true }]);
   const note = (await tickets.listComments({ ticket: t.id })).comments.find((c) => c.text.includes("[forge fixes] note:"))!;
   assert.ok(note.text.includes("T-1.2") && note.text.includes("without object") && note.text.includes(`created as ${id}`), note.text);
+});
+
+// Règle 1 : une revue relue de la base, altérée hors des bornes du dépôt, ne crée rien ;
+// elle est marquée refusée, et le tour ne la voit plus en attente.
+test("applyReview : une revue altérée dans la base (titre de deux lignes, liste trop longue, texte trop grand) est refusée sans rien créer", async () => {
+  for (const fixes of [
+    [{ fixes: null, title: "two\nlines", text: "x" }],
+    Array.from({ length: 21 }, () => ({ fixes: null, title: "T", text: "x" })),
+    [{ fixes: null, title: "T", text: "y".repeat(65_537) }],
+  ]) {
+    const { tickets, t } = await setup();
+    const c = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: receivedText(fixes) });
+    const pending = pendingReviews((await tickets.listComments({ ticket: t.id })).comments);
+    assert.equal(pending.length, 1);
+    await assert.rejects(applyReview(tickets, t, pending[0]!), /refused, nothing was created/);
+    assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 2);
+    assert.deepEqual(pendingReviews((await tickets.listComments({ ticket: t.id })).comments), []);
+    await assert.rejects(applyReview(tickets, t, { id: c.id, fixes, created: null }), /was refused/);
+  }
+});
+
+// Règle 3 : une cible `fixes` inconnue ou mal formée, relue de la base, est refusée avec la revue ;
+// jamais une sous-tâche transverse créée sans le dire.
+test("applyReview : une cible fixes inconnue ou mal formée est refusée sans rien créer", async () => {
+  for (const target of ["T-9.9", "x y"]) {
+    const { tickets, t } = await setup();
+    const fixes = [{ fixes: null, title: "Ok", text: "fine" }, { fixes: target, title: "Bad", text: "x" }];
+    const c = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: receivedText(fixes) });
+    await assert.rejects(applyReview(tickets, t, { id: c.id, fixes, created: null }), /refused, nothing was created/);
+    assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 2);
+    assert.deepEqual(pendingReviews((await tickets.listComments({ ticket: t.id })).comments), []);
+  }
+});
+
+// Règle 3 : le canal et le tour appellent applyReview sur la même revue en même temps ;
+// les correctifs et la marque ne sont écrits qu'une fois.
+test("applyReview appelé deux fois en même temps sur la même revue ne crée qu'une fois", async () => {
+  const { tickets, t } = await setup();
+  const fixes = [{ fixes: "T-1.1", title: "One", text: "first" }, { fixes: null, title: "Two", text: "second" }];
+  const c = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  const review = { id: c.id, fixes, created: null };
+  const [a, b] = await Promise.all([applyReview(tickets, t, review), applyReview(tickets, t, review)]);
+  assert.deepEqual(a, b);
+  const comments = (await tickets.listComments({ ticket: t.id })).comments;
+  assert.equal(comments.filter((x) => x.text.startsWith("[forge fixes] created")).length, 1);
+  assert.equal(comments.filter((x) => x.text.startsWith("[forge fixes] item")).length, 2);
+  assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 4);
 });

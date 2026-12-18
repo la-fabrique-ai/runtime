@@ -1921,6 +1921,7 @@ test("tell: only the control has it, and only with ids; the executor's session g
   setup([]);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "qa-stopped", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-refused", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-created", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);

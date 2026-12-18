@@ -69,6 +69,11 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
       : `review ${p(r.review)}: ${pendingNote(r.fixes.length, r.wait)}`);
     for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
   }
+  // A review the host refused stays here with its reason, until it is redeposited or discarded (T-45).
+  for (const r of reply.refusedFixes ?? []) {
+    ctx.out(`review ${p(r.review)}: REFUSED, nothing was created: ${p(r.reason)} (the Pilot redeposits it or discards it)`);
+    for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
+  }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   // The review report first (spec T-24): the proofs only the human can make at its head (#380), then what
   // the human must look at, what was done and verified. Without a report, the proofs alone, one a line.

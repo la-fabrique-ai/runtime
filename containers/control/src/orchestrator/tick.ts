@@ -74,11 +74,34 @@ const TELL_SUBTASKS_MAX = 50;
 async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, reviews: Review[]): Promise<void> {
   const ids: string[] = [];
   let now = ticket;
+  // Une revue refusée (hors bornes, T-45) est marquée et n'arrête pas les autres : leurs
+  // correctifs sont créés et le Pilote réveillé, puis le refus est rendu à la fin.
+  let refused: RuleError | null = null;
   for (const review of reviews) {
-    ids.push(...(await applyReview(tickets, now, review)));
-    now = { ...now, status: "dev" };
+    try {
+      ids.push(...(await applyReview(tickets, now, review)));
+      now = { ...now, status: "dev" };
+    } catch (e) {
+      if (!(e instanceof RuleError)) throw e;
+      refused ??= e;
+    }
   }
-  if (ids.length === 0) return;
+  // Le Pilote est prévenu d'une revue refusée (T-45), une fois : la note de refus est posée
+  // à ce tour, jamais retraitée : le réveil est au mieux (un hôte qui refuse n'est pas retenté ; la
+  // revue reste visible de l'humain, et l'erreur est rendue).
+  let tellFailed: HostError | null = null;
+  if (refused !== null) {
+    try {
+      await host.notify("pilot", "fixes-refused", ticket.id);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      tellFailed = e;
+    }
+  }
+  if (ids.length === 0) {
+    if (refused !== null) throw refused;
+    return;
+  }
   // L'hôte refuse plus de TELL_SUBTASKS_MAX identifiants par ligne : par lots, tous. Un lot refusé
   // n'empêche pas les suivants ; la première erreur de l'hôte est rendue à la fin, jamais avalée
   // (les correctifs sont créés et leurs revues marquées : seul le réveil est à dire manqué).
@@ -93,6 +116,8 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
     }
   }
   if (failed !== null) throw failed;
+  if (refused !== null) throw refused;
+  if (tellFailed !== null) throw tellFailed;
 }
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par

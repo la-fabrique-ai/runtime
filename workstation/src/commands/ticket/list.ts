@@ -3,7 +3,7 @@
 // readable form, every text from the ticket base passed through printableText.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { baseNote, dependsNote, guarded, pendingNote, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
+import { baseNote, dependsNote, guarded, pendingNote, refusedNote, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 
@@ -29,7 +29,7 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
       const w = waitsFor(t);
       const b = baseNote(t);
       const dep = dependsNote(t);
-      const pend = pendingNote(t.pendingFixes, t.pendingWait);
+      const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
       ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}`);
       for (const l of stuckLines(t.problems)) ctx.out(l);
     }

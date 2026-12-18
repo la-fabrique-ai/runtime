@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, FIX_TITLE_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -150,6 +150,8 @@ const VERBS: VerbSet = {
   "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
+  // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain.
+  "discard-fixes": { need: ["id", "review"] },
   "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
   priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
@@ -175,9 +177,7 @@ const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
-const FIXES_MAX = 20;
-const REVIEW_MAX = 262_144;
-const TITLE_MAX = 200;
+const TITLE_MAX = FIX_TITLE_MAX;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
 
@@ -662,7 +662,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -683,7 +683,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -847,6 +847,15 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "create-fixes":
       return createFixes(d, ticketId(req.id), req.fixes);
+    case "discard-fixes": {
+      const id = ticketId(req.id);
+      if (typeof req.review !== "string" || !/^[^\s:]{1,64}$/.test(req.review)) throw new ChannelError("discard-fixes: review must be a review id");
+      const standing = refusedReviews((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === req.review);
+      if (standing === undefined) throw new ChannelError(`discard-fixes: ${id} has no refused review ${req.review} to discard`, "refused");
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: discardedText(standing.id) });
+      d.log(`discard-fixes ${id}: review ${standing.id}`);
+      return { ok: true };
+    }
     case "create-ticket": {
       const from = await tickets.getTicket({ id: ticketId(req.from) });
       const title = req.title;
@@ -1448,21 +1457,22 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   });
   // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
-  // Le commentaire de la revue porte tous les textes : un plafond pour l'ensemble, pas seulement pour chacun.
-  if (Buffer.byteLength(body, "utf8") > REVIEW_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_MAX} bytes`);
+  // Une seule borne de taille, celle du dépôt partagé avec applyReview : la liste, les titres, les textes
+  // et le commentaire écrit (son en-tête compris).
+  const tooBig = reviewBoundsError(items);
+  if (tooBig !== null) throw new ChannelError(`create-fixes: ${tooBig}`);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
-  let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
+  let review = known.find((r) => r.created === null && !r.refused && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
     const written = receivedText(items);
-    const size = Buffer.byteLength(written, "utf8");
-    if (size > REVIEW_COMMENT_MAX) {
-      throw new ChannelError(`create-fixes: the review is ${size} bytes once written in the ticket, at most ${REVIEW_COMMENT_MAX}: send fewer or shorter fixes`);
-    }
     const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: written });
     // Un adaptateur qui ne garde pas le commentaire tel quel perd la revue : on le dit
     // au lieu de répondre `pending` (docs/connector.md).
     const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
+      // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas. Si la
+      // marque échoue, l'échec remonte (la note reste en attente, rien n'est créé par ce canal).
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };
