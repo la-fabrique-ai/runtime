@@ -43,7 +43,7 @@ A change to a critical file is said in the report and needs a human review.
   - `src/commands/pilot.ts`, `completion.ts`.
 - `src/container-api/`: what the host offers the containers. One Unix socket per container; the
   caller is the socket. The verbs of a mission (`assign`, `release`, `status`, `events`, `stack`,
-  `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch.
+  `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch. The host refuses it itself for a branch an executor holds and for a base other than the one the branch's record notes (`refuseReplace`, `missions.ts`).
 - `src/workstation-api/`: what the host offers the human's machine. `forge-host rpc` reads one
   request on stdin and writes one answer line (`--session`: several reads, one line each, closed by itself).
 - `src/services/`: what the commands share, by what they talk to (`incus/`, `egress/`, `project/`,

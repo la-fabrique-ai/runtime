@@ -762,7 +762,10 @@ case.
   never sits in `human-review` without its QA. The next turn finds the first
   branch not yet on its base and goes on from there; a branch whose tip had
   moved but whose record had not is only brought up to date, and noted as
-  `already stands on`. Nothing is replayed twice. Run
+  `already stands on`. Nothing is replayed twice. A replacement whose answer
+  is lost (a time-out, the control container stopped after the host wrote the
+  branch) is found the same way: the note the answer would have produced is
+  written when the turn resumes. Run
   `forge ship <ticket>` again: it rewrites the branches under their lease and
   keeps the pull requests.
   A ticket that starts from another ticket's branch follows the same rule: it
@@ -774,6 +777,12 @@ case.
   ticket that starts from it stops and says so. `undepend` does not help: the
   channel refuses it on a started ticket. Reopen the pull request, or cancel the
   ticket and create it again on the default branch.
+  **The host decides for itself.** It refuses to replace a branch an executor
+  holds, and a branch onto a base other than the one its record notes, whatever
+  the orchestrator asked. A merge attribute an agent wrote (`.gitattributes`,
+  `merge=union`) never resolves a conflict: the program reads none, so a
+  conflict stays a conflict and goes to an agent. The fetch of the base is
+  bounded (30 s) and its failure says so; the next turn tries again.
 - **A merged pull request leaves the stack.** Once you merge the bottom pull
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
