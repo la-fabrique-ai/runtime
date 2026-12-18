@@ -12,4 +12,14 @@ export GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test
 export GIT_COMMITTER_EMAIL=test@example.com
 
-exec node --test "$@"
+# Every folder a test makes with mkdtemp(tmpdir()) lands in one folder of this
+# run, removed on exit whatever the result (a failing test, a signal): nothing a
+# suite creates stays in /tmp. A caller's own TMPDIR is only the parent.
+RUN_TMP="$(mktemp -d)"
+trap 'rm -r -f "$RUN_TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export TMPDIR="$RUN_TMP"
+
+# Not exec: the trap has to run after node.
+node --test "$@"

@@ -61,5 +61,28 @@ code=0
 run node --test commit.test.ts || code=$?
 check "the same test fails under plain node --test (the config is hostile)" [ "$code" -ne 0 ]
 
+# What a suite creates in its temp folder is gone afterwards, even when a test
+# fails: the leftover folders of the tests filled the executors' /tmp.
+mkdir -p "$TMP/leak" "$TMP/leak-parent"
+cat > "$TMP/leak/leak.test.ts" <<'TS'
+import { test } from "node:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("leaves a folder and fails", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-leak-"));
+  writeFileSync(join(dir, "seen"), "");
+  writeFileSync(process.env.LEAK_LOG as string, dir);
+  throw new Error("fails on purpose");
+});
+TS
+code=0
+(cd "$TMP/leak" && LEAK_LOG="$TMP/leak.log" TMPDIR="$TMP/leak-parent" bash "$WRAPPER" leak.test.ts >/dev/null 2>&1) || code=$?
+check "the test did run and fail" [ "$code" -ne 0 ]
+check "its folder was made under the run's own temp folder" \
+  bash -c '[ -s "$1" ] && case "$(cat "$1")" in "$2"/*) true;; *) false;; esac' _ "$TMP/leak.log" "$TMP/leak-parent"
+check "no folder is left after a failing suite" [ -z "$(ls -A "$TMP/leak-parent")" ]
+
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
