@@ -284,15 +284,17 @@ while IFS= read -r SEGMENT; do
   RM_TRIGGER=0
   if printf '%s\n' "$NORM" | grep -qE "$RM_LEGACY_RE"; then
     RM_TRIGGER=1
+  elif printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' \
+       && { printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" || printf '%s\n' "$NORM" | grep -qE '[][${}()`]'; }; then
+    # rm récursif (avec ou sans -f : sans question de Claude Code, c'est la même suppression),
+    # ou rm dont un argument se développe après coup (accolades, variable, $'…', substitution,
+    # crochets) : ses drapeaux ne se lisent pas, donc le doute joue.
+    RM_TRIGGER=1
   elif printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" && printf '%s\n' "$NORM" | grep -qE "$RM_FORCE_RE"; then
-    if printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)'; then
-      RM_TRIGGER=1
-    else
-      # Premier mot illisible (variable, substitution, parenthèse…) : le hook ne sait pas ce qu'il lance.
-      FIRST="${NORM#"${NORM%%[![:space:]]*}"}"
-      FIRST="${FIRST%%[[:space:]]*}"
-      [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || RM_TRIGGER=1
-    fi
+    # Premier mot illisible (variable, substitution, parenthèse…) : le hook ne sait pas ce qu'il lance.
+    FIRST="${NORM#"${NORM%%[![:space:]]*}"}"
+    FIRST="${FIRST%%[[:space:]]*}"
+    [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || RM_TRIGGER=1
   fi
   if [ "$RM_TRIGGER" = 1 ]; then
     if [ "$RM_INITED" = 0 ]; then rm_roots_init || true; RM_INITED=1; fi

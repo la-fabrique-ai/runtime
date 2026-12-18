@@ -358,6 +358,16 @@ if realpath -m / > /dev/null 2>&1 || grealpath -m / > /dev/null 2>&1; then
 -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "rm -r -- --f $RM_SANDBOX/outside"
   expect_allow_in "$C" "rm --recursive --force $T/forge-x"
+  # Drapeaux qui n'existent qu'après développement (revue de sécurité), et rm -r sans -f.
+  expect_block_in "$C" "rm -{r,f} $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm {-r,-f} $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm \$'-r' \$'-f' $RM_SANDBOX/outside"
+  expect_block_in "$C" "F=-rf; rm \$F $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -r\${IFS}-f $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm \$(echo -r) \$(echo -f) $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -[r] -[f] $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -r $RM_SANDBOX/outside"
+  expect_allow_in "$C" "rm -r $T/forge-x"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"
   expect_block_in "$C" "rm -rf $T/link-out/x"

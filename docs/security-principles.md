@@ -210,6 +210,10 @@ is said in the report.
   root, `/tmp` or the clone themselves); and the launcher, which sets the
   variable only for a session marked as an executor's (`--forge-executor`),
   never the Pilot's nor any other role of the control container. The hook
-  stays default-deny on a doubt, and its other rules do not change.
+  treats any `rm` that is recursive, or whose arguments expand after the hook
+  reads them (braces, variables, substitutions, brackets), as a recursive
+  deletion to check, and refuses on a doubt; its other rules do not change.
+  Not covered, as before: other ways to delete (`find -delete`, `git clean`,
+  a script).
 
 The full list is in [the security model](executors.md#security-model).
