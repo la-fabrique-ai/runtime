@@ -312,6 +312,16 @@ test("interrompu entre la réf et la fiche : la reprise ne rejoue rien et met la
   assert.equal(branchRecord(REPO, s.branch)?.builtOn, s.newMain);
 });
 
+test("une branche déjà sur son socle est current, sans que git soit interrogé sur l'arbre vide", async () => {
+  const s = scenario("current0", { file: "c.txt", text: "c\n" }, [{ file: "c1.txt", text: "1\n", msg: "feat: c" }]);
+  setBuilt(s.branch, main1);
+  assert.equal((await replayBranch(ctx, REPO, s.branch, "origin/main")).kind, "replaced");
+  const asked: string[][] = [];
+  const r = await replayBranch({ ...ctx, exec: async (argv, opts) => { asked.push(argv); return ctx.exec(argv, opts); } }, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "current");
+  assert.equal(asked.some((a) => a.includes("hash-object")), false);
+});
+
 test("hostile : un commit à en-tête inconnu (gpgsig, mergetag…) ne se rejoue pas, rien ne se perdrait en silence", async () => {
   g(work, "checkout", "-q", "-B", "hd", main1);
   write("hd.txt", "1\n");

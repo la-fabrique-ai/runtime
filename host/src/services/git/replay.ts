@@ -107,14 +107,6 @@ export async function replayBranch(
     return r.stdout;
   };
 
-  // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
-  // des arbres fusionnés. Une autre version de git pourrait le lire ; un
-  // `merge=union` posé par un agent résoudrait alors un conflit en silence. La
-  // source d'attributs est donc fixée à l'arbre vide (git ≥ 2.40 ; ignorée avant).
-  const emptyTree = (await must("empty tree", git(GIT_MS, ["hash-object", "-t", "tree", "--stdin"], { input: "" }))).trim();
-  if (!isSha(emptyTree)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a tree id`);
-  const mergeEnv = { GIT_ATTR_SOURCE: emptyTree };
-
   const oldTip = (await must("rev-parse", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]))).trim();
   // La pointe de la base, lue dans le miroir où elle vit.
   let onto: string;
@@ -140,6 +132,15 @@ export async function replayBranch(
     if (record !== null && record.builtOn !== onto) setBuiltOn(repository, branch, onto);
     return { kind: "current", onto };
   }
+  // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
+  // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
+  // des arbres fusionnés. Une autre version de git pourrait le lire ; un
+  // `merge=union` posé par un agent résoudrait alors un conflit en silence. La
+  // source d'attributs est donc fixée à l'arbre vide (git ≥ 2.40 ; ignorée avant).
+  const emptyTree = (await must("empty tree", git(GIT_MS, ["hash-object", "-t", "tree", "--stdin"], { input: "" }))).trim();
+  if (!isSha(emptyTree)) throw new ForgeError(`cannot replace ${branch}: git answered with something that is not a tree id`);
+  const mergeEnv = { GIT_ATTR_SOURCE: emptyTree };
+
   const upstream = record?.builtOn ?? null;
   if (upstream === null) return needs("no-base-record", `${branch} has no record of the base it stands on`);
   if ((await git(GIT_MS, ["merge-base", "--is-ancestor", upstream, oldTip])).code !== 0) {
