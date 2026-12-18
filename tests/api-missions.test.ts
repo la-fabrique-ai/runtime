@@ -1315,7 +1315,7 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.deepEqual(parse({ followUp })().followUp, followUp);
   // `null` est le retrait explicite de la proposition précédente, gardé tel quel.
   assert.equal(parse({ followUp: null })().followUp, null);
-  assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 30/);
+  assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 20/);
   assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
   // Un champ absent ne retire rien.
   assert.equal("followUp" in parse({})(), false);

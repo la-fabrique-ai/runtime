@@ -182,7 +182,8 @@ export function followUpDescription(origin: string, f: Pick<QaFollowUp, "points"
     "",
     `Why these points are together: ${oneLine(f.why)}`,
     "",
-    ...f.points.map(pointLine),
+    // Seuls les points que followUpLines montre : ce que l'humain accepte est exactement ce qui est créé.
+    ...f.points.slice(0, LINES_MAX).map(pointLine),
   ].join("\n");
 }
 
