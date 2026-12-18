@@ -148,3 +148,6 @@ test("a reference that decodes to another reference is shown as it is, not decod
 test("without the yes the escapes are refused as before", () => {
   assert.ok(problems("fix", "a \\( b").some((p) => p.includes("escape")));
 });
+test("an entity for an invisible or direction-control character has no yes", () => {
+  for (const e of ["&#x202E;", "&#8203;", "&#x2028;"]) assert.ok(allowed("fix", `a ${e} b`).some((p) => p.includes("cannot read")), e);
+});

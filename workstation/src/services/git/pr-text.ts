@@ -119,7 +119,9 @@ function decodeOne(m: string): string | null {
     const cp = Number.parseInt(m.slice(hex ? 3 : 2).replace(/;$/, ""), hex ? 16 : 10);
     // Not a control character (an HTML parser maps U+0080-U+009F to others), not a surrogate, not out of range.
     if (!(cp >= 0x20 && cp <= 0x10FFFF) || (cp >= 0x7F && cp <= 0x9F) || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
-    return String.fromCodePoint(cp);
+    const c = String.fromCodePoint(cp);
+    // An invisible character (a bidirectional mark, a zero-width one) is what cleanPrText strips from a literal text: an entity does not get it past that rule.
+    return stripInvisible(c) === c && c !== "\u2028" && c !== "\u2029" ? c : null;
   }
   return NAMED[m.slice(1, -1)] ?? null;
 }
