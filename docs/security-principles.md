@@ -205,8 +205,8 @@ is said in the report.
   protect (its clone is a mirror, its branch is published only by
   `forge-team done`). What still holds the line, none of it depending on the
   permission mode: the isolation of the executor; the hook, which refuses a
-  recursive forced deletion outside `/tmp` and the clone and for any target it
-  cannot check (a variable, a substitution, a `..` or a link that leaves, the
+  recursive forced deletion outside `/tmp` and the clone and, for a command it
+  recognises as `rm` (disguises included), any target it cannot check (a variable, a substitution, a `..` or a link that leaves, the
   root, `/tmp` or the clone themselves); and the launcher, which sets the
   variable only for a session marked as an executor's (`--forge-executor`),
   never the Pilot's nor any other role of the control container. The hook

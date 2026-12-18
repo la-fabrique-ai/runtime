@@ -380,6 +380,13 @@ rf $RM_SANDBOX/outside"
   expect_block_in "$C" "x=\$'\\x72m'; \$x -r $RM_SANDBOX/outside"
   expect_allow_in "$C" "grep -rn 'a\\.b' src"
   expect_allow_in "$C" "FOO=1 ls -r src"
+  # Séparateur échappé, mot de commande derrière time/env/affectation (revue de sécurité).
+  expect_block_in "$C" "rm a\\;b -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm a\\|b -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "x=rm; time \$x -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "x=rm; env \$x -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "x=rm; A=1 \${x} -rf $RM_SANDBOX/outside"
+  expect_allow_in "$C" "FOO=1 ls -r src"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"
   expect_block_in "$C" "rm -rf $T/link-out/x"

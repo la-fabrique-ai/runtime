@@ -276,7 +276,13 @@ RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--f[a-z]*)([[:space:]]|$)'
 RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
 RM_SEG_INDEX=0
 RM_INITED=0
+# Un séparateur échappé (rm a\;b -rf x) coupe le segment sans couper la commande : la
+# vieille règle, sur la commande entière, reste le filet. Elle ne s'apaise que si chaque segment passe.
 RM_JOINED="${COMMAND//\\$'\n'/}"
+RM_WHOLE_SUSPECT=0
+if printf '%s\n' "$RM_JOINED" | grep -qE "$RM_LEGACY_RE" || { printf '%s\n' "$RM_JOINED" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; }; then
+  RM_WHOLE_SUSPECT=1
+fi
 while IFS= read -r SEGMENT; do
   case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
   RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
@@ -296,8 +302,18 @@ while IFS= read -r SEGMENT; do
     # ne se lit pas tel quel, ou si le segment porte un échappement $'…' / $"…", et
     # qu'un drapeau récursif y paraît (collé ou non à ${IFS}), le hook le vérifie
     # comme un rm, et le refuse puisqu'il ne commence pas par `rm`.
-    FIRST="${SEGMENT#"${SEGMENT%%[![:space:]]*}"}"
-    FIRST="${FIRST%%[[:space:]]*}"
+    # Le mot de commande : le premier qui n'est ni une affectation ni un mot qui en lance un autre.
+    FIRST=""
+    set -f
+    for w in $SEGMENT; do
+      case "$w" in
+        time | nice | env | exec | command | nohup | then | do | else | if | '!') continue ;;
+      esac
+      [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._/+@:,-]*$ ]] && continue
+      FIRST="$w"
+      break
+    done
+    set +f
     if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
        && { ! [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,=-]+$ ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
       RM_TRIGGER=1
@@ -312,6 +328,10 @@ while IFS= read -r SEGMENT; do
     fi
   fi
 done <<< "$(printf '%s\n' "$RM_JOINED" | tr ';&|' '\n\n\n')"
+# Un séparateur échappé dans une commande qui porte rm : trop ambigu pour le découpage, refusé.
+if [ "$RM_WHOLE_SUSPECT" = 1 ] && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; then
+  block "rm -rf non autorisé : séparateur échappé dans une commande qui porte rm."
+fi
 
 # Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
 # des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.
