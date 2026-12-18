@@ -57,7 +57,7 @@ const needs = (reason: ReplayReason, detail: string): ReplayOutcome => ({ kind: 
 const UNSET = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_EXEC_PATH", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NAMESPACE", "GIT_SSH_COMMAND",
   "GIT_EXTERNAL_DIFF", "GIT_REPLACE_REF_BASE"]
-// GIT_ATTR_SOURCE n'est pas ici : `unsetEnv` s'applique après `env`, et la fusion le fixe elle-même.;
+// GIT_ATTR_SOURCE n'est pas ici : `unsetEnv` s'applique après `env`, et la fusion le fixe elle-même.
 const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
