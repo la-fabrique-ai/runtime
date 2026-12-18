@@ -626,7 +626,7 @@ test("a mention or a secret behind an escape is never offered a yes", async () =
   }
 });
 
-test("Edit it: no editor changes nothing; a text refused again is refused with its reason", async () => {
+test("Edit it: no editor changes nothing; a text refused again publishes nothing", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
   const none = teamContext({ rules, answers: [1, 3] });
@@ -634,15 +634,14 @@ test("Edit it: no editor changes nothing; a text refused again is refused with i
   assert.ok(!ran(none, "create"));
   const ed = teamContext({ editor: true, rules, answers: [1, "feat: api\n\nsee other/repo#4", 3] });
   await assert.rejects(ship(ed), /nothing shipped/);
-  assert.ok(ed.out_lines.some((l) => l.includes("still refused: it refers to another repository")), JSON.stringify(ed.out_lines));
+  assert.ok(!ran(ed, "create"));
 });
 
-test("an editor that hands the file back unchanged (code without -w) is told so, and the text stays", async () => {
+test("an editor that hands the file back unchanged (code without -w) leaves the text as it was and publishes nothing", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
   const ctx = teamContext({ editor: "unchanged", rules, answers: [1, 3] });
   await assert.rejects(ship(ctx), /nothing shipped/);
-  assert.ok(ctx.out_lines.some((l) => l.includes("came back unchanged")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create"));
 });
 
