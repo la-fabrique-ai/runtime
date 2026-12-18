@@ -217,6 +217,12 @@ days remain. Past the expiry, a workstation that relies on the certificate alone
 host. Run `forge update --host <name>` from a workstation that still has the host's pinned key
 (the one that installed it), with your SSH agent running.
 
+### `forge update` says this checkout is older than what the host runs
+
+The host runs a commit this checkout does not contain, most often because another workstation
+updated it. Nothing was deployed. Run `git pull` in the checkout, then `forge update --host <name>`.
+`--force` deploys this checkout anyway, after a question that says it goes back or diverges.
+
 ### Other cases
 
 - **A preview** that does not start, a page that never answers, an executor

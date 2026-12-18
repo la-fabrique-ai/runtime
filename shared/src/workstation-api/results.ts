@@ -13,10 +13,15 @@ const str = z.string();
 const strOrNull = z.string().nullable();
 const loose = z.looseObject({});
 
+// `commit` est passé à git (merge-base, diff, fetch) et imprimé par le poste : seul un identifiant hexadécimal de
+// commit (le motif de `sha` dans verbs.ts) passe, toute autre chaîne vaut « sans commit » (null).
 // `capabilities` (noms courts et stables) et `commitDate` (ISO 8601) : absents d'un hôte plus ancien, que le
 // poste traite comme n'ayant aucune capacité. La liste décrit, elle n'autorise rien.
+const commitId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export const helloResult = z.looseObject({
-  protocol: z.literal(1), commit: strOrNull, verbs: z.array(str),
+  protocol: z.literal(1),
+  commit: strOrNull.transform((c) => (c !== null && commitId.test(c) ? c : null)),
+  verbs: z.array(str),
   capabilities: z.array(str).optional(), commitDate: str.optional(),
 });
 

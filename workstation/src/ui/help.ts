@@ -51,8 +51,9 @@ Start
                                     the shared SSH connection lasts 8h after its last use, or --ssh-persist
                                     (30m, 2d); --ask-again asks the questions answered no before; a host that is
                                     already a forge stops it (forge attach), --reinstall installs over it
-  update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
-                                    what team up does (forge install also updates the system)
+  update [--host <name>] [--force]  Deploy this checkout's forge on an installed host, run forge setup, then
+                                    what team up does (forge install also updates the system); it refuses a
+                                    checkout that does not contain what the host runs, --force goes on after a yes
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
                                     clones here, its size, where the briefs live (--json: the project as it is)
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then

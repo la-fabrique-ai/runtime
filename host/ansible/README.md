@@ -340,6 +340,12 @@ Without the variable, nothing changes: a full `forge install` run where forge co
 the line when the certificate file is already on the host (`roles/hardening` looks for it), so a
 workstation attached by certificate alone stays in. The certificate is written aside and checked against the key sshd serves first.
 
+`tests/vm-test.sh` does not pass `forge_host_certificate`: the certificate tasks (write aside, read,
+check against the host key, install, remove the `.new` file) are skipped there, and its second-run
+check only proves that a run without a certificate changes nothing. To see them work, run it by hand
+against a machine it kept (`--keep`) with `-e forge_host_certificate="<certificate line>"`, a
+certificate of that machine's `ssh_host_ed25519_key.pub` signed by any test key.
+
 ## Hardening choices
 
 `roles/hardening` applies devsec.hardening 11.0.0 (`os_hardening`,

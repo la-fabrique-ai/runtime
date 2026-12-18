@@ -108,7 +108,7 @@ async function dispatch(
       return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
-    case "update": return cmdUpdate(ctx, { host: laptop.host });
+    case "update": return cmdUpdate(ctx, { host: laptop.host, force });
     case "attach": return cmdAttach(ctx, a);
     case "detach": return cmdDetach(ctx, a);
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
