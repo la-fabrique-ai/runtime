@@ -35,11 +35,11 @@ export type SpecFile = { ticket: string; path: string; text: string };
 // unmerged files), or `signature` (the pick or the commit failed otherwise, in
 // practice git could not sign). Said apart from the message, which is not read.
 export class ReplayStop extends ForgeError {
-  kind: "conflict" | "signature";
+  kind: "conflict" | "signature" | "after-push";
   branch: string;
   commit: string | null;
   files: string[];
-  constructor(message: string, kind: "conflict" | "signature", branch: string, commit: string | null, files: string[]) {
+  constructor(message: string, kind: "conflict" | "signature" | "after-push", branch: string, commit: string | null, files: string[]) {
     super(message);
     this.kind = kind;
     this.branch = branch;
@@ -151,9 +151,14 @@ export async function replayAndPush(
         ? `GitHub's ${branch} moved since the fetch: run forge ship again.`
         : `git push failed: ${push.stderr.trim() || push.stdout.trim()}`);
     }
-    // What this clone pushed: the lease of the next rewrite.
-    const pushed = await mustSucceed("git rev-parse", gitExec(ctx, gitIn(tmp, "rev-parse", "HEAD")));
-    await mustSucceed("record the ship", gitExec(ctx, gitIn(root, "update-ref", shippedRef(plan.task), pushed.stdout.trim())));
+    // What this clone pushed: the lease of the next rewrite. The push is done:
+    // a failure here still left the branch on GitHub, and says so.
+    try {
+      const pushed = await mustSucceed("git rev-parse", gitExec(ctx, gitIn(tmp, "rev-parse", "HEAD")));
+      await mustSucceed("record the ship", gitExec(ctx, gitIn(root, "update-ref", shippedRef(plan.task), pushed.stdout.trim())));
+    } catch (e) {
+      throw new ReplayStop(`${branch} was pushed, but this clone could not record it: ${e instanceof Error ? e.message : String(e)}`, "after-push", branch, null, []);
+    }
     return "pushed";
   } finally {
     // --force only discards the temporary worktree, which may be mid cherry-pick.

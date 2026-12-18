@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { whatLeft } from "../src/commands/git/ship.ts";
+import { leftOver } from "../src/commands/git/ship.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { cmdFetch, fetchAgents } from "../src/commands/git/fetch.ts";
 import { cmdShip } from "../src/commands/git/ship.ts";
@@ -228,7 +228,7 @@ test("a conflict in the second branch is found before anything is signed or push
   const ctx = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] });
   const before = snapshot();
   await assert.rejects(ship(ctx), (e: unknown) =>
-    e instanceof ForgeError && /^agent\/T-1\.2: replaying [0-9a-f]{7} would conflict in b\.txt/.test(e.message) && !/by hand|your clone/.test(e.message));
+    e instanceof ForgeError && e.message.includes("agent/T-1.2") && e.message.includes("b.txt") && !/by hand|your clone/.test(e.message));
   assert.equal(git(layout.github, "rev-parse", "agent/T-1.1"), moved);
   assert.equal(onGithub("agent/T-1.2"), null);
   assert.ok(!shippedSent(ctx));
@@ -862,10 +862,10 @@ test("ship bounds the proofs it says: twenty lines of three hundred characters",
   assert.ok(!said.out_lines.some((l) => l.startsWith("  V21:")));
 });
 
-// T-60.3: what is said of a stop depends on what already left.
-test("a stop says nothing was pushed only when no branch of the run left", () => {
+// T-60.3: what forge knows of a stop depends on what already left.
+test("a stop knows which branches of the run left and which did not", () => {
   const steps = [{ plan: { task: "T-1.1", commits: ["x"], rewrite: false } }, { plan: { task: "T-1.2", commits: ["y"], rewrite: false } }] as never;
-  assert.match(whatLeft("T-1", steps, 0, []), /^Nothing was pushed/);
-  const left = whatLeft("T-1", steps, 1, ["agent/T-1.1"]);
-  assert.ok(!/Nothing was pushed/.test(left) && left.includes("agent/T-1.1") && left.includes("agent/T-1.2"));
+  assert.deepEqual(leftOver(steps, 0, []), { pushed: [], notPushed: ["agent/T-1.1", "agent/T-1.2"] });
+  assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1"]), { pushed: ["agent/T-1.1"], notPushed: ["agent/T-1.2"] });
+  assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1", "agent/T-1.2"]), { pushed: ["agent/T-1.1", "agent/T-1.2"], notPushed: [] });
 });

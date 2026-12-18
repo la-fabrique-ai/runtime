@@ -14,7 +14,7 @@ import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrTe
 import { cleanPrText } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
-import { findReplayConflict, replayAndPush, type SpecFile } from "../../services/git/replay.ts";
+import { findReplayConflict, replayAndPush, ReplayStop, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
@@ -163,7 +163,11 @@ export async function cmdShip(
       })) === "pushed";
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      throw new ForgeError(`${e.message}. ${whatLeft(t.id, steps, i, sentOut)}`);
+      if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(branch);
+      const left = leftOver(steps, i, sentOut);
+      throw new ForgeError(`${e.message}. ${left.pushed.length === 0
+        ? "Nothing was pushed"
+        : `Pushed: ${left.pushed.join(", ")}. Not pushed: ${left.notPushed.join(", ")}. forge ship ${t.id} again resumes there`}`);
     }
     if (pushed) sentOut.push(branch);
     const what = pushed ? (plan.rewrite ? "rewritten" : "pushed") : "nothing new";
@@ -219,13 +223,13 @@ export async function cmdShip(
   return 0;
 }
 
-// After a replay stopped at steps[i]: what already went to GitHub in this run
-// and what did not. Only "nothing was pushed" when nothing left; running the
-// command again takes up from the branch that stopped.
-export function whatLeft(ticket: string, steps: { plan: TaskPlan }[], i: number, sentOut: string[]): string {
-  if (sentOut.length === 0) return "Nothing was pushed";
-  const rest = steps.slice(i).filter((s) => s.plan.commits.length > 0 || s.plan.rewrite).map((s) => `agent/${s.plan.task}`);
-  return `Pushed: ${sentOut.join(", ")}. Not pushed: ${rest.join(", ")}. forge ship ${ticket} again resumes there`;
+// After a replay stopped at steps[i] (or after its push, for the branch that
+// stopped): what already went to GitHub in this run and what did not. Running
+// the command again takes up from the branch that did not leave.
+export function leftOver(steps: { plan: TaskPlan }[], i: number, sentOut: string[]): { pushed: string[]; notPushed: string[] } {
+  const notPushed = steps.slice(i).map((s) => `agent/${s.plan.task}`)
+    .filter((b, k) => !sentOut.includes(b) && (steps[i + k].plan.commits.length > 0 || steps[i + k].plan.rewrite));
+  return { pushed: [...sentOut], notPushed };
 }
 
 // The pull requests that have a text to show: a new one (the proposal, or the
