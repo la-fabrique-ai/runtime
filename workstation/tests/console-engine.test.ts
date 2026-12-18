@@ -323,6 +323,46 @@ test("a launch list the host's schema refuses, or a payload without one, never r
   assert.deepEqual(r.calls().filter((c) => c.verb === "launch.write").map((c) => c.params), [{ repository: "web", launch: null }]);
 });
 
+// The preview's variables (the console's Prévisualisation tab): the host's schema is checked before anything leaves this
+// machine, a value is never repeated in a refusal, only an explicit null removes them, an older host is said to be one.
+const previewEnv = { files: [{ path: "apps/api/.env", vars: [{ name: "API_URL", value: "${FORGE_PREVIEW_URL_4000}" }] }], vars: [{ name: "MODE", value: "test" }] };
+
+test("the preview's variables are read and written through the protocol, for a repository, and what the host says of git comes back", async (t) => {
+  const r = runtime(t);
+  r.put("preview-env.read", { repository: "web", env: null, ignored: {} });
+  r.put("preview-env.write", { repository: "web", env: previewEnv, ignored: { "apps/api/.env": false } });
+  assert.deepEqual((await r.action("preview-env.read", { repository: "web" })).data, { repository: "web", env: null, ignored: {} });
+  assert.deepEqual((await r.action("preview-env.write", { repository: "web", env: previewEnv })).data, { repository: "web", env: previewEnv, ignored: { "apps/api/.env": false } });
+  assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("preview-env.")).map((c) => [c.verb, c.params]),
+    [["preview-env.read", { repository: "web" }], ["preview-env.write", { repository: "web", env: previewEnv }]]);
+});
+
+test("variables the host's schema refuses, a payload without them, or no repository never reach the host, and a value is never repeated", async (t) => {
+  const r = runtime(t);
+  r.put("preview-env.write", { repository: "web", env: null, ignored: {} });
+  const bad = (vars: unknown, files: unknown = []) => ({ files, vars });
+  for (const env of [bad([{ name: "FORGE_TOKEN", value: "s3cret" }]), bad([{ name: "A", value: "line\nbreak s3cret" }]), bad([], [{ path: "../out/.env", vars: [{ name: "A", value: "s3cret" }] }]),
+    bad([], [{ path: ".git/config", vars: [] }]), bad([{ name: "A", value: "1" }, { name: "A", value: "s3cret" }])]) {
+    const said = (await r.action("preview-env.write", { repository: "web", env })).error.message as string;
+    assert.ok(said.length > 0 && !said.includes("s3cret"), said);
+  }
+  assert.equal((await r.action("preview-env.write", { repository: "web" })).error.code, "failed"); // never read as a removal
+  assert.equal((await r.action("preview-env.write", { env: null })).error.code, "failed"); // nothing is guessed for a repository
+  assert.equal((await r.action("preview-env.read", { repository: "../x" })).error.code, "failed");
+  assert.equal(r.calls().filter((c) => c.verb === "preview-env.write").length, 0);
+  assert.equal((await r.action("preview-env.write", { repository: "web", env: null })).data.env, null);
+});
+
+test("an older host does not know the variables' verbs, or answers another shape: host_outdated, nothing is shown as read", async (t) => {
+  const r = runtime(t);
+  r.put("preview-env.read", { v: 1, ok: false, error: { code: "unknown-verb", message: "unknown verb: preview-env.read" } });
+  assert.equal((await r.action("preview-env.read", { repository: "web" })).error.code, "host_outdated");
+  r.put("preview-env.read", { repository: "web", env: "not variables", ignored: {} });
+  assert.equal((await r.action("preview-env.read", { repository: "web" })).error.code, "host_outdated");
+  r.put("preview-env.read", { repository: "web", env: null });
+  assert.equal((await r.action("preview-env.read", { repository: "web" })).error.code, "host_outdated");
+});
+
 // ---------------------------------------------------------------- the writes
 
 // A ticket in preparation as ticket.read gives it: its Pilot's questions under `preparation.questions` (docs/reading.md).
