@@ -38,6 +38,20 @@ function stripInvisible(s: string): string {
   return out;
 }
 
+// The proposal reaches forge ship through the ticket base, which may carry
+// `<` `>` `&` `"` `'` as the five basic HTML entities: GitHub shows `<file>`
+// where the preview showed `&lt;file&gt;`. They are decoded once, before the
+// cleaning and every check, so that what is previewed, checked and published is
+// one text; a character reference that decodes again (`&amp;commat;` gives
+// `&commat;`) is then refused by DISGUISED like any other. Only these five,
+// never a numeric reference: `&#27;` stays text and never becomes a control
+// character (cleanPrText strips those anyway).
+const BASIC_ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
+export function decodeBasicEntities(t: PrText): PrText {
+  const d = (s: string): string => s.replace(/&(?:lt|gt|amp|quot|#39);/g, (m) => BASIC_ENTITIES[m] ?? m);
+  return { title: d(t.title), body: d(t.body) };
+}
+
 export function cleanPrText(t: PrText): PrText {
   return {
     title: stripInvisible(printable(t.title)).trim(),

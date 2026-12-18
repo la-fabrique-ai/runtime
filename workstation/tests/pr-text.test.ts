@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrText, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
+import { cleanPrText, decodeBasicEntities, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
 
 const OR = "acme/widgets";
 const problems = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR);
@@ -106,3 +106,15 @@ test("legitimate characters stay: accents, emoji, a joiner or a variation select
   assert.equal(cleanPrText({ title: "a\u200D\uFE0Fb", body: "" }).title, "ab");
 });
 
+
+test("the basic entities of a proposal are decoded once: what is previewed is what is checked and published", () => {
+  const t = cleanPrText(decodeBasicEntities({ title: "a &lt;file&gt;", body: "x &amp; y &#39;z&#39; &quot;w&quot;\u001b[2J" }));
+  assert.deepEqual(t, { title: "a <file>", body: "x & y 'z' \"w\"[2J" });
+  assert.deepEqual(prTextProblems(t, "o/r"), []);
+  // a second layer is not decoded again: it is refused as a disguised character
+  const hidden = cleanPrText(decodeBasicEntities({ title: "t", body: "&amp;commat;login" }));
+  assert.equal(hidden.body, "&commat;login");
+  assert.ok(prTextProblems(hidden, "o/r").length > 0);
+  // a numeric reference to a control character is never decoded
+  assert.equal(decodeBasicEntities({ title: "t", body: "&#27;" }).body, "&#27;");
+});

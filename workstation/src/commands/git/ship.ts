@@ -11,7 +11,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, decodeBasicEntities } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
@@ -284,7 +284,8 @@ async function textItems(
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
+    const found = t.proposals.find((p) => p.subtask === step.subtask.id);
+    const proposal = found && decodeBasicEntities(found);
     const { plan } = step;
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
