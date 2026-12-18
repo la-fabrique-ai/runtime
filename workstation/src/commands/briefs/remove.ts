@@ -15,8 +15,6 @@ import { ticketsOfEntry } from "../../../../shared/src/ticket/brief-entries.ts";
 import { hostBriefs } from "../../services/briefs/state.ts";
 import { citingTickets } from "./entries.ts";
 
-// `forge briefs remove <set>/<brief>` (T-41): one brief of the set, the only way a brief leaves the host (a push never
-// removes one). Said before the question: its files, and the tickets that come from it (under way, the host refuses).
 // The hashes of the files this machine last sent or pulled in a set; none when it never did.
 function recordedFiles(host: string, set: string): Record<string, string> {
   const file = recordPath(host, set);
@@ -29,6 +27,8 @@ function recordedFiles(host: string, set: string): Record<string, string> {
   }
 }
 
+// `forge briefs remove <set>/<brief>` (T-41): one brief of the set, the only way a brief leaves the host (a push never
+// removes one). Said before the question: its files, and the tickets that come from it (under way, the host refuses).
 async function removeBrief(ctx: Context, set: string, brief: string, opts: BriefsOptions): Promise<number> {
   if (!isSetName(set) || !isBriefPath(brief) || brief.includes("/")) {
     throw new ForgeError(`${printable(`${set}/${brief}`)} is not a brief of a set (a file or a folder at the root of a set): forge briefs remove <set>/<brief>`);
