@@ -401,9 +401,9 @@ request, which then waits for `forge sync` to note the merge.
 
 ### A turn ended without handing in
 
-An agent whose turn ended while it still holds a development or rebase mission,
+An agent whose turn ended while it still holds a development, rebase or QA mission,
 with no question or hand-in sent, gets one reminder line written by forge (after
-2 minutes). If it ends again 10 minutes after, the mission is released and the
+2 minutes; a QA's line asks for its verdict or a question). If it ends again 10 minutes after, the mission is released and the
 sub-task given again, once. A second time, the executor is released, the sub-task
 is set aside and the ticket shows the problem `agent-silent` (which executor,
 which mission, since when) in `forge tickets`, `forge team status` and the console,

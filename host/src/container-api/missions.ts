@@ -52,7 +52,7 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
-import { PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
+import { FROM_HOST_ENV, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
@@ -687,8 +687,10 @@ function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
 export const qaStoppedNotice = (ticket: string): string =>
   `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
   "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
-export const unreturnedNotice = (ticket: string): string =>
-  `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
+export const unreturnedNotice = (ticket: string, qa = false): string => qa
+  ? `[forge] qa ${ticket}: your turn ended and your QA is not handed in. Call forge-team done --qa-report-file <json> --report-file <report> (your verdict, its defects and what you ran, as the qa skill says), ` +
+    "or forge-team ask if a doubt the spec does not settle blocks you (your clone must be clean). A QA commits nothing and has no no-object. Nothing else ends the mission."
+  : `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
   "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
@@ -735,6 +737,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       requireExecutor(req.to);
       const { to } = req;
       await exclusive(() => withMissionLock(async () => {
+        if (req.publish) await refuseIfPausedAndStopped(bounded(d.ctx), to);
         if (req.publish) await publishHeldWork(bounded(d.ctx), to);
         await release(bounded(d.ctx), to);
       }, { target: to }));
@@ -767,13 +770,13 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
-          // tient une mission de développement ou de replacement de ce ticket, de ce qu'elle ne l'a pas rendue.
+          // tient une mission de ce ticket (développement, replacement ou QA), de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
           const stop = req.what === "qa-stopped";
-          if (held === "unreadable" || held === null || (held.kind === "qa") !== stop || held.ticket !== req.ticket) {
-            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a development mission"} of ${req.ticket}`);
+          if (held === "unreadable" || held === null || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
+            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a mission"} of ${req.ticket}`);
           }
-          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket));
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
           told = true;
         }
       } catch (e) {
@@ -1633,6 +1636,16 @@ async function release(ctx: Context, to: string): Promise<void> {
 // reste tenue et l'orchestrateur le dit, plutôt que de laisser des commits que seul ce clone a.
 // Les changements suivis non commités ne sont pas copiés : ils restent dans le clone, qui est
 // alors `unknown` pour tout nouvel assign tant que quelqu'un ne les a pas commités ou défaits.
+// Une instance arrêtée et marquée en pause ne démarre pas pour la copie : `upload-pack` la
+// démarrerait sans contrôle de pause ni de mémoire (`assign` fait les deux). La mission reste
+// tenue ; elle sera rendue ou libérée à la reprise.
+async function refuseIfPausedAndStopped(ctx: Context, to: string): Promise<void> {
+  const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to);
+  if (inst !== undefined && inst.status !== "Running" && pauseMarked(inst.config)) {
+    throw new ForgeError(`${to} is stopped and paused: its commits are not copied and its mission is kept; it is released or returned once \`forge team resume ${to}\` has run`);
+  }
+}
+
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
@@ -1986,7 +1999,7 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
     "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
     "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,
     "fetch", "--no-tags", "src", `+refs/heads/${branch}:refs/heads/${branch}`,
-  ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: MIRROR_MS });
+  ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0", [FROM_HOST_ENV]: "1" }, timeoutMs: MIRROR_MS });
   if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
   if (r.code !== 0) {
     throw new ForgeError(`${branch} could not be copied to the team mirror: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
