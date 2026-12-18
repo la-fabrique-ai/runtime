@@ -644,6 +644,8 @@ forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
 forge agents unset T-3                         # the ticket follows the roles again
 ```
 
+The QA role's model is also the one of the QA's stack review (it reads the whole ticket against its brief): give `qa` your most capable model.
+
 A change needs no converge: the next mission takes it, a running one keeps its
 tool. The Pilot keeps its session until it starts again: changing its setting does not
 restart it, and says so with the gesture, `forge pilot --fresh` or the console's **Relancer le

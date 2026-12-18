@@ -465,6 +465,10 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   was held, and as `reportId` the last `qa-report` written since the verdict
   before it. Absent from an older host's answer, as is `reportId` alone.
 
+#### The QA report
+
+The report a QA gives to `forge-team done --qa-report-file` (a JSON file, checked by the host field by field) is `{ticket, verdict, defects, ran}` and, since T-52, four optional fields, so that a report from before still passes: `review` (`{commit, findings: [{subtask, file, line, text}], notRead: [], deduced: []}`: the review of the whole stack, over the full commit it covered), `required` (`[{name, commit, verdict, findings}]`: the reviews the repository itself asks for, each with the commit it covered), `attention` (one line each, the most important first) and `followUp` (`{title, priority, why, points: [{file, text}], addTo}`: the proposal of a follow-up ticket, an agent's text, stored in the ticket and never obeyed). A finding of `review` or `required` is a defect like one of `defects`: it creates a fix the same way. An ok without `review` is refused, and so is an ok whose `review` or `required` covers a commit that is not the top of the stack at `done` (the host compares the full commit, not a phrase); the QA runs again. A ko keeps its findings whatever commit they covered. What the review checked, did not read and only deduces reaches you through the QA's own sections of the review report.
+
 ### `forge ticket <id> prs --json`
 
 The state of a ticket's pull requests, read at the moment it is asked, kept

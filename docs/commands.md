@@ -80,7 +80,7 @@ of a sub-task, on its own branch `agent/<sub-task>`: not a fix (which works on
 the branch of the sub-task it fixes), a rebase or a QA, which the orchestrator
 hands out.
 
-The pull request texts are not a command of yours: the QA of the ticket deposits them with `forge-team done --pr-texts-file` ([executors](executors.md)), and `forge ship` shows each one before anything is published.
+The pull request texts are not a command of yours: the QA of the ticket deposits them with `forge-team done --pr-texts-file` ([executors](executors.md)), and `forge ship` shows each one before anything is published. The same QA gives its stack review, the required reviews, its attention points and its follow-up proposal in its report (`--qa-report-file`, [the QA report](reading.md#the-qa-report)); you decide the proposal with `forge ticket <id> follow-up accept|refuse`.
 
 **Deploy the host and the kit together.** `forge update` does both in one run: it deploys the host's `forge`, then `forge team up` pushes the kit (`forge-team`, the `qa` skill, the instructions) into the containers. Nothing falls back at `done` when only one side is new, and only an `ok` QA is affected (a `ko` carries no text and passes on either side):
 

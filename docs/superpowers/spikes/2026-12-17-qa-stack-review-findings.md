@@ -62,7 +62,12 @@ Proposal for sub-task 2 (a value, not a phrase):
 
 - The new sub-agent file goes into `containers/common/agents/` and into `containers/common/roles.json:3`.
 - `security-reviewer` is the repository's own agent (`.claude/agents/security-reviewer.md`, named by `CLAUDE.md:143`), not part of the product kit: the product must name no repository rule. "Required reviews" are read by the QA from the repository's instructions; their verdicts go in `reviews` with the commit they cover.
-- Critical files touched by 2-4: `host/src/container-api/missions.ts`, the orchestrator channel, `containers/common/forge-team`, the QA and developer instructions (`qaInstruction`, `containers/control/src/orchestrator/instruction.ts:194`; the `qa` skill).
+- Critical files touched by the stack (read from `git diff --stat origin/main...HEAD` at the top, the files the projects' READMEs list as critical): `host/src/container-api/missions.ts` (the whole folder is critical), `containers/control/src/orchestrator/channel.ts`, `shared/src/safe-text/title.ts` and `workstation/src/services/git/pr-text.ts` (under `src/services/git/`). The QA and developer instructions (`qaInstruction`, `containers/control/src/orchestrator/instruction.ts`; the `qa` skill) are changed too, but no README lists them as critical.
 
 ## What was not measured
 One ticket, one run; no brief or spec in the prompt; no re-review after a fix; no checks run alongside. Codex and OpenCode sub-agent model inheritance was not checked.
+
+## Corrections after the human's review (T-52.10)
+
+- Accepting and refusing a follow-up proposal are not concurrent: the orchestrator runs the verbs of one ticket one after the other, on both channels (`inTurn`, `containers/control/src/orchestrator/channel.ts`), so an accept and a refuse on the same proposal cannot interleave.
+- `containers/common/forge-team` is not in the difference of the stack against the base (`git diff --stat origin/main...HEAD` does not list it): no sub-task of T-52 touches it, nor does the stack below. The critical files the stack does touch are the four named above.
