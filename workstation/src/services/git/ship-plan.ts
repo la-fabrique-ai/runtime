@@ -207,6 +207,14 @@ async function needsRewrite(
     if (await exists(main)) {
       const team = await mergeBase(main, p.tip), github = await mergeBase(main, p.own);
       if (team !== null && github !== null && team !== github && await isAncestor(github, team)) return true;
+      // A merge commit keeps the merged branch's own commits in main: GitHub's
+      // common point is then that merge, whose merged side (a parent past the
+      // first) a stack the team replaced no longer holds. One it did not
+      // replace still holds it; a squash has no such parent.
+      if (team !== null && github !== null && team !== github) {
+        const parents = (await git("rev-list", "--parents", "-n", "1", github)).split(" ").slice(2);
+        for (const m of parents) if (!(await isAncestor(m, p.tip))) return true;
+      }
     }
   }
   const cherry = await git("cherry", p.tip, p.own, p.limit);

@@ -394,3 +394,39 @@ test("a first live branch above a merged one whose base did not move is not rewr
   const p = await plan("b", onLow, underMerged);
   assert.deepEqual([p.rewrite, p.commits], [false, []]);
 });
+
+// T-60.2, revue de l'humain, second tour, point 5 : la pull request du bas est fusionnée par un
+// commit de fusion (pas un squash), et l'équipe a replacé la pile sur un socle qui n'est pas
+// dans main. GitHub a alors les commits d'origine de la branche du bas, qui ne sont pas sous la pile.
+function liveAboveMergeCommit() {
+  layout.commit(layout.container, "agent/l", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/l");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "merge l", "agent/l");
+  git(layout.container, "push", "-q", layout.github, "main");
+  git(layout.container, "checkout", "-q", "-b", "signed", "main");
+  git(layout.container, "-c", "user.name=Maintainer", "-c", "user.email=m@example.com", "cherry-pick", "agent/b");
+  const signed = git(layout.container, "rev-parse", "signed");
+  publishSigned("b");
+  sync();
+  git(layout.clone, "update-ref", "refs/forge/shipped/agent/b", signed);
+}
+
+test("a first live branch above a branch merged by a merge commit, replaced by the team, is a rewrite onto the base", async () => {
+  git(layout.container, "branch", "newer", "main");
+  liveAboveMergeCommit();
+  layout.commit(layout.container, "newer", "n.txt");
+  const oldL = git(layout.container, "rev-parse", "agent/l");
+  restack("agent/l", "newer");
+  git(layout.container, "rebase", "-q", "--onto", "agent/l", oldL, "agent/b");
+  git(layout.container, "checkout", "-q", "main");
+  const p = await plan("b", onLow, underMerged);
+  assert.deepEqual([p.rewrite, p.onto, p.prBase], [true, "refs/remotes/origin/main", "main"]);
+});
+
+test("a first live branch above a branch merged by a merge commit, not replaced, is not rewritten", async () => {
+  liveAboveMergeCommit();
+  const p = await plan("b", onLow, underMerged);
+  assert.deepEqual([p.rewrite, p.commits], [false, []]);
+});
