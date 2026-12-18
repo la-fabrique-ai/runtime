@@ -77,7 +77,9 @@ export async function probeCertificate(ctx: Context, host: LaptopHost, authority
   const dir = mkdtempSync(join(tmpdir(), "forge-cert-"));
   try {
     for (const l of shown.lines) {
-      const [, type, blob] = l.trim().split(/\s+/);
+      // OpenSSH 10 prints the certificate line without a host column ("<type> <blob>"); older ones print "<host> <type> <blob>".
+      const f = l.trim().split(/\s+/);
+      const [type, blob] = f[0] === CERT_TYPE ? f : f.slice(1);
       if (type !== CERT_TYPE || !blob || !/^[A-Za-z0-9+/=]+$/.test(blob)) continue;
       const file = join(dir, "cert.pub");
       writeFileSync(file, `${type} ${blob}\n`);

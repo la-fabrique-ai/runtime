@@ -40,13 +40,17 @@ const listing = (o: { ca?: string; type?: string; principal?: string; valid?: st
   `        Type: ssh-ed25519-cert-v01@openssh.com ${o.type ?? "host"} certificate\n        Public key: ED25519-CERT SHA256:x\n` +
   `        Signing CA: ED25519 ${o.ca ?? "SHA256:abcdefghijklmnop"} (using ssh-ed25519)\n        Key ID: "${o.keyId ?? "host"}"\n        Serial: 0\n` +
   `        Valid: ${o.valid ?? "forever"}\n        Principals: \n                ${o.principal ?? ADDRESS}\n        Critical Options: (none)\n`;
+// OpenSSH 10 prints the certificate with no host column, after a "# host:port banner" comment line.
+const CERT_LINE = "ssh-ed25519-cert-v01@openssh.com AAAAcertcertcert";
 const showing = (o?: Parameters<typeof listing>[0], ssh: Partial<ExecRule> = { code: 255, stderr: "forge@203.0.113.10: Permission denied (publickey).\n" }): ExecRule[] => [
   FINGERPRINT,
-  { match: "ssh-keyscan -c", stdout: `${ADDRESS} ssh-ed25519-cert-v01@openssh.com AAAAcertcertcert\n` },
+  { match: "ssh-keyscan -c", stdout: `# ${ADDRESS}:22 SSH-2.0-OpenSSH_10.2p1\n${CERT_LINE}\n` },
   { match: "ssh-keygen -L -f", stdout: listing(o) },
   { match: "PreferredAuthentications=none", ...ssh },
 ];
 const CERTIFIED = showing();
+// Older ssh-keyscan puts the host first; both forms are read.
+const CERTIFIED_WITH_HOST_COLUMN = [CERTIFIED[0]!, { ...CERTIFIED[1]!, stdout: `${ADDRESS} ${CERT_LINE}\n` }, ...CERTIFIED.slice(2)];
 const UNCERTIFIED: ExecRule = { match: "ssh-keyscan -c", stdout: "" };
 // A certificate of another authority whose Key ID carries lines that look like ssh's own, the proof included.
 const OTHER_AUTHORITY = showing({
@@ -70,6 +74,12 @@ const ANSWERS = ["", "acme", 1, ""];
 const attachRules = (...more: ExecRule[]): ExecRule[] => [AGENT, ...more, HELLO, PROJECT, NO_BRIEFS];
 const verbsSent = (ctx: FakeContext): string[] => requests(ctx).map((r) => r.verb);
 const written = (): boolean => loadHosts().length > 0 || existsSync(hostDir("forge-acme")) || existsSync(knownHostsPath());
+
+test("a certificate shown with a leading host column (older ssh-keyscan) is read too", async () => {
+  const ctx = fakeContext({ rules: attachRules(...CERTIFIED_WITH_HOST_COLUMN), answers: ANSWERS });
+  assert.equal(await cmdAttach(ctx, ADDRESS, { platform: "linux" }), 0);
+  assert.match(readFileSync(knownHostsPath(), "utf8"), /^@cert-authority /m);
+});
 
 test("attach on a certified host sends only reads of the protocol, and runs nothing on the host", async () => {
   const ctx = fakeContext({ rules: attachRules(...CERTIFIED), answers: ANSWERS });
