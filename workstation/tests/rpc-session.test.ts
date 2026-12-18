@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { fakeContext, type FakeContext } from "../../tests/lib/fake-context.ts";
 import type { Stream, StreamHandlers } from "../../shared/src/system/context.ts";
 import { callHost } from "../src/services/host/rpc-client.ts";
-import { resetSessions, SESSION_CLIENT } from "../src/services/host/rpc-session.ts";
+import { resetSessions, SESSION_CLIENT, sessionOpen } from "../src/services/host/rpc-session.ts";
 import type { LaptopHost } from "../src/services/host/state.ts";
 
 const host: LaptopHost = { name: "forge-test", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] };
@@ -83,4 +83,13 @@ test("a session opened before forge update --host answers as the old forge: it i
   const ctx2 = withStreams((line, o) => o.on.onLine(JSON.stringify({ ...JSON.parse(OLD), id: JSON.parse(line).id })), { rules: [{ match: RPC, stdout: `${OLD}\n` }] });
   const b = await callHost(ctx2, host, "hello", {});
   assert.equal(!b.ok && b.error.code, "host-outdated");
+});
+
+test("sessionOpen: true once a read opened the session, false after it is closed (the engine spaces reads only when none is open)", async () => {
+  const ctx = withStreams(answerHello);
+  assert.equal(sessionOpen(host.name), false);
+  await callHost(ctx, host, "hello", {});
+  assert.equal(sessionOpen(host.name), true);
+  resetSessions();
+  assert.equal(sessionOpen(host.name), false);
 });

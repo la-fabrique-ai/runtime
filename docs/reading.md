@@ -1055,6 +1055,11 @@ host; its temporary files are on your machine and are removed at the end. It rea
 - **cold**: one engine program per read (`engine.sh <action>`), what the console did before its engine stayed open;
 - **hot**: the engine that stays open, spoken to through files as the console does; the first read after it started is
   given apart, then `--rounds` more (median, min, max), compared with the 300 ms of the page;
+- **split**: each verb alone, over one kept session opened by the engine's own client (`hello`, which runs no program of
+  the host's own and so is the floor of a read; `ticket.read`; `status`; `tickets.list`; and the page's two reads
+  together), with the median, min and max of each, how many sessions it opened (expected 1) and how many requests left the
+  session for a program of their own (expected 0). The protocol gives no time spent on the host: it is the verb's time
+  less the `hello` floor;
 - **at rest** (`--rest <seconds>`, 0 skips it): the programs the host starts per minute, from the `processes` counter of
   `/proc/stat` over that time, less what the counting itself starts. **Leave the console open on a ticket page, and
   nothing else reading, while it runs**; run it again with the console closed to see the floor. The count is every program
@@ -1062,6 +1067,12 @@ host; its temporary files are on your machine and are removed at the end. It rea
   (0.5 or more), because the executors' tests then drown the figure; measure the rest on a quiet host.
 
 Send back the whole output (or `--json`), with the host's load at the time (the executors' tests running or not).
+
+**Reads are not spaced over an open session.** The engine keeps a host's connections one second apart (`HostGate`,
+fail2ban counts each SSH connection cut before authentication). That spacing is for starting connections: a read that goes
+over the session already open starts none, and waits for nothing. Before T-54.4 it waited anyway, so a page (two reads)
+paid at least a second whatever the host did, hot or cold; the first figures of a real host (page 1692 ms hot, 1426 ms
+cold) were that wait on top of the host's work.
 
 **What was measured.** A stand-in host on the developer's machine (a fake `ssh`, which starts a program per call and so
 cannot show the session) showed the script and the engine's files working end to end, and nothing about the budget.

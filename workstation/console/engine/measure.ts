@@ -15,6 +15,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { createContext } from "../../../shared/src/system/context.ts";
+import { callHost } from "../../src/services/host/rpc-client.ts";
+import { closeSession } from "../../src/services/host/rpc-session.ts";
+import { loadHosts } from "../../src/services/host/state.ts";
 import { FILES, parseAlive, parsePid, reqFile, resFile } from "./spool.ts";
 
 /** The budget: a ticket read and its page, hot, from a machine against a remote host (docs/reading.md). */
@@ -122,6 +126,42 @@ function hostLoad(host: string): number | null {
   return r.status === 0 && load !== undefined && cores ? Math.round((load / cores) * 100) / 100 : null;
 }
 
+/**
+ * Each verb the page reads, alone, over one kept session (the engine's own client, rpc-client.ts + rpc-session.ts), with the
+ * sessions this opened and the requests that fell back to a program of their own counted. `hello` runs no program on the host
+ * but the protocol's own: it is the floor of a read (ssh + the session's line), what the rest of a read is the host's work.
+ */
+export async function split(host: string, ticket: string, rounds: number): Promise<Record<string, unknown> | string> {
+  const known = loadHosts().find((h) => h.name === host);
+  if (!known) return `${host} is not in this checkout's hosts.json (forge hosts)`;
+  const base = createContext();
+  let sessions = 0, fallbacks = 0;
+  const ctx = { ...base, stream: base.stream && ((argv: string[], on: Parameters<NonNullable<typeof base.stream>>[1]) => { sessions++; return base.stream!(argv, on); }), exec: (...a: Parameters<typeof base.exec>) => { fallbacks++; return base.exec(...a); } };
+  closeSession(host);
+  const time = async (fn: () => Promise<{ ok: boolean }>): Promise<number | null> => { const t = performance.now(); const r = await fn(); return r.ok ? performance.now() - t : null; };
+  const opening = await time(() => callHost(ctx, known, "hello", {}));
+  const rows: Record<string, number[]> = { hello: [], "ticket.read": [], status: [], "tickets.list": [], "page (ticket.read + status together)": [] };
+  const verbs: [string, () => Promise<{ ok: boolean }>][] = [
+    ["hello", () => callHost(ctx, known, "hello", {})],
+    ["ticket.read", () => callHost(ctx, known, "ticket.read", { id: ticket })],
+    ["status", () => callHost(ctx, known, "status", {})],
+    ["tickets.list", () => callHost(ctx, known, "tickets.list", {})],
+    ["page (ticket.read + status together)", async () => { const r = await Promise.all([callHost(ctx, known, "ticket.read", { id: ticket }), callHost(ctx, known, "status", {})]); return { ok: r.every((x) => x.ok) }; }],
+  ];
+  const failed: string[] = [];
+  for (let i = 0; i < rounds; i++) {
+    for (const [name, fn] of verbs) { const ms = await time(fn); if (ms === null) failed.push(name); else rows[name]!.push(ms); }
+  }
+  closeSession(host);
+  const requests = rounds * 6 + 1; // the opening hello, then per round: hello, ticket.read, status, tickets.list, and the page (two)
+  return {
+    sessionOpenAndFirstReadMs: opening === null ? null : Math.round(opening),
+    verbs: Object.fromEntries(Object.entries(rows).filter(([, v]) => v.length > 0).map(([k, v]) => [k, stats(v)])),
+    failed: [...new Set(failed)],
+    sessionsOpened: sessions, requestsOnAProgramOfTheirOwn: fallbacks, requestsSent: requests,
+  };
+}
+
 export async function measure(o: Options, say: (line: string) => void): Promise<Record<string, unknown> | string> {
   if (spawnSync("ssh", ["-o", "BatchMode=yes", "--", o.host, "true"], { timeout: 30_000 }).status !== 0) return `ssh ${o.host} true failed: the alias must connect without a question (open the shared connection first: forge connection open)`;
   const work = mkdtempSync(join(tmpdir(), "forge-measure-"));
@@ -162,6 +202,8 @@ export async function measure(o: Options, say: (line: string) => void): Promise<
       hotList.push((await spool.ask("issues.list", { host: o.host })).ms);
     }
 
+    say("split: each verb alone over one kept session");
+    const parts = await split(o.host, ticket, o.rounds);
     let rest: number | null = null, load: number | null = null;
     if (o.rest > 0) {
       say(`rest: counting the programs the host starts in ${o.rest} s (leave the console open on a ticket page; close the other readers)`);
@@ -177,7 +219,7 @@ export async function measure(o: Options, say: (line: string) => void): Promise<
       firstHotPage: Math.round(firstPage.ms), firstHotList: Math.round(firstHotList.ms),
       hotPage: hot, hotList: stats(hotList),
       withinBudget: hot.median <= BUDGET_MS,
-      programsPerMinuteAtRest: rest, hostLoadPerCore: load,
+      split: parts, programsPerMinuteAtRest: rest, hostLoadPerCore: load,
     };
   } finally {
     spool.stop();
@@ -186,6 +228,17 @@ export async function measure(o: Options, say: (line: string) => void): Promise<
 }
 
 const row = (name: string, s: Stats) => `${name.padEnd(28)} median ${String(Math.round(s.median)).padStart(5)} ms   min ${String(Math.round(s.min)).padStart(5)}   max ${String(Math.round(s.max)).padStart(5)}   (${s.n} reads)`;
+
+function splitLines(v: unknown): string[] {
+  if (typeof v === "string") return [`split: ${v}`];
+  const p = v as { sessionOpenAndFirstReadMs: number | null; verbs: Record<string, Stats>; failed: string[]; sessionsOpened: number; requestsOnAProgramOfTheirOwn: number; requestsSent: number };
+  return [
+    `split, over one kept session (hello runs nothing on the host: it is the floor, the rest of a read is the host's work):`,
+    `${"  session open + first hello".padEnd(36)} ${p.sessionOpenAndFirstReadMs ?? "failed"} ms`,
+    ...Object.entries(p.verbs).map(([k, s]) => `  ${k.padEnd(34)} median ${String(Math.round(s.median)).padStart(5)} ms   min ${String(Math.round(s.min)).padStart(5)}   max ${String(Math.round(s.max)).padStart(5)}`),
+    `  sessions opened: ${p.sessionsOpened} (expected 1); requests that left the session for a program of their own: ${p.requestsOnAProgramOfTheirOwn} (expected 0)${p.failed.length > 0 ? `; failed: ${p.failed.join(", ")}` : ""}`,
+  ];
+}
 
 export function render(r: Record<string, unknown>): string {
   const s = (k: string) => r[k] as Stats;
@@ -197,6 +250,7 @@ export function render(r: Record<string, unknown>): string {
     row("page, hot (budget 300 ms)", s("hotPage")),
     row("list, hot", s("hotList")),
     `budget: the hot page is ${r.withinBudget ? "within" : "OVER"} ${BUDGET_MS} ms`,
+    ...splitLines(r.split),
     `programs started on the host per minute at rest: ${r.programsPerMinuteAtRest === null ? "not measured" : String(r.programsPerMinuteAtRest)}`,
     ...(r.hostLoadPerCore === null || r.hostLoadPerCore === undefined ? [] : [`host load per core after the rest: ${String(r.hostLoadPerCore)}${(r.hostLoadPerCore as number) >= 0.5 ? " (busy: the figure above counts every program of the host, the executors' tests included, so it says nothing of the console; measure on a quiet host)" : ""}`]),
   ].join("\n");
