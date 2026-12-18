@@ -2220,11 +2220,6 @@ export async function arrivedSince(
   // Sans ancêtre commun lisible, on ne sait pas ce que la pile change : une erreur, jamais « rien en commun »
   // (le ticket resterait noté vérifié sur une panne).
   if (common.code !== 0 || !SHA.test(common.stdout.trim())) throw new ForgeError(`cannot read what arrived: git merge-base exited with code ${common.code} for ${req.since} and ${req.top}`);
-  const names = async (a: string, b: string): Promise<Set<string>> => {
-    const r = await git("diff", "diff", "--name-only", "--no-renames", "-z", a, b);
-    if (r.code !== 0) throw new ForgeError(`cannot read what arrived: git diff exited with code ${r.code}`);
-    return new Set(r.stdout.split("\0").filter((x) => x !== ""));
-  };
   const arrived = await names(req.since, tip);
   const own = await names(common.stdout.trim(), top);
   const shared = [...arrived].filter((f) => own.has(f)).sort();
