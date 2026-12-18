@@ -265,17 +265,36 @@ rm_segment_ok() {
   [ "$ntargets" -gt 0 ]
 }
 
-RM_REC_RE='(^|[[:space:]])(-[A-Za-z]*[rR][A-Za-z]*|--recursive)([[:space:]]|$)'
-RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--force)([[:space:]]|$)'
+# Détection par ce que la commande fait, pas par son écriture : le segment est
+# normalisé (guillemets et barres obliques inverses ôtés, continuation de ligne
+# jointe) avant de chercher `rm` ; les drapeaux comptent aussi sous leurs
+# abréviations de getopt (--r, --rec, --f, --fo). Un nom de commande que le hook
+# ne lit pas (variable, substitution) avec de tels drapeaux est traité comme rm.
+# Le segment n'est ensuite accepté que s'il passe rm_segment_ok, à la lettre.
+RM_REC_RE='(^|[[:space:]])(-[A-Za-z]*[rR][A-Za-z]*|--r[a-z]*)([[:space:]]|$)'
+RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--f[a-z]*)([[:space:]]|$)'
 RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
 RM_SEG_INDEX=0
 RM_INITED=0
+RM_JOINED="${COMMAND//\\$'\n'/ }"
 while IFS= read -r SEGMENT; do
   case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
   RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
-  if printf '%s\n' "$SEGMENT" | grep -qE "$RM_LEGACY_RE" \
-     || { printf '%s\n' "$SEGMENT" | grep -qE '(^|[^A-Za-z0-9_])rm[[:space:]]' \
-          && printf '%s\n' "$SEGMENT" | grep -qE "$RM_REC_RE" && printf '%s\n' "$SEGMENT" | grep -qE "$RM_FORCE_RE"; }; then
+  NORM="${SEGMENT//[\\\'\"]/}"
+  RM_TRIGGER=0
+  if printf '%s\n' "$NORM" | grep -qE "$RM_LEGACY_RE"; then
+    RM_TRIGGER=1
+  elif printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" && printf '%s\n' "$NORM" | grep -qE "$RM_FORCE_RE"; then
+    if printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)'; then
+      RM_TRIGGER=1
+    else
+      # Premier mot illisible (variable, substitution, parenthèse…) : le hook ne sait pas ce qu'il lance.
+      FIRST="${NORM#"${NORM%%[![:space:]]*}"}"
+      FIRST="${FIRST%%[[:space:]]*}"
+      [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || RM_TRIGGER=1
+    fi
+  fi
+  if [ "$RM_TRIGGER" = 1 ]; then
     if [ "$RM_INITED" = 0 ]; then rm_roots_init || true; RM_INITED=1; fi
     REL=0
     if [ "$RM_SEG_INDEX" = 1 ]; then REL=1; fi
@@ -283,7 +302,7 @@ while IFS= read -r SEGMENT; do
       block "rm -rf non autorisé hors de /tmp et du clone (cible invérifiable, ou hors de ces endroits)."
     fi
   fi
-done <<< "$(printf '%s\n' "$COMMAND" | tr ';&|' '\n\n\n')"
+done <<< "$(printf '%s\n' "$RM_JOINED" | tr ';&|' '\n\n\n')"
 
 # Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
 # des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.

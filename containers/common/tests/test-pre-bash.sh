@@ -344,6 +344,20 @@ if realpath -m / > /dev/null 2>&1 || grealpath -m / > /dev/null 2>&1; then
   expect_block_in "$C" "rm -rf $T/.."
   expect_block_in "$C" "rm -rf ../outside"
   expect_block_in "$C" "rm -rf ../*"
+  # Détection contournée par l'écriture (revue de sécurité) : abréviations getopt,
+  # nom entre guillemets ou avec barre oblique inverse, variable, continuation de ligne.
+  expect_block_in "$C" "rm --r --f $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm --rec --fo $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -R --f $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -r --f $RM_SANDBOX/outside"
+  expect_block_in "$C" "\"rm\" -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "'rm' -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "r\\m -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "a=rm; \$a -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm \\
+-rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "rm -r -- --f $RM_SANDBOX/outside"
+  expect_allow_in "$C" "rm --recursive --force $T/forge-x"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"
   expect_block_in "$C" "rm -rf $T/link-out/x"
