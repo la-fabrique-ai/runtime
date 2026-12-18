@@ -90,6 +90,23 @@ one of those places, it is said in the report and a human reviews it.
     one client, and nothing personal (a name, a path, an address, a key)
     is in the repository or in the image.
 
+13. **One container holds the one GitHub identifier that writes, and
+    nothing else does.** Contributor mode needs an identifier that can write
+    on GitHub (a GitHub App's key). No GitHub identifier is ever in a
+    container where an agent runs, nor in the orchestrator's: the *relay
+    container* is the only one that holds one. It has no agent and no tool, it
+    reaches GitHub alone (a fixed rule of the proxy, apart from the human's
+    allowlist), and the key comes in by the human's SSH input without being
+    written on the host, put in an argument or logged. The host itself still
+    does not write on GitHub. What it protects: the key is out of reach of a
+    forge program fooled by a text from a container. What it does not: the
+    forge user reads inside any container, so this is not a boundary against
+    that user; and a branch pushed into the repository starts its CI with the
+    secrets that CI exposes.
+    *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
+    `host/src/services/egress/proxy.ts` (the fixed relay rule),
+    `host/src/services/incus/objects.ts` (the relay's ACL and profile).
+
 ## The question to ask of a change
 
 > What does an agent that wants to harm gain with this, that it did not
@@ -113,7 +130,8 @@ is said in the report.
 
 - In the open mode, an agent can send out what it can read: its code and
   its token.
-- The forge user on the host is root-equivalent through Incus.
+- The forge user on the host is root-equivalent through Incus: it can read the
+  App's key in the relay container.
 - DNS can carry data out, in both modes.
 - Strict mode does not look inside TLS.
 - The Pilot's role memory crosses a restart. A session writes it

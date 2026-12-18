@@ -97,6 +97,7 @@ La documentation détaillée est en anglais.
 | [Working with briefs](docs/briefs.md) | Déposer des documents, ce qu'écrit le Pilote, un brief qui change |
 | [A ticket's life](docs/tickets.md) | Le Pilote, les questions, la QA, la relecture, la livraison, plusieurs tickets à la fois |
 | [Commands and daily use](docs/commands.md) | Toutes les commandes, Herdr App, reprendre la main |
+| [Contributor mode](docs/contributor.md) | L'App GitHub, sa clé, le conteneur relais (en anglais) |
 | [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |
 | [Updating and release notes](docs/updating.md) | `forge update`, ce qui a changé |
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |

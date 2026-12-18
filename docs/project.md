@@ -738,6 +738,14 @@ and `forge team sync`, with the command to run; the other repositories
 converge. No ticket and no stack is created on a base the host's mirror does
 not have.
 
+### Contributor mode
+
+A repository can be set so that the team publishes its own pull requests, with a
+GitHub App of your organisation. `forge project app-link` and
+`forge project app-key` are its first steps (the link that creates the App, and
+the App's key sent to the host); the per-repository setting comes next. See
+[Contributor mode](contributor.md).
+
 ### The working clone
 
 `forge ship`, `forge fetch <ticket>` and `forge comments` work in your clone of
