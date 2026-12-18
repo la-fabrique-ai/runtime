@@ -13,6 +13,7 @@ import type { Prerequisite } from "../workstation/src/services/install/prereqs.t
 import { loadHosts, saveHost, type LaptopHost } from "../workstation/src/services/host/state.ts";
 import { readAgentChoice, writeAgentChoice } from "../workstation/src/services/config/agent-choice.ts";
 import { agentChoicePath } from "../workstation/src/services/install/paths.ts";
+import type { EmbeddedNodeState } from "../workstation/src/services/install/embedded-node.ts";
 
 const ENV = ["FORGE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "FORGE_SSH_DIR", "LIMA_HOME"];
 const saved: Record<string, string | undefined> = {};
@@ -39,11 +40,13 @@ const LOCAL: LaptopHost = {
 };
 
 // Une machine qui avance à mesure que les fausses étapes tournent.
-function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null; agentsToWrite: string[] }> = {}) {
+function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null; agentsToWrite: string[]; node: EmbeddedNodeState }> = {}) {
   const ran: string[] = [];
-  const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false, agent: null as string | null };
+  const state = { vm: over.vmBytes ?? null as number | null, node: over.node ?? { state: "present", found: "v24.24.0" } as EmbeddedNodeState, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false, agent: null as string | null };
   const deps: InitDeps = {
     machine: () => ({ memoryBytes: 32 * GIB, cpus: 10 }),
+    embeddedNode: async () => state.node,
+    ensureEmbeddedNode: async () => { ran.push("node"); state.node = { state: "present", found: "v24.24.0" }; return "v24.24.0" },
     prerequisites: async (_c, _k, _p, agent) => { state.agent = agent; return over.tools ?? [tool("git"), tool("lima")]; },
     installMissing: async (_c, list) => { ran.push("tools"); return list; },
     limaVm: async () => (state.vm === null ? null : { memoryBytes: state.vm, cpus: 4 }),
@@ -81,6 +84,35 @@ test("a first run goes through the seven steps in order", async () => {
   assert.deepEqual(ran, ["install 8GiB", "project 1", "team", "pilot -"]);
 });
 
+test("a missing embedded Node is posed first, before the tools, after a yes; --json shows it not done", async () => {
+  const { ran, deps } = world({ node: { state: "missing", found: null } });
+  // Yes to the Node, a VM on this machine, the first size line, keep its size.
+  const ctx = fakeContext({ answers: [1, 1, 1, 1] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
+  assert.equal(ran[0], "node");
+  assert.match(ctx.out_lines.join("\n"), /Node: embedded v24\.24\.0 in node\/bin\/node/);
+  const j = world({ node: { state: "missing", found: null } });
+  const json = fakeContext({ answers: [] });
+  await cmdInit(json, { json: true, deps: j.deps, platform: "darwin" });
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[0].id, "node");
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[0].done, false);
+});
+
+// Le Node embarqué est proposé, pas imposé : un non continue avec celui du PATH
+// quand il convient (24+), sinon l'init s'arrête là.
+test("a no to the embedded Node continues with the PATH's node when it is 24+, stops under", async () => {
+  const ok = world({ node: { state: "missing", found: null } });
+  const ctx = fakeContext({ answers: [2, 1, 1, 1], rules: [{ match: "node -v", stdout: "v24.24.0\n" }] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps: ok.deps, platform: "darwin" }), 0);
+  assert.deepEqual(ok.ran[0], "install 8GiB");
+  assert.match(ctx.out_lines.join("\n"), /not embedded; the PATH's node v24\.24\.0 runs forge/);
+  const ko = world({ node: { state: "missing", found: null } });
+  const ctx2 = fakeContext({ answers: [2], rules: [{ match: "node -v", code: 1, stderr: "not found" }] });
+  assert.equal(await cmdInit(ctx2, { tty: true, deps: ko.deps, platform: "darwin" }), 1);
+  assert.deepEqual(ko.ran, []);
+  assert.match(ctx2.err_lines.join("\n"), /stops at the Node/);
+});
+
 test("a second run prints the steps already done and asks nothing but the last question", async () => {
   const { ran, deps, state } = world({ vmBytes: 8 * GIB });
   saveHost(LOCAL);
@@ -90,7 +122,7 @@ test("a second run prints the steps already done and asks nothing but the last q
   const ctx = fakeContext({ answers: [] });
   assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "darwin" }), 0);
   const done = ctx.out_lines.filter((l) => /: already done \(/.test(l));
-  assert.equal(done.length, 8, ctx.out_lines.join("\n"));
+  assert.equal(done.length, 9, ctx.out_lines.join("\n"));
   assert.deepEqual(ran, ["pilot -", "open console"]);
   assert.equal(ctx.err_lines.filter((l) => l.includes("> [")).length, 0, ctx.err_lines.join("\n"));
 });
@@ -156,9 +188,9 @@ test("--json prints the steps and asks nothing, runs nothing", async () => {
   assert.equal(await cmdInit(ctx, { json: true, deps, platform: "darwin" }), 0);
   const r = JSON.parse(ctx.out_lines.at(-1)!);
   assert.equal(r.version, 1);
-  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["tools", "machine", "size", "install", "project", "team", "agents", "console", "brief"]);
+  assert.deepEqual(r.steps.map((s: { id: string }) => s.id), ["node", "tools", "machine", "size", "install", "project", "team", "agents", "console", "brief"]);
   assert.equal(r.steps[0].done, true);
-  assert.equal(r.steps[1].done, false);
+  assert.equal(r.steps[2].done, false);
   assert.deepEqual(ran, []);
   assert.equal(ctx.err_lines.filter((l) => l.includes("> ")).length, 0);
   assert.ok(!existsSync(join(process.env.FORGE_HOME!, "never")));
@@ -198,7 +230,7 @@ test("a VM that holds the minimum is a size already done, at a terminal as in --
   assert.deepEqual(ran, ["pilot -"]);
   const json = fakeContext({ answers: [] });
   await cmdInit(json, { json: true, deps, platform: "darwin" });
-  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[2].done, true);
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[3].done, true);
 });
 
 test("a VM under the minimum is a size to do, unless the host already has a project", async () => {
@@ -206,7 +238,7 @@ test("a VM under the minimum is a size to do, unless the host already has a proj
   saveHost({ ...LOCAL, done: ["vm"] });
   const json = fakeContext({ answers: [] });
   await cmdInit(json, { json: true, deps: small.deps, platform: "darwin" });
-  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[2].done, false);
+  assert.equal(JSON.parse(json.out_lines.at(-1)!).steps[3].done, false);
   const withProject = world({ vmBytes: 4 * GIB });
   saveHost(LOCAL);
   withProject.state.project = true;
@@ -216,7 +248,7 @@ test("a VM under the minimum is a size to do, unless the host already has a proj
   assert.match(ctx.out_lines.join("\n"), /Size: already done/);
   const j2 = fakeContext({ answers: [] });
   await cmdInit(j2, { json: true, deps: withProject.deps, platform: "darwin" });
-  assert.equal(JSON.parse(j2.out_lines.at(-1)!).steps[2].done, true);
+  assert.equal(JSON.parse(j2.out_lines.at(-1)!).steps[3].done, true);
 });
 
 // Point 6 : un Pilote qui tourne déjà (code 3) n'est pas une erreur pour forge

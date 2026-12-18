@@ -100,6 +100,41 @@ ln -s "$tmp/repo/contributor/forge-relay" "$tmp/usr/forge-relay"
 assert_eq "the relay runs without zod" "$("$tmp/usr/forge-relay" serve)" "forge-relay serve"
 assert_eq "contributor/forge-relay is a link to the launcher" "$(readlink "$ROOT/contributor/forge-relay")" "../shared/launcher.sh"
 
+# A checkout carries its own Node at its root (node/bin/node, posed by forge init): the launcher
+# runs it before the PATH's node.
+zod_at "$tmp/repo"
+real_node="$(command -v node)"
+mkdir -p "$tmp/repo/node/bin"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_node" > "$tmp/repo/node/bin/node"
+chmod +x "$tmp/repo/node/bin/node"
+# A PATH whose node refuses to run: only the embedded one can serve.
+mkdir -p "$tmp/fakebin"
+printf '#!/bin/sh\necho "PATH node used" >&2\nexit 1\n' > "$tmp/fakebin/node"
+chmod +x "$tmp/fakebin/node"
+assert_eq "the embedded node wins over the PATH's" "$(env PATH="$tmp/fakebin:$PATH" "$tmp/usr/forge" list)" "forge-host list"
+# An embedded node that exists but does not run: refusal, no fallback to the PATH's node (which works here).
+mkdir -p "$tmp/realbin"
+ln -s "$real_node" "$tmp/realbin/node"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/repo/node/bin/node"
+chmod +x "$tmp/repo/node/bin/node"
+out="$(env PATH="$tmp/realbin:$PATH" "$tmp/usr/forge" list 2>&1)" && code=0 || code=$?
+assert_eq "an embedded node that does not run is refused, exit 1" "$code" "1"
+assert_in "the refusal names the embedded node" "$out" "does not run"
+assert_in "the refusal says to remove node/" "$out" "remove the node/ folder"
+# An embedded node that exists but is not executable: refusal too, no silent fallback to the PATH's node.
+printf '#!/bin/sh\nexit 1\n' > "$tmp/repo/node/bin/node"
+chmod -x "$tmp/repo/node/bin/node"
+out="$(env PATH="$tmp/realbin:$PATH" "$tmp/usr/forge" list 2>&1)" && code=0 || code=$?
+assert_eq "an embedded node that is not executable is refused, exit 1" "$code" "1"
+assert_in "the refusal names the embedded node" "$out" "not executable"
+chmod +x "$tmp/repo/node/bin/node"
+# Without the embedded node and with no node on the PATH, the launcher says so.
+rm -r "$tmp/repo/node"
+mkdir -p "$tmp/minbin"
+for t in readlink basename dirname; do ln -s "$(command -v "$t")" "$tmp/minbin/$t"; done
+out="$(env PATH="$tmp/minbin" "$tmp/usr/forge" list 2>&1 || true)"
+assert_in "no node anywhere" "$out" "node not found"
+
 # The compile cache of forge-host (rule 1: a directory it must not trust). The program prints the cache it got.
 zod_at "$tmp/repo"
 echo 'console.log(process.env.NODE_COMPILE_CACHE ?? "none");' > "$tmp/repo/host/src/forge-host.ts"

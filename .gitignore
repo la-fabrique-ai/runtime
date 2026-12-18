@@ -1,5 +1,10 @@
 .claude/bash-audit.log
 node_modules/
+# Le Node embarqué du checkout (node/bin/node), posé par forge init ; les répertoires de déballage (à côté, renommés ensuite).
+/node/
+/.node-unpack-*/
+/.node-new-*/
+/.node-old-*/
 contributor/infra/**/.terraform/
 contributor/infra/**/*.tfstate*
 contributor/infra/**/*.tfvars.json

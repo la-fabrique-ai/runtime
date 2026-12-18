@@ -18,6 +18,7 @@ import type { AgentsRead } from "../../../../shared/src/workstation-api/results.
 import { readAgentChoice, writeAgentChoice } from "../../services/config/agent-choice.ts";
 import { request } from "../../services/host/answered.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../../services/install/sizing.ts";
+import { EMBEDDED_NODE_VERSION, embeddedNodeState, ensureEmbeddedNode, type EmbeddedNodeState } from "../../services/install/embedded-node.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../../services/install/lima.ts";
 import { consoleDir, consoleReady as realConsoleReady, herdrAppSource, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
@@ -37,6 +38,9 @@ import { teamReady } from "../team/up.ts";
 // Les étapes, remplaçables par les tests.
 export type InitDeps = {
   machine(): { memoryBytes: number; cpus: number };
+  // L'état du Node embarqué du checkout (node/bin/node), et sa pose quand il manque.
+  embeddedNode(ctx: Context): Promise<EmbeddedNodeState>;
+  ensureEmbeddedNode(ctx: Context): Promise<string>;
   prerequisites(ctx: Context, kind: HostKind, platform: NodeJS.Platform, agent: AgentKind): Promise<Prerequisite[]>;
   installMissing(ctx: Context, list: Prerequisite[], kind: HostKind, platform: NodeJS.Platform, agent: AgentKind): Promise<Prerequisite[]>;
   limaVm(ctx: Context): Promise<{ memoryBytes: number; cpus: number } | null>;
@@ -68,6 +72,8 @@ export type InitOptions = { host?: string; json?: boolean; tty?: boolean; platfo
 
 const realDeps: InitDeps = {
   machine: () => ({ memoryBytes: totalmem(), cpus: cpus().length }),
+  embeddedNode: (ctx) => embeddedNodeState(ctx),
+  ensureEmbeddedNode: (ctx) => ensureEmbeddedNode(ctx),
   prerequisites: (ctx, kind, platform, agent) => allPrerequisites(ctx, kind, platform, agent),
   installMissing: (ctx, list, kind, platform, agent) => realInstallMissing(ctx, list, kind, platform, agent),
   limaVm: async (ctx) => {
@@ -221,8 +227,11 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   const host = opts.host !== undefined ? await selectHost(ctx, opts.host) : loadHosts().find((h) => h.kind !== "cloud") ?? null;
   const tools = forKind(await deps.prerequisites(ctx, host?.kind ?? "lima", platform, agent), host !== null);
   const missing = lacking(tools);
-  const steps: Step[] = [{ id: "tools", label: "Tools", done: missing.length === 0,
-    detail: missing.length ? `missing: ${missing.map((p) => p.label).join(", ")}` : `${tools.filter((p) => p.state === "present").length} present` }];
+  const node = await deps.embeddedNode(ctx);
+  const steps: Step[] = [{ id: "node", label: "Node", done: node.state === "present",
+    detail: node.state === "present" ? `embedded ${node.found} in node/bin/node` : "not embedded yet" }];
+  steps.push({ id: "tools", label: "Tools", done: missing.length === 0,
+    detail: missing.length ? `missing: ${missing.map((p) => p.label).join(", ")}` : `${tools.filter((p) => p.state === "present").length} present` });
   steps.push({ id: "machine", label: "Machine", done: host !== null, detail: host ? `${host.name} (${host.kind === "lima" ? "a VM on this machine" : host.address})` : "none yet" });
   const installed = host !== null && stepsFor(host.kind).every((s) => host.done.includes(s));
   const vm = host?.kind === "lima" ? await deps.limaVm(ctx) : null;
@@ -260,6 +269,29 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
     throw new Failure(`${e.message}\nThen run forge init again: it resumes there.`);
   };
+
+  // 0. Le Node embarqué du checkout : node/bin/node, que le lanceur préfère au node du PATH, pour
+  // que forge tourne même avec un PATH restreint (hc, ssh vers la VM Lima). Posé après un oui —
+  // il change le Node de toutes les commandes forge suivantes — comme les outils s'installent
+  // après un oui. Proposé, pas imposé : un non continue avec le node du PATH s'il convient (24+).
+  const node = await deps.embeddedNode(ctx);
+  if (node.state === "present") already("Node", `embedded ${node.found} in node/bin/node`);
+  else {
+    const i = await ctx.prompt.pick(`Embed the pinned Node.js v${EMBEDDED_NODE_VERSION} in the checkout (node/bin/node, sha256 pinned in the repo)? The launcher runs it before the PATH's node.`, ["yes", "no"]);
+    if (i === 1) {
+      const v = await deps.ensureEmbeddedNode(ctx).catch(stop);
+      ctx.out(`Node: embedded ${v} in node/bin/node (the launcher runs it before the PATH's node)`);
+    } else {
+      const r = await ctx.exec(["node", "-v"]);
+      const v = r.code === 0 ? r.stdout.trim() : "";
+      const major = /^v(\d+)\./.exec(v)?.[1];
+      if (major !== undefined && Number(major) >= 24) ctx.out(`Node: not embedded; the PATH's node ${v} runs forge.`);
+      else {
+        ctx.err(`forge init stops at the Node: nothing embedded, and the PATH's node is ${v === "" ? "absent or not runnable" : v}, under 24. Install Node.js 24+ on this machine, or run forge init again and say yes.`);
+        return 1;
+      }
+    }
+  }
 
   // 1. Les outils : tous listés d'abord, puis ce qui manque, installé après un oui.
   let host = await knownHost(ctx, opts.host);

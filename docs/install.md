@@ -28,7 +28,13 @@ order:
 Before step 1, `forge init` asks once which agent runs the forge — `claude`
 (the default), `codex` or `opencode` — unless `--agent <kind>` gives it, and
 stores the choice on this machine (`~/.config/agent-forge/agent.json`); every
-later step reads it. In order:
+later step reads it. Also before step 1, after a yes, it embeds the pinned
+Node.js in the checkout (`node/bin/node`, git-ignored; its sha256 is pinned in
+the repo): the launcher runs it before the PATH's node, so forge works even
+where the PATH is restricted (`hc`, ssh into the Lima VM). A no does not stop
+the init: it continues with the PATH's node when that one is 24 or newer. The
+launcher itself needs a Node 24+ on the PATH to run `forge init` the first
+time, before anything is embedded. In order:
 
 1. **Tools**: one table of everything, up to shipping: git, ssh and a key
    GitHub accepts in your SSH agent (seen in the agent, without connecting to
@@ -163,7 +169,9 @@ cd runtime
 With no option, and no host installed yet, `forge install` sets up the local
 VM `forge-local`. It never installs anything on your machine: when a tool is
 missing it prints the command to run and stops (`forge init` offers to install
-it, after a yes). Run it again afterwards.
+it, after a yes). It does not embed the Node.js of the checkout either — only
+`forge init` does (see above); until then, the launcher needs a Node 24+ on the
+PATH to run `forge`. Run it again afterwards.
 
 It asks little:
 
@@ -276,6 +284,7 @@ that reaches it, or with `forge connection open`; no reinstall.
 | `~/.ssh/config` | One line at the top, `Include config.d/agent-forge.config`, and a blank line before your own first line, only when no `Include` there reads forge's file for every host with forge's values in effect. Nothing else changes | Kept; 0600 if forge creates it | Yes |
 | `~/.config/herdr-app/settings.json` | `"telemetry": false`, the file's other settings kept; a file that is not a JSON object is left alone | 0644 if forge creates it | Yes |
 | `~/.local/bin/forge` | A link to the checkout's `cli/forge` | A link | Yes |
+| `node/bin/node` in the checkout | The pinned Node.js (sha256 in the repo) the launcher runs before the PATH's node; posed by `forge init` after a yes (git-ignored) | 0755 | No |
 
 forge creates `~/.config/agent-forge` 0700. A `~/.ssh/config.d/agent-forge` that
 an earlier forge wrote (it starts with forge's header line) counts as forge's
