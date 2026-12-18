@@ -259,6 +259,13 @@ need root on the host (the admin account's `sudo`).
   run `forge install` again. forge detects this before starting the VM, and
   when only `~/.cache` is on such a mount it keeps Lima's download cache under
   `LIMA_HOME` for its own `limactl` calls.
+- **A command says the host "does not have" something, with the host's
+  commit and date:** the host runs a forge from before that feature (it names
+  it, for example the Studio bridge of `forge connect studio`). Run
+  `forge update --host <host>`, then the command again. `forge --version`
+  prints the commit and date of this machine and of each host, so you can see
+  which one is behind; a host that "does not give its version" is older than
+  the capabilities.
 - **`forge remove` says it cannot tell whether work was left on a host:** the
   host, or its control container, did not answer (exit code 2). Start it (a
   local VM after a reboot: `limactl start forge-local`), check with

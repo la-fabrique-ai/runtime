@@ -809,6 +809,38 @@ refused (`refused`) only for a repository with no mirror at all: none on the hos
 nothing was ever pushed. The date comes from the mirror's last read of GitHub or, for a level 2 repository, the last push
 the host received.
 
+### `hello` (what the host says of itself)
+
+`data`: the protocol version, the commit the host runs, its verbs and, since the
+capabilities, two optional fields. It reads nothing of the project and keeps the
+access rules of every verb: the list describes, it grants nothing, and each
+request is still validated and authorised as before.
+
+```json
+{"protocol": 1, "commit": "1a2b3c4d5e6f", "verbs": ["hello", "status", "tickets.list"],
+ "capabilities": ["studio.write"], "commitDate": "2026-12-17T09:30:00+01:00"}
+```
+
+- `capabilities`: short, stable names (`domain.subject`, lower case), one for
+  each novelty a machine may need to know before it sends: a new field of a
+  verb, a new verb, a behaviour, or a command of the host outside the protocol
+  (`forge-host studio-write`, the capability `studio.write`, as long as the command
+  exists). Each is declared beside the code that carries it, in a
+  `<code>.capabilities.ts` of the host; `hello` assembles the list, and no file
+  lists them all. No version number is kept in the repository: the order of two
+  versions is read in git.
+- `commitDate`: the date of that commit (ISO 8601).
+- Both are absent from an older host's answer, and a machine older than this
+  change ignores them. A host that gives no capabilities, or that does not know
+  `hello`, is treated as having none, never as an error. A capability this
+  machine does not know blocks nothing: a command asks only for the ones it needs.
+
+The client reads `hello` once per command and asks one function, "does this host
+have this capability?" (`workstation/src/services/host/capability.ts`). When it
+does not, the command falls back to the former behaviour and says so, or refuses
+with one message: what the host lacks, its commit and date, and `forge update`.
+The protocol and its client are critical files: a change to either is read by a human.
+
 ### `forge init --json`
 
 ```json
