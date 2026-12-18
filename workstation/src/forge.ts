@@ -46,6 +46,7 @@ import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
 import { cmdTicketFollowUp } from "./commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
+import { cmdTicketMerged } from "./commands/ticket/merged.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
 import { exitWhenWritten } from "../../shared/src/system/exit.ts";
@@ -154,6 +155,10 @@ async function dispatch(
       if (b === "priority") {
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
         return cmdTicketPriority(ctx, a, positionals[3], { host: laptop.host, json: args.json });
+      }
+      if (b === "merged") {
+        if (positionals.length !== 3) throw new UsageError("forge ticket <id> merged [--host <name>]");
+        return cmdTicketMerged(ctx, a, { host: laptop.host });
       }
       if (b === "follow-up") {
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> follow-up accept|refuse [--proposal <id>] [--json] [--host <name>]");

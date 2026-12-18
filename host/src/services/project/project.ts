@@ -124,6 +124,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team resume <executor>   (starts it again, its agent back in its conversation)
        forge team remove <executor> [--force]   (an executor left after executors.count went down; --force: no question)
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
+       forge team merge-ticket <ticket> [confirm]   (the human's "this ticket is merged": checks every branch in the repository, says what it undoes, and only with confirm does it)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>

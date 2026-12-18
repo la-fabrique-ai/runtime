@@ -446,3 +446,26 @@ test("un builtOn absent du miroir ne fait pas échouer la reconnaissance d'une f
   const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
   assert.equal(r.kind, "no-object");
 });
+
+// T-72.3, règle 4 : le geste « ce ticket est fusionné » ne se fie qu'à cette lecture. Elle ne déplace rien, ni
+// réf ni fiche, même quand la branche serait replacée ; elle reconnaît le sommet dans le socle et l'écrasement.
+test("dryRun : une branche qui n'est pas dans le socle n'est ni replacée ni notée ; fusionnée ou écrasée, elle est sans objet", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const open = scenario("dry-open", { file: "c.txt", text: "c\n" }, [{ file: "d.txt", text: "d\n", msg: "feat: open" }]);
+  setBuilt(open.branch, main1);
+  const r = await replayBranch(ctx, REPO, open.branch, "origin/main", { dryRun: true });
+  assert.equal(r.kind, "replaced");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${open.branch}`), open.oldTip);
+  assert.equal(branchRecord(REPO, open.branch)?.builtOn, main1);
+
+  // Écrasée : la base porte le même arbre dans un commit qui n'est pas celui de la branche.
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const sq = scenario("dry-squash", { file: "z.txt", text: "z\n" }, [{ file: "e.txt", text: "e\n", msg: "feat: squashed" }]);
+  setBuilt(sq.branch, main1);
+  g(work, "checkout", "-q", "-B", "up-squash-2", sq.newMain);
+  write("e.txt", "e\n");
+  commit("squash of the pull request");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  assert.equal((await replayBranch(ctx, REPO, sq.branch, "origin/main", { dryRun: true })).kind, "no-object");
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${sq.branch}`), sq.oldTip);
+});

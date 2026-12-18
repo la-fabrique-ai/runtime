@@ -111,10 +111,10 @@ export async function humanGesture(ctx: Context, raw: string | undefined, reques
 }
 
 // Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
-export async function humanClient(ctx: Context, req: object): Promise<{ code: number; reply: string }> {
+export async function humanClient(ctx: Context, req: object, timeoutMs: number = TICKET_MS): Promise<{ code: number; reply: string }> {
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
-    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs: TICKET_MS });
+    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
     const n = r.stdout.trim();
     if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
       ctx.err(`cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
@@ -123,9 +123,9 @@ export async function humanClient(ctx: Context, req: object): Promise<{ code: nu
     ids.push(n);
   }
   const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
-    "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs: TICKET_MS });
+    "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
   if (r.timedOut) {
-    ctx.err(`${CONTROL} did not answer in ${TICKET_MS / 1000} s`);
+    ctx.err(`${CONTROL} did not answer in ${timeoutMs / 1000} s`);
     return { code: 2, reply: "" };
   }
   if (r.code !== 0) {

@@ -109,6 +109,9 @@ Work
   ticket <id> priority <0-4> [--json] [--host <name>]
                                     Change a ticket's priority (1 the most urgent, 4 the least, 0 none): it
                                     counts at the next hand-out
+  ticket <id> merged [--host <name>]
+                                    Say a ticket is merged, in any state: the host checks each branch is in its
+                                    base, says what it undoes, and asks before it does
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine
