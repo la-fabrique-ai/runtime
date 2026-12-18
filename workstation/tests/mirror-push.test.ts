@@ -50,14 +50,22 @@ test("the push never takes a submodule along", async () => {
   assert.ok(push?.includes("--no-recurse-submodules"), push?.join(" "));
 });
 
-test("what forge sync --watch runs before the pushes is bounded too: the host's list, gh --version, gh auth status", async () => {
+test("what forge sync --watch runs before the pushes is bounded too: the host's list, gh --version, gh auth token, gh auth status", async () => {
   const ctx = fakeContext({ rules: [{ match: "repositories", stdout: '{"version":1,"repositories":[]}' }] });
   await readDeclared(ctx, host);
   assert.equal(ctx.execOptions.at(-1)?.timeoutMs, COMMAND_TIMEOUT_MS);
   const gh = fakeContext({ rules: [] });
   assert.equal(await ghReady(gh), null);
-  assert.equal(gh.calls.length, 2);
+  assert.equal(gh.calls.length, 3);
   for (const o of gh.execOptions) assert.equal(o?.timeoutMs, COMMAND_TIMEOUT_MS);
   const hung = fakeContext({ rules: [{ match: "gh --version", code: 124, timedOut: true }] });
   assert.match((await ghReady(hung)) ?? "", /timed out/);
+});
+
+test("the branch agent is left out of the push like agent/*: the host refuses both, so they have one fate", async () => {
+  const ctx = fakeContext({ rules: [{ match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent\nrefs/forge/mirror/heads/agent/T-1\nrefs/forge/mirror/heads/agents\n" },
+    { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" }] });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const dropped = ctx.calls.filter((c) => c.includes("update-ref")).map((c) => c.at(-1));
+  assert.deepEqual(dropped, ["refs/forge/mirror/heads/agent", "refs/forge/mirror/heads/agent/T-1"]);
 });

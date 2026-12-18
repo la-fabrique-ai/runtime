@@ -32,7 +32,7 @@ const declared = (repos: object[]): ExecRule => ({ match: "'forge-host' 'team' '
 const WEB = { name: "web", repo: "o/web", deployKey: false, pushedAt: "2026-12-01T10:00:00.000Z" };
 const API = { name: "api", repo: "o/api", deployKey: true };
 const OTHER = { name: "lib", repo: "o/lib", deployKey: false };
-const GH_OK: ExecRule[] = [{ match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", stdout: "" }];
+const GH_OK: ExecRule[] = [{ match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth token", stdout: "x\n" }, { match: "gh auth status", stdout: "" }];
 const CLONE: ExecRule[] = [
   { match: "rev-parse --show-toplevel", stdout: "/clones/web\n" }, { match: "config --get remote.origin.url", stdout: "git@github.com:o/web.git\n" },
 ];
@@ -108,4 +108,54 @@ test("pilot.open: pushes are bounded, none starts once the budget is spent", asy
   // Le budget compte dès la lecture de ce que l'hôte déclare : épuisé, rien n'est lancé.
   assert.equal(prepared.late.length, 0);
   assert.ok(!joined(ctx).some((c) => c.includes("push")), "no push was started");
+});
+
+// Règle 3 : la transition d'un dépôt noté poussé par cette machine quand `gh` ne répond plus.
+const PUSHED = { ...WEB, pushed: true };
+const endCalls = (ctx: ReturnType<typeof fakeContext>) => joined(ctx).filter((c) => c.includes("'receive' 'end'"));
+const pilot = async (gh: ExecRule[]) => {
+  saveHost(host);
+  const ctx = fakeContext({ rules: [declared([PUSHED]), { match: "gh --version", stdout: "gh 2\n" }, ...gh, ...CLONE, ...PUSH, RPC] });
+  const a = await callHost(ctx, host, "pilot.open", { id: "T-1" });
+  return { ctx, a };
+};
+
+// Sorties réelles de gh 2.46 (observées dans l'exécuteur), sur plusieurs lignes : la dernière ne dit pas la panne.
+const GH_FAILED_STATUS = [
+  "github.com", "  X Failed to log in to github.com account someone (/home/u/.config/gh/hosts.yml)", "  - Active account: true",
+  "  - The token in /home/u/.config/gh/hosts.yml is invalid.", "  - To re-authenticate, run: gh auth login -h github.com",
+  "  - To forget about this account, run: gh auth logout -h github.com -u someone", "",
+].join("\n");
+const GH_TOKEN_OK: ExecRule = { match: "gh auth token", stdout: "token-held-here\n" };
+const FETCH_DOWN: ExecRule = { match: " fetch ", code: 128, stderr: "fatal: unable to access: Could not resolve host\n" };
+
+test("gh holds a token but `gh auth status` fails (offline, multi-line output): the note of the host stays, the repository is said late, the agent is not forwarded", async () => {
+  const { ctx, a } = await pilot([GH_TOKEN_OK, { match: "gh auth status", code: 1, stderr: GH_FAILED_STATUS }, FETCH_DOWN]);
+  assert.ok(a.ok);
+  assert.deepEqual(endCalls(ctx), []);
+  assert.equal(forwarded(ctx, "'rpc'").length, 0);
+  const warnings = (a.ok ? (a.data as { warnings?: { code: string }[] }).warnings : undefined) ?? [];
+  assert.equal(warnings[0]?.code, "pilot-mirror-stale");
+});
+
+test("gh logged out (no token): the note of the host is ended and the repository falls to the agent, as before", async () => {
+  const { ctx } = await pilot([
+    { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com\n" },
+    { match: "gh auth status", code: 1, stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login\n" },
+  ]);
+  assert.equal(endCalls(ctx).length, 1);
+  assert.equal(forwarded(ctx, "'rpc'").length, 1);
+});
+
+test("gh missing: the note of the host is ended and the repository falls to the agent", async () => {
+  saveHost(host);
+  const ctx = fakeContext({ rules: [declared([PUSHED]), { match: "gh --version", code: 127, stderr: "gh: not found\n" }, ...CLONE, ...PUSH, RPC] });
+  await callHost(ctx, host, "pilot.open", { id: "T-1" });
+  assert.equal(endCalls(ctx).length, 1);
+});
+
+test("the token is never written in a message or a log", async () => {
+  const { ctx, a } = await pilot([GH_TOKEN_OK, { match: "gh auth status", code: 1, stderr: GH_FAILED_STATUS }, FETCH_DOWN]);
+  assert.ok(!JSON.stringify(a).includes("token-held-here"));
+  assert.ok(![...ctx.out_lines, ...ctx.err_lines, ...ctx.calls.map((c) => c.join(" "))].join("\n").includes("token-held-here"));
 });
