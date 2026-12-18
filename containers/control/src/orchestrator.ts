@@ -15,7 +15,7 @@ import { execAdapter } from "./tickets/adapter-protocol.ts";
 import { spawnExec } from "./tickets/spawn.ts";
 import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
-import { clearWaits, fileCursor, tick, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
+import { clearWaits, fileCursor, tick, type ErrorRun, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
@@ -152,6 +152,7 @@ async function main(): Promise<number> {
     const why = new Map<string, Problem>();
     const restarts = new Map<string, number>();
     const unreturned = new Map<string, Unreturned>();
+    const errors = new Map<string, ErrorRun>();
     const qaStopping = new Map<string, number>();
     const prep = new Map<string, PrepareFault>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
@@ -171,7 +172,7 @@ async function main(): Promise<number> {
     if (args.human !== null) {
       human = serveChannel({
         tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
-        retry: (id) => clearWaits(refusals, why, id, restarts, unreturned),
+        retry: (id) => clearWaits(refusals, why, id, restarts, unreturned, errors),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
@@ -202,7 +203,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, unreturned, qaStopping, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, unreturned, errors, qaStopping, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);

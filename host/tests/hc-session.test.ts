@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
-import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
+import { hcArgv, typeNotice, INSTRUCTION_PATH, sessionInfo, sessionState, startSession } from "../src/services/sessions/hc-session.ts";
 import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
 import { cloneStates, forgetCloneStates } from "../src/container-api/missions.ts";
 import { parseConfig } from "../src/services/config/config.ts";
@@ -115,6 +115,19 @@ test("sessionState maps hc get to a state", async () => {
   // Un terminal dont le programme est sorti : hc le garde, sans statut.
   assert.equal(await get({ match: "hc get agent", stdout: '{"state":"finished","reason":"exited","exit_code":1,"status":null}' }), "exited");
   assert.equal(await get({ match: "hc get agent", stdout: "not json" }), "unknown");
+});
+
+// T-78 : l'état `error` de hc est lu dans le statut structuré ; sur le fil du Pilote il reste `unknown`.
+test("sessionInfo reads the structured error status of a live agent, and sessionState keeps it unknown", async () => {
+  const rule: ExecRule = { match: "hc get agent", stdout: '{"state":"live","argv":["forge-agent"],"status":{"state":"error"}}' };
+  const info = await sessionInfo(setup([rule]).ctx, DEV);
+  assert.deepEqual([info.state, info.errored], ["unknown", true]);
+  assert.equal(await sessionState(setup([rule]).ctx, DEV), "unknown");
+  // Un autre statut inconnu n'est pas une erreur ; un terminal qui n'est pas forge-agent non plus.
+  const other = await sessionInfo(setup([{ match: "hc get agent", stdout: '{"state":"live","argv":["forge-agent"],"status":{"state":"weird"}}' }]).ctx, DEV);
+  assert.equal(other.errored, undefined);
+  const shell = await sessionInfo(setup([{ match: "hc get agent", stdout: '{"state":"live","argv":["/bin/bash"],"status":{"state":"error"}}' }]).ctx, DEV);
+  assert.deepEqual([shell.state, shell.errored], ["lost", undefined]);
 });
 
 // typeNotice : un faux hc dont les réponses se suivent dans l'ordre.

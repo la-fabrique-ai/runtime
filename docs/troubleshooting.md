@@ -66,6 +66,8 @@ a row is set aside for 15 minutes and signalled by one line under its own name; 
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)
 and it takes a trial mission when the delay passes (the delay is the only thing that ends the set-aside; restarting the orchestrator also does).
 
+A session stopped on an error (`agent-silent`, the text says "stopped on an error since …" and how many of 3 relaunches were made): forge relaunches the same mission on the same executor after 2, 5 and 10 minutes of error, then releases it like the case below. Nothing to do unless the problem stays: read the screen (`hc read <machine>/agent`) and **Retry what is stuck**. A paused executor is never relaunched.
+
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
 session (hand in with `forge-team done`, ask with `forge-team ask`, or return

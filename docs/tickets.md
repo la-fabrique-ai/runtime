@@ -410,6 +410,10 @@ without an agent follows the same rule: a branch whose commits are all in its
 base is closed as without object, with no mission, unless it has a pull
 request, which then waits for `forge sync` to note the merge.
 
+### A session stopped on an error
+
+A session that hc reports in `error` while it holds a development or rebase mission is relaunched by forge on the same executor and the same mission, with a line saying it resumes after an error: after 2, then 5, then 10 minutes of error, three times at most. The ticket shows `agent-silent` meanwhile (since when, relaunches made). An error after the third relaunch releases the mission like a turn ended without a hand-in (below). A QA is released after 2 minutes of error and started again by the ticket. A paused executor is never relaunched. No connector or protocol change.
+
 ### A turn ended without handing in
 
 An agent whose turn ended while it still holds a development, rebase or QA mission,
