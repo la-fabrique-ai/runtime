@@ -49,7 +49,10 @@ export type TicketLine = {
   mirrorWait?: string | null;
   // The ticket it starts from (T-23): the candidate branch of the one ticket it waits for; the ticket is placed on it when `retained` is false. Absent from an older host.
   startsFrom?: StartsFrom | null;
+  // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
+  paused?: PausedLine[];
 };
+export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
@@ -208,6 +211,7 @@ const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p
 
 const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
 const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
+const pausedLine = (x: unknown): x is PausedLine => isObj(x) && str(x.executor) && str(x.subtask) && (x.by === "human" || x.by === "preview") && str(x.since);
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
 const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom);
 
@@ -223,7 +227,8 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) && (t.proofsLeft === undefined || int(t.proofsLeft)) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
-  (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot));
+  (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot)) &&
+  (t.paused === undefined || list(t.paused, pausedLine));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, "tickets.list", statuses.length ? { statuses: statuses as Params<"tickets.list">["statuses"] } : {});
@@ -331,6 +336,13 @@ export function dependsNote(
     return detail ? `waited for ${list}` : null;
   }
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
+}
+
+// The missions of the ticket that wait behind a pause (T-30), one clause; null: none do.
+export function pausedNote(t: { paused?: PausedLine[] }): string | null {
+  const on = t.paused ?? [];
+  if (on.length === 0) return null;
+  return on.map((x) => `${p(x.subtask)} waits: ${p(x.executor)} is paused by ${x.by === "human" ? "you" : "a preview"} since ${p(x.since)}`).join(", ");
 }
 
 // What a deposited review waits for (T-26), as `forge ticket` and `forge tickets` say it.

@@ -9,10 +9,12 @@ import { fakeContext, type FakeContext } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
+import { retryWaitingExecutors } from "../host/src/container-api/restarts.ts";
+import { memberStatuses, pauseLines, pauseOf } from "../host/src/workstation-api/reads.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { handleMission, MISSION_KEY, SESSIONS_KEY } from "../host/src/container-api/missions.ts";
-import { humanPause, humanResume } from "../host/src/container-api/pause.ts";
-import { DRAIN_KEY, PAUSED_KEY, readPaused } from "../host/src/container-api/pause-marks.ts";
+import { humanPause, humanResume, lookAndPause, resumeOrphanedPauses } from "../host/src/container-api/pause.ts";
+import { DRAIN_KEY, PAUSED_KEY, readDrain, readPaused } from "../host/src/container-api/pause-marks.ts";
 import type { HeldMission } from "../shared/src/container-api/missions.ts";
 import { CONTROL, executorName, projectMembers } from "../host/src/services/project/project.ts";
 
@@ -46,6 +48,8 @@ function setup(): void {
         ctx.calls.push(argv);
         const state = sessions[container] ?? "none";
         if (state === "none") return { code: 3, stdout: "", stderr: '{"error":{"kind":"not_found"}}' };
+        if (state === "exited") return { code: 0, stdout: JSON.stringify({ state: "finished", exit_code: 0 }), stderr: "" };
+        if (state === "lost") return { code: 0, stdout: JSON.stringify({ argv: ["/bin/bash"], state: "live" }), stderr: "" };
         return { code: 0, stdout: JSON.stringify({ argv: ["/usr/local/bin/forge-agent"], state: "live", status: { state } }), stderr: "" };
       }
       if (verb === "ls") {
@@ -153,6 +157,18 @@ test("a tool whose conversation forge cannot resume is paused only when its miss
   assert.equal(instance(E1).status, "Stopped");
 });
 
+test("a tool without a resumable conversation is at rest once its session is gone: it pauses at once", async () => {
+  for (const state of ["exited", "lost", "none"]) {
+    busy(null);
+    sessions[E1] = state;
+    await humanPause(ctx, p, journal, E1, { sleep: async () => assert.fail(`a ${state} session has nothing to wait for`) });
+    assert.equal(instance(E1).status, "Stopped");
+    assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, null);
+    await humanResume(ctx, cfg, p, journal, E1);
+    assert.equal(instance(E1).status, "Running");
+  }
+});
+
 test("resume starts the executor and its agent goes on in its own conversation; the marks go", async () => {
   busy();
   instance(E1).status = "Stopped";
@@ -222,4 +238,166 @@ test("resume of a paused VM does not start it when its place was taken: it stays
   await humanResume(ctx, vmCfg, vmCfg.project!, journal, E1, { hostMemory: 64 * GIB, vmStartMs: 1 });
   assert.equal(instance(E1).status, "Running");
   assert.equal(keys(E1)[PAUSED_KEY], undefined);
+});
+
+// T-30.1 : le propriétaire de la pause, la relance d'un preview mort, la session morte, ce qui se voit (règle 3).
+const PREVIEW = { by: "preview", pid: 4242 } as const;
+const GONE = () => false;
+const ALIVE = (o: { pid: number }) => o.pid === PREVIEW.pid;
+
+test("a pause carries its owner and its date: the human by default, a preview by its pid", async () => {
+  await humanPause(ctx, p, journal, E2, { sleep: async () => assert.fail("free") });
+  assert.equal(readPaused(keys(E2)[PAUSED_KEY])?.by, "human");
+  await humanResume(ctx, cfg, p, journal, E2);
+  await humanPause(ctx, p, journal, E2, { by: PREVIEW, sleep: async () => assert.fail("free") });
+  assert.deepEqual(readPaused(keys(E2)[PAUSED_KEY]) && { by: readPaused(keys(E2)[PAUSED_KEY])!.by, pid: (readPaused(keys(E2)[PAUSED_KEY]) as { pid?: number }).pid }, { by: "preview", pid: 4242 });
+  assert.notEqual(Date.parse(readPaused(keys(E2)[PAUSED_KEY])!.at), 0);
+  // Une marque sans propriétaire lisible est celle de l'humain, jamais relancée seule.
+  assert.equal(readPaused(JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: null, by: "preview:abc" }))?.by, "human");
+  assert.equal(readDrain("2026-12-14T10:00:00.000Z")?.by, "human");
+});
+
+test("the host resumes the executor a dead preview left paused, mission and conversation kept", async () => {
+  busy();
+  sessions[E1] = "working";
+  await humanPause(ctx, p, journal, E1, { by: PREVIEW, sleep: async () => { sessions[E1] = "idle"; } });
+  assert.equal(instance(E1).status, "Stopped");
+  // Le preview est encore là : rien ne bouge.
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { previewAlive: ALIVE }), []);
+  assert.equal(instance(E1).status, "Stopped");
+  // Le preview est mort (tué, hôte redémarré) : l'hôte relance, sur sa conversation.
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { previewAlive: GONE }), [E1]);
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), HELD);
+  const run = ctx.calls.find((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run")!;
+  assert.equal(run[run.indexOf("--resume") + 1], CONVERSATION);
+  assert.ok(journal.entries().some((e) => e.op === "resume" && e.to === E1 && e.caller === "host"));
+});
+
+// Raison 3 : après un redémarrage de l'hôte, le pid du preview peut être pris par un autre processus ; son identité de
+// démarrage diffère, le preview est mort, et la pause se lève au tour suivant.
+test("a pid reused after a host reboot is not the preview: the pause is lifted at the next turn", async () => {
+  busy();
+  sessions[E1] = "idle";
+  const owner = { ...PREVIEW, identity: "11111111-1111-1111-1111-111111111111 500" };
+  await humanPause(ctx, p, journal, E1, { by: owner, sleep: async () => assert.fail("idle") });
+  assert.match(keys(E1)[PAUSED_KEY]!, /preview:\d+@11111111-1111-1111-1111-111111111111\/500/);
+  // Le même preview, la même identité : rien ne bouge.
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { lockHolder: () => ({ pid: owner.pid, identity: owner.identity }) }), []);
+  assert.equal(instance(E1).status, "Stopped");
+  // Le pid vit, mais c'est un autre démarrage de l'hôte : relancé.
+  const reused = { pid: owner.pid, identity: "22222222-2222-2222-2222-222222222222 90" };
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { lockHolder: () => reused }), [E1]);
+  assert.equal(instance(E1).status, "Running");
+});
+
+test("a dead preview that only asked for the pause is cancelled: the executor was never stopped", async () => {
+  busy();
+  instance(E1).status = "Running";
+  keys(E1)[DRAIN_KEY] = JSON.stringify({ at: "2026-12-14T10:00:00.000Z", by: "preview:4242" });
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { previewAlive: GONE }), [E1]);
+  assert.equal(keys(E1)[DRAIN_KEY], undefined);
+  assert.equal(stops(E1), 0);
+});
+
+test("a pause of the human stays, whatever the previews: nothing resumes it alone", async () => {
+  busy();
+  sessions[E1] = "idle";
+  await humanPause(ctx, p, journal, E1, { sleep: async () => assert.fail("idle") });
+  assert.deepEqual(await resumeOrphanedPauses(ctx, cfg, journal, { previewAlive: GONE }), []);
+  assert.equal(instance(E1).status, "Stopped");
+  assert.notEqual(keys(E1)[PAUSED_KEY], undefined);
+});
+
+test("an executor whose session is gone is at rest: it pauses at once, and resumes as a lost session", async () => {
+  for (const state of ["exited", "lost", "none"]) {
+    busy();
+    sessions[E1] = state;
+    await humanPause(ctx, p, journal, E1, { sleep: async () => assert.fail(`a ${state} session has nothing to wait for`) });
+    assert.equal(instance(E1).status, "Stopped");
+    // Rien à reprendre dans la conversation : l'orchestrateur relancera la mission.
+    assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.session, null);
+    ctx.calls.length = 0;
+    await humanResume(ctx, cfg, p, journal, E1);
+    assert.equal(ctx.calls.some((c) => c.includes("hc") && c[c.indexOf("hc") + 1] === "run"), false);
+    assert.equal(instance(E1).status, "Running");
+    assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), HELD);
+  }
+});
+
+test("a release keeps the owner of the pause", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "preview:4242" });
+  await call(CONTROL, { op: "release", to: E1 });
+  const after = readPaused(keys(E1)[PAUSED_KEY])!;
+  assert.equal(after.by, "preview");
+  assert.equal(after.session, null);
+});
+
+test("a pause is seen: who, since when, and the ticket whose mission waits behind it", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "human" });
+  keys(E2)[DRAIN_KEY] = JSON.stringify({ at: "2026-12-14T10:02:00.000Z", by: "preview:4242" });
+  assert.deepEqual(pauseOf(keys(E1)), { state: "paused", by: "human", since: "2026-12-14T10:01:00.000Z" });
+  assert.deepEqual(pauseOf(keys(E2)), { state: "pausing", by: "preview", since: "2026-12-14T10:02:00.000Z" });
+  assert.equal(pauseOf({}), null);
+  const members = [
+    { name: E1, kind: "executor", present: true, mission: HELD, session: "paused", pause: pauseOf(keys(E1))! },
+    { name: E2, kind: "executor", present: true, mission: null, session: "paused", pause: pauseOf(keys(E2))! },
+  ] as Parameters<typeof pauseLines>[0];
+  // Seule une mission tenue attend derrière la pause : l'exécuteur libre n'arrête aucun ticket.
+  assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+});
+
+test("the regular tick of the service resumes what a dead preview left paused, and leaves the human's", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "preview:4242" });
+  instance(E2).status = "Stopped";
+  keys(E2)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: null, by: "human" });
+  await retryWaitingExecutors({ ctx, cfg, journal, previewAlive: GONE });
+  assert.equal(instance(E1).status, "Running");
+  assert.equal(keys(E1)[PAUSED_KEY], undefined);
+  assert.equal(instance(E2).status, "Stopped");
+});
+
+test("a pause the human asked for keeps its owner when a preview looks at the executor", async () => {
+  busy();
+  sessions[E1] = "idle";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T10:00:00.000Z";
+  await humanPause(ctx, p, journal, E1, { by: PREVIEW, sleep: async () => assert.fail("idle") });
+  assert.equal(readPaused(keys(E1)[PAUSED_KEY])?.by, "human");
+});
+
+test("a second pause looking at an executor already paused rewrites nothing: the mark and its date stay", async () => {
+  busy();
+  sessions[E1] = "exited";
+  instance(E1).status = "Stopped";
+  keys(E1)[DRAIN_KEY] = "2026-12-14T09:59:00.000Z";
+  const first = JSON.stringify({ at: "2026-12-14T09:00:00.000Z", session: null, by: "human" });
+  keys(E1)[PAUSED_KEY] = first;
+  const again = await lookAndPause(ctx, E1, { by: "preview", pid: 4242 });
+  assert.equal(again.paused, true);
+  assert.equal(keys(E1)[PAUSED_KEY], first);
+});
+
+test("the ticket list reads pauses from the host marks: an executor whose session never answers delays nothing", async () => {
+  busy();
+  instance(E1).status = "Stopped";
+  keys(E1)[PAUSED_KEY] = JSON.stringify({ at: "2026-12-14T10:01:00.000Z", session: CONVERSATION, by: "human" });
+  const inner = ctx.exec;
+  // Toute entrée dans une instance se bloque : la lecture des marques ne doit en faire aucune.
+  ctx.exec = (argv, opts) => argv[0] === "incus" && argv.includes("exec") ? new Promise(() => {}) : inner(argv, opts);
+  const r = await Promise.race([
+    memberStatuses(ctx, p, null, undefined, { marks: true }),
+    new Promise<"late">((ok) => setTimeout(() => ok("late"), 2000)),
+  ]);
+  assert.notEqual(r, "late");
+  const { members } = r as Awaited<ReturnType<typeof memberStatuses>>;
+  assert.deepEqual([...pauseLines(members)], [["T-1", [{ executor: E1, subtask: "T-1.1", by: "human", since: "2026-12-14T10:01:00.000Z" }]]]);
+  assert.equal(members.find((m) => m.name === E2)!.session, "unknown");
 });

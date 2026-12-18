@@ -23,6 +23,8 @@ import type { ProjectMember } from "../services/project/project.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { pauseMarked } from "./pause-marks.ts";
+import { resumeOrphanedPauses } from "./pause.ts";
+import { Journal, journalPath } from "./journal.ts";
 import { createWaitingExecutors } from "../services/project/provision.ts";
 import { projectMembers } from "../services/project/project.ts";
 import { vmFit } from "../services/project/team-memory.ts";
@@ -119,7 +121,7 @@ export async function restartBeforeAssign(d: Deps, member: ProjectMember, waitMs
 export const WAITING_RETRY_MS = 60_000;
 let lastRetryFailure = "";
 
-type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number };
+type RetryDeps = { ctx: Context; cfg: ForgeConfig; hostMemory?: number; vmStartMs?: number; journal?: Journal; previewAlive?: (owner: { pid: number; identity?: string }) => boolean };
 
 // Une VM qui tient une mission et que la règle a laissée arrêtée faute de place (T-37, MEMORY_STOPPED_KEY) : le même minuteur la démarre dès
 // que la règle de la mémoire le permet, avant toute création (elle reprend sa place d'abord). Chaque VM est
@@ -164,6 +166,8 @@ export async function retryWaitingExecutors(d: RetryDeps): Promise<void> {
     // Ce qui tient une mission d'abord, puis ce qui attend d'être créé ; l'un qui échoue n'empêche pas l'autre.
     let first: unknown = null;
     await startMissionVms(d).catch((e) => { first = e; });
+    // Les exécuteurs qu'un preview mort a laissés en pause (T-30) : relancés au tour régulier aussi.
+    await resumeOrphanedPauses(d.ctx, d.cfg, d.journal ?? Journal.open(journalPath()), { hostMemory: d.hostMemory, vmStartMs: d.vmStartMs, previewAlive: d.previewAlive }).catch((e) => { first ??= e; });
     await createWaitingExecutors(d.ctx, d.cfg, { ramBytes: d.hostMemory });
     if (first !== null) throw first;
     lastRetryFailure = "";

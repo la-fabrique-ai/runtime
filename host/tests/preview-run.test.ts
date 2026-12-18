@@ -2,7 +2,8 @@
 // container d'aperçu, par la liste de lancement de l'hôte ; la sortie des services jusqu'au terminal ; la fin.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
@@ -11,7 +12,7 @@ import { cmdTeam } from "../src/commands/team/index.ts";
 import { repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import { PREVIEW } from "../src/services/project/provision.ts";
 import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/services/project/preview-run.ts";
-import { readPreviewState, writePreviewState } from "../src/services/project/preview-state.ts";
+import { previewLockHolder, readPreviewState, takePreviewLock, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
 import { hasLaunch, migrateLaunch, readLaunch } from "../src/services/project/launch.ts";
@@ -413,6 +414,10 @@ test("a state file whose run is gone counts as none, and pipe needs forge's prev
   previewProject();
   writePreviewState({ pid: 4_000_000, ports: [3000] });
   assert.equal(readPreviewState(undefined, () => false), null);
+  // Un pid réutilisé après un redémarrage de l'hôte : vivant, mais d'une autre identité de démarrage.
+  writePreviewState({ pid: process.pid, ports: [3000], identity: "11111111-1111-1111-1111-111111111111 5" });
+  assert.equal(readPreviewState(undefined, () => true, () => "22222222-2222-2222-2222-222222222222 5"), null);
+  assert.notEqual(readPreviewState(undefined, () => true, () => "11111111-1111-1111-1111-111111111111 5"), null);
   writePreviewState({ pid: process.pid, ports: [3000] });
   const fake = host();
   fake.addInstance("agent-forge", PREVIEW, { status: "Running", config: { "user.forge.role": "executor" } });
@@ -543,4 +548,18 @@ test("while the steps run, before the services, no preview state lets pipe forwa
   await assert.rejects(cmdTeam(fakeContext({ incus: fake, rules: rules() }), ["preview", "pipe", "3000"]), /no preview runs/);
   hangUp();
   assert.equal(await run, 130);
+});
+
+// Raison 3 : le verrou d'un preview dont le pid est vivant mais d'une autre identité de démarrage (hôte redémarré) se
+// reprend ; celui d'un preview qui est bien lui refuse un second run.
+test("a lock whose pid another process holds after a reboot is taken over; a live one refuses a second preview", () => {
+  previewProject();
+  const path = join(mkdtempSync(join(tmpdir(), "preview-lock-")), "lock");
+  const A = "11111111-1111-1111-1111-111111111111 5", B = "22222222-2222-2222-2222-222222222222 5";
+  takePreviewLock(4242, path, () => true, () => A);
+  assert.deepEqual(previewLockHolder(path, () => true, () => A), { pid: 4242, identity: A });
+  assert.throws(() => takePreviewLock(4343, path, () => true, () => A), /already runs/);
+  assert.equal(previewLockHolder(path, () => true, () => B), null);
+  takePreviewLock(4343, path, () => true, (pid) => (pid === 4242 ? B : A));
+  assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
 });

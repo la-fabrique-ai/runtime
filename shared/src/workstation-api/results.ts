@@ -153,7 +153,13 @@ export type ProjectMemberStatus = {
   // pour un container, et d'un hôte plus ancien.
   vm?: true;
   restart?: string;
+  // Un exécuteur en pause, ou qui attend son repos pour l'être (T-30) : depuis quand, et par qui. Absent sinon, et d'un hôte plus ancien.
+  pause?: PauseState;
 };
+// Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
+export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };
+// Une mission qui attend derrière la pause d'un exécuteur, sur la ligne de son ticket.
+export type PauseLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
 // être lus (ou avec --quick). StatusTicketLine : le nom de TicketLine de commands/team.ts, qui
@@ -170,6 +176,8 @@ export type StatusTicketLine = {
   refusedFixes?: number; pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
   // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
   startsFrom?: { ticket: string; branch: string } | null;
+  // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
+  paused?: PauseLine[];
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
