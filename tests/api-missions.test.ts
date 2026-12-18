@@ -14,7 +14,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { arrivedSince, clearStaleLocks, cloneStates, forgetCloneStates, handleMission, humanRelease, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { arrivedSince, clearStaleLocks, cloneStates, commitsBehind, forgetCloneStates, handleMission, humanRelease, overlapWith, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -1954,6 +1954,56 @@ test("arrived: a control verb only, read-only (no journal line), with its fields
   for (const [field, value] of [["since", "--output=x"], ["top", "main"], ["base", "agent/T-1.1"], ["repository", "../x"]] as const) {
     assert.equal(((await call(CONTROL, { ...req, [field]: value })) as { ok: boolean }).ok, false, field);
   }
+});
+
+// ------------------------------------------------------------- le verbe overlap et le retard (T-56)
+
+// Règle 7 (un calcul dont plusieurs appelants dépendent) : les fichiers en commun entre deux piles, depuis ce que chacune change.
+test("overlap: the files two stacks both change, counted from what each changes; a stack without a file in common, or one not in the mirror, is not named", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  m.branch("agent/T-2.1", "main", "a.txt", "one\ntwo\nTHREE\n");
+  m.branch("agent/T-3.1", "main", "c.txt", "c\n");
+  const ctx = createContext();
+  const ask = (others: string[], top = "agent/T-1.1", base = "origin/main") => overlapWith(ctx, { repository: "web", base, top, others });
+  assert.deepEqual(await ask(["agent/T-2.1", "agent/T-3.1", "agent/T-9.1"]), [{ top: "agent/T-2.1", sharedCount: 1, shared: ["a.txt"] }]);
+  assert.deepEqual(await ask([]), []);
+  // What the base brought is not what a stack changes: a file the base moved on is not "shared".
+  m.moveBase("b.txt", "b moved\n");
+  assert.deepEqual(await ask(["agent/T-3.1"]), []);
+  // Its own top or its base that is not in the mirror is an error, not a verdict.
+  await assert.rejects(ask(["agent/T-2.1"], "agent/T-8.1"), /agent\/T-8\.1 is not in the team mirror/);
+  await assert.rejects(ask(["agent/T-2.1"], "agent/T-1.1", "origin/gone"), /origin\/gone is not in the origin mirror/);
+});
+
+test("overlap: a control verb only, read-only (no journal line), with its fields checked and the number of branches bounded", async () => {
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", OLD)]);
+  const req = { op: "overlap", repository: "web", base: "origin/main", top: "agent/T-1.1", others: [] };
+  assert.deepEqual(await call(CONTROL, req), { ok: true, overlaps: [] });
+  assert.deepEqual(d.journal.entries(), []);
+  assert.deepEqual(await call(E1, req), { ok: false, error: "overlap is not a verb of the executor container" });
+  for (const [field, value] of [["top", "main"], ["base", "agent/T-1.1"], ["repository", "../x"], ["others", ["main"]], ["others", Array.from({ length: 25 }, (_, i) => `agent/T-9.${i + 1}`)]] as const) {
+    assert.equal(((await call(CONTROL, { ...req, [field]: value })) as { ok: boolean }).ok, false, field);
+  }
+});
+
+test("commitsBehind: how far the base moved since the first branch's QA; null when nothing can be said, never an error", async () => {
+  const m = realMirrors();
+  m.branch("agent/T-1.1", "main", "a.txt", "ONE\ntwo\nthree\n");
+  const ctx = createContext();
+  // No record of the branch: nothing to say.
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), null);
+  recordBranch({ branch: "agent/T-1.1", repository: "web", ticket: "T-1", subtask: "T-1.1", base: "origin/main", executor: E1 });
+  setBuiltOn("web", "agent/T-1.1", m.base);
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), 0);
+  m.moveBase("b.txt", "b moved\n");
+  m.moveBase("b.txt", "b moved again\n");
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), 2);
+  // A base that is not an origin branch, one that is gone, a point the base no longer has: not said.
+  assert.equal(await commitsBehind(ctx, "web", "agent/T-0.1", "agent/T-1.1"), null);
+  assert.equal(await commitsBehind(ctx, "web", "origin/gone", "agent/T-1.1"), null);
+  setBuiltOn("web", "agent/T-1.1", "0".repeat(40));
+  assert.equal(await commitsBehind(ctx, "web", "origin/main", "agent/T-1.1"), null);
 });
 
 // ------------------------------------------------------------- le verbe refresh

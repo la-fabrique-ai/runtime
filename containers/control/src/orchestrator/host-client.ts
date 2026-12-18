@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
-  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -17,6 +17,8 @@ import type {
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
 //   {"op":"arrived","repository":…,"base":…,"top":…,"since":<sha>}   (T-56, lecture seule : ce qui est arrivé sur la base depuis `since`, contre ce que la pile de `top` change)
 //                                                    -> {"ok":true,"tip":<sha>,"advanced":<bool>,"commits":<n>,"files":<n>,"sharedCount":<n>,"shared":[<chemin>…]} (Arrived)
+//   {"op":"overlap","repository":…,"base":…,"top":…,"others":[<branche>…]}   (T-56, lecture seule : les fichiers que la pile de `top` change en commun avec d'autres piles)
+//                                                    -> {"ok":true,"overlaps":[{"top":…,"sharedCount":<n>,"shared":[<chemin>…]}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
 //   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
@@ -59,6 +61,8 @@ export interface HostApi {
   stack(branches: StackBranch[]): Promise<StackState[]>;
   // T-56 : ce qui est arrivé sur la base d'une pile depuis un point vérifié, contre ce que la pile change (lecture seule).
   arrived(repository: string, base: string, top: string, since: string): Promise<Arrived>;
+  // T-56 : les fichiers que la pile de `top` change en commun avec celles de `others` (lecture seule) ; une pile sans fichier en commun n'est pas rendue.
+  overlap(repository: string, base: string, top: string, others: string[]): Promise<Overlap[]>;
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
@@ -294,6 +298,16 @@ function parseArrived(r: Obj): Arrived {
   return { tip: r.tip, advanced: r.advanced, commits: r.commits, files: r.files, sharedCount: r.sharedCount, shared: r.shared as string[] };
 }
 
+function parseOverlap(r: Obj): Overlap[] {
+  if (!exact(r, ["ok", "overlaps"]) || !Array.isArray(r.overlaps)) throw new Error("réponse overlap invalide");
+  return r.overlaps.map((o: unknown) => {
+    const x = o as Obj;
+    if (typeof x !== "object" || x === null || !exact(x, ["top", "sharedCount", "shared"]) || !isStr(x.top) || typeof x.sharedCount !== "number" ||
+      !Number.isInteger(x.sharedCount) || x.sharedCount < 0 || !Array.isArray(x.shared) || !x.shared.every(isStr)) throw new Error("réponse overlap invalide");
+    return { top: x.top, sharedCount: x.sharedCount, shared: x.shared as string[] };
+  });
+}
+
 function parseReplaced(r: Obj): ReplaceOutcome {
   const { ok: _ok, ...o } = r;
   if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
@@ -440,6 +454,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
+    overlap: (repository, base, top, others) => run({ op: "overlap", repository, base, top, others }, parseOverlap),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),

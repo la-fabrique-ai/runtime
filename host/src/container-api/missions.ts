@@ -35,9 +35,9 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
+  Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
-import { ARRIVED_SHARED_MAX, readsOnly } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX, OVERLAP_OTHERS_MAX, readsOnly } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -109,6 +109,9 @@ export type MissionRequest =
   // T-56 : ce qui est arrivé sur `base` depuis le commit `since` (un point vérifié), contre ce que la pile
   // de `top` change ; lecture seule, rien n'est copié ni écrit. Un verbe du contrôle seul.
   | { op: "arrived"; repository: string; base: string; top: string; since: string }
+  // T-56 : les fichiers que la pile de `top` change en commun avec d'autres piles (`others`, des branches
+  // `agent/<sous-tâche>`), pour la ligne du compte rendu de relecture ; lecture seule, un verbe du contrôle seul.
+  | { op: "overlap"; repository: string; base: string; top: string; others: string[] }
   // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
   // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
   // T-74 : aligner les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés,
@@ -145,13 +148,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "arrived", "replace", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], replace: ["repository", "branch", "base", "check"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -422,6 +425,18 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       checkBase(base, top.slice("agent/".length), "arrived");
       if (typeof since !== "string" || !/^[0-9a-f]{40}$/.test(since)) throw new ForgeError("arrived: since must be a commit id");
       return { op: "arrived", repository, base, top, since };
+    }
+    case "overlap": {
+      const { repository, base, top, others } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("overlap: repository must be a repository name");
+      const branch = (b: unknown): b is string => typeof b === "string" && b.startsWith("agent/") && isSubtaskId(b.slice("agent/".length));
+      if (!branch(top)) throw new ForgeError("overlap: top must be agent/<sub-task>");
+      if (typeof base !== "string") throw new ForgeError("overlap: base must be a string");
+      checkBase(base, top.slice("agent/".length), "overlap");
+      if (!Array.isArray(others) || others.length > OVERLAP_OTHERS_MAX || !others.every(branch)) {
+        throw new ForgeError(`overlap: others must be at most ${OVERLAP_OTHERS_MAX} branches agent/<sub-task>`);
+      }
+      return { op: "overlap", repository, base, top, others };
     }
     case "replace": {
       const { repository, branch, base } = json;
@@ -988,6 +1003,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
       const out = await arrivedSince(d.ctx, req);
       return { reply: () => ({ ok: true, ...out }), quiet: true };
+    }
+    case "overlap": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      const overlaps = await overlapWith(d.ctx, req);
+      return { reply: () => ({ ok: true, overlaps }), quiet: true };
     }
     case "replace": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
@@ -2187,20 +2207,7 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
 export async function arrivedSince(
   ctx: Context, req: { repository: string; base: string; top: string; since: string },
 ): Promise<Arrived> {
-  const team = repoTeamMirror(req.repository);
-  const origin = repoOriginMirror(req.repository);
-  const fromOrigin = req.base.startsWith("origin/");
-  const tip = await mirrorTip(ctx, fromOrigin ? origin : team, `refs/heads/${fromOrigin ? req.base.slice("origin/".length) : req.base}`);
-  if (tip === null) throw new ForgeError(`cannot read what arrived: ${req.base} is not in the ${fromOrigin ? "origin" : "team"} mirror of ${req.repository}`);
-  const top = await mirrorTip(ctx, team, `refs/heads/${req.top}`);
-  if (top === null) throw new ForgeError(`cannot read what arrived: ${req.top} is not in the team mirror of ${req.repository}`);
-  const env = { GIT_TERMINAL_PROMPT: "0", GIT_ALTERNATE_OBJECT_DIRECTORIES: join(origin, "objects") };
-  const git = async (what: string, ...args: string[]) => {
-    const r = await ctx.exec(["git", `--git-dir=${team}`, ...args], { cwd: HOST_GIT_CWD, env, timeoutMs: GIT_MS, maxOutputBytes: ARRIVED_OUTPUT_MAX });
-    if (r.timedOut) throw new ForgeError(`cannot read what arrived: git ${what} timed out after ${GIT_MS / 1000} s`);
-    if (r.tooLarge) throw new ForgeError(`cannot read what arrived: git ${what} printed more than ${ARRIVED_OUTPUT_MAX} bytes`);
-    return r;
-  };
+  const { tip, top, git, names } = await readingOf(ctx, req.repository, req.base, req.top, "what arrived");
   const none: Arrived = { tip, advanced: false, commits: 0, files: 0, sharedCount: 0, shared: [] };
   if (tip === req.since) return { ...none, advanced: true };
   // Un point que le miroir n'a plus, ou qui n'est pas un ancêtre : la base a été réécrite, pas seulement avancée.
@@ -2225,6 +2232,76 @@ export async function arrivedSince(
     tip, advanced: true, commits: Number.isInteger(commits) ? commits : 0, files: arrived.size,
     sharedCount: shared.length, shared: shared.slice(0, ARRIVED_SHARED_MAX),
   };
+}
+
+// Les fichiers qu'une pile change en commun avec d'autres piles ouvertes du même dépôt (T-56, la ligne du compte
+// rendu de relecture) : même calcul que `arrivedSince`, entre deux piles. Ce qu'une pile change se compte depuis
+// le dernier ancêtre commun de la base et de son haut. Lecture seule ; une pile dont la branche n'est pas dans
+// le miroir d'équipe n'est pas comptée (elle n'a rien de lisible), au lieu de faire échouer les autres.
+export async function overlapWith(
+  ctx: Context, req: { repository: string; base: string; top: string; others: string[] },
+): Promise<Overlap[]> {
+  const { tip, git, names, team } = await readingOf(ctx, req.repository, req.base, req.top, "what stacks share");
+  const own = async (branch: string): Promise<Set<string> | null> => {
+    const at = await mirrorTip(ctx, team, `refs/heads/${branch}`);
+    if (at === null) return null;
+    const common = await git("merge-base", "merge-base", tip, at);
+    if (common.code !== 0 || !SHA.test(common.stdout.trim())) return null;
+    return names(common.stdout.trim(), at);
+  };
+  const mine = await own(req.top);
+  if (mine === null) return [];
+  const out: Overlap[] = [];
+  for (const other of req.others) {
+    const theirs = await own(other);
+    if (theirs === null) continue;
+    const shared = [...mine].filter((f) => theirs.has(f)).sort();
+    if (shared.length > 0) out.push({ top: other, sharedCount: shared.length, shared: shared.slice(0, ARRIVED_SHARED_MAX) });
+  }
+  return out;
+}
+
+// Ce que les deux lectures ci-dessus partagent : la pointe de la base, celle du haut de la pile, et git en
+// lecture seule dans le miroir d'équipe (les objets de l'origine en alternates), avec ses bornes de temps et de taille.
+async function readingOf(ctx: Context, repository: string, base: string, topBranch: string, what: string) {
+  const team = repoTeamMirror(repository);
+  const origin = repoOriginMirror(repository);
+  const fromOrigin = base.startsWith("origin/");
+  const tip = await mirrorTip(ctx, fromOrigin ? origin : team, `refs/heads/${fromOrigin ? base.slice("origin/".length) : base}`);
+  if (tip === null) throw new ForgeError(`cannot read ${what}: ${base} is not in the ${fromOrigin ? "origin" : "team"} mirror of ${repository}`);
+  const top = await mirrorTip(ctx, team, `refs/heads/${topBranch}`);
+  if (top === null) throw new ForgeError(`cannot read ${what}: ${topBranch} is not in the team mirror of ${repository}`);
+  const env = { GIT_TERMINAL_PROMPT: "0", GIT_ALTERNATE_OBJECT_DIRECTORIES: join(origin, "objects") };
+  const git = async (label: string, ...args: string[]) => {
+    const r = await ctx.exec(["git", `--git-dir=${team}`, ...args], { cwd: HOST_GIT_CWD, env, timeoutMs: GIT_MS, maxOutputBytes: ARRIVED_OUTPUT_MAX });
+    if (r.timedOut) throw new ForgeError(`cannot read ${what}: git ${label} timed out after ${GIT_MS / 1000} s`);
+    if (r.tooLarge) throw new ForgeError(`cannot read ${what}: git ${label} printed more than ${ARRIVED_OUTPUT_MAX} bytes`);
+    return r;
+  };
+  const names = async (a: string, b: string): Promise<Set<string>> => {
+    const r = await git("diff", "diff", "--name-only", "--no-renames", "-z", a, b);
+    if (r.code !== 0) throw new ForgeError(`cannot read ${what}: git diff exited with code ${r.code}`);
+    return new Set(r.stdout.split("\0").filter((x) => x !== ""));
+  };
+  return { tip, top, team, git, names };
+}
+// De combien de commits la base d'une pile a avancé depuis le commit sur lequel sa première branche est posée (ce que la
+// dernière QA a testé), pour `forge ship` (T-56). Lecture seule ; null quand rien ne se dit : une base qui n'est pas
+// `origin/<b>`, une branche sans fiche, une base réécrite, un git qui échoue. Jamais une raison de refuser.
+export async function commitsBehind(ctx: Context, repository: string, base: string, branch: string): Promise<number | null> {
+  if (!base.startsWith("origin/")) return null;
+  try {
+    const builtOn = branchRecord(repository, branch)?.builtOn ?? null;
+    if (builtOn === null) return null;
+    const { tip, git } = await readingOf(ctx, repository, base, branch, "how far behind the base is");
+    if (tip === builtOn) return 0;
+    if ((await git("merge-base --is-ancestor", "merge-base", "--is-ancestor", builtOn, tip)).code !== 0) return null;
+    const n = Number.parseInt((await git("rev-list", "rev-list", "--count", `${builtOn}..${tip}`)).stdout.trim(), 10);
+    return Number.isInteger(n) ? n : null;
+  } catch (e) {
+    if (e instanceof ForgeError) return null;
+    throw e;
+  }
 }
 const ARRIVED_OUTPUT_MAX = 4 * 1024 * 1024;
 
