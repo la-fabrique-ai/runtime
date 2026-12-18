@@ -11,7 +11,7 @@ import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { StudioError, studioRequest, object, type Obj } from "../../../../shared/src/studio-http.ts";
 import { studioKey, studioOrganisation, studioOrganisationSlug, studioOrigin } from "../../../../shared/src/ticket/studio-source.ts";
 import { hostLine } from "../../services/host/host-line.ts";
-import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { hostHas, readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { cmdTeamLaptop } from "../team/index.ts";
 
@@ -147,16 +147,11 @@ export async function connectStudio(ctx: Context, host: LaptopHost, current: Stu
   if (repository === null) return "unchanged";
 
   const link = { origin, backlog: backlog.key, epic: epic.key, repository };
-  try {
-    await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, ...(organisation !== null && { organisation: organisation.slug }), token }));
-  } catch (e) {
-    // Un hôte d'avant les organisations refuse ce champ (son usage le dit) :
-    // le pont se branche sans lui, et l'hôte mis à jour le gardera. Le
-    // fragment est le début du message de refus de l'hôte
-    // (host/src/services/project/studio-write.ts), un contrat : l'hôte n'a pas
-    // de verbe qui dise ce qu'il sait faire (hello ne donne que son commit).
-    if (organisation === null || !(e instanceof ForgeError) || !e.message.includes("studio-write reads {origin")) throw e;
-    await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, token }));
+  // Un hôte d'avant les organisations ne sait pas les écrire : il le dit par sa
+  // capacité (déclarée à côté du code de l'hôte), le pont se branche sans elles.
+  const withOrganisation = organisation !== null && hostHas(await readCapabilities(ctx, host), "studio.organisation");
+  await hostLine(ctx, host, ["studio-write"], JSON.stringify({ ...link, ...(withOrganisation && organisation !== null && { organisation: organisation.slug }), token }));
+  if (organisation !== null && !withOrganisation) {
     ctx.err(`${host.name} runs an older forge: the bridge does not check the token's organisation. Run forge update, then forge connect studio again.`);
   }
   ctx.out(`Connected: the tasks of ${epic.key} become tickets of ${repository}.`);

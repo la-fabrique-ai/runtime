@@ -56,7 +56,7 @@ function studio(over: Record<string, unknown> = {}): { send: typeof fetch; seen:
 
 const hello = (capabilities: string[]): ExecRule => ({ match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: "a".repeat(40), verbs: [], capabilities } })}\n` });
 
-function fakeHost(studioLink: unknown = null, capabilities: string[] = ["studio.write"]): { rules: ExecRule[]; written: unknown[] } {
+function fakeHost(studioLink: unknown = null, capabilities: string[] = ["studio.write", "studio.organisation"]): { rules: ExecRule[]; written: unknown[] } {
   const written: unknown[] = [];
   const project = { repositories: { web: { repo: "o/web", deployKey: false, base: null } }, executors: { count: 1, memory: null }, control: { memory: null } };
   return {
@@ -123,12 +123,9 @@ test("a Studio from before organisations connects as before, with no organisatio
   assert.equal("organisation" in (h.written[0] as object), false);
 });
 
-test("an older host that refuses the organisation gets the bridge without it, and the human is told", async () => {
-  const h = fakeHost();
-  // The exact refusal of a host from before organisations (released, so frozen).
-  const older = { match: "'studio-write'", input: '"organisation"', code: 1,
-    stderr: "forge team studio-write reads {origin, backlog, epic, repository, token} or {remove: true} as JSON on stdin\n" };
-  const ctx = fakeContext({ rules: [older, ...h.rules], answers: ["https://studio.example", TOKEN, 1] });
+test("a host without the organisation capability gets the bridge without it, and the human is told", async () => {
+  const h = fakeHost(null, ["studio.write"]);
+  const ctx = fakeContext({ rules: h.rules, answers: ["https://studio.example", TOKEN, 1] });
   assert.equal(await run(ctx, studio(ORG_ME("acme")).send), 0);
   assert.deepEqual(h.written, [{ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", token: TOKEN }]);
   assert.ok(ctx.err_lines.some((l) => l.includes("forge update")));
