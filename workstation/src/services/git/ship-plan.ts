@@ -211,6 +211,16 @@ async function needsRewrite(
       // common point is then that merge, whose merged side (a parent past the
       // first) a stack the team replaced no longer holds. One it did not
       // replace still holds it; a squash has no such parent.
+      // The merge commit of the lived case has no such parent to find: GitHub merged the signed tip of the
+      // branch below, a single-parent commit that main holds through the merge's second parent only (not on
+      // main's first-parent line), and the branch above stands on it. Then the team's branch below (`limit`)
+      // must hold nothing that GitHub's branch does not: a commit of it with no patch-equivalent under the
+      // branch GitHub has is a base the team replaced. A common point that cannot be found is undecided: stop.
+      if (github !== null && await mergedSide(git, main, github)) {
+        const common = await mergeBase(p.limit, p.own);
+        if (common === null) throw new ForgeError(`${shortRef(p.own)}: cannot tell whether the team replaced it (no common point with ${shortRef(p.limit)}): nothing signed`);
+        if ((await git("cherry", p.own, p.limit, common)).split("\n").some((l) => l.startsWith("+ "))) return true;
+      }
       if (team !== null && github !== null && team !== github) {
         const parents = (await git("rev-list", "--parents", "-n", "1", github)).split(" ").slice(2);
         for (const m of parents) if (!(await isAncestor(m, p.tip))) return true;
@@ -224,6 +234,15 @@ async function needsRewrite(
   if (p.last === null) return true;
   for (const c of missing) if (await isAncestor(c, p.last)) return true;
   return false;
+}
+
+// Whether `commit`, under `main`, is on a branch main merged (not on main's first-parent line): the first
+// parent of the oldest first-parent commit of main past it is not `commit` itself.
+async function mergedSide(git: (...args: string[]) => Promise<string>, main: string, commit: string): Promise<boolean> {
+  const list = await git("rev-list", "--first-parent", `${commit}..${main}`);
+  if (list === "") return false;
+  const oldest = list.split("\n").at(-1)!;
+  return (await git("rev-parse", `${oldest}^`)) !== commit;
 }
 
 // How many commits of a merged task GitHub has no patch-equivalent of: on its

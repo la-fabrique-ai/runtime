@@ -322,6 +322,47 @@ test("a delivered stack replaced on a moved base is delivered again, its first b
   assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
 });
 
+// T-60.12, revue de l'humain (troisième tour, point 3) : le cas vécu. La pile est livrée, la pull request du bas est
+// fusionnée par un COMMIT DE FUSION (GitHub fusionne le sommet signé de la branche, qui n'a qu'un parent), l'équipe
+// replace le reste sur un socle qui a avancé : la deuxième branche garde ses changements, la troisième porte une résolution.
+test("a delivered stack whose bottom pull request was merged by a merge commit, replaced by the team, is delivered in one command", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-1.3", "c.txt"]);
+  const subtasks = [sub(1, "The API"), sub(2, "The list"), sub(3, "The page")];
+  const open = (n: number) => prs(`agent/T-1.${n}`, [url(n), "OPEN"]);
+  assert.equal(await ship(plainContext({ rules: [ticket({ subtasks }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2)), creates("agent/T-1.2", "agent/T-1.3", url(3))], answers: [1] })), 0);
+  // The base moves (n.txt) before GitHub merges the first pull request with a merge commit: main then holds the
+  // signed tip of agent/T-1.1 through the merge's second parent, a commit with a single parent on the old base.
+  const oldA = git(layout.container, "rev-parse", "agent/T-1.1");
+  const oldB = git(layout.container, "rev-parse", "agent/T-1.2");
+  git(layout.container, "checkout", "-q", "-b", "newer", `${oldA}~1`);
+  layout.commit(layout.container, "newer", "n.txt");
+  git(layout.container, "push", "-q", "origin", "newer:main");
+  git(layout.container, "checkout", "-q", "-B", "main", "newer");
+  git(layout.container, "fetch", "-q", "origin", "agent/T-1.1");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "FETCH_HEAD");
+  git(layout.container, "push", "-q", "origin", "HEAD:main");
+  // The team replaces the stack on the moved base (not on the merge): the first branch keeps its changes, the
+  // second is identical, the third resolves against n.txt.
+  git(layout.container, "checkout", "-q", "-B", "main", "origin/main");
+  git(layout.container, "rebase", "-q", "newer", "agent/T-1.1");
+  git(layout.container, "rebase", "-q", "--onto", "agent/T-1.1", oldA, "agent/T-1.2");
+  git(layout.container, "rebase", "-q", "--onto", "agent/T-1.2", oldB, "agent/T-1.3");
+  git(layout.container, "checkout", "-q", "agent/T-1.3");
+  fs.writeFileSync(path.join(layout.container, "n.txt"), "resolved\n");
+  git(layout.container, "add", "n.txt");
+  git(layout.container, "commit", "-q", "-m", "resolve n.txt");
+  git(layout.container, "checkout", "-q", "main");
+
+  const ctx = plainContext({ rules: [ticket({ subtasks, status: "pr-review" }), prs("agent/T-1.1", [url(1), "MERGED"]), open(2), open(3)], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  const gh = (ref: string) => git(layout.github, "rev-parse", ref);
+  // The second branch is replayed on the new main, the third on top of it with its resolution.
+  assert.equal(gh("agent/T-1.2~1"), gh("main"));
+  assert.equal(gh("agent/T-1.3~2"), gh("agent/T-1.2"));
+  assert.equal(git(layout.github, "show", "agent/T-1.3:n.txt"), "resolved");
+  assert.deepEqual(pushes(ctx).sort(), ["HEAD:refs/heads/agent/T-1.2", "HEAD:refs/heads/agent/T-1.3"]);
+});
+
 test("with a specDir, the ship adds one signed commit of the spec on top of the stack, counted and named in the question", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")], specDir: "docs/specs", spec: "# Spec\n", answers: "Exit 3.\n" }),
