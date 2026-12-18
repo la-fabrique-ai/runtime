@@ -171,7 +171,7 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
   const pushRules = await ctx.exec(safe("config", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
   const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\n").some((l) => {
     const prefix = l.slice(l.indexOf(" ") + 1);
-    return l.includes(" ") && prefix !== "" && target.startsWith(prefix);
+    return l.includes(" ") && target.startsWith(prefix);
   });
   if (resolved.stdout.trim() !== target || pushRewritten) {
     return `pushing to ${host.name} failed: the git configuration of ${printableText(clone)} rewrites ${printableText(target)} (an insteadOf rule); ` +
