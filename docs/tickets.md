@@ -602,10 +602,14 @@ is signed: its stack still moves. It fetches again, then, bottom first:
 - lists every commit it will sign, branch by branch, and asks once before
   signing (the agent may have committed since your review); each signature
   may need a touch of your key;
-- re-signs the commits that are not on GitHub yet with your own git signing
-  configuration, in a temporary worktree (your checkout is never touched, and
-  no git hook runs there: the tree is the agent's), and pushes each
-  `agent/<sub-task>`;
+- says how many commits it will sign and that your key must be touched, then
+  re-signs every commit that is not on GitHub yet, of every branch, in one run
+  with your own git signing configuration, in a temporary worktree (your
+  checkout is never touched, and no git hook runs there: the tree is the
+  agent's); each branch is replayed on the signed tip of the one below. Only
+  then does it push each `agent/<sub-task>`. A signing failure leaves nothing
+  pushed, and the message says so; a push that stops says which branches left
+  and which did not, and running the command again resumes there;
 - shows the text of each pull request before anything is signed. When the team
   proposed a title and body for a pull request (`forge ticket` shows them), you
   choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
