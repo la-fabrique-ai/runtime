@@ -597,7 +597,14 @@ carries it is not added again. `wake`: the Pilot owes the next step, and
 `pilot` says what forge did: `told` (one line typed in its session, the
 ticket's id and nothing you wrote), `started` (its session was not running:
 started, then told), or `null`; `warnings` says what did not follow
-(`pilot-not-told`: the gesture is applied, the Pilot was not told). The answer adds `request` (`{id, revision}`)
+(`pilot-not-told`: the gesture is applied, the Pilot was not told). `told` is
+what the host reports for the line it was asked to type (`tell`): `true` only
+when the line was typed; `false` when nothing was typed (no session, or an
+executor that does not hold the QA), and then the host's journal records the
+call as `refused`, with the reason, no longer `ok`; the answer itself stays ok,
+the wake being best effort. A wake that names more than 50 sub-tasks is sent in
+batches of 50, and an error of the host is reported by the turn instead of being
+dropped; it is not retried, the fixes being created and their review marked. The answer adds `request` (`{id, revision}`)
 to `request.answer`, `comment` to a gesture that adds one, `subtasks` to the
 split's approval.
 
