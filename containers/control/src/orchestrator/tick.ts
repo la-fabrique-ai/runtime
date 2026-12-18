@@ -2206,7 +2206,8 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       }
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) {
-        await judgeAdvance(tickets, host, q, states[0], report);
+        // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report);
         continue;
       }
       touched.add(q.ticket.id);
