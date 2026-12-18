@@ -532,6 +532,13 @@ async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
     d.log(`replace ${ticket.id}: ${first.id} is in-dev, not rebased`);
     return;
   }
+  // La note d'abord, comme `sendBack` (tick.ts) : le garde contre un retour en human-review sans QA
+  // lit cette note (`replacedSinceVerdict`), pas le passage, que `openRunOf` laisse manquer quand
+  // il ne peut pas s'écrire. Une note qui ne s'écrit pas laisse la sous-tâche où elle est.
+  await tickets.addComment({
+    ticket: ticket.id, author: "orchestrator", kind: "note", subtask: first.id,
+    text: `[forge rebase] ${first.id} goes to an agent: its base changed (an awaited ticket was cancelled), then QA again.\n`,
+  });
   await tickets.setSubtaskStatus({ id: first.id, status: "ready", reason: "rebase" });
   if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
   d.log(`replace ${ticket.id}: ${first.id} to rebase onto its new base`);
