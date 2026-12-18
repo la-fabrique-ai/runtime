@@ -1574,6 +1574,8 @@ async function readCloneBranch(ctx: Context, p: ProjectConfig, to: string, repos
   if (target === undefined) throw new AbandonError("not-found", `${to} does not exist: converge the project first`);
   const held = readHeld(target.config[MISSION_KEY]);
   if (held === "unreadable") throw new AbandonError("refused", `${to} has an unreadable mission key: release it first`);
+  // Une lecture ne démarre jamais un exécuteur en pause (ni qui attend son repos) : seule sa reprise le fait (T-30).
+  if (pauseMarked(target.config) && target.status !== "Running") throw new AbandonError("refused", `${to} is paused: forge team resume ${to} first`);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   const git = gitIn(ctx, to, repository);
   await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));

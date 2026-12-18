@@ -6,7 +6,7 @@ import { CONTROL, missionLabel, printTable } from "../../services/project/projec
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import type { PauseLine, ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
 import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
-import { baseState, memberStatuses, pauseLines } from "../../workstation-api/reads.ts";
+import { baseState, memberStatuses, pauseLines, pauseProblems } from "../../workstation-api/reads.ts";
 import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
@@ -69,7 +69,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const pilotStale = pilotInstructionsStale();
   const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp, pauseLines(members));
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
-  const memory = quick ? [] : await currentMemoryProblems(ctx);
+  const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...pauseProblems(members)];
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   if (json) {

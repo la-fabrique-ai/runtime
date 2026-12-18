@@ -6,7 +6,7 @@ import { restartApiService } from "../../container-api/access.ts";
 import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
 import { provisioningMarker } from "../../services/incus/containers.ts";
-import { PAUSED_KEY, pauseMarked, readPaused } from "../../container-api/pause-marks.ts";
+import { convergeStance } from "../../container-api/pause-marks.ts";
 import { readEnvFile } from "../../services/project/dotenv.ts";
 import { forgeProject, incus, listInstances, type Instance } from "../../services/incus/incus.ts";
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
@@ -84,13 +84,16 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
       continue;
     }
     // En pause (arrêté) : converge le démarrerait, et lui rendrait la mémoire qu'il a
-    // rendue ; il converge la fois suivante, une fois repris. Un exécuteur qui tourne
-    // encore en attendant son repos (une marque d'attente seule) converge comme les autres.
+    // rendue ; il converge la fois suivante, une fois repris. Même règle que provision.ts : seul un exécuteur arrêté et
+    // marqué est en pause. Un exécuteur qui tourne encore en attendant son repos (une marque d'attente seule) converge
+    // comme les autres ; un qui tourne avec une marque de pause faite est un état à dire, et converge.
     const inst = existing.get(m.name);
-    if (m.kind === "executor" && pauseMarked(inst?.config) && (readPaused(inst?.config?.[PAUSED_KEY]) !== null || inst?.status !== "Running")) {
+    const stance = m.kind === "executor" ? convergeStance(inst?.config, inst?.status) : "free";
+    if (stance === "paused") {
       ctx.out(`${m.name}: paused, left as is; forge team resume ${m.name}, then converge again, updates it`);
       continue;
     }
+    if (stance === "inconsistent") ctx.out(`NOTE: ${m.name} is marked paused but runs: forge team resume ${m.name} repairs it.`);
     ctx.out(`Updating ${m.name}...`);
     const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
     // Une mission illisible n'est pas libre : une VM qui la porte ne redémarre pas.

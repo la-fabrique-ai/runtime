@@ -301,7 +301,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     // avant de chercher de la place : leur mémoire revient à la règle de l'hôte.
     await (deps.resumeOrphans ?? (() => resumeOrphanedPauses(ctx, cfg, Journal.open(journalPath()))))().then(() => undefined, (e: unknown) =>
       ctx.err(`WARNING: executors paused by an earlier preview were not resumed (${printableText((e as Error).message)}): forge team resume <executor>`));
-    if (stopped || !(await makeRoom(ctx, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
+    if (stopped || !(await makeRoom(ctx, cfg, p, deps, paused, () => stopped, (f) => { onStop = f; }))) return 130;
     started = true;
     await preparePreview(ctx, cfg);
     if (stopped) return 130;
@@ -316,7 +316,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
       // Le container s'arrête avec tout ce qui tourne dedans, quelle que soit la fin, avant les reprises.
       await stopPreviewInstance(ctx).catch(() => undefined);
     }
-    const resume = deps.resume ?? ((name: string) => humanResume(ctx, cfg, p, Journal.open(journalPath()), name));
+    const resume = deps.resume ?? ((name: string) => humanResume(ctx, cfg, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid } }));
     for (const { name, pausing } of paused) {
       let said: string | null = null, failed = "";
       // Une pause interrompue avant d'avoir posé sa marque : on la laisse la poser, puis on l'annule.
@@ -428,12 +428,12 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
  * control or forge-proxy: only the project's executors. False when a signal stopped the wait.
  */
 async function makeRoom(
-  ctx: Context, p: ProjectConfig, deps: RunDeps, paused: { name: string; pausing: Promise<unknown> }[], stopped: () => boolean,
+  ctx: Context, cfg: ForgeConfig, p: ProjectConfig, deps: RunDeps, paused: { name: string; pausing: Promise<unknown> }[], stopped: () => boolean,
   onStop: (f: (() => void) | null) => void,
 ): Promise<boolean> {
   const need = limitBytes(previewMemory(p), totalmem());
   const measure = deps.available ?? (() => availableBytes(ctx));
-  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name, { by: { by: "preview", pid: process.pid, identity: processIdentity(process.pid) ?? undefined } }));
+  const pause = deps.pause ?? ((name: string) => humanPause(ctx, p, Journal.open(journalPath()), name, { cfg, by: { by: "preview", pid: process.pid, identity: processIdentity(process.pid) ?? undefined } }));
   const candidates = pauseOrder(runningExecutors(p, await listInstancesOrFail(ctx)));
   let available = await measure();
   while (need > available) {
@@ -459,7 +459,8 @@ async function makeRoom(
     onStop(null);
     if (won === "signal") return false;
     if (won !== "paused") {
-      // Refusée (déjà en pause, par l'humain entre-temps) : pas la nôtre, rien à reprendre.
+      // Refusée (déjà en pause, par l'humain entre-temps), ou échouée : humanPause a défait sa marque et dit la commande
+      // qui répare ce qu'elle n'a pas pu défaire. Rien à reprendre ici.
       paused.splice(paused.indexOf(entry), 1);
       throw won;
     }
