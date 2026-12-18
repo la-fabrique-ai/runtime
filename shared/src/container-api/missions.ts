@@ -108,6 +108,16 @@ export type HostEvent = DoneEvent | AskEvent | NoObjectEvent;
 export type StackBranch = { repository: string; branch: string; base: string; top?: string | null; fromTicket?: boolean };
 export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
 
+// Ce que rend le verbe `arrived` (T-56) : ce qui est arrivé sur la base d'une pile depuis un point vérifié
+// (`since`), contre ce que la pile change, par l'hôte, en lecture seule. `tip` : la pointe de la base ;
+// `advanced` : `since` en est un ancêtre (la base a seulement avancé) ; faux, rien d'autre n'est dit
+// (`commits`, `files` et `sharedCount` valent 0) et le ticket suit le chemin d'avant. `commits` : les commits
+// arrivés ; `files` : les fichiers qu'ils changent ; `sharedCount` : ceux que la pile change aussi, dont les
+// `ARRIVED_SHARED_MAX` premiers (par ordre alphabétique) sont dans `shared`. Aucun fichier en commun : rien de
+// ce qui est arrivé ne touche le ticket.
+export const ARRIVED_SHARED_MAX = 20;
+export type Arrived = { tip: string; advanced: boolean; commits: number; files: number; sharedCount: number; shared: string[] };
+
 // Ce que rend le verbe `replace` (T-42) : la branche déjà posée sur sa base
 // (`current`), rejouée en entier par le programme de l'hôte (`replaced`), ou
 // laissée intacte parce qu'il faut un agent (`needs-agent`, avec la raison).

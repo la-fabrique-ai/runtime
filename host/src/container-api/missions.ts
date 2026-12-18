@@ -32,8 +32,9 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
+  Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -102,6 +103,9 @@ export type MissionRequest =
   // rend que sa propre mission (celle que l'hôte lit sur lui).
   | { op: "no-object"; text: string }
   | { op: "stack"; branches: StackBranch[] }
+  // T-56 : ce qui est arrivé sur `base` depuis le commit `since` (un point vérifié), contre ce que la pile
+  // de `top` change ; lecture seule, rien n'est copié ni écrit. Un verbe du contrôle seul.
+  | { op: "arrived"; repository: string; base: string; top: string; since: string }
   // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
   // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
   | { op: "replace"; repository: string; branch: string; base: string }
@@ -132,13 +136,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "arrived", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -400,6 +404,15 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return json.publish === true ? { op: "release", to: to(), publish: true } : { op: "release", to: to() };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
+    case "arrived": {
+      const { repository, base, top, since } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("arrived: repository must be a repository name");
+      if (typeof top !== "string" || !top.startsWith("agent/") || !isSubtaskId(top.slice("agent/".length))) throw new ForgeError("arrived: top must be agent/<sub-task>");
+      if (typeof base !== "string") throw new ForgeError("arrived: base must be a string");
+      checkBase(base, top.slice("agent/".length), "arrived");
+      if (typeof since !== "string" || !/^[0-9a-f]{40}$/.test(since)) throw new ForgeError("arrived: since must be a commit id");
+      return { op: "arrived", repository, base, top, since };
+    }
     case "replace": {
       const { repository, branch, base } = json;
       if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("replace: repository must be a repository name");
@@ -943,6 +956,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       const states = await stackStates(d.ctx, req.branches);
       return { reply: () => ({ ok: true, branches: states }), quiet: true };
+    }
+    case "arrived": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      const out = await arrivedSince(d.ctx, req);
+      return { reply: () => ({ ok: true, ...out }), quiet: true };
     }
     case "replace": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
@@ -2058,6 +2076,52 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
   }
   return out;
 }
+
+// Ce qui est arrivé sur la base d'une pile depuis `since`, contre ce que la pile change (T-56). Lecture seule,
+// dans le miroir des agents (les objets de l'origine en alternates, rien n'y est écrit) : la pointe de la
+// base, son avance depuis `since` (un ancêtre : la base a seulement avancé), puis deux listes de chemins
+// dont seule l'intersection sort. Ce que la pile change se compte depuis le dernier ancêtre commun de
+// `since` et du haut : le code du ticket, pas ce que la base a apporté. Sans commit arrivé, aucune liste n'est lue.
+// Une liste trop longue pour être lue, ou un git qui échoue, est une erreur : rien ne se conclut.
+export async function arrivedSince(
+  ctx: Context, req: { repository: string; base: string; top: string; since: string },
+): Promise<Arrived> {
+  const team = repoTeamMirror(req.repository);
+  const origin = repoOriginMirror(req.repository);
+  const fromOrigin = req.base.startsWith("origin/");
+  const tip = await mirrorTip(ctx, fromOrigin ? origin : team, `refs/heads/${fromOrigin ? req.base.slice("origin/".length) : req.base}`);
+  if (tip === null) throw new ForgeError(`cannot read what arrived: ${req.base} is not in the ${fromOrigin ? "origin" : "team"} mirror of ${req.repository}`);
+  const top = await mirrorTip(ctx, team, `refs/heads/${req.top}`);
+  if (top === null) throw new ForgeError(`cannot read what arrived: ${req.top} is not in the team mirror of ${req.repository}`);
+  const env = { GIT_TERMINAL_PROMPT: "0", GIT_ALTERNATE_OBJECT_DIRECTORIES: join(origin, "objects") };
+  const git = async (what: string, ...args: string[]) => {
+    const r = await ctx.exec(["git", `--git-dir=${team}`, ...args], { cwd: HOST_GIT_CWD, env, timeoutMs: GIT_MS, maxOutputBytes: ARRIVED_OUTPUT_MAX });
+    if (r.timedOut) throw new ForgeError(`cannot read what arrived: git ${what} timed out after ${GIT_MS / 1000} s`);
+    if (r.tooLarge) throw new ForgeError(`cannot read what arrived: git ${what} printed more than ${ARRIVED_OUTPUT_MAX} bytes`);
+    return r;
+  };
+  const none: Arrived = { tip, advanced: false, commits: 0, files: 0, sharedCount: 0, shared: [] };
+  if (tip === req.since) return { ...none, advanced: true };
+  // Un point que le miroir n'a plus, ou qui n'est pas un ancêtre : la base a été réécrite, pas seulement avancée.
+  const ancestor = await git("merge-base --is-ancestor", "merge-base", "--is-ancestor", req.since, tip);
+  if (ancestor.code !== 0) return none;
+  const commits = Number.parseInt((await git("rev-list", "rev-list", "--count", `${req.since}..${tip}`)).stdout.trim(), 10);
+  const common = await git("merge-base", "merge-base", req.since, top);
+  if (common.code !== 0 || !SHA.test(common.stdout.trim())) return { ...none, advanced: true, commits: Number.isInteger(commits) ? commits : 0 };
+  const names = async (a: string, b: string): Promise<Set<string>> => {
+    const r = await git("diff", "diff", "--name-only", "--no-renames", "-z", a, b);
+    if (r.code !== 0) throw new ForgeError(`cannot read what arrived: git diff exited with code ${r.code}`);
+    return new Set(r.stdout.split("\0").filter((x) => x !== ""));
+  };
+  const arrived = await names(req.since, tip);
+  const own = await names(common.stdout.trim(), top);
+  const shared = [...arrived].filter((f) => own.has(f)).sort();
+  return {
+    tip, advanced: true, commits: Number.isInteger(commits) ? commits : 0, files: arrived.size,
+    sharedCount: shared.length, shared: shared.slice(0, ARRIVED_SHARED_MAX),
+  };
+}
+const ARRIVED_OUTPUT_MAX = 4 * 1024 * 1024;
 
 // Les `done` et les `ask` acceptés d'id > after, par id croissant ; `last` est
 // le plus grand id du journal (0 s'il est vide), lu dans le même instant.
