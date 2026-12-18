@@ -102,3 +102,13 @@ test("upload-pack refuses a hostile container name and keeps stdout empty", () =
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /^Error: container must be/m);
 });
+
+// forge project app-remove --yes (le garde global de --yes, workstation/src/forge.ts) : la ligne passe l'analyse ;
+// ailleurs --yes reste refusé.
+test("--yes goes through the parser for project app-remove, and stays refused elsewhere", () => {
+  const run = (args: string[]) => spawnSync("node", [LAPTOP_ENTRY, ...args], {
+    encoding: "utf8", env: { ...process.env, HOME: bin, XDG_CONFIG_HOME: bin, XDG_DATA_HOME: bin },
+  });
+  assert.doesNotMatch(run(["project", "app-remove", "--yes"]).stderr, /--yes only goes with/);
+  assert.match(run(["project", "app-check", "--yes"]).stderr, /--yes only goes with/);
+});

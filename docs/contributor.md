@@ -4,11 +4,10 @@ Contributor mode lets a repository's team publish its own pull requests, with a
 GitHub App that belongs to your organisation. The design is
 [`2026-12-16-contributor-mode-app-design.md`](superpowers/specs/2026-12-16-contributor-mode-app-design.md).
 
-**What this page covers today: the App, its key on the host, and the relay
-container that holds it.** Nothing is published on GitHub yet: no branch, no
-commit, no pull request. Checking that a repository is ready is here too (step 7).
-Setting a repository to contributor mode and removing the key come with the next
-part; the commands below are the steps it chains.
+**What this page covers today: the App, its key on the host, the relay
+container that holds it, the per-repository setting, and removing the mode.**
+Nothing is published on GitHub yet: no branch, no commit, no pull request
+(publishing comes in the next parts of the design).
 
 The word *relay* here is the **relay container**, a container of the host. It
 is not `forge-relay`, the second VM of the former contributor model, which goes
@@ -136,7 +135,56 @@ across, in memory, without a file.
    and writes the cause and the remedy itself, so nothing a container wrote is
    shown as a message.
 
+8. **Set the repository to contributor mode:**
+
+   ```
+   forge project contributor <repository> on [--app-id <number>]
+   ```
+
+   `<repository>` is the repository's name in the project (`web`), not
+   `owner/name`. forge runs the check of step 7 on the repository and on its
+   declared base (the project's `base`, else the default branch) and sets the
+   mode only when nothing is refused; a refusal says its cause and remedy, and
+   the repository stays as it was (delivery by you). It is also refused while a
+   ticket of that repository is in `pr-review`, delivered by you: that ticket
+   ends the way it was delivered; merge or close its pull requests, then run the
+   command again. A host that cannot read the tickets (the team is down) refuses
+   too: `forge team up`. The setting is the repository's `contributor` key in
+   the project (`forge project --json` and `forge team status` say which
+   repositories have it; the console's **Dépôt** line says *mode contributeur*).
+   Only this command sets it: the project guide (`forge project`) keeps it for
+   the same GitHub repository and base, drops it when either changes (the check read
+   that repository's branch), and never sets it. The guard on `pr-review` tickets is
+   advisory: it is read from the control container, and the check itself is what
+   forge relies on. Nothing is published yet.
+
+   `forge project contributor <repository> off` puts the repository back to
+   delivery by you. It leaves the key, which other repositories may use.
+
+## Removing the mode
+
+```
+forge project app-remove [--yes]
+```
+
+forge **asks first**; without an answer (no terminal) or on a no, nothing
+changes. On a yes the host puts every repository back to delivery by you, then
+erases the App's key and id from the relay container. **Revoking is still yours,
+on GitHub:** uninstall the App from the repositories (and delete its key on the
+App's page); forge says so, and cannot do it. A host without the capability
+`contributor.setting` says `forge update`.
+
+## How to prove it on a real repository
+
+The tests use a fake GitHub. On a real one, after steps 1 to 7: run
+`forge project app-check <owner>/<name> --app-id <number>` (expect exit 0), then
+`forge project contributor <repository> on` and `forge team status` (it names the
+repository). Break one condition at a time and run the check again, to see each
+refusal: uninstall the App, add a permission on it, remove the ruleset, add the
+App to its bypass list. `forge project app-remove` ends with the key gone:
+`forge team relay-key check` says `installed: false`.
+
 ## What comes next
 
-Setting the mode per repository, removing the key and turning the mode off, and
-then publishing, follow in the next parts of the design.
+Publishing, bringing GitHub's state back, and the switch of `forge ship`,
+follow in the next parts of the design.

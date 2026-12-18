@@ -7,14 +7,15 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { appCreationLink, appName, isOrganisation } from "../../../../shared/src/contributor/app-link.ts";
+import { REPO_NAME } from "../../../../shared/src/config/project-config.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { hostLine } from "../../services/host/host-line.ts";
 import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { selectHost } from "../../services/host/state.ts";
 
-export type AppOptions = { host?: string; json?: boolean; appId?: string; branch?: string };
+export type AppOptions = { host?: string; json?: boolean; appId?: string; branch?: string; yes?: boolean };
 
-const USAGE = "forge project app-link <organisation> | forge project app-key <key-file> | forge project app-check <owner>/<name> [--branch <name>] [--app-id <number>]   [--host <name>]";
+const USAGE = "forge project app-link <organisation> | forge project app-key <key-file> | forge project app-check <owner>/<name> [--branch <name>] [--app-id <number>] | forge project contributor <repository> on|off [--app-id <number>] | forge project app-remove [--yes]   [--host <name>]";
 // Plus grand que n'importe quelle clé d'App : refusé avant de lire plus.
 const KEY_FILE_MAX = 16 * 1024;
 
@@ -95,7 +96,77 @@ export async function appCheck(ctx: Context, repository: string | undefined, opt
   return 1;
 }
 
+// forge project contributor <dépôt> on|off : le réglage par dépôt (design 4.8). Activer passe par la
+// vérification « prêt ? » de l'hôte (la même que app-check, sur le dépôt et la base de la config) : un refus
+// dit sa cause et son remède, et rien ne change. Désactiver remet la livraison par l'humain.
+export async function contributorSetting(ctx: Context, name: string | undefined, state: string | undefined, opts: AppOptions): Promise<number> {
+  if (name === undefined || !REPO_NAME.test(name) || (state !== "on" && state !== "off")) {
+    throw new ForgeError(`forge project contributor takes a repository of the project and on or off.\n${USAGE}`);
+  }
+  const host = await selectHost(ctx, opts.host);
+  requireCapability(await readCapabilities(ctx, host), "contributor.setting", "the contributor mode's per-repository setting");
+  const request = JSON.stringify({ action: state, repository: name, ...(opts.appId === undefined ? {} : { appId: opts.appId }) });
+  const { raw, value } = await hostLine(ctx, host, ["contributor"], request);
+  const refusals = Array.isArray(value.refusals) ? value.refusals : [];
+  const blocked = Array.isArray(value.blocked) ? value.blocked.map((t) => printableText(String(t))) : [];
+  const on = value.contributor === true;
+  if (opts.json) {
+    ctx.out(raw);
+    return on === (state === "on") ? 0 : 1;
+  }
+  if (state === "off") {
+    ctx.out(`${name} is back to delivery by you: forge ship.`);
+    return 0;
+  }
+  if (blocked.length > 0) {
+    ctx.out(`${name} stays as it is: ${blocked.join(", ")} ${blocked.length === 1 ? "is" : "are"} in pr-review, delivered by you; ${blocked.length === 1 ? "it ends" : "they end"} the way ${blocked.length === 1 ? "it was" : "they were"} delivered.`);
+    ctx.out("  To fix: merge or close its pull requests, then run this again.");
+    return 1;
+  }
+  if (!on) {
+    ctx.out(`${name} is not ready for contributor mode, and stays as it is:`);
+    for (const r of refusals) {
+      const o = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
+      ctx.out(`- ${printableText(String(o.cause ?? "unknown"))}`);
+      ctx.out(`  To fix: ${printableText(String(o.remedy ?? "run the check again"))}`);
+    }
+    return 1;
+  }
+  ctx.out(`${name} is in contributor mode: the team publishes its own pull requests with the App (nothing is published yet).`);
+  return 0;
+}
+
+// forge project app-remove : retirer le mode (design 4.1). Il demande avant ; sans réponse ou sur un non, rien
+// ne se fait. L'hôte remet chaque dépôt dans la livraison par l'humain, puis efface la clé ; la révocation
+// côté GitHub reste le geste de l'humain, que forge dit.
+export async function appRemove(ctx: Context, opts: AppOptions): Promise<number> {
+  const host = await selectHost(ctx, opts.host);
+  requireCapability(await readCapabilities(ctx, host), "contributor.setting", "the contributor mode's per-repository setting");
+  if (opts.yes !== true && (await ctx.prompt.confirm(`Erase the App's key from ${host.name} and put every repository back to delivery by you?`)) !== true) {
+    ctx.out("Nothing was changed.");
+    return 1;
+  }
+  const { raw, value } = await hostLine(ctx, host, ["contributor"], JSON.stringify({ action: "remove" }));
+  if (value.removed !== true) throw new ForgeError(`${host.name} did not confirm the removal`);
+  if (opts.json) {
+    ctx.out(raw);
+    return 0;
+  }
+  const names = Array.isArray(value.repositories) ? value.repositories.map((n) => printableText(String(n))) : [];
+  ctx.out(`The key is erased from ${host.name}.${names.length > 0 ? ` Back to delivery by you: ${names.join(", ")}.` : ""}`);
+  ctx.out("On GitHub, uninstall the App (and delete its key there): forge cannot revoke it for you.");
+  return 0;
+}
+
 export async function cmdContributorApp(ctx: Context, sub: string, rest: string[], opts: AppOptions): Promise<number> {
+  if (sub === "contributor") {
+    if (rest.length > 2) throw new ForgeError(USAGE);
+    return contributorSetting(ctx, rest[0], rest[1], opts);
+  }
+  if (sub === "app-remove") {
+    if (rest.length > 0) throw new ForgeError(USAGE);
+    return appRemove(ctx, opts);
+  }
   if (rest.length > 1) throw new ForgeError(USAGE);
   if (sub === "app-link") return appLink(ctx, rest[0], opts);
   return sub === "app-check" ? appCheck(ctx, rest[0], opts) : appKey(ctx, rest[0], opts);

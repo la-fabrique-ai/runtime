@@ -160,6 +160,14 @@ export async function installKey(ctx: Context, pem: string): Promise<void> {
   await writeKey(ctx, pem);
 }
 
+// Erases the key and the App's id from the relay container (removing contributor mode). Whatever is
+// there goes, the folder stays; nothing is read or returned. Revoking the key on GitHub stays the human's.
+export async function removeKey(ctx: Context): Promise<void> {
+  const name = await requireRelay(ctx);
+  await mustSucceed("erase the key from the relay container", execArgv(ctx, name, ["rm", "-f", RELAY_KEY, `${RELAY_KEY}.new`, `${RELAY_DIR}/app-id`, `${RELAY_DIR}/app-id.new`]));
+  if ((await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) throw new ForgeError("the key is still in the relay container after the erase: inspect it with incus");
+}
+
 // Whether the relay holds a key: the answer only, never its content.
 export async function keyPresent(ctx: Context): Promise<boolean> {
   const name = await requireRelay(ctx);

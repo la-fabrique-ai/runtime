@@ -632,7 +632,7 @@ export function forgeFacts(size: HostSize | undefined, agents: AgentsView | unde
     ...(set.dev ? [`${ticket} développement : ${profileLine(set.dev)}`] : []), ...(set.qa ? [`${ticket} QA : ${profileLine(set.qa)}`] : [])]) : [];
   return [
     ...(size?.repositories ?? []).map((one) => ["Dépôt", [one.repo, ...(one.base ? [`base ${one.base}`] : []),
-      ...(one.readable === null ? [] : [one.readable ? "lisible par la forge" : "illisible par la forge"]), one.deployKey ? "clé de déploiement" : "sans clé de déploiement"].join(" · ")] as [string, string]),
+      ...(one.readable === null ? [] : [one.readable ? "lisible par la forge" : "illisible par la forge"]), one.deployKey ? "clé de déploiement" : "sans clé de déploiement", ...(one.contributor ? ["mode contributeur"] : [])].join(" · ")] as [string, string]),
     ...(agents ? [["Connexions", (Object.keys(TOOL_NAMES) as (keyof typeof TOOL_NAMES)[]).map((tool) => `${TOOL_NAMES[tool]} : ${agents.credentials[tool] ? "oui" : "non"}`).join(" · ")] as [string, string]] : []),
     ...own.map((line) => ["Réglage d’un ticket", line] as [string, string]),
     ...(size?.packages.length ? [["Paquets ajoutés", size.packages.join(", ")] as [string, string]] : []),

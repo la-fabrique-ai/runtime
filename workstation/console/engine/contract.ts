@@ -96,7 +96,7 @@ export interface HostSize {
   /** Whether forge says the host is a VM. */
   vm: boolean;
   /** The project's repositories: its GitHub name, the base its tickets start from, whether the host can read it (null: not said), its deploy key. */
-  repositories: { name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean }[];
+  repositories: { name: string; repo: string; base: string | null; readable: boolean | null; deployKey: boolean; contributor?: boolean }[];
   /** The system packages added to the executors. */
   packages: string[];
   /** The Studio the tickets come from, when the project is connected to one. */

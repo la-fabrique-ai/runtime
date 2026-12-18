@@ -129,8 +129,8 @@ async function dispatch(
     case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project":
-      if (a === "app-link" || a === "app-key" || a === "app-check") {
-        return cmdContributorApp(ctx, a, positionals.slice(2), { host: laptop.host, json: relay.json, appId: relay.appId, branch: relay.branch });
+      if (a === "app-link" || a === "app-key" || a === "app-check" || a === "contributor" || a === "app-remove") {
+        return cmdContributorApp(ctx, a, positionals.slice(2), { host: laptop.host, json: relay.json, appId: relay.appId, branch: relay.branch, yes: laptop.yes });
       }
       return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
@@ -279,8 +279,9 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if ((values.title !== undefined || values["body-file"] !== undefined) && cmd !== "relay") {
     throw new ForgeError("--title and --body-file only go with relay, on the contributor's dev VM: forge-host relay pr <task> --title <text> --body-file <file>");
   }
-  if ((values["app-id"] !== undefined || values.branch !== undefined) && !(cmd === "project" && positionals[1] === "app-check")) {
-    throw new ForgeError("--app-id and --branch only go with project app-check: forge project app-check <owner>/<name> --app-id <number>");
+  const checking = cmd === "project" && positionals[1] === "app-check";
+  if ((values["app-id"] !== undefined || values.branch !== undefined) && !checking && !(cmd === "project" && positionals[1] === "contributor" && values.branch === undefined)) {
+    throw new ForgeError("--app-id and --branch only go with project app-check (--app-id also with project contributor): forge project app-check <owner>/<name> --app-id <number>");
   }
   if (values.by !== undefined && cmd !== "call") throw new ForgeError("--by only goes with call: forge call <verb> --by <name>");
   if (values["params-file"] !== undefined && cmd !== "call") throw new ForgeError("--params-file only goes with call: forge call ticket.read --params-file <file|->");
@@ -292,7 +293,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
-  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
+  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview, pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
