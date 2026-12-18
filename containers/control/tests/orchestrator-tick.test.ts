@@ -1153,7 +1153,7 @@ test("une QA qui reformule des points après un refus ou un accord n'écrit pas 
 
 // T-52 (règle 3) : un retrait explicite (`followUp: null`) écrit une note ; la proposition n'est plus en attente
 // et le rapport de revue ne la montre plus ; sans retrait (champ absent), elle reste.
-test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus en attente, absente du rapport de revue", async () => {
+test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus en attente, gardée au rapport de revue ; une proposition décidée ne se retire pas", async () => {
   const { tickets, host, cursor } = await inQa();
   host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
   await turn({ tickets, host, cursor });
@@ -1169,6 +1169,23 @@ test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus e
   cursor.value = 0;
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge follow-up] withdrawn")).length, 1);
+  // Une proposition déjà tranchée (refusée ou acceptée) ne se retire pas : `followUp: null` n'écrit rien.
+  for (const decision of ["refused", "accepted"]) {
+    const d = await inQa();
+    d.host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
+    await turn(d);
+    const proposed = followUpOf((await d.tickets.listComments({ ticket: "T-2" })).comments)!;
+    await d.tickets.addComment({
+      ticket: "T-2", author: "orchestrator", kind: "note",
+      text: decision === "refused" ? refusedText(proposed.comment) : acceptedText(proposed.comment, "T-9"),
+    });
+    await backInQa(d.tickets, d.host);
+    d.host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(d.tickets), followUp: null });
+    await turn(d);
+    const { comments: after } = await d.tickets.listComments({ ticket: "T-2" });
+    assert.equal(followUpOf(after)?.state, decision);
+    assert.equal(after.filter((c) => c.text.startsWith("[forge follow-up] withdrawn")).length, 0, decision);
+  }
 });
 
 // T-52 (règle 3) : un point dont le fichier est dans une proposition déjà tranchée n'est pas reproposé,
