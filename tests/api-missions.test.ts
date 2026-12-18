@@ -1106,7 +1106,7 @@ test("a fix's dev mission works on the branch it fixes: its record keeps that su
   const assign = (m: unknown) => () => parseMissionRequest(JSON.stringify({ op: "assign", to: E1, mission: m }), "control", []);
   assert.throws(assign(spec({ subtask: "T-1.3", branch: "agent/T-2.1" })), /assign: mission\.branch must be agent\/<a sub-task of T-1>/);
   assert.throws(assign(spec({ kind: "rebase", subtask: "T-1.2", branch: "agent/T-1.1", base: "origin/main" })), /assign: branch must be agent\/T-1\.2/);
-  assert.throws(assign({ ...spec(), kind: "review" }), /assign: mission\.kind must be "dev", "rebase" or "qa"/);
+  assert.throws(assign({ ...spec(), kind: "review" }), /assign: mission\.kind must be "dev", "rebase", "qa" or "recheck"/);
 });
 
 // ------------------------------------------- ce sur quoi une branche est posée
@@ -1500,6 +1500,7 @@ test("a QA assign records its stack, and one that is not a QA's or not the ticke
 });
 
 const qaHeld = () => held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
+const recheckHeld = () => held({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" });
 const rebaseHeld = () => held({ kind: "rebase", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" });
 const KO = { ticket: "T-1", verdict: "ko", defects: [{ subtask: "T-1.1", text: "empty" }, { subtask: null, text: "slow" }] };
 
@@ -1522,6 +1523,31 @@ test("a QA done without its report, a dev done carrying a report of QA: refused"
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
   assert.deepEqual(await call(E1, { op: "done", qa: KO }), { ok: false, error: "this is not a QA mission" });
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
+});
+
+// T-56 : un examen est en lecture seule, comme une QA (règle 1 : ce qu'un exécuteur ne doit pas pouvoir faire).
+test("a recheck assign detaches the clone like a QA and records no branch", async () => {
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }) }), { ok: true });
+  assert.ok(joined().some((c) => c.endsWith("switch --detach team/agent/T-1.2")));
+  assert.deepEqual(readBranchRecords(), []);
+  assert.equal(JSON.parse(keys(E1)[MISSION_KEY]).kind, "recheck");
+});
+
+test("a recheck done copies nothing and carries its report and its kind; it takes no QA report, no ask, no no-object", async () => {
+  hold(E1, recheckHeld());
+  refused(await call(E1, { op: "done", qa: KO }), /not a QA mission/);
+  refused(await call(E1, { op: "ask", text: "which?" }), /recheck mission ends with forge-team done/);
+  refused(await call(E1, { op: "no-object", text: "nothing" }), /recheck mission ends with forge-team done/);
+  assert.deepEqual(await call(E1, { op: "done", report: "Verdict: replace\nReason: x" }), { ok: true, id: 4 });
+  assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
+  const ev = (await call(CONTROL, { op: "events", after: 0 })) as { events: { mission: string; qa: unknown; report: string }[] };
+  assert.deepEqual(ev.events.map((e) => [e.mission, e.qa, e.report]), [["recheck", null, "Verdict: replace\nReason: x"]]);
+});
+
+test("a recheck done on a clone with tracked changes is refused: it can only discard them", async () => {
+  hold(E1, recheckHeld());
+  setup([{ match: "/workspace/web -c core.fsmonitor=false", stdout: " M a.ts\n" }]);
+  refused(await call(E1, { op: "done", report: "Verdict: replace" }), /discard them/);
 });
 
 test("a rebase done must stand on its base's tip, with a commit beyond it: refused and nothing copied otherwise", async () => {

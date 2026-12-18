@@ -5,8 +5,13 @@
 // `dev` : développer une sous-tâche (pour un correctif, `subtask` est l'id du
 // correctif et `branch` la branche de la sous-tâche qu'il corrige) ;
 // `rebase` : rejouer la sous-tâche `subtask` sur `base` ; `qa` : tester le haut
-// de la pile (`subtask` en est la sous-tâche du haut), sans rien commiter.
-export type MissionKind = "dev" | "rebase" | "qa";
+// de la pile (`subtask` en est la sous-tâche du haut), sans rien commiter ;
+// `recheck` (T-56) : l'examen en lecture seule d'un ticket relu dont la base a avancé sur des fichiers
+// de sa pile, sans conflit de texte (`subtask` en est la sous-tâche du haut) : il rend un verdict dans
+// son compte rendu, ne commite rien et ne copie rien dans le miroir d'équipe.
+export type MissionKind = "dev" | "rebase" | "qa" | "recheck";
+// Une mission qui ne commite rien et ne copie rien : son clone est détaché sur le haut de la pile.
+export const readsOnly = (kind: MissionKind): boolean => kind === "qa" || kind === "recheck";
 
 export type MissionSpec = {
   kind: MissionKind;

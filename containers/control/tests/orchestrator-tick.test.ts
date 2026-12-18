@@ -1,5 +1,6 @@
 import { isNoObjectAsk } from "../src/orchestrator/no-object-ask.ts";
 import { askedByLive } from "../src/orchestrator/rule.ts";
+import { assembleReview, reviewOf } from "../../../shared/src/ticket/review.ts";
 import { test } from "node:test";
 import { pendingReviews, receivedText, refusedReviews, discardedText } from "../../../shared/src/ticket/deposit.ts";
 import assert from "node:assert/strict";
@@ -4654,14 +4655,110 @@ for (const status of ["human-review", "pr-review"] as const) {
   });
 }
 
-test("a base that moved on files of the ticket (no conflict) is left where it is for now: no note, no replacement, no mission", async () => {
-  const { tickets, host, cursor } = await finished("human-review");
-  host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
-  host.arrivedReply = { sharedCount: 2, shared: ["a.txt", "b.txt"] };
-  await turn({ tickets, host, cursor });
+// T-56, cas 2 : des fichiers en commun, sans conflit de texte : un examen en lecture seule, un seul par ticket.
+const SHARED = { tip: TIP1, sharedCount: 2, shared: ["a.txt", "b.txt"] };
+const execNotes = async (tickets: Connector, start: string) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith(start));
+const replacedByProgram = (host: FakeHost) => {
+  host.replies.set("agent/T-2.1", { kind: "replaced", commits: 1, oldTip: "a".repeat(40), tip: "b".repeat(40) });
+  host.replies.set("agent/T-2.2", { kind: "replaced", commits: 1, oldTip: "c".repeat(40), tip: "d".repeat(40) });
+};
+async function exam(status: "human-review" | "pr-review" = "human-review") {
+  const c = await finished(status);
+  c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  c.host.arrivedReply = SHARED;
+  await turn(c);
+  return c;
+}
+
+test("shared files and no conflict: one read-only recheck mission on the top, nothing else moves, and it is not doubled", async () => {
+  const { tickets, host, cursor } = await exam();
+  assert.deepEqual(host.assigned.map((a) => [a.mission.kind, a.mission.subtask, a.mission.branch, a.mission.base, a.mission.briefs]), [["recheck", "T-2.2", "agent/T-2.2", "agent/T-2.1", []]]);
+  assert.match(host.assigned[0]!.mission.instruction, new RegExp(`${BUILT}\\.\\.${TIP1}`));
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
-  assert.equal((await verifiedNotes(tickets)).length, 0);
-  assert.deepEqual(host.assigned, []);
+  assert.ok(!host.calls.some((c) => c.startsWith("replace")));
+  // No run: an examination proves no required check.
+  assert.deepEqual(await tickets.listRuns({ ticket: "T-2" }), []);
+  assert.equal((await execNotes(tickets, "[forge recheck] started")).length, 1);
+  await turn({ tickets, host, cursor });
+  await turn({ tickets, host, cursor });
+  assert.equal(host.assigned.length, 1);
+  assert.equal((await execNotes(tickets, "[forge recheck] started")).length, 1);
+});
+
+test("nothing to do: the ticket stays, the point moves to what was examined, the reason (printable, bounded, quoted) is in the stored review, and only what came since is looked at next", async () => {
+  const { tickets, host, cursor } = await exam("pr-review");
+  const comments = (await tickets.listComments({ ticket: "T-2" })).comments;
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: assembleReview({ ticket: "T-2", subtasks: await tickets.listSubtasks({ ticket: "T-2" }), comments, qa: null, notes: [] }) });
+  host.finish("a", { report: `Verdict: nothing to do\nReason: the renamed helper is not used here\u0007\nPoint: origin/main ${"7".repeat(40)} built-on ${BUILT}\n${"x".repeat(2000)}\n1\n2\n3\n4\n5\n6\n7\n8\n9` });
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "pr-review");
+  assert.equal(host.executors[0]!.mission, null);
+  assert.deepEqual(host.assigned.map((a) => a.mission.kind), ["recheck"]);
+  const [note] = await verifiedNotes(tickets);
+  assert.ok(note !== undefined);
+  assert.ok(note.text.includes(`Point: origin/main ${TIP1} built-on ${BUILT}`));
+  // The agent's lines are quoted: none can pass for a line a program reads, and no control character stays.
+  assert.ok(note.text.split("\n").filter((l) => /^Point: /.test(l)).length === 1);
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f]/.test(note.text));
+  assert.ok(note.text.length < 1800);
+  assert.ok(reviewOf((await tickets.listComments({ ticket: "T-2" })).comments)!.text.includes("the renamed helper is not used here"));
+  // The next move looks only at what came after the examined tip.
+  host.arrivedCalls = [];
+  host.arrivedReply = { tip: TIP2 };
+  await turn({ tickets, host, cursor });
+  assert.equal(host.arrivedCalls[0]!.since, TIP1);
+  assert.equal(host.assigned.length, 1);
+});
+
+for (const [name, report] of [["replace", "Verdict: replace\nReason: foo() was renamed bar() in a.txt"], ["no report", null], ["unreadable", "I looked, all good"], ["nothing without a reason", "Verdict: nothing to do"]] as const) {
+  test(`${name}: back to QA after the replacement, which gets what the agent found as quoted data`, async () => {
+    const { tickets, host, cursor } = await exam();
+    replacedByProgram(host);
+    host.finish("a", { report });
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+    assert.deepEqual(host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+    assert.equal((await verifiedNotes(tickets)).length, 0);
+    host.stackStates.clear();
+    await turn({ tickets, host, cursor });
+    const qa = host.assigned.at(-1)!.mission;
+    assert.equal(qa.kind, "qa");
+    assert.equal(qa.instruction.includes("> foo() was renamed bar() in a.txt"), name === "replace");
+  });
+}
+
+test("a recheck whose session is lost gave no verdict: replace", async () => {
+  const { tickets, host, cursor } = await exam();
+  replacedByProgram(host);
+  host.executors[0]!.session = "lost";
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(host.executors[0]!.mission, null);
+  assert.equal((await execNotes(tickets, "[forge recheck] result")).length, 1);
+});
+
+test("a recheck that rendered nothing in time is released and counts as replace; a ticket that left the review frees it", async () => {
+  const late = await exam();
+  replacedByProgram(late.host);
+  await tick({ ...late, now: () => Date.now() + 30 * 60_000 });
+  assert.equal((await late.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal(late.host.executors[0]!.mission, null);
+  const gone = await exam();
+  await gone.tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  await turn(gone);
+  assert.equal(gone.host.executors[0]!.mission, null);
+  assert.equal((await execNotes(gone.tickets, "[forge recheck] result")).length, 0);
+});
+
+test("no recheck while a question of the developer waits for the human", async () => {
+  const c = await finished("human-review");
+  c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  c.host.arrivedReply = SHARED;
+  await c.tickets.openRequest({ ticket: "T-2", subtask: "T-2.2", text: "which one?" });
+  await turn(c);
+  assert.deepEqual(c.host.assigned, []);
+  assert.equal((await execNotes(c.tickets, "[forge recheck]")).length, 0);
 });
 
 test("a rewritten base, or a host that cannot answer, writes no point and changes nothing", async () => {

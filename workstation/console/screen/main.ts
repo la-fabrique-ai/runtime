@@ -1131,7 +1131,7 @@ export function situationOf(t: { host?: string; waits?: string; waitingSince?: s
   if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
   const work = t.working?.[0];
   if (work) {
-    const verb = work.kind === "qa" ? "teste" : work.kind === "rebase" ? "rebase" : "développe";
+    const verb = work.kind === "qa" ? "teste" : work.kind === "recheck" ? "examine" : work.kind === "rebase" ? "rebase" : "développe";
     const more = (t.working?.length ?? 0) > 1 ? ` +${t.working!.length - 1}` : "";
     return { tone: "working", text: `${work.executor ? agentName(work.executor) : "Un exécuteur"} ${verb} ${work.subtask}${more}` };
   }
@@ -7391,7 +7391,7 @@ export default class Console extends View {
         const state = !member.present ? { text: "Absent", tone: "problem" as const } : !mission ? { text: "Libre", tone: "queued" as const }
           : blocked ? { text: "Attend une réponse", tone: "human" as const } : member.session === "working" ? { text: "Au travail", tone: "working" as const }
           : member.session === "lost" || member.session === "exited" ? { text: "Session arrêtée", tone: "problem" as const } : { text: "En attente", tone: "queued" as const };
-        const verb = mission?.kind === "qa" ? "test" : mission?.kind === "rebase" ? "rebase" : "dev";
+        const verb = mission?.kind === "qa" ? "test" : mission?.kind === "recheck" ? "recheck" : mission?.kind === "rebase" ? "rebase" : "dev";
         columns.push(column(`suivi-${project.host}-${member.name}`, agentName(member.name), state,
           mission ? [work(mission.ticket, `${mission.subtask} · ${verb}`, blocked)] : [idle("Sans mission")], member));
       }
