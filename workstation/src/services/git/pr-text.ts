@@ -3,41 +3,10 @@
 // cleaned, bounded and checked here, and forge ship shows it to the human before
 // anything is published (commands/git/ship-texts.ts). A text that fails a check
 // is refused, never repaired: the human edits it, or takes the mechanical text.
+export { PR_TITLE_MAX, PR_BODY_MAX, cleanPrText, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { isEmptyTitle } from "../../../../shared/src/safe-text/title.ts";
+import { PR_TITLE_MAX, PR_BODY_MAX, prLength, INVISIBLE, stripInvisible, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
-
-export type PrText = { title: string; body: string };
-
-export const PR_TITLE_MAX = 200;
-export const PR_BODY_MAX = 20_000;
-
-// Without control characters (an escape sequence could rewrite the terminal
-// lines forge printed), and without the invisible characters that hide a
-// mention or a reference from the checks below while GitHub still reads it.
-// A rule by Unicode category, not a list: format characters (Cf: zero-width,
-// bidirectional marks, soft hyphen, Arabic letter mark, tags U+E0000-E007F,
-// the byte order mark), unassigned code points (Cn: U+2065 and the ones a later
-// Unicode will give a meaning), private use (Co) and surrogates (Cs). Cf and Cn
-// are not enough: the combining grapheme joiner U+034F, the variation selectors
-// and the hangul fillers are other categories and show nothing.
-const INVISIBLE = /[\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/gu;
-const PICTO = /^\p{Extended_Pictographic}$/u;
-
-// Only two of them have a legitimate use in a text: the zero-width joiner
-// between two pictographs (an emoji sequence: 👩‍💻) and the emoji variation
-// selector U+FE0F after one (❤️). Anywhere else they are removed.
-function stripInvisible(s: string): string {
-  const cp = [...s];
-  let out = "";
-  cp.forEach((c, i) => {
-    const prev = cp[i - 1] ?? "";
-    const next = cp[i + 1] ?? "";
-    const keep = (c === "\u200D" && PICTO.test(prev) && PICTO.test(next)) || (c === "\uFE0F" && PICTO.test(prev));
-    if (keep || !INVISIBLE.test(c)) out += c;
-    INVISIBLE.lastIndex = 0;
-  });
-  return out;
-}
 
 // The proposal reaches forge ship through the ticket base, which may carry
 // `<` `>` `&` `"` `'` as the five basic HTML entities: GitHub shows `<file>`
@@ -51,13 +20,6 @@ const BASIC_ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp
 export function decodeBasicEntities(t: PrText): PrText {
   const d = (s: string): string => s.replace(/&(?:lt|gt|amp|quot|#39);/g, (m) => BASIC_ENTITIES[m] ?? m);
   return { title: d(t.title), body: d(t.body) };
-}
-
-export function cleanPrText(t: PrText): PrText {
-  return {
-    title: stripInvisible(printable(t.title)).trim(),
-    body: stripInvisible(printableText(t.body.replace(/\r\n?/g, "\n"))).trim(),
-  };
 }
 
 // `@login` or `@org/team`, not preceded by a letter or a digit (an e-mail
@@ -252,9 +214,9 @@ function readings(text: string): string[] {
 export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const out: string[] = [];
   if (isEmptyTitle(t.title)) out.push("the title is empty");
-  if ([...t.title].length > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
+  if (prLength(t.title) > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
   if (t.title.includes("\n")) out.push("the title is on more than one line");
-  if (t.body.length > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
+  if (prLength(t.body) > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
   const text = `${t.title}\n${t.body}`;
   const views = readings(text);
