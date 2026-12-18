@@ -1111,7 +1111,7 @@ test("QA ok avec une proposition de suite : gardée une fois, montrée au rappor
   assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
   // Le rapport porte les lignes de la proposition gardée (pas ses mots).
   const reportLines = reviewOf(comments)!.text.split("\n");
-  assert.ok(followUpLines(followUpOf(comments)!, false).every((l) => reportLines.includes(l)));
+  assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
   assert.equal((await tickets.listTickets({})).tickets.some((t) => t.title === "Minor points"), false);
 });
 
@@ -1129,7 +1129,7 @@ test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la propos
   assert.equal(followUpOf(comments)?.state, "pending");
   // Le rapport porte les lignes de la proposition gardée (pas ses mots).
   const reportLines = reviewOf(comments)!.text.split("\n");
-  assert.ok(followUpLines(followUpOf(comments)!, false).every((l) => reportLines.includes(l)));
+  assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
 });
 
 test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {
@@ -1164,7 +1164,7 @@ test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus e
   const { comments } = await tickets.listComments({ ticket: "T-2" });
   assert.equal(followUpOf(comments)?.state, "withdrawn");
   assert.equal(comments.filter((c) => c.text === withdrawnText(first.comment)).length, 1);
-  assert.ok(!reviewOf(comments)!.text.includes("## Follow-up proposal"));
+  assert.ok(reviewOf(comments)!.text.includes("## Follow-up proposal"));
   // Rejouée, la QA ne réécrit pas le retrait.
   cursor.value = 0;
   await turn({ tickets, host, cursor });

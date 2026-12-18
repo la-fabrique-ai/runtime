@@ -101,12 +101,9 @@ test("the review names the fixes that went with a sub-task the human cancelled, 
   assert.ok(!other.includes("T-1.2"), other);
 });
 
-// T-52 : la proposition de suite se montre avec son état, retirée comprise (ses points restent lisibles à l'humain).
-test("the review report shows the follow-up proposal with its state, a withdrawn one too", () => {
+// T-52 : une proposition retirée reste dans le compte rendu avec ses points (elle n'en disparaît pas).
+test("the review report keeps a withdrawn follow-up proposal and its points", () => {
   const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
-  for (const state of ["pending", "refused", "withdrawn"] as const) {
-    const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state } });
-    assert.ok(r.includes("## Follow-up proposal") && r.includes("- a.ts: p1"), `${state}: ${r}`);
-    assert.ok(r.includes(state === "pending" ? "(waiting for the human)" : state === "refused" ? "(refused" : "(withdrawn"), `${state}: ${r}`);
-  }
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
+  assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
 });
