@@ -299,19 +299,20 @@ async function specThere(ctx: Context, root: string, plan: TaskPlan | undefined,
 }
 
 // A rewrite without a lease (another clone shipped it, or someone pushed on
-// GitHub): the commits it would replace, and a question. Yes: the lease is
+// GitHub): a commit that is not the team's is never replaced, whatever the
+// answer would be (decision of the human). Nothing is signed or pushed: the
+// commits are named and what to do is said. No such commit: the lease is
 // what GitHub has now.
 async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): Promise<void> {
   for (const plan of plans) {
     if (!plan.rewrite || plan.lease !== null) continue;
     const branch = `agent/${plan.task}`;
-    ctx.out(`GitHub's ${branch} has commits this ship would replace:`);
     if (plan.foreign.length > 0) {
       const log = await mustSucceed("git log", ctx.exec(["git", "log", "--no-walk=unsorted", "--format=%h %an %s", ...plan.foreign], { cwd: root }));
+      ctx.out(`GitHub's ${branch} has ${commits(plan.foreign.length)} that ${plan.foreign.length === 1 ? "is" : "are"} not the team's, and this ship would replace ${plan.foreign.length === 1 ? "it" : "them"}:`);
       for (const line of log.stdout.split("\n").filter(Boolean)) ctx.out(`  ${printable(line)}`);
-    }
-    if ((await ctx.prompt.pick(`Replace ${commits(plan.foreign.length)} of GitHub's ${branch}?`, ["yes", "no"])) !== 1) {
-      throw new ForgeError(`nothing shipped: GitHub's ${branch} was not replaced`);
+      throw new ForgeError(`nothing shipped: GitHub's ${branch} holds ${commits(plan.foreign.length)} of someone else, and forge never replaces them. ` +
+        `Have them in the sub-task's branch (forge fix, then forge fetch), or remove them from GitHub's ${branch} yourself, then run forge ship again`);
     }
     plan.lease = await resolveRef(ctx, root, githubRef(branch));
   }
