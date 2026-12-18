@@ -19,8 +19,16 @@ and writes the new bash completion itself, converge or not. When the checkout is
 host runs, it says both versions and asks before going back. A host whose
 install did not finish is refused, with the command that resumes it.
 
-When the Pilot's instructions changed, the final block of the command lists `forge pilot <ticket>
---fresh`, which gives the Pilot a new session that reads them.
+When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
+new session, so that it reads the new instructions: it says before, "The Pilot will restart: its
+instructions changed", and after, with the result. It asks nothing, and an update that changes nothing the
+Pilot reads does not touch it. It never cuts a turn: if the Pilot is answering or handling a message at that
+moment, the update waits for the end of the turn, a short and bounded time (two minutes); past that, it
+leaves the session as it is, says so, and the final block lists `forge pilot <ticket> --fresh`, the human's
+gesture, which gives it a new session. Until then `forge team status` says the Pilot keeps old
+instructions. A line forge wants to type to the Pilot during the restart is kept and typed once into the
+new session. Nothing else restarts the Pilot by itself: not its age, not its size, not a pause. What the
+Pilot knows of a ticket is in the ticket, so nothing is lost; forge never runs `/compact`.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the

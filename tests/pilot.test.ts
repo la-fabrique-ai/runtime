@@ -7,7 +7,8 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
-import { ensurePilot, PILOT_INSTRUCTION } from "../host/src/services/sessions/pilot.ts";
+import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot } from "../host/src/services/sessions/pilot.ts";
+import { setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -857,4 +858,70 @@ test("a ticketless opening recognizes a live launcher whose agent status has not
   const ctx = setup([{ match: "-- hc get agent", stdout: '{"state":"live","argv":["forge-agent"],"status":null}' }]);
   assert.equal(await cmdPilot(ctx, [], {}), 3);
   assert.ok(!ctx.calls.some(c => c.includes("kill") || c.includes("run") || c.includes("send")));
+}));
+
+// T-31 — la reprise du Pilote au moment de `forge update` (machine à états, règle 3).
+const fast = { waitMs: 3, pollMs: 1 };
+
+test("update: the Pilot restarts only when its instructions changed, and says so before and after", withProject(async () => {
+  const same = setup([state("idle")]);
+  assert.equal(await restartPilotForUpdate(same, fast), "current", "nothing changed: the Pilot is not touched");
+  assert.deepEqual(runs(same), []);
+  assert.deepEqual(same.out_lines, []);
+
+  markPilotInstructionsStale();
+  const ctx = setup([state("idle")]);
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
+  assert.equal(runs(ctx).length, 1);
+  assert.equal(pilotInstructionsStale(), false);
+  assert.ok(ctx.out_lines.some((l) => l.includes("will restart: its instructions changed")), ctx.out_lines.join("\n"));
+}));
+
+test("update: a turn in progress is awaited, never cut; past the bound the Pilot keeps its session and stays stale", withProject(async () => {
+  markPilotInstructionsStale();
+  const working = setup([state("working")]);
+  assert.equal(await restartPilotForUpdate(working, fast), "kept");
+  assert.deepEqual(runs(working), []);
+  assert.ok(!lines(working).some((l) => l.includes("-- hc kill ")), "no kill");
+  assert.ok(pilotInstructionsStale(), "the wait stays readable");
+
+  // The turn ends during the wait: the restart follows it.
+  const ends = setup([state("idle")]);
+  const inner = ends.exec;
+  let looks = 0;
+  ends.exec = (argv, opts) => {
+    // The first lookups (ensurePilot's, then the first look) still read the turn; then it is over.
+    if (argv.join(" ").includes("-- hc run ") === false && argv.join(" ").includes("-- hc get agent") && ++looks <= 3) {
+      return Promise.resolve({ code: 0, stdout: state("working").stdout as string, stderr: "" });
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await restartPilotForUpdate(ends, { waitMs: 10, pollMs: 1 }), "restarted");
+  assert.equal(runs(ends).length, 1);
+}));
+
+test("a line for the Pilot that arrives during the restart reaches the new session once", withProject(async () => {
+  markPilotInstructionsStale();
+  const sends = (c: ReturnType<typeof fakeContext>) => lines(c).filter((l) => l.includes(" hc send "));
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  const inner = ctx.exec;
+  ctx.exec = async (argv, opts) => {
+    // The old session is gone, the new one not yet started: forge wants to type a line now.
+    if (argv.join(" ").includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] mid-restart"), "not told");
+    return inner(argv, opts);
+  };
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
+  assert.equal(sends(ctx).length, 1);
+  assert.ok(sends(ctx)[0].endsWith("[forge] mid-restart"), sends(ctx)[0]);
+  assert.equal(await restartPilotForUpdate(ctx, fast), "current");
+  assert.equal(sends(ctx).length, 1, "never twice");
+  setRestarting(false);
+}));
+
+test("a line forge just typed delays the restart: the tool's idle state lags behind it", withProject(async () => {
+  markPilotInstructionsStale();
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  await tellPilot(ctx, "[forge] hello");
+  assert.equal(await restartPilotForUpdate(ctx, fast), "kept", "the line was typed less than a minute ago");
+  assert.deepEqual(runs(ctx), []);
 }));

@@ -22,6 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
+import { noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
 
 export { PilotRefusal };
 
@@ -130,23 +131,92 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   if (!opts.fresh && await running(ctx, { budget, timeoutMs: 7_000, confirmRunning: opts.confirmRunning })) return "running";
   budget?.remaining();
-  return withPilotLock(async () => {
-    if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running";
-    let profile;
-    try {
-      profile = resolveProfile(readAgentSettings(), "pilot");
-    } catch (e) {
-      throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
-    }
-    try {
-      requireAgentCredential(profile.agent);
-    } catch (e) {
-      throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
-    }
-    await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: opts.bypassPermissions ? "bypassPermissions" : "auto", profile });
-    rmSync(staleMarker(), { force: true });
-    return "started";
+  const outcome = await withPilotLock(async () => {
+    if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running" as const;
+    await startFresh(sessionCtx, !!opts.bypassPermissions);
+    return "started" as const;
   }, budget === undefined);
+  // Les lignes gardées pendant un départ qui n'a pas fini (T-31) vont à la session qui vient de démarrer, une fois.
+  if (outcome === "started") await drainQueued(ctx);
+  return outcome;
+}
+
+// Le démarrage d'une session neuve, sous le verrou du Pilote.
+async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Promise<void> {
+  let profile;
+  try {
+    profile = resolveProfile(readAgentSettings(), "pilot");
+  } catch (e) {
+    throw e instanceof ForgeError ? new PilotAgentSettings(e.message) : e;
+  }
+  try {
+    requireAgentCredential(profile.agent);
+  } catch (e) {
+    throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
+  }
+  await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile });
+  rmSync(staleMarker(), { force: true });
+}
+
+// La reprise au moment de `forge update` (T-31) : le Pilote repart sur une session neuve quand ses
+// consignes ont changé, jamais au milieu d'un tour. C'est un regard à cet instant, fait par la mise à jour
+// (converge), pas une surveillance : elle attend la fin d'un tour en cours, un délai court et borné, puis
+// ne coupe pas et le dit. Hors d'ici et du geste de l'humain (`--fresh`), le Pilote ne repart jamais seul.
+// Les lignes que forge voulait lui taper pendant le départ sont gardées, puis tapées une fois à la session neuve.
+export const PILOT_UPDATE_WAIT_MS = 120_000;
+export const PILOT_UPDATE_POLL_MS = 5_000;
+export type UpdateOutcome = "started" | "restarted" | "kept" | "gone" | "current";
+export async function restartPilotForUpdate(
+  ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number } = {},
+): Promise<UpdateOutcome> {
+  if ((await ensurePilot(ctx)) === "started") return "started";
+  if (!pilotInstructionsStale()) return "current";
+  const pollMs = opts.pollMs ?? PILOT_UPDATE_POLL_MS;
+  const now = opts.now ?? Date.now;
+  ctx.out("The Pilot will restart: its instructions changed.");
+  // Un nombre de regards, pas une horloge : chaque regard est un `hc get` borné, et le délai reste court.
+  for (let looks = Math.max(1, Math.ceil((opts.waitMs ?? PILOT_UPDATE_WAIT_MS) / pollMs)); looks > 0; looks--) {
+    const info = await sessionInfo(ctx, CONTROL, 7_000);
+    // Absente ou illisible : rien à couper, mais rien à relancer ici non plus.
+    if (pilotSessionAbsent(info.state)) return "gone";
+    // L'état `idle` d'hc vient du programme (ses hooks), pas du Pilote, et se met à jour un instant après
+    // une ligne tapée : une ligne toute récente ne laisse pas croire à un repos.
+    const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now());
+    if (resting && await restartAtRest(ctx, info)) return "restarted";
+    if (looks > 1) await (ctx.sleep ? ctx.sleep(pollMs) : new Promise<void>((r) => setTimeout(r, pollMs)));
+  }
+  return "kept";
+}
+
+async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessionInfo>>): Promise<boolean> {
+  const restarted = await withPilotLock(async () => {
+    // Le marqueur d'abord : une ligne qui arrive à partir de là est gardée. Puis un dernier regard :
+    // une ligne tapée avant lui a mis le Pilote au travail, et le départ n'a pas lieu.
+    setRestarting(true);
+    try {
+      const again = await sessionInfo(ctx, CONTROL, 7_000);
+      if ((again.state !== "idle" && again.state !== "done") || again.pid !== seen.pid || again.address !== seen.address) return false;
+      await startFresh(ctx, false);
+      return true;
+    } finally {
+      setRestarting(false);
+    }
+  }).catch((e) => {
+    if (e instanceof PilotRefusal || e instanceof NoticeRefused) return false;
+    throw e;
+  });
+  if (restarted) await drainQueued(ctx);
+  return restarted;
+}
+
+// Les lignes gardées pendant un départ : retirées du fichier avant d'être tapées (une fois), et
+// remises seulement si la session ne les a pas reçues.
+async function drainQueued(ctx: Context): Promise<void> {
+  for (const line of takeQueued()) {
+    let result: SendResult | "changed";
+    try { result = await tellPilot(ctx, line); } catch { result = "not told"; }
+    if (result === "not told" || result === "not running" || result === "blocked") queueNotice(line);
+  }
 }
 
 type SendResult = PilotDelivery | "blocked";
@@ -193,6 +263,7 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
   }
   async function deliver(): Promise<SendResult | "changed"> {
     try {
+      noteTold();
       await typeNotice(sessionCtx, CONTROL, notice, destination, budget?.remaining);
       return "told";
     } catch (error) {
@@ -205,5 +276,10 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
     }
   }
   budget?.remaining(); // A delayed SSH command must expire before taking the lock.
+  // Pendant la reprise au repos, la ligne est gardée pour la session neuve plutôt que tapée dans celle qui s'en va.
+  if (conversation === undefined && restarting()) {
+    queueNotice(notice);
+    return "not told";
+  }
   return conversation === undefined ? deliver() : withPilotLock(deliver);
 }

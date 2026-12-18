@@ -12,7 +12,7 @@ import { forgeProject, incus, listInstances, type Instance } from "../../service
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
 import { hostPath } from "../../services/config/host-paths.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePilot, markPilotInstructionsStale } from "../../services/sessions/pilot.ts";
+import { markPilotInstructionsStale, restartPilotForUpdate } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
@@ -119,17 +119,19 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   return 0;
 }
 
-// La session du Pilote : lancée si elle ne tourne pas ; une session qui parle
-// avec l'humain n'est jamais coupée, un changement de ses instructions se dit.
+// La session du Pilote : lancée si elle ne tourne pas ; si ses consignes ont changé, elle repart sur une
+// session neuve (T-31), après la fin d'un tour en cours, sans question. Un tour qui dure au-delà d'un délai
+// court n'est pas coupé : le Pilote garde ses anciennes consignes, la station le lit dans
+// `forge team status --json` (pilotStale) et laisse le geste à l'humain (`forge pilot --fresh`).
 // Une session qui ne démarre pas est un avertissement : le reste du projet tourne.
 async function pilotSession(ctx: Context, instructionsChanged: boolean): Promise<void> {
   try {
-    if ((await ensurePilot(ctx)) === "started") {
-      ctx.out(`Started the Pilot's session in ${CONTROL}.`);
-    } else if (instructionsChanged) {
-      // Dit en bloc final par la station (forge team status --json : pilotStale), pas ici.
-      markPilotInstructionsStale();
-    }
+    if (instructionsChanged) markPilotInstructionsStale();
+    const outcome = await restartPilotForUpdate(ctx);
+    if (outcome === "started") ctx.out(`Started the Pilot's session in ${CONTROL}.`);
+    else if (outcome === "restarted") ctx.out("The Pilot restarted on a new session: it reads its new instructions.");
+    else if (outcome === "gone") ctx.out("The Pilot's session is not running: the next one reads the new instructions.");
+    else if (outcome === "kept") ctx.out("The Pilot did not restart: it was still working. It keeps its old instructions until you give it a new session (forge pilot --fresh).");
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(`WARNING: the Pilot's session did not start: ${e.message}`);
