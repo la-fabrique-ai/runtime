@@ -164,6 +164,51 @@ test("no push before the last signature, and the second branch goes onto the fir
   assert.equal(git(layout.github, "rev-parse", "agent/T-1.2~1"), git(layout.github, "rev-parse", "agent/T-1.1"));
 });
 
+// T-74.2 (rule 3): three times, in order: all signed, all pushed, then the pull requests.
+test("no pull request is opened before the last branch is pushed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const ctx = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  const at = (word: string) => ctx.calls.map((c, i) => (c.includes(word) ? i : -1)).filter((i) => i >= 0);
+  const pushed = at("push"), created = at("create");
+  assert.equal(pushed.length, 2);
+  assert.equal(created.length, 2);
+  assert.ok(pushed.at(-1)! < created[0], JSON.stringify(ctx.calls));
+});
+
+test("a push that stops on the second branch opens no pull request, says what left, and a run again pushes only the rest", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  // GitHub refuses the second branch only (a hook of the bare repository), then stops refusing.
+  const hook = path.join(layout.github, "hooks", "pre-receive");
+  fs.writeFileSync(hook, "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/agent/T-1.2 ] && exit 1; done\nexit 0\n", { mode: 0o755 });
+  const stop = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  await assert.rejects(ship(stop), (e: unknown) => e instanceof ForgeError && /Pushed: agent\/T-1\.1\. Not pushed: agent\/T-1\.2\./.test(e.message));
+  assert.ok(!ran(stop, "create") && !shippedSent(stop), JSON.stringify(stop.calls));
+  assert.notEqual(onGithub("agent/T-1.1"), null);
+  assert.equal(onGithub("agent/T-1.2"), null);
+  fs.rmSync(hook);
+  const again = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(again), 0);
+  assert.deepEqual(signQuestions(again).map(signed), [1]);
+  assert.deepEqual(pushes(again), ["refs/heads/agent/T-1.2"]);
+  assert.ok(again.out_lines.includes("agent/T-1.1: already on GitHub, nothing to sign or push"));
+  assert.deepEqual(JSON.parse(shippedSent(again)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+});
+
+test("a stop while opening the pull requests leaves every branch pushed, and a run again signs and pushes nothing", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  // Only the first pull request can be created: gh finds no URL for the second.
+  const stop = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1))], answers: [1] });
+  await assert.rejects(ship(stop), (e: unknown) => e instanceof ForgeError && /pull requests: agent\/T-1\.1, still to open: agent\/T-1\.2/.test(e.message));
+  assert.equal(pushes(stop).length, 2);
+  assert.ok(!shippedSent(stop));
+  const again = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"]), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(again), 0);
+  assert.deepEqual(signQuestions(again), []);
+  assert.ok(!ran(again, "cherry-pick") && pushes(again).length === 0, JSON.stringify(again.calls));
+  assert.deepEqual(JSON.parse(shippedSent(again)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+});
+
 test("a signing failure on the first branch leaves GitHub untouched: no push, no pull request", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
   git(layout.clone, "config", "gpg.program", "/bin/false");

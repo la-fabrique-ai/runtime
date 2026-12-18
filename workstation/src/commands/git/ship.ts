@@ -3,7 +3,10 @@
 // bottom first (a branch the cascade rebased is rewritten under a lease), open
 // or find one pull request per sub-task, link them as a GitHub stack, then
 // tell the host the ticket is shipped (pr-review). Nothing is signed before
-// every check and question has passed.
+// every check and question has passed. Three times, in this order: every
+// commit is signed, then every branch is pushed, then the pull requests are
+// opened or updated and linked. A run again takes up where the last stopped:
+// what is on GitHub is not signed or pushed again.
 import { selectHost } from "../../services/host/state.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
@@ -148,10 +151,15 @@ export async function cmdShip(
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
   const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
+  // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
+  for (const [i, { plan }] of steps.entries()) {
+    if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {
+      ctx.out(`agent/${plan.task}: already on GitHub, nothing to sign or push`);
+    }
+  }
   await confirmSigning(ctx, root, steps.map((s) => s.plan), specCommit ? spec : null, sign);
 
-  // 5. Every commit is signed in one run, and only then does anything leave
-  // the clone: bottom first, push, fetch, the pull request.
+  // 5. (a) every commit is signed in one run, and only then does anything leave the clone.
   const branches = t.subtasks.map((s) => s.branch);
   let tips: Awaited<ReturnType<typeof signStack>>;
   try {
@@ -163,21 +171,29 @@ export async function cmdShip(
     throw new ForgeError(`${e.message}. Nothing was pushed: nothing is before the last signature. ` +
       `forge ship ${t.id} again signs everything again (what was signed is not kept).${advice}`);
   }
+  // (b) every branch is pushed, bottom first, before any pull request is opened or updated: no pull
+  // request is merged while the next branch is still on its way, and a stop here leaves no half-opened stack.
   const sentOut: string[] = [];
-  for (const [i, { plan, merged, subtask, n, open: openPr }] of steps.entries()) {
-    const branch = `agent/${plan.task}`;
-    const tip = tips.get(branch);
-    const pushed = tip !== undefined;
-    if (pushed) {
-      try {
-        await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
-      } catch (e) {
-        if (!(e instanceof ForgeError)) throw e;
-        if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(branch);
-        throw new ForgeError(`${e.message}. ${saidLeft(t.id, leftOver(steps, i, sentOut))}`);
-      }
-      sentOut.push(branch);
+  for (const [i, { plan }] of steps.entries()) {
+    const tip = tips.get(`agent/${plan.task}`);
+    if (tip === undefined) continue;
+    try {
+      await pushSigned(ctx, root, plan, tip, { ticket: { id: t.id } });
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      if (e instanceof ReplayStop && e.kind === "after-push") sentOut.push(`agent/${plan.task}`);
+      const left = leftOver(steps, i, sentOut);
+      // What was signed is not kept: the branches that did not leave are signed again, the ones that left are not.
+      throw new ForgeError(`${e.message}. ${saidLeft(t.id, left)}${left.pushed.length > 0 ? " (the branches that did not leave are signed again; the pushed ones are not touched)" : ""}. No pull request was opened or updated`);
     }
+    sentOut.push(`agent/${plan.task}`);
+  }
+
+  // (c) only now the pull requests, bottom first.
+  const withPr: string[] = [];
+  for (const { plan, merged, subtask, open: openPr } of steps) {
+    const branch = `agent/${plan.task}`;
+    const pushed = tips.has(branch);
     const what = pushed ? (plan.rewrite ? "rewritten" : "pushed") : "nothing new";
     if (!pushed && merged) { ctx.out(`${branch}: nothing new, PR merged`); continue; }
     if (!pushed && !plan.shipped) { ctx.out(`${branch}: nothing to ship`); continue; }
@@ -197,10 +213,14 @@ export async function cmdShip(
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
       if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text);
       urls.set(subtask.id, pr.url);
+      withPr.push(branch);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
-      if (pushed) ctx.out(`${branch}: ${what}, no PR yet`);
-      throw e;
+      if (!(e instanceof ForgeError)) throw e;
+      const without = steps.filter((s) => !s.merged && !withPr.includes(`agent/${s.plan.task}`)).map((s) => `agent/${s.plan.task}`);
+      throw new ForgeError(`${e.message}. Every branch is on GitHub${sentOut.length > 0 ? ` (${sentOut.length} pushed by this run)` : ""}; ` +
+        `pull requests: ${withPr.length > 0 ? withPr.join(", ") : "none yet"}${without.length > 0 ? `, still to open: ${without.join(", ")}` : ""}. ` +
+        `forge ship ${t.id} again resumes there: nothing is signed or pushed again`);
     }
   }
 
