@@ -1,0 +1,63 @@
+// Niveau 2, la poussée du miroir : ce qu'elle ne fait jamais dans le clone de l'humain (règle 1 : aucun hook du clone
+// ne tourne) et la borne de temps de ses commandes (règle 3 : une poussée qui pend s'arrête et le dit).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { pushRepository, COMMAND_TIMEOUT_MS, PUSH_TIMEOUT_MS } from "../src/services/git/mirror-push.ts";
+import { ghReady, readDeclared } from "../src/services/git/mirror-levels.ts";
+import type { LaptopHost } from "../src/services/host/state.ts";
+
+const host: LaptopHost = {
+  name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "alice", admin: "ubuntu",
+  adminKey: "/keys/admin", exposure: "public", done: [], clones: { web: "/clones/web" },
+};
+const WEB = { name: "web", repo: "o/web", deployKey: false };
+const OK: ExecRule[] = [
+  { match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent/T-1\n" },
+  { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+];
+
+test("the push runs no hook of the human's clone: every git run there turns hooks off", async () => {
+  const ctx = fakeContext({ rules: OK });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const gits = ctx.calls.filter((c) => c[0] === "git");
+  // for-each-ref, update-ref (a reference-transaction hook), fetch, ls-remote, push: none without the switch.
+  for (const verb of ["for-each-ref", "update-ref", "fetch", "ls-remote", "push"]) {
+    const c = gits.find((g) => g.includes(verb));
+    assert.ok(c, `no git ${verb} was run`);
+    assert.ok(c.join(" ").includes("core.hooksPath=/dev/null"), c.join(" "));
+  }
+  assert.ok(gits.every((g) => g.join(" ").includes("core.hooksPath=/dev/null")), gits.map((g) => g.join(" ")).join("\n"));
+});
+
+test("every command of a push is bounded in time: 5 minutes, and 30 for the push itself; a cut push says it timed out", async () => {
+  const ctx = fakeContext({ rules: [{ match: " push ", code: 124, timedOut: true }, ...OK] });
+  const error = await pushRepository(ctx, host, WEB, "/clones/web");
+  assert.match(error ?? "", /timed out/);
+  assert.ok(ctx.calls.length > 0);
+  ctx.calls.forEach((c, i) => {
+    const isPush = c.includes("push") && c[0] === "git";
+    assert.equal(ctx.execOptions[i]?.timeoutMs, isPush ? PUSH_TIMEOUT_MS : COMMAND_TIMEOUT_MS, c.join(" "));
+  });
+  assert.equal(COMMAND_TIMEOUT_MS, 5 * 60_000);
+  assert.equal(PUSH_TIMEOUT_MS, 30 * 60_000);
+});
+
+test("the push never takes a submodule along", async () => {
+  const ctx = fakeContext({ rules: OK });
+  await pushRepository(ctx, host, WEB, "/clones/web");
+  const push = ctx.calls.find((c) => c[0] === "git" && c.includes("push"));
+  assert.ok(push?.includes("--no-recurse-submodules"), push?.join(" "));
+});
+
+test("what forge sync --watch runs before the pushes is bounded too: the host's list, gh --version, gh auth status", async () => {
+  const ctx = fakeContext({ rules: [{ match: "repositories", stdout: '{"version":1,"repositories":[]}' }] });
+  await readDeclared(ctx, host);
+  assert.equal(ctx.execOptions.at(-1)?.timeoutMs, COMMAND_TIMEOUT_MS);
+  const gh = fakeContext({ rules: [] });
+  assert.equal(await ghReady(gh), null);
+  assert.equal(gh.calls.length, 2);
+  for (const o of gh.execOptions) assert.equal(o?.timeoutMs, COMMAND_TIMEOUT_MS);
+  const hung = fakeContext({ rules: [{ match: "gh --version", code: 124, timedOut: true }] });
+  assert.match((await ghReady(hung)) ?? "", /timed out/);
+});

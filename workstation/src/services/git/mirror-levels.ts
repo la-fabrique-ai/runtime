@@ -9,14 +9,17 @@ import { VersionMismatch } from "../../ui/diagnostic.ts";
 import { remoteExec } from "../host/remote.ts";
 import { Unreachable } from "../host/reading.ts";
 import type { LaptopHost } from "../host/state.ts";
-import { chooseLevel, endPushed, knownClone, pushRepository, type DeclaredRepository, type Level } from "./mirror-push.ts";
+import { chooseLevel, endPushed, knownClone, pushRepository, withinBudget, COMMAND_TIMEOUT_MS, type DeclaredRepository, type Level } from "./mirror-push.ts";
 
 const said = (stderr: string, code: number) => printableText(stderr.trim().split("\n").at(-1) ?? "") || `exit code ${code}`;
 
 // null when gh can read GitHub; the reason otherwise.
 export async function ghReady(ctx: Context): Promise<string | null> {
-  if ((await ctx.exec(["gh", "--version"], { cwd: homedir() })).code !== 0) return "gh is not installed (https://cli.github.com)";
-  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir() });
+  const version = await ctx.exec(["gh", "--version"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
+  if (version.timedOut === true) return `gh --version timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
+  if (version.code !== 0) return "gh is not installed (https://cli.github.com)";
+  const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
+  if (auth.timedOut === true) return `gh auth status timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   // Logged out, or GitHub out of reach: gh says which.
   if (auth.code !== 0) return `gh auth status failed: ${said(auth.stderr, auth.code)} (logged out? run gh auth login)`;
   return null;
@@ -24,7 +27,7 @@ export async function ghReady(ctx: Context): Promise<string | null> {
 
 // What the host declares (`forge team repositories`); a host that does not answer is Unreachable.
 export async function readDeclared(ctx: Context, host: LaptopHost): Promise<DeclaredRepository[]> {
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"]);
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "repositories"], undefined, COMMAND_TIMEOUT_MS);
   if (r.code === 1) throw new ForgeError(said(r.stderr, r.code));
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code) || `${host.name} does not answer`);
   let v: unknown;
@@ -73,19 +76,6 @@ export type Prepared = {
   // Level 2 repositories this pass could not push.
   late: Late[];
 };
-
-// The same context, whose commands share one budget: past it, a command is not started and answers as a
-// timeout (code 124), and one running is cut at what is left.
-function withinBudget(ctx: Context, budgetMs: number): Context {
-  const end = Date.now() + budgetMs;
-  const bounded = Object.create(ctx) as Context;
-  bounded.exec = async (argv, opts = {}) => {
-    const left = end - Date.now();
-    if (left <= 0) return { code: 124, stdout: "", stderr: "the time given to push the mirrors is spent\n", timedOut: true };
-    return ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? left, left) });
-  };
-  return bounded;
-}
 
 // Pushes every level 2 repository (or the `only` ones) from this machine, with no agent. A host that cannot
 // say what it declares is not an error here: the command goes on as before, with the agent.
