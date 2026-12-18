@@ -337,7 +337,7 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   const { d: d2, tickets: t2 } = await inReview();
   await t2.setTicketStatus({ id: "T-1", status: "dev" });
   const stuck: Connector = Object.create(t2);
-  stuck.listComments = lossy.listComments === undefined ? t2.listComments : async (a) => {
+  stuck.listComments = async (a) => {
     const r = await t2.listComments(a);
     return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
   };
@@ -348,6 +348,9 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   const r = await ask({ ...d2, tickets: stuck }, { op: "create-fixes", id: "T-1", fixes });
   assert.equal(r.ok, false);
   assert.equal((await t2.listSubtasks({ ticket: "T-1" })).length, 2);
+  const left = (await t2.listComments({ ticket: "T-1" })).comments;
+  assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] received")).length, 1);
+  assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] refused")).length, 0);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /the review is longer than 262144/);
   // Le corps tient sous le plafond, mais le commentaire écrit (son en-tête en plus) le dépasse.

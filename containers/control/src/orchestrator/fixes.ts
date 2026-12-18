@@ -104,8 +104,8 @@ async function applyLocked(tickets: Connector, ticket: Ticket, original: Review,
   const review = fresh ?? original;
   // Les bornes du dépôt, puis la cible de chaque élément : une forme invalide ou une sous-tâche
   // que le ticket n'a pas se refuse comme une borne (jamais une sous-tâche transverse en silence).
-  const known = await tickets.listSubtasks({ ticket: ticket.id });
-  const bad = reviewBoundsError(review.fixes) ?? targetError(known, review.fixes);
+  const existing = await tickets.listSubtasks({ ticket: ticket.id });
+  const bad = reviewBoundsError(review.fixes) ?? targetError(existing, review.fixes);
   if (bad !== null) {
     await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(review.id, bad) });
     throw new RuleError(`review ${review.id} of ${ticket.id} is refused, nothing was created: ${bad}`);
