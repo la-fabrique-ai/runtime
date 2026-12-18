@@ -123,6 +123,8 @@ const HUMAN_VERBS: VerbSet = {
   "merge-ticket": { need: ["id"], may: ["confirm", "by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
+  // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
+  replace: { need: ["id"], may: ["by"] },
   // Une passe du Studio maintenant (forge start) : aucun ticket visé.
   "studio-sync": { need: [] },
   // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
@@ -1072,6 +1074,27 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Un id inconnu reste « rien n'attendait », comme avant : sa phase est null.
       const phase = await phaseOf(tickets, id).catch((e: unknown) => { if (e instanceof ConnectorError) return null; throw e; });
       return { ok: true, cleared, already: cleared === 0, phase, wake: false };
+    }
+    case "replace": {
+      // T-56, le geste de l'humain (ticket.replace) : un ticket relu qu'un examen ou le point vérifié laisse en
+      // retard remet son replacement et sa QA sur le chemin d'avant. La note d'abord (celle du replacement, que la
+      // dispense et le point vérifié lisent), le statut ensuite : le tour suivant replace la pile avant la QA.
+      // Réservé à l'humain : le Pilote n'a pas ce verbe.
+      const id = ticketId(req.id);
+      label(req.by, "replace");
+      const t = await tickets.getTicket({ id });
+      if (t.status !== "human-review" && t.status !== "pr-review" && t.status !== "qa") {
+        throw new ChannelError(`${id} is ${t.status}: only a ticket in review is replaced on request`, "phase");
+      }
+      const phase = await phaseOf(tickets, id);
+      if (t.status === "qa") return { ok: true, already: true, phase, wake: false };
+      await tickets.addComment({
+        ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
+        text: `[forge replay] ${id} goes back to QA: the human asked for the stack to be replaced on its base, the stack is replaced first.\n`,
+      });
+      await tickets.setTicketStatus({ id, status: "qa" });
+      d.log(`replace ${id}: back to QA on the human's request`);
+      return { ok: true, already: false, phase, wake: false };
     }
     case "studio-sync": {
       if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };

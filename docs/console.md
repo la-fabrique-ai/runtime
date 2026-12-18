@@ -366,6 +366,12 @@ them together. A null report ID leaves the verdict on its own. If the
 association is missing or malformed, the console uses the last report since
 the preceding verdict. A report awaiting a verdict is visible on its own.
 
+**Replace a reviewed ticket's stack.** **Replacer la pile**, beside **Priority** in the header of a ticket in
+review (`À relire`, `PR à fusionner`), asks first (`Replacer T-7 ? …`) and, on **Oui, replacer**, sends
+`ticket.replace`: the stack is replaced on its base, then the QA runs again. **Non** sends nothing. forge leaves
+a reviewed ticket where it is when what arrived on its base does not touch its files (or an agent found nothing to
+do); this is the human's way to ask for the replacement anyway, and Pilot has no such gesture.
+
 **Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
 `–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
 `ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next

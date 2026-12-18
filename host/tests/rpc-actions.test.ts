@@ -51,6 +51,11 @@ test("a ticket in preparation takes a message and a note, once each", () => {
 test("a ticket with a problem can be retried", () => {
   assert.ok(verbs(reading({ status: "dev", problems: [{ code: "mission-refused", text: "x", retryAt: null }] })).includes("ticket.retry"));
 });
+// T-56: the replacement on request is offered to a ticket in review, and only there (the channel refuses the others with `phase`).
+test("a ticket in review can be replaced on request; no other status offers it", () => {
+  for (const status of ["human-review", "pr-review"]) assert.ok(verbs(reading({ status })).includes("ticket.replace"), status);
+  for (const status of ["todo", "dev", "qa", "done", "cancelled"]) assert.ok(!verbs(reading({ status })).includes("ticket.replace"), status);
+});
 test("a done ticket accepts nothing", () => assert.deepEqual(actionsOf(reading({ status: "done" })), []));
 
 test("a ticket in dev offers to cancel each live sub-task not done; the ones stacked on it ask for the confirmation", () => {

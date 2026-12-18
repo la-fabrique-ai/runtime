@@ -1079,6 +1079,32 @@ test("retry on the reserved channel forgets the ticket's waits; the Pilot's chan
   assert.match((pilot as { error: string }).error, /retry/);
 });
 
+// T-56, règle 4 (un geste qui relance une QA) : le replacement à la demande de l'humain ne vaut que pour un ticket relu, écrit sa
+// note avant le statut, ne se rejoue pas, et n'appartient pas au Pilote.
+test("replace on the reserved channel puts a ticket in review back to QA, once; any other status is refused; the Pilot has no such verb", async () => {
+  const { d } = await setup();
+  const id = "T-1";
+  assert.equal(((await human(d, { op: "replace", id })) as unknown as { code?: string }).code, "phase"); // not in review: nothing is written
+  assert.equal((await d.tickets.listComments({ ticket: id })).comments.some((c) => c.text.startsWith("[forge replay]")), false);
+  for (const status of ["human-review", "pr-review"] as const) {
+    await d.tickets.setTicketStatus({ id, status });
+    const r = await human(d, { op: "replace", id }) as unknown as { ok: boolean; already: boolean };
+    assert.deepEqual([r.ok, r.already], [true, false], status);
+    assert.equal((await d.tickets.getTicket({ id })).status, "qa");
+    // The note the dispense and the verified point read as "the stack moved" comes first.
+    assert.ok((await d.tickets.listComments({ ticket: id })).comments.at(-1)!.text.startsWith("[forge replay] T-1 goes back to QA"));
+    // Asked again, it is already there: no second note.
+    const n = (await d.tickets.listComments({ ticket: id })).comments.length;
+    assert.equal(((await human(d, { op: "replace", id })) as unknown as { already: boolean }).already, true);
+    assert.equal((await d.tickets.listComments({ ticket: id })).comments.length, n);
+  }
+  const pilot = await ask(d, { op: "replace", id });
+  assert.equal(pilot.ok, false);
+  await d.tickets.setTicketStatus({ id, status: "human-review" });
+  assert.equal((await ask(d, { op: "replace", id })).ok, false);
+  assert.equal((await d.tickets.getTicket({ id })).status, "human-review");
+});
+
 test("studio-sync on the reserved channel asks the Studio bridge for a pass now; without a bridge it says so; the Pilot has no such verb", async () => {
   const { d } = await setup();
   assert.deepEqual(await human(d, { op: "studio-sync" }), { ok: true, configured: false, done: true, problems: [] });
