@@ -246,6 +246,18 @@ test("answer-request refuses the required-checks request, which only the human a
   assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
 });
 
+// Règle 1 : la réponse de l'humain à la question de forge compte vers la borne de deux ; le Pilote ne la donne pas.
+test("answer-request refuses forge's no-object question, which only the human answers", async () => {
+  const { d, tickets } = await setup();
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge no-object] T-1.1\nT-1.1 was returned as having no object, but it carries: a PR.\n" });
+  const r = await ask(d, { op: "answer-request", id: "T-1", request: q.id, text: "Cancel it" });
+  assert.equal(r.ok, false);
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
+  // Une demande de développeur qui copie la marque d'une autre sous-tâche reste ordinaire.
+  const other = await tickets.openRequest({ ticket: "T-1", subtask: "T-1.1", text: "[forge no-object] T-1.2\nx" });
+  assert.deepEqual(await ask(d, { op: "answer-request", id: "T-1", request: other.id, text: "ok" }), { ok: true });
+});
+
 // T-1 en revue : A (T-1.1) et B (T-1.2) finies, dans web.
 async function inReview(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[] }> {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-channel-review-")));
