@@ -947,8 +947,17 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "replace": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
       // Un à la fois avec `done`, qui copie des branches dans le même miroir ; la
-      // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts).
-      const r = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base));
+      // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts). Les
+      // refus se lisent dans la section, après le dernier assign : l'orchestrateur
+      // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
+      const r = await exclusive(async () => {
+        const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
+        refuseReplace(
+          req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
+          branchRecord(req.repository, req.branch),
+        );
+        return replayBranch(d.ctx, req.repository, req.branch, req.base);
+      });
       return { reply: () => ({ ok: true, ...r }) };
     }
     case "base": {
@@ -1847,6 +1856,28 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
   if (holds || state === "unknown") return state;
   const clones = await cloneStates(ctx, name, p);
   return clones.every((c) => c.state === "clean") ? state : "unknown";
+}
+
+// Les deux refus propres à l'hôte du verbe `replace` : une branche qu'un
+// exécuteur tient (un replacement sous lui lui ferait perdre son travail, ou le
+// ferait diverger), et une base qui n'est pas celle que la fiche de la branche
+// note (la branche ne se replace que sur sa base). Une clé de mission abîmée
+// cache ce qu'un exécuteur tient : refus aussi. Sans fiche, rien ne se refuse
+// ici : le replacement répond lui-même `no-base-record`.
+export function refuseReplace(
+  req: { repository: string; branch: string; base: string },
+  holders: { name: string; held: HeldMission | null | "unreadable" }[],
+  record: { base: string } | null,
+): void {
+  for (const { name, held } of holders) {
+    if (held === "unreadable") throw new ForgeError(`replace ${req.branch}: ${name} has an unreadable mission key: release it first`);
+    if (held !== null && held.repository === req.repository && held.branch === req.branch) {
+      throw new ForgeError(`replace ${req.branch}: ${name} holds ${held.subtask}, on this branch`);
+    }
+  }
+  if (record !== null && record.base !== req.base) {
+    throw new ForgeError(`replace ${req.branch}: its base is ${record.base}, not ${req.base}`);
+  }
 }
 
 // Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la
