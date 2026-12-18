@@ -148,7 +148,8 @@ read-only, and nothing else: no agent login, no git identity, no way to call
 the host. The preview no longer reads `executors.env` (that file is the
 executors'): a project that used it for its preview is told at each preview and
 at `forge team converge`, and copies the variables into the repository's preview
-settings.
+settings ([the environment of a repository](preview.md#the-environment-of-a-repository);
+the note says what to copy where, and the executors keep reading `executors.env`).
 
 Each repository has its own launch list, kept on the host (`launch.json`, written with `forge call
 launch.write`, `{repository, launch}`; the list of a project from before becomes its first repository's). It says what the preview of a ticket of that repository runs: steps, run one after the other (`pnpm install`), then services, run

@@ -69,8 +69,8 @@ export function readEnvChecks(path = previewEnvChecksPath()): EnvChecks {
 // Un dépôt dont les variables changent ne garde pas le constat d'avant : il ne dit plus rien de ses emplacements.
 export function forgetEnvChecks(repository: string, keep: string[], path = previewEnvChecksPath()): void {
   const all = readEnvChecks(path);
-  const old = all[repository];
-  if (old === undefined) return;
+  if (!Object.hasOwn(all, repository)) return;
+  const old = all[repository]!;
   const ignored = Object.fromEntries(Object.entries(old.ignored).filter(([k]) => keep.includes(k)));
   if (Object.keys(ignored).length === 0) delete all[repository]; else all[repository] = { commit: old.commit, ignored };
   if (Object.keys(all).length === 0) return void rmSync(path, { force: true });

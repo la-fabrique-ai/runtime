@@ -54,7 +54,9 @@ function readLists(p: ProjectConfig, path: string): Lists {
 
 /** A repository's launch list; null when it has none. */
 export function readLaunch(p: ProjectConfig, repository: string, path = launchPath()): Launch | null {
-  return readLists(p, path)[repository] ?? null;
+  const lists = readLists(p, path);
+  // Un nom de dépôt comme `constructor` n'est pas une liste : seule une clé propre en est une.
+  return Object.hasOwn(lists, repository) ? lists[repository] ?? null : null;
 }
 
 /** Whether a repository has a launch list (an unreadable file counts as one: the caller asks, it does not fall). */
