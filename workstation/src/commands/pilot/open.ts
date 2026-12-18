@@ -7,14 +7,15 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { remoteAttach, remoteAttachForwarding } from "../../services/host/remote.ts";
 import { prepareMirrors, staleMessage } from "../../services/git/mirror-levels.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { askBeforeCut } from "./cut.ts";
 import { PILOT_RUNNING } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { remotePilotEnv } from "../../services/host/pilot-deadline.ts";
 import { isBriefName } from "../../../../shared/src/workstation-api/briefs-archive.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 
-const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
+const USAGE = "usage: forge pilot [<ticket>] [--fresh [--yes] [--bypass-permissions]] [--host <name>]";
 
-export type PilotOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; brief?: string };
+export type PilotOptions = { host?: string; fresh?: boolean; yes?: boolean; bypassPermissions?: boolean; brief?: string };
 
 const freshArgs = (opts: PilotOptions): string[] =>
   opts.fresh ? ["--fresh", ...(opts.bypassPermissions ? ["--bypass-permissions"] : [])] : [];
@@ -46,9 +47,9 @@ export async function pilotStartupCommand(ctx: Context, host: LaptopHost, args: 
 export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOptions): Promise<number> {
   const host = await selectHost(ctx, opts.host);
   if (args.length === 0) {
-    const argv = await pilotStartupCommand(ctx, host, [...freshArgs(opts),
-      ...(opts.brief !== undefined ? ["--brief", briefArg(opts.brief)] : [])]);
-    const code = await remoteAttach(ctx, host, argv);
+    const brief = opts.brief !== undefined ? ["--brief", briefArg(opts.brief)] : [];
+    const attach = async (extra: string[]) => remoteAttach(ctx, host, await pilotStartupCommand(ctx, host, [...freshArgs(opts), ...extra, ...brief]));
+    const code = opts.fresh ? await askBeforeCut(ctx, opts.yes, attach) : await attach([]);
     if (code === 255) { ctx.err(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`); return 2; }
     if (code !== PILOT_RUNNING) return code;
   }
@@ -64,7 +65,10 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
   await pilotStartupCommand(ctx, host, []);
   const prepared = await prepareMirrors(ctx, host);
   for (const l of prepared.late) ctx.err(`WARNING: ${staleMessage(l)}`);
-  const argv = await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts)]);
-  return prepared.needAgent ? remoteAttachForwarding(ctx, host, argv) : remoteAttach(ctx, host, argv);
+  const open = async (extra: string[]) => {
+    const argv = await pilotStartupCommand(ctx, host, [id, ...freshArgs(opts), ...extra]);
+    return prepared.needAgent ? remoteAttachForwarding(ctx, host, argv) : remoteAttach(ctx, host, argv);
+  };
+  return opts.fresh ? askBeforeCut(ctx, opts.yes, open) : open([]);
 }
 

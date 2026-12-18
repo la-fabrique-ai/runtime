@@ -490,9 +490,10 @@ test("opening a ticket with the Pilot forwards the agent; restarting the Pilot i
   r.put("ticket-T-3", whole("todo"));
   assert.match((await r.action("missions.create", { issueKey: "T-3", details: ["Sans les accents"] })).error.message, /précision/);
   assert.deepEqual((await r.action("missions.create", { issueKey: "T-3", fresh: true })).data, { issueKey: "T-3", title: "Recherche", stage: "prepare", host: "forge-dev" });
-  assert.deepEqual(await r.action("agents.restartPilot", {}), { data: null });
+  assert.deepEqual(await r.action("agents.restartPilot", {}), { data: { working: false } });
+  assert.deepEqual(await r.action("agents.restartPilot", { cut: true }), { data: { working: false } });
   assert.deepEqual(r.calls().filter((c) => c.verb.startsWith("pilot.")).map((c) => [c.verb, c.params, c.forward]),
-    [["pilot.open", { id: "T-3", fresh: true }, true], ["pilot.start", { fresh: true }, false]]);
+    [["pilot.open", { id: "T-3", fresh: true, cut: true }, true], ["pilot.start", { fresh: true }, false], ["pilot.start", { fresh: true, cut: true }, false]]);
 });
 
 test("pilot-not-told: the Pilot is started, then the same gesture replayed once to wake it", async (t) => {

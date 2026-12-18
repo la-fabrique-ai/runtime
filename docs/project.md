@@ -642,9 +642,10 @@ forge agents unset T-3                         # the ticket follows the roles ag
 ```
 
 A change needs no converge: the next mission takes it, a running one keeps its
-tool. The Pilot keeps its session until it starts again (`forge start --fresh`
-switches it at once, and its conversation starts over; `forge update` restarts it only
-for a change of its instructions, nothing else does). Only the human writes
+tool. The Pilot keeps its session until it starts again: changing its setting does not
+restart it, and says so with the gesture, `forge pilot --fresh` or the console's **Relancer le
+Pilote** (a "clear": its conversation starts over, after a question when it is working);
+`forge update` restarts it only for a change of its instructions, nothing else does. Only the human writes
 the file (`forge agents`, from your machine or a screen); nothing in a
 container reaches it.
 

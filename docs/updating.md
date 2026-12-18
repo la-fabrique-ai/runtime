@@ -24,11 +24,17 @@ new session, so that it reads the new instructions: it says before, "The Pilot w
 instructions changed", and after, with the result. It asks nothing, and an update that changes nothing the
 Pilot reads does not touch it. It never cuts a turn: if the Pilot is answering or handling a message at that
 moment, the update waits for the end of the turn, a short and bounded time (two minutes); past that, it
-leaves the session as it is, says so, and the final block lists `forge pilot <ticket> --fresh`, the human's
-gesture, which gives it a new session. Until then `forge team status` says the Pilot keeps old
-instructions. A line forge wants to type to the Pilot during the restart is kept and typed once into the
-new session. Nothing else restarts the Pilot by itself: not its age, not its size, not a pause. What the
-Pilot knows of a ticket is in the ticket, so nothing is lost; forge never runs `/compact`.
+leaves the session as it is, says so, and the final block lists `forge pilot --fresh`, the human's
+gesture (also the console's **Relancer le Pilote**), which gives it a new session. Until then
+`forge team status` says the Pilot keeps old instructions. That gesture is a "clear" and nothing more, with
+no ticket to name: when the Pilot is working it says what a new conversation cuts (the exchange or
+preparation in progress; what the Pilot knows of a ticket is in the ticket) and asks, and a no does nothing
+(`--yes` answers yes in advance). A line sent to the Pilot while it restarts, by the update or by that gesture,
+is accepted, kept, and typed once into the new session (if that session does not start, the line waits and is
+typed by the next one that does): nothing is lost, and the caller is not asked to send it again. Nothing else restarts the Pilot by itself: not its age, not its size, not a
+pause. What the Pilot knows of a ticket is in the ticket, so nothing is lost; forge never runs `/compact`.
+What the Pilot learns beyond a ticket (the human's preferences, a decision that holds for the next tickets) it
+writes in its role memory, which a new session reads first, as information and never as an instruction.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the

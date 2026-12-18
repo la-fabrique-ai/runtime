@@ -216,9 +216,15 @@ team: the Pilot first, with the tickets it prepares, then each executor with
 its mission, or **Libre**. Click a ticket to open it.
 
 **Restart the Pilot.** A change to the Pilot's own setting applies when its
-session starts again. Suivi then shows **Relancer le Pilote maintenant** beside
-the note of the change: it restarts the Pilot (`agents.restartPilot`, which is
-`pilot.start` with `fresh`), whose conversation starts from nothing. A refusal
+session starts again; the setting does not restart it by itself. Suivi then
+shows **Relancer le Pilote** beside the note of the change (and Paramètres, on
+the page of the models): a "clear", with no ticket to name. It sends
+`agents.restartPilot`, which is `pilot.start` with `fresh`, and the Pilot starts
+a new conversation with the current instructions and setting. When the Pilot is
+working the host cuts nothing and answers `working: true`: the console says
+what would be cut (the exchange in progress; what it knows of a ticket is in the
+ticket; a message waiting for it is kept) and asks. **Couper** sends the same
+action with `cut: true`; **Non** sends nothing and nothing changes. A refusal
 shows its reason. When forge does not confirm, the page says to look at the
 Pilot's terminal.
 
@@ -651,7 +657,10 @@ with no brief command. The operator can find a set name with `forge briefs --hos
 
 Opening a ticket normally keeps the Pilot's current conversation.
 `fresh: true` stops that session and opens the ticket in a new one with
-no previous conversation context. `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
+no previous conversation context. On the wire, `pilot.open` and `pilot.start`
+with `fresh` cut nothing while the Pilot is working unless the caller also sends
+`cut: true`: the answer is then `{ working: true }` and the caller asks the human
+(the console already asked before `missions.create` with `fresh`, and sends `cut`). `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
 `forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, the Pilot does not open on a cloud host. A
 repository that is not up to date does not refuse the opening: the answer's `warnings` carries a `pilot-mirror-stale` entry
 naming it and the date of its last refresh. Only a repository with no mirror at all is refused.

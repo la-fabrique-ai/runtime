@@ -452,10 +452,16 @@ test("launch.write refuses what would run outside the project, over several line
   assert.equal((await rpc(project(inControl()), { v: 1, verb: "launch.write", params: { launch: { setup: [], services: [service, service] } } })).error?.code, "usage");
   assert.deepEqual((await rpc(project(inControl()), { v: 1, verb: "launch.read" })).data, { launch: null }); // nothing written
 });
-test("pilot.start with fresh starts a new session even when one runs", async () => {
+test("pilot.start with fresh starts a new session at rest, and on a working Pilot asks first: no cut without `cut`", async () => {
   const f = pilotUp();
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: false });
   assert.equal(f.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 1);
+  const working = '{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"working"}}';
+  const w = pilotUp(undefined, [{ match: "-- hc get agent", stdout: working }]);
+  assert.deepEqual((await rpc(w, { v: 1, verb: "pilot.start", params: { fresh: true } })).data, { running: true, working: true });
+  assert.equal(w.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ") || argv.join(" ").includes("-- hc kill ")).length, 0, "a no does nothing");
+  assert.deepEqual((await rpc(w, { v: 1, verb: "pilot.start", params: { fresh: true, cut: true } })).data, { running: false });
+  assert.equal(w.ctx.calls.filter((argv) => argv.join(" ").includes("-- hc run ")).length, 1);
 });
 test("agents.write: a settings file that cannot be written is internal, not usage", async () => {
   mkdirSync(join(home, "agent-forge", `agents.json.new-${process.pid}`), { recursive: true });

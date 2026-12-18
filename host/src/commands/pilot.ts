@@ -6,14 +6,14 @@ import { loadConfig } from "../services/config/config.ts";
 import { isBriefName } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import { configPath } from "../services/config/paths.ts";
 import { hostPilotDeadline, hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
-import { PILOT_RUNNING } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
+import { PILOT_RUNNING, PILOT_WORKING } from "../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
 import { openPilot } from "../workstation-api/pilot.ts";
 import { isTicketId } from "../../../shared/src/ticket/model.ts";
 
-const USAGE = "usage: forge pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]";
+const USAGE = "usage: forge pilot [<ticket>] [--fresh [--yes] [--bypass-permissions]] [--host <name>]";
 
-export type PilotOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; brief?: string };
+export type PilotOptions = { host?: string; fresh?: boolean; yes?: boolean; bypassPermissions?: boolean; brief?: string };
 
 // Un brief nommé par forge init : <jeu>/<chemin>, vérifié avant d'être tapé.
 function briefArg(brief: string): string {
@@ -38,7 +38,7 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
   // aujourd'hui : une issue inconnue sort en 2, le reste est une ForgeError.
   let r;
   try {
-    r = await openPilot(ctx, project, { id, brief, fresh: opts.fresh, bypassPermissions: opts.bypassPermissions }, expiresAt,
+    r = await openPilot(ctx, project, { id, brief, fresh: opts.fresh, cut: opts.yes, bypassPermissions: opts.bypassPermissions }, expiresAt,
       (w) => ctx.err(`WARNING: ${w.message}`));
   } catch (error) {
     if (!(error instanceof RpcError)) throw error;
@@ -47,6 +47,11 @@ export async function cmdPilot(ctx: Context, args: string[], opts: PilotOptions)
       return 2;
     }
     throw new ForgeError(error.message);
+  }
+  if (r.running && r.working) {
+    // Rien n'est coupé : la commande dit ce qu'un « clear » coupe, la station demande, `--yes` répond oui.
+    ctx.out(`The Pilot is working. A new session would cut its conversation in progress, even a half-done exchange or preparation (what it knows of a ticket is in the ticket; a message waiting for it is kept for the new session). Nothing was done: run it again with --yes to cut.`);
+    return PILOT_WORKING;
   }
   if (r.running) {
     ctx.err("The Pilot's session is running: name a ticket (forge pilot <ticket>), or start a new session with --fresh.");

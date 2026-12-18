@@ -28,6 +28,7 @@ import { loadHosts, selectHost, type LaptopHost } from "../../services/host/stat
 import { cmdBriefs } from "../briefs/index.ts";
 import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
 import { pilotStartupCommand } from "../pilot/open.ts";
+import { askBeforeCut } from "../pilot/cut.ts";
 import { PILOT_RUNNING } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { askSize, cmdProject, type ProjectOptions } from "../project/project.ts";
 import { cmdTeamLaptop } from "../team/index.ts";
@@ -120,14 +121,17 @@ const realDeps: InitDeps = {
 // `fresh` (forge start --fresh): a new session even when one runs, without auto
 // mode's checker when `bypassPermissions` says so.
 export async function startPilot(ctx: Context, host: LaptopHost, brief: string | undefined,
-  fresh: { fresh?: boolean; bypassPermissions?: boolean } = {}): Promise<number> {
+  fresh: { fresh?: boolean; yes?: boolean; bypassPermissions?: boolean } = {}): Promise<number> {
   const freshArgs = fresh.fresh ? ["--fresh", ...(fresh.bypassPermissions ? ["--bypass-permissions"] : [])] : [];
-  const argv = await pilotStartupCommand(ctx, host, [...(brief ? ["--brief", brief] : []), ...freshArgs]);
-  const r = answered(host, await remoteExec(ctx, host, argv));
-  if (r.code === PILOT_RUNNING) return 0;
-  for (const line of r.stdout.trimEnd().split("\n")) if (line !== "") ctx.out(line);
-  for (const line of r.stderr.trimEnd().split("\n")) if (line !== "") ctx.err(line);
-  return r.code;
+  const run = async (extra: string[]): Promise<number> => {
+    const argv = await pilotStartupCommand(ctx, host, [...(brief ? ["--brief", brief] : []), ...freshArgs, ...extra]);
+    const r = answered(host, await remoteExec(ctx, host, argv));
+    if (r.code === PILOT_RUNNING) return 0;
+    for (const line of r.stdout.trimEnd().split("\n")) if (line !== "") ctx.out(line);
+    for (const line of r.stderr.trimEnd().split("\n")) if (line !== "") ctx.err(line);
+    return r.code;
+  };
+  return fresh.fresh ? askBeforeCut(ctx, fresh.yes, run) : run([]);
 }
 
 // Le projet est fait quand l'hôte en a un et a lu chacun de ses dépôts : un

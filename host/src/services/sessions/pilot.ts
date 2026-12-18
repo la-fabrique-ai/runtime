@@ -22,7 +22,7 @@ import { PilotRefusal } from "../../../../shared/src/workstation-api/pilot-check
 import type { PilotDelivery } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
 import { isConversationId } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { CONTROL } from "../project/project.ts";
-import { noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
+import { hasQueued, noteTold, queueNotice, restarting, setRestarting, takeQueued, toldRecently } from "./pilot-queue.ts";
 
 export { PilotRefusal };
 
@@ -122,7 +122,18 @@ export function pilotRunning(ctx: Context, expiresAt?: number): Promise<boolean>
 // `fresh` : la nouvelle session tourne sans le vérificateur du mode auto, le geste
 // de l'humain quand ce vérificateur ne répond plus ; un redémarrage suivant
 // (forge team up, forge pilot) la remet en auto.
-export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean } = {}): Promise<"started" | "running"> {
+// `fresh` est un « clear » (T-31) : quand le Pilote travaille (ni au repos ni absent), rien n'est coupé et le
+// résultat est `working`, tant que l'humain n'a pas dit oui (`cut`). Pas d'attente, pas de repos mesuré.
+export async function ensurePilot(ctx: Context, opts: EnsureOptions = {}): Promise<"started" | "running" | "working"> {
+  const outcome = await ensureSession(ctx, opts);
+  // Une ligne gardée pendant un départ qui n'a pas abouti (session qui n'a pas démarré, session neuve qui n'a pas
+  // répondu à temps) est tapée par le prochain appel qui trouve une session : acceptée une fois, tapée une fois.
+  if (outcome === "running" && hasQueued() && !restarting()) await drainQueued(ctx, { tries: 1 });
+  return outcome;
+}
+
+type EnsureOptions = { fresh?: boolean; cut?: boolean; bypassPermissions?: boolean; expiresAt?: number; confirmRunning?: boolean };
+async function ensureSession(ctx: Context, opts: EnsureOptions): Promise<"started" | "running" | "working"> {
   if (opts.bypassPermissions && !opts.fresh) throw new ForgeError("--bypass-permissions only goes with --fresh: the mode is chosen when the session starts");
   const budget = opts.fresh || opts.expiresAt !== undefined
     ? startupBudget(ctx, opts.expiresAt)
@@ -133,7 +144,19 @@ export async function ensurePilot(ctx: Context, opts: { fresh?: boolean; bypassP
   budget?.remaining();
   const outcome = await withPilotLock(async () => {
     if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running" as const;
-    await startFresh(sessionCtx, !!opts.bypassPermissions);
+    // Le regard est sous le verrou, juste avant de couper : un oui donné sur un regard plus ancien ne coupe pas
+    // un tour que l'humain n'a pas vu ; l'humain n'est interrogé que si le Pilote travaille à cet instant.
+    if (opts.fresh && !opts.cut) {
+      const info = await sessionInfo(sessionCtx, CONTROL, 7_000);
+      if (!pilotSessionAbsent(info.state) && info.state !== "idle" && info.state !== "done") return "working" as const;
+    }
+    // Pendant le départ, une ligne que forge veut taper au Pilote est gardée, puis tapée une fois à la session neuve.
+    setRestarting(true);
+    try {
+      await startFresh(sessionCtx, !!opts.bypassPermissions);
+    } finally {
+      setRestarting(false);
+    }
     return "started" as const;
   }, budget === undefined);
   // Les lignes gardées pendant un départ qui n'a pas fini (T-31) vont à la session qui vient de démarrer, une fois.
@@ -154,7 +177,7 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
   } catch (e) {
     throw e instanceof ForgeError ? new PilotAgentCredential(e.message) : e;
   }
-  await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile });
+  await startSession(sessionCtx, { name: CONTROL }, null, PILOT_INSTRUCTION, { cwd: "/workspace", permissionMode: bypassPermissions ? "bypassPermissions" : "auto", profile, keepMessages: true });
   rmSync(staleMarker(), { force: true });
 }
 
@@ -211,10 +234,18 @@ async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessi
 
 // Les lignes gardées pendant un départ : retirées du fichier avant d'être tapées (une fois), et
 // remises seulement si la session ne les a pas reçues.
-async function drainQueued(ctx: Context): Promise<void> {
+// Une session qui vient de démarrer n'accepte pas encore une ligne : quelques regards, puis la ligne reste
+// gardée pour la session suivante.
+export const DRAIN_TRIES = 12;
+export const DRAIN_POLL_MS = 5_000;
+async function drainQueued(ctx: Context, opts: { tries?: number; pollMs?: number } = {}): Promise<void> {
   for (const line of takeQueued()) {
-    let result: SendResult | "changed";
-    try { result = await tellPilot(ctx, line); } catch { result = "not told"; }
+    let result: SendResult | "changed" = "not told";
+    for (let n = opts.tries ?? DRAIN_TRIES; n > 0 && (result === "not told" || result === "not running"); n--) {
+      // Une erreur ne se retente pas : la ligne a pu être tapée, la retaper la doublerait.
+      try { result = await tellPilot(ctx, line); } catch { result = "not told"; n = 0; }
+      if ((result === "not told" || result === "not running") && n > 1) await (ctx.sleep ? ctx.sleep(opts.pollMs ?? DRAIN_POLL_MS) : new Promise<void>((r) => setTimeout(r, opts.pollMs ?? DRAIN_POLL_MS)));
+    }
     if (result === "not told" || result === "not running" || result === "blocked") queueNotice(line);
   }
 }
@@ -276,10 +307,11 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
     }
   }
   budget?.remaining(); // A delayed SSH command must expire before taking the lock.
-  // Pendant la reprise au repos, la ligne est gardée pour la session neuve plutôt que tapée dans celle qui s'en va.
+  // Pendant un départ, la ligne est acceptée et gardée pour la session neuve, qui la tape une fois : « told »,
+  // pour que l'appelant ne la renvoie pas (elle serait tapée deux fois).
   if (conversation === undefined && restarting()) {
     queueNotice(notice);
-    return "not told";
+    return "told";
   }
   return conversation === undefined ? deliver() : withPilotLock(deliver);
 }
