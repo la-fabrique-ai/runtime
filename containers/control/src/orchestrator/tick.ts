@@ -87,7 +87,8 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
     }
   }
   // Le Pilote est prévenu d'une revue refusée (T-45), une fois : la note de refus est posée
-  // à ce tour, jamais retraitée. Un hôte qui refuse n'efface pas le refus à dire.
+  // à ce tour, jamais retraitée : le réveil est au mieux (un hôte qui refuse n'est pas retenté ; la
+  // revue reste visible de l'humain, et l'erreur est rendue).
   let tellFailed: HostError | null = null;
   if (refused !== null) {
     try {

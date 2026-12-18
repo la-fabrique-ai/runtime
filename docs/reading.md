@@ -226,6 +226,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `proofsLeft` | integer | the proofs only the human can make that the ticket still leaves to them (a `[humain]` line of the spec's required checks, listed by the orchestrator when the ticket enters `human-review`), until the human says them done or abandoned; `0` when none. Absent from an older host: read it as `0` |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait, and 0 on a cancelled or done ticket (the review is closed); absent from an older host |
+| `refusedFixes` | integer | the reviews that forge refused (altered in the ticket base, T-45) and that the human neither redeposited nor discarded: 0 when none, and 0 on a cancelled or done ticket; absent from an older host |
 | `pendingWait` | string or `null` | what those fixes wait for: `replacement` (a rebase not finished), `development` (the current development), `qa` (the QA delay), `answer` (the human's answer to a request), `creation` (the ticket is in review: the next orchestrator turn creates them) or `closed` (the ticket is cancelled or done); `null` when no review is deposited; absent from an older host |
 | `lastQa` | `"ok"`, `"ko"` or `null` | the last QA verdict, `null` before any |
 | `prs` | strings | the pull requests of its sub-tasks |
@@ -356,6 +357,9 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   `[forge fixes] received`; `wait` is one of the `pendingWait` values of `forge tickets --json`,
   and `closed` says the ticket is cancelled or done, so the review will never be created);
   an empty list when none wait; absent from an older host's answer.
+- `refusedFixes` (T-45): the reviews refused and neither redeposited nor discarded, one entry per review
+  `{review, reason, fixes: [{fixes, title}]}`; `reason` is the refusal (the `[forge fixes] refused` note); an empty list
+  when none, and on a cancelled or done ticket; absent from an older host's answer.
 - `startsFrom` (T-23): `{ticket, branch}`, the awaited ticket and `agent/<id>`, the candidate branch: the top of the waited ticket's whole stack, announced as long as that ticket exists (its stack merged, squash included, the ticket moved onto the base, or the waited ticket rewritten change nothing); `null` for a ticket that waits for none, several, or one of another repository. It does not say the ticket sits on it: the maintainer's machine decides the limit (`forge ship`, `fetch`, `review`); absent from an older host's answer.
   In `forge tickets --json` and here, `retained` is false for a ticket placed on the awaited ticket's stack (it is no longer held back); the console then says it starts from that ticket's branch.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
