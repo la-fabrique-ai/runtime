@@ -73,3 +73,14 @@ test("a fix run after the replacement is not a replacement to recheck either", (
   ]);
   assert.equal(replacement.state, "none");
 });
+
+test("second replacement: the state to recheck names only the sub-tasks of the last one, not the reason left by the first", () => {
+  const { waits, replacement } = replacementOf("qa", [
+    sub("T-1.1", 1, "done", { reason: "rebase", runs: [run("dev", "2026-12-01"), run("rebase", "2026-12-05")] }),
+    sub("T-1.2", 2, "done", { reason: "rebase", runs: [run("dev", "2026-12-02"), run("rebase", "2026-12-05"), run("qa", "2026-12-06"), run("rebase", "2026-12-08")] }),
+  ]);
+  assert.equal(replacement.state, "recheck");
+  assert.deepEqual(replacement.done, ["T-1.2"]);
+  assert.equal(waits.get("T-1.2"), "recheck");
+  assert.equal(waits.has("T-1.1"), false);
+});
