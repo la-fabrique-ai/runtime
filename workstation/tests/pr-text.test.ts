@@ -158,3 +158,47 @@ test("an issue closed behind an entity closes nothing once neutralized, and one 
   assert.deepEqual(closedIssues(published("t", "Fixes &#35;12").text), []);
   assert.deepEqual(closedIssues(published("t", "Fixes #12").text), ["#12"]);
 });
+
+// Code is recognized under two forms only (rule 1: a text GitHub reads otherwise must not be published as if it were shown as written).
+test("accepted code: a block fenced in column 0 and a span on one line without link syntax keep what they hold", () => {
+  assert.equal(published("fix", "```\nsrc/\\(a\\) &#64;x\n```").text.body, "```\nsrc/\\(a\\) &#64;x\n```");
+  assert.equal(published("fix", "~~~sh\n\\(\n~~~").text.body, "~~~sh\n\\(\n~~~");
+  assert.equal(published("fix", "a `src/\\(a\\)` b \\(").text.body, "a `src/\\(a\\)` b \\\\(");
+});
+test("refused code: a fence indented 1 to 3 spaces under a list item, in a quote or a list, a closing fence indented", () => {
+  for (const body of ["- item\n  ```\n  x\n  ```\n&#64;octocat", "- a\n   ```\nx\n   ```", "a\n ```\nx\n```", "> ```\n> x\n> ```", "1. ```\nx\n```"]) {
+    const n = published("fix", body);
+    assert.ok(n.refusal?.includes("cannot tell") && n.refusal.includes("```"), body);
+  }
+  const closing = published("fix", "```\nx\n  ```\n<b>x</b> and &#64;octocat");
+  assert.ok(closing.refusal?.includes("closing fence") && closing.refusal.includes("```"));
+});
+test("refused code: a backtick on a line that holds a link, an image or a reference definition, or that a link left open", () => {
+  for (const body of [
+    "[a](http://x/`y) and `\\(`",
+    "![i](u \"t`\") \\(`",
+    "[a][r] `x`",
+    "[r]: http://x \"`t\" \\(",
+    "[a](http://x\n`y` &#64;octocat `)",
+    "[r]: http://x \"t\n`u` \"",
+  ]) {
+    const n = published("fix", body);
+    assert.ok(n.refusal?.includes("link") && n.refusal.includes("`"), body);
+  }
+  // a link without a backtick, and a span after the paragraph of an open link, pass
+  assert.equal(published("fix", "[a](http://x) \\(").refusal, null);
+  assert.equal(published("fix", "[a](http://x\n\n`y`").refusal, null);
+});
+test("refused code: an indented block and a span the line does not close", () => {
+  assert.ok(published("fix", "a\n    &#64;x").refusal?.includes("indented"));
+  assert.ok(published("fix", "a `b\nc` \\(").refusal?.includes("never closed"));
+});
+
+// The checks read the decoded text too (a second reading): an invisible character decoded is a break, an issue behind a reference is announced.
+test("a decoded invisible character in front of an at sign is read as a break: the mention is refused", () => {
+  const body = "`x&#x200B;&#64;octocat`";
+  assert.ok(prTextProblems({ title: "t", body }, OR).some((p) => p.includes("mentions")));
+});
+test("an issue closed through a character reference inside code is announced", () => {
+  assert.deepEqual(closedIssues({ title: "t", body: "`Fixes &#35;12`" }), ["#12"]);
+});

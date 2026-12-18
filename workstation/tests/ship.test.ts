@@ -654,6 +654,16 @@ test("an editor that hands the file back unchanged (code without -w) leaves the 
   assert.ok(!ran(ctx, "create"));
 });
 
+test("an editor that changes nothing leaves the state of the choice as it was: the mechanical text taken stays taken, and is not offered again", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  // Refused proposal: options are edit, mechanical, stop. Take the mechanical text (options: use, edit, stop), edit with an editor that
+  // changes nothing, then answer 3: stop. If the unchanged text reset the choice, 3 would offer the mechanical text again, 1 would use it and the last 1 would sign.
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [2, 2, 3, 1, 1] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create"));
+});
+
 test("a long neutralized text is shown whole before the question, and gh gets exactly what was shown", async () => {
   chain(["T-1.1", "a.txt"]);
   const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);

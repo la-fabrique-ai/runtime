@@ -97,12 +97,17 @@ const SECRETS: [string, RegExp][] = [
 // doubles each such backslash (`\\(` shows `\(`) and writes the ampersand that
 // opens a reference as `&amp;` (`&amp;commat;` shows `&commat;`). GitHub then
 // shows exactly what is written, and the checks read what is published.
-// Inside a code span or a fenced block GitHub decodes nothing: they are left
-// as they are. Where forge cannot say as CommonMark does where a code span
-// begins and ends, or what GitHub makes of the text (a backtick never closed on
+// Inside code GitHub decodes nothing, and forge recognizes code under TWO forms
+// only (decision of the human, T-60: no chase after the CommonMark rules):
+// (i) a fenced block whose opening and closing fences both begin in column 0,
+// outside any list or quote; (ii) a passage between backticks on ONE line that
+// holds no link or image syntax (`](`, `][`, a reference definition) and that
+// no link left open on the line before. Anything else is refused, with the
+// fragment, and no answer lets it pass: an indented fence, a block in a list or
+// a quote, a backtick on a line that carries a link, a backtick never closed on
 // its line, a block never closed, raw HTML, a backslash before a backtick or a
-// pipe, a `$` next to a change, an indented line), it refuses, with the
-// fragment, and no answer lets it pass.
+// pipe, a `$` next to a change, an indented line. Refusing a legitimate text
+// is accepted; publishing a text GitHub reads otherwise is not.
 // The title is not markdown: GitHub shows it as it is written (the backticks
 // only give it a code style), decoding nothing, so it is left untouched and
 // checked as written. Equivalence with GitHub rests on the CommonMark rules
@@ -114,17 +119,33 @@ const PUNCT = /[!-/:-@[-`{-~]/;
 const REF_START = /^&(?:#(?:[0-9]|[xX][0-9a-fA-F])|[A-Za-z])/;
 const OPEN_FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 
+// Link or image syntax on a line: the destination and the title of a link are
+// read by GitHub as they are written, backticks included.
+const LINK_SYNTAX = /\]\s*[(\[]|^ {0,3}\[[^\]]*\]:/;
+// A link whose destination or title is still open at the end of the line, or a
+// definition whose title is: the next line may hold the rest of it.
+function leavesLinkOpen(line: string): boolean {
+  const k = line.lastIndexOf("](");
+  if (k >= 0 && !line.slice(k + 2).includes(")")) return true;
+  if (/^ {0,3}\[[^\]]*\]:/.test(line)) {
+    const q = (c: string) => line.split(c).length - 1;
+    return q('"') % 2 === 1 || q("'") % 2 === 1 || q("(") !== q(")");
+  }
+  return false;
+}
+
 function fragment(line: string, at: number): string {
   return printable(line.slice(Math.max(0, at - 25), at + 35));
 }
 
 // One line outside a code block.
-function neutralizeLine(line: string): { out: string; count: number; refusal: string | null } {
+function neutralizeLine(line: string, linkOpen: boolean): { out: string; count: number; refusal: string | null } {
   let out = "", count = 0, i = 0;
   const refuse = (why: string, at: number) => ({ out: line, count: 0, refusal: `${why} «${fragment(line, at)}»` });
   while (i < line.length) {
     const c = line[i];
     if (c === "`") {
+      if (linkOpen || LINK_SYNTAX.test(line)) return refuse("a backtick on a line that holds a link, forge cannot tell where GitHub reads code", i);
       let n = 1;
       while (line[i + n] === "`") n++;
       // The closing run has exactly as many backticks.
@@ -167,26 +188,31 @@ export function neutralizePrText(t: PrText): Neutralized {
   const out: string[] = [];
   let count = 0;
   let fence: { ch: string; len: number; at: number } | null = null;
+  let linkOpen = false;
   for (const [k, line] of lines.entries()) {
     const where = `body line ${k + 1}:`;
     if (fence) {
+      // Only a closing fence in column 0 is read: an indented one may close the block for GitHub where forge sees code.
+      const re = (sp: string) => new RegExp(`^${sp}${fence!.ch === "`" ? "`" : "~"}{${fence!.len},}[ \\t]*$`);
+      if (re(" {1,3}").test(line)) return { text: t, count: 0, refusal: `${where} an indented closing fence, forge cannot tell where the code block ends «${fragment(line, 0)}»` };
       out.push(line);
-      const close = new RegExp(`^ {0,3}${fence.ch === "`" ? "`" : "~"}{${fence.len},}[ \\t]*$`);
-      if (close.test(line)) fence = null;
+      if (re("").test(line)) fence = null;
       continue;
     }
     const m = OPEN_FENCE.exec(line);
     // A backtick fence whose info string holds a backtick is an inline span, not a fence.
     if (m && !(m[2][0] === "`" && m[3].includes("`"))) {
-      // Only a fence at column 0 to 3 is read: in a quote, a list or indented, GitHub may end the block (or never open it) where forge would not.
-      if (!/^ {0,3}$/.test(m[1])) return { text: t, count: 0, refusal: `${where} a code block in a quote, a list or indented, forge cannot tell where it begins and ends «${fragment(line, 0)}»` };
+      // Only a fence in column 0 is read: in a quote, a list or indented, GitHub may end the block (or never open it) where forge would not.
+      if (m[1] !== "") return { text: t, count: 0, refusal: `${where} a code block in a quote, a list or indented, forge cannot tell where it begins and ends «${fragment(line, 0)}»` };
       if (/[\\&<]/.test(m[3])) return { text: t, count: 0, refusal: `${where} the info string of a code block holds a character GitHub may decode «${fragment(line, 0)}»` };
       fence = { ch: m[2][0], len: m[2].length, at: k };
       out.push(line);
       continue;
     }
-    const r = neutralizeLine(line);
+    const r = neutralizeLine(line, linkOpen);
     if (r.refusal) return { text: t, count: 0, refusal: `${where} ${r.refusal}` };
+    // A blank line ends the paragraph; a line with link syntax says itself whether the link stays open; any other line continues what was open.
+    linkOpen = line.trim() === "" ? false : LINK_SYNTAX.test(line) ? leavesLinkOpen(line) : linkOpen;
     out.push(r.out);
     count += r.count;
   }
@@ -220,6 +246,16 @@ function decodeOne(m: string): string {
 function decodeEscapes(s: string): string {
   return s.replace(ESCAPE, decodeOne);
 }
+// The readings of a text for the checks: as written, and as GitHub would show
+// it were the code forge recognizes read otherwise. A decoded invisible
+// character is read both removed (it joins what is around it) and as a space
+// (it separates it: `x&#x200B;&#64;octocat` is a mention once the invisible
+// character is only a break).
+function readings(text: string): string[] {
+  const decoded = printableText(decodeEscapes(text));
+  const spaced = decoded.replace(INVISIBLE, " ");
+  return [...new Set([text, stripInvisible(decoded), spaced])];
+}
 
 // Why `t` (neutralized and cleaned: the text that will be published) may not be
 // published; [] when it may. The size is checked first: the other checks are
@@ -232,9 +268,7 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   if (t.body.length > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
   const text = `${t.title}\n${t.body}`;
-  const views = [text];
-  const decoded = stripInvisible(printableText(decodeEscapes(text)));
-  if (decoded !== text) views.push(decoded);
+  const views = readings(text);
   const own = ownerRepo.toLowerCase();
   for (const v of views) {
     const mention = MENTION.exec(v);
@@ -261,9 +295,9 @@ const CLOSING = new RegExp(
   "gi",
 );
 
-// Read on the text that will be published (neutralized: `Fixes &#35;12` shows as written and closes nothing).
+// Read on the text that will be published and on its decoded readings: a `Fixes` written with a character reference inside code forge recognized is announced.
 export function closedIssues(t: PrText): string[] {
   const found = new Set<string>();
-  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
+  for (const v of readings(`${t.title}\n${t.body}`)) for (const m of v.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
   return [...found];
 }
