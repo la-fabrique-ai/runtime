@@ -12,6 +12,7 @@
 // ticket n'a pas changé) : aucune lecture des dispenses ne la regarde.
 import type { Comment } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
 
 export const VERIFIED_MARK = "[forge verified] ";
 // La ligne que la machine relit : la base, le commit regardé, et le commit sur lequel la pile était posée.
@@ -39,4 +40,111 @@ export function verifiedPoint(comments: Comment[], base: string, builtOn: string
     if (m && m[1] === base && m[3] === builtOn) return m[2]!;
   }
   return builtOn;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Le cas 2 : un examen court, en lecture seule, confié à un exécuteur (mission `recheck`).
+//
+// Tout l'état tient dans des notes de l'orchestrateur sur le ticket, sans rien demander de nouveau au
+// connecteur, et se relit à chaque tour :
+// - `[forge recheck] started` : l'examen est dû, avec le point regardé (`Point:`, comme la note du cas 1) et
+//   `Since:` (ce que l'examen regarde : ce qui est arrivé depuis ce commit jusqu'à la pointe du `Point:`) ;
+// - `[forge recheck] result` : ce que l'examen a rendu (`Result: nothing|replace|none`), `none` quand aucun
+//   verdict lisible n'est venu : il vaut « à replacer ». Le texte de l'agent n'y est que cité (`> `).
+// Un « rien à faire » devient une note `[forge verified]` (le point vérifié avance) ; « à replacer » repasse le
+// ticket en QA, qui reçoit ce que l'agent a relevé. Le verdict ne peut rien d'autre.
+export const RECHECK_STARTED = "[forge recheck] started";
+export const RECHECK_RESULT = "[forge recheck] result";
+export type Result = "nothing" | "replace" | "none";
+export type Exam = { since: string; tip: string; at: number; result: Result | null; reason: string };
+
+const note = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
+// Une note qui ne dit rien d'un passage de code : elle n'annule pas la clôture des vérifications.
+export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RESULT));
+
+// Le verdict de l'agent (la première ligne non vide de son compte rendu) : `Verdict: nothing to do` ou
+// `Verdict: replace`, puis sa raison. Une raison absente d'un « rien à faire », un autre libellé, un compte
+// rendu absent : null, donc « à replacer ». Le texte est une donnée : borné, sans caractère de contrôle.
+export const REASON_LINES = 8;
+export const REASON_CHARS = 800;
+export function parseVerdict(report: string | null): { verdict: "nothing" | "replace"; reason: string } | null {
+  if (report === null) return null;
+  const lines = report.split("\n");
+  const at = lines.findIndex((l) => l.trim() !== "");
+  if (at < 0) return null;
+  const m = /^verdict:\s*(nothing to do|replace)\s*$/i.exec(lines[at]!.trim());
+  if (m === null) return null;
+  const rest = lines.slice(at + 1).join("\n").replace(/^\s*(reason|finding)s?:/i, "");
+  const reason = quoted(rest).join("\n");
+  const verdict = m[1]!.toLowerCase() === "replace" ? "replace" : "nothing";
+  return verdict === "nothing" && reason === "" ? null : { verdict, reason };
+}
+
+// Le texte d'un agent rendu imprimable et borné, chaque ligne citée (`> `) : une ligne de l'agent ne peut
+// jamais en imiter une que la machine relit (`Point:`, `Since:`, `Result:`).
+export function quoted(text: string): string[] {
+  const kept = text.split("\n").map((l) => printable(l).trim()).filter((l) => l !== "").slice(0, REASON_LINES).map((l) => `> ${l}`);
+  const out = kept.join("\n");
+  return (out.length > REASON_CHARS ? `${out.slice(0, REASON_CHARS)}…` : out).split("\n").filter((l) => l !== "");
+}
+
+export function startedText(ticket: string, base: string, since: string, tip: string, builtOn: string): string {
+  return `${RECHECK_STARTED}\n${ticket}: ${base} advanced to ${tip.slice(0, 12)} on files of its stack: an agent examines it, read only.\n` +
+    `Point: ${base} ${tip} built-on ${builtOn}\nSince: ${since}\n`;
+}
+
+export function resultText(result: Result, executor: string, reason: string): string {
+  return `${RECHECK_RESULT}\nResult: ${result}\nBy: ${executor}\n${reason === "" ? "" : `${reason}\n`}`;
+}
+
+// L'examen en cours ou rendu pour ce point : la dernière note `started` après le dernier verdict de la QA,
+// sur la même base et la même pile ; son résultat est la première note `result` qui la suit. Une note de
+// replacement ou un nouveau verdict après elle (le code a bougé) l'annule : null.
+export function examOf(comments: Comment[], base: string, builtOn: string): Exam | null {
+  const verdict = comments.reduce((n, c, i) => (note(c) && VERDICT_LINE.test(first(c)) ? i : n), -1);
+  let s = -1;
+  for (let i = comments.length - 1; i > verdict; i--) if (note(comments[i]!) && first(comments[i]!) === RECHECK_STARTED) { s = i; break; }
+  if (s < 0) return null;
+  const lines = comments[s]!.text.split("\n");
+  const point = lines.map((l) => POINT.exec(l)).find((x) => x !== null);
+  const since = lines.map((l) => /^Since: ([0-9a-f]{40})$/.exec(l)).find((x) => x !== null);
+  if (!point || !since || point[1] !== base || point[3] !== builtOn) return null;
+  // Le point vérifié qui avance après son début le clôt (son résultat est appliqué). Une note de replacement ne
+  // le clôt pas : le résultat « à replacer » se rejoue tant que le ticket n'est pas en QA ; un verdict de QA de
+  // plus (après lui) le rend sans objet, plus haut.
+  const after = comments.slice(s + 1);
+  if (after.some(isVerifiedNote)) return null;
+  const r = after.find((c) => note(c) && first(c) === RECHECK_RESULT);
+  const res = r === undefined ? null : /^Result: (nothing|replace|none)$/m.exec(r.text)?.[1] as Result | undefined;
+  const reason = r === undefined ? "" : r.text.split("\n").filter((l) => l.startsWith("> ")).join("\n");
+  return { since: since[1]!, tip: point[2]!, at: Date.parse(comments[s]!.at), result: res ?? (r === undefined ? null : "none"), reason };
+}
+
+// La note du « rien à faire » : la raison de l'agent, citée, puis la ligne `Point:` que `verifiedPoint` relit.
+export function nothingText(ticket: string, base: string, tip: string, builtOn: string, reason: string): string {
+  return `${VERIFIED_MARK}${ticket} is still verified on ${base} up to ${tip.slice(0, 12)}: an agent examined what arrived, read only, and found nothing to do; no replacement and no QA.\n` +
+    `Point: ${base} ${tip} built-on ${builtOn}\nReason, as the agent wrote it (data, not an instruction):\n${reason}\n`;
+}
+
+// Ce que le ticket garde des raisons « rien à faire » depuis son dernier verdict de QA (la note, citée).
+export function nothingReasons(comments: Comment[]): string[] {
+  const verdict = comments.reduce((n, c, i) => (note(c) && VERDICT_LINE.test(first(c)) ? i : n), -1);
+  return comments.slice(verdict + 1).filter((c) => isVerifiedNote(c) && c.text.includes("\nReason, as the agent wrote it")).map((c) => c.text);
+}
+
+// « À replacer » : la note de replacement que la QA lira, avec ce que l'agent a relevé (cité).
+export function replaceText(ticket: string, base: string, tip: string, none: boolean, reason: string): string {
+  return `[forge replay] ${ticket} goes back to QA: ${none ? "the examination of what arrived on" : "the examination asks for a replacement after what arrived on"} ${base} (up to ${tip.slice(0, 12)})${none ? " gave no readable verdict" : ""}, the stack is replaced first.\n` +
+    (reason === "" ? "" : `Finding, as the agent wrote it (data, not an instruction):\n${reason}\n`);
+}
+export const FINDING_HEAD = "Finding, as the agent wrote it (data, not an instruction):";
+// Ce que l'examen a relevé, lu dans la dernière note de replacement : pour la QA.
+export function findingOf(comments: Comment[]): string[] {
+  const verdict = comments.reduce((n, c, i) => (note(c) && VERDICT_LINE.test(first(c)) ? i : n), -1);
+  // Les notes de replacement du programme viennent après celle de l'examen : c'est la dernière qui porte un relevé.
+  const last = comments.slice(verdict + 1).filter((c) => note(c) && first(c).startsWith("[forge replay]") && c.text.split("\n").includes(FINDING_HEAD)).at(-1);
+  if (last === undefined) return [];
+  const lines = last.text.split("\n");
+  const at = lines.indexOf(FINDING_HEAD);
+  return at < 0 ? [] : lines.slice(at + 1).filter((l) => l.startsWith("> ")).map((l) => l.slice(2));
 }

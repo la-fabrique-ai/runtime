@@ -67,7 +67,7 @@ export interface IssueSummary extends OnHost {
   phase?: string;
 }
 
-export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }
+export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
 export interface SubtaskCounts { ready: number; inDev: number; done: number; cancelled: number }
 
 /** One member of a host's team (`status`): the control container (its Pilot) or an executor, with what it holds. */
