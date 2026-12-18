@@ -232,11 +232,15 @@ test("projects are the checkout's hosts, read at once, a silent one listed with 
   r.put("settings", { forge: r.path("bin", "forge"), hosts: [{ host: "forge-local", name: "Atelier" }] });
   writeFileSync(r.path("forge-dev", "offline"), "");
   r.put("forge-local/tickets", { problems: [], tickets: [line("T-3", "dev")] });
-  assert.deepEqual((await r.action("projects.list", {})).data, [
+  const projects = (await r.action("projects.list", {})).data as { forge?: { host: string | null } }[];
+  // The commit and date of the two sides come with a host that answered; the fake host does not say its own.
+  assert.deepEqual(projects.map(({ forge, ...rest }) => rest), [
     { host: "forge-dev", name: "forge-dev", reachable: true, error: "L’hôte du runtime ne répond pas." },
     { host: "forge-local", name: "Atelier", reachable: true },
   ]);
-  assert.deepEqual(r.calls().map((c) => [c.host, c.verb]).sort(), [["forge-dev", "status"], ["forge-local", "status"]]);
+  assert.equal(projects[0]!.forge, undefined);
+  assert.equal(projects[1]!.forge!.host, null);
+  assert.deepEqual(r.calls().filter((c) => c.verb !== "hello").map((c) => [c.host, c.verb]).sort(), [["forge-dev", "status"], ["forge-local", "status"]]);
   assert.equal((await r.action("issues.list", { host: "forge-local" })).data[0].host, "forge-local");
   assert.match((await r.action("issues.list", { host: "forge-dev" })).error.message, /ne répond pas/);
   assert.deepEqual(await runtime(t, []).action("projects.list", {}), { data: [] });
@@ -496,7 +500,7 @@ test("pilot-not-told: the Pilot is started, then the same gesture replayed once 
   r.put("ticket.retry", [notTold, told({ already: true })]);
   assert.deepEqual(await r.action("tickets.retry", { issueKey: "T-3" }), { data: null });
   // The host is found first (one status), as for any action that names none.
-  assert.deepEqual(r.calls().filter((c) => c.verb !== "status").map((c) => [c.verb, c.params]), [["ticket.retry", { id: "T-3" }], ["pilot.start", {}], ["ticket.retry", { id: "T-3" }]]);
+  assert.deepEqual(r.calls().filter((c) => c.verb !== "status" && c.verb !== "hello").map((c) => [c.verb, c.params]), [["ticket.retry", { id: "T-3" }], ["pilot.start", {}], ["ticket.retry", { id: "T-3" }]]);
 });
 
 test("pilot-not-told whose replay is refused stays a success, the missed notice in its warnings, with no third call", async (t) => {
@@ -505,7 +509,7 @@ test("pilot-not-told whose replay is refused stays a success, the missed notice 
   const reply = await r.action("tickets.retry", { issueKey: "T-3" });
   assert.equal(reply.data, null);
   assert.deepEqual(reply.warnings.map((w: any) => w.code), ["pilot-not-told"]);
-  assert.equal(r.calls().filter((c) => c.verb !== "status").length, 3);
+  assert.equal(r.calls().filter((c) => c.verb !== "status" && c.verb !== "hello").length, 3);
 });
 
 test("a warning of a gesture's answer comes back in the engine's reply", async (t) => {

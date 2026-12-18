@@ -146,6 +146,7 @@ Ship
 
 Machines
   hosts [--json]                    The forge hosts of this computer and their project, without connecting
+  --version [--host <name>]         The commit and date of this computer's forge and of each host's
   remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what

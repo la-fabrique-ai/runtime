@@ -8,6 +8,7 @@ import { repoRoot } from "../../services/install/paths.ts";
 import { hostImages, imageDecision, imageName, runSetup } from "../../services/install/host-steps.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
 import { closeAdminConnections } from "../../services/host/admin-connection.ts";
+import { askHello, ownStamp, stampText } from "../../services/host/capability.ts";
 import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
@@ -121,6 +122,9 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   const lines = [head && head === old
     ? `${host.name}: forge ${short(head)}, already up to date`
     : `${host.name}: forge ${short(old)} → ${short(head || undefined)}`];
+  // Le commit et la date des deux côtés, tels que `hello` les rend : ce que l'hôte dit de lui, pas ce que ce poste a noté.
+  const said = await askHello(ctx, host);
+  lines.push(`this machine: forge ${stampText(await ownStamp(ctx, checkout))}; ${host.name}: ${said.state === "answered" ? `forge ${stampText(said.stamp)}` : "does not say its version yet"}`);
   const whole = host.kind === "cloud" ? resumeCommand(host) : `forge install --host ${host.name}`;
   // Ce qui reste à faire : un seul `forge install`, avec toutes ses raisons, en bloc final.
   const todo: NextAction[] = [];

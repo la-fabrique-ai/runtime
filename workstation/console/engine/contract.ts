@@ -12,6 +12,8 @@ export interface Project {
   reachable: boolean;
   /** The reason forge gave for failing to read the team during discovery. */
   error?: string;
+  /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
+  forge?: { workstation: string; host: string | null };
 }
 
 interface OnHost {

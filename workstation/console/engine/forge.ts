@@ -13,6 +13,7 @@ import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/re
 import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
+import { ownStamp, stampText } from "../../src/services/host/capability.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
@@ -56,10 +57,20 @@ export function isHostAlias(value: unknown): value is string {
 /** The hosts of this checkout (hosts.json), each read by `status`, all at once (§4 of the design). */
 export async function projects(names: Map<string, string>): Promise<Project[]> {
   const hosts = loadHosts().map((h) => h.name);
+  const mine = stampText(await ownStamp(createContext()));
   return Promise.all(hosts.map(async (host) => {
+    // The commit and date of both sides, as `hello` says them: an older host says none, and that is no failure.
+    const forge = async (): Promise<Project["forge"]> => {
+      try {
+        const { data } = await call(host, "hello", {});
+        return { workstation: mine, host: stampText({ commit: data.commit, date: data.commitDate ?? null }) };
+      } catch {
+        return { workstation: mine, host: null };
+      }
+    };
     try {
       await call(host, "status", {});
-      return { host, name: names.get(host) ?? host, reachable: true };
+      return { host, name: names.get(host) ?? host, reachable: true, forge: await forge() };
     } catch (error) {
       // A host that does not answer stays selectable: its reason goes with it.
       return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message };
