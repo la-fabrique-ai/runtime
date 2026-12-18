@@ -482,8 +482,10 @@ The orchestrator holds this, not a model's judgement. It checks the form of a "f
 `équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's reports written since the code last changed for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
 and a request opens for you, `[forge checks] Required checks not done:` with the
 missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
-them, this once: the answer is written in the ticket, and the ticket goes to
-`human-review` without another QA. This holds for a verdict kept for you too (a
+them: the answer is written in the ticket, and the ticket goes to
+`human-review` without another QA. A dispense holds until an agent next runs a
+dev or rebase mission on the ticket (a fix included); a replay of the stack by
+the program, without conflict, does not end it. This holds for a verdict kept for you too (a
 `ko` with no defect named, or a second `ko` in a row): the dispense lets it in,
 no QA runs again and no fix is created. Any other answer runs the QA again with it,
 and a partial `Dispense:` stays for that run. Only your answer to this request
@@ -514,8 +516,8 @@ show it). Treat the Pilot's `done` as its word, not as forge's check.
 
 The Pilot may rewrite the spec after its approval, and forge refuses nothing
 there. When a written spec removes a required check or weakens it (`équipe` or
-`QA` to `humain`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
-naming each line, and the review report puts it first under `Needs your attention`.
+`QA` to `humain`, `humain` to `équipe` or `QA`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
+naming each line (the old role and the new one; when the text changes with it, the old text and the new side by side), and the review report puts it first under `Needs your attention`.
 Written while the ticket is already in `human-review` or `pr-review`, the note also
 rewrites the filed report with the line added there, so the report you read is never older than the spec.
 Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.

@@ -124,7 +124,7 @@ export function dispensedBy(requests: Request[]): { all: boolean; ids: Set<strin
   const ids = new Set<string>();
   let all = false;
   for (const r of requests) {
-    if (r.answer === null || !isChecksRequest(r)) continue;
+    if (r.answer == null || !isChecksRequest(r)) continue;
     for (const line of r.answer.split(/\r?\n/)) {
       const m = /^Dispense:\s*(.+?)\s*$/i.exec(line.trim());
       if (!m) continue;
@@ -235,7 +235,7 @@ export function dispensedChecks(spec: string | null, comments: Comment[], reques
 export function checksRequestText(missing: RequiredCheck[], back: { ids: string[]; why: string } | null = null): string {
   return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}`).join("\n")}\n\n` +
     (back === null ? "" : `Back: ${back.ids.join(", ")} was dispensed or proved before the code changed (${back.why}), so it is asked again.\n\n`) +
-    "Answer `Dispense: V1` (the ids, or `Dispense: all`) to go on without them, this once; any other answer runs the QA again with it.";
+    "Answer `Dispense: V1` (the ids, or `Dispense: all`) to go on without them; the dispense holds until an agent next runs a dev or rebase mission on the ticket (a replay by the program without conflict does not end it); any other answer runs the QA again with it.";
 }
 
 // Les preuves de l'humain : la note de l'orchestrateur à l'entrée en human-review,
@@ -275,18 +275,20 @@ export function proofsPlan(spec: string | null, comments: Comment[], runs: Run[]
 }
 
 // La trace d'une spec écrite qui retire une vérification exigée ou l'affaiblit
-// (équipe ou QA vers humain, QA vers équipe) : forge ne refuse rien, il écrit au ticket une note
+// (équipe ou QA vers humain, humain vers équipe ou QA, QA vers équipe) : forge ne refuse rien, il écrit au ticket une note
 // `[forge checks] spec changed:` aux lignes nommées, que le compte rendu de
 // relecture met en tête. Un texte réécrit sous le même identifiant se signale aussi. Un ajout ou un durcissement ne se signale pas.
 export const SPEC_CHANGED_LINE = "[forge checks] spec changed:";
+// Qui prouve, du plus exigeant au moins : un rôle qui descend d'un cran est un affaiblissement.
+// `humain` vers `équipe` ou `QA` aussi : la preuve sort de la liste de l'humain, et la ligne `done` d'un exécuteur la satisfait.
+const weaker = (from: Who, to: Who): boolean => (from !== "humain" && to === "humain") || (from === "humain" && to !== "humain") || (from === "QA" && to === "équipe");
 export function weakenedChecks(before: string | null, after: string | null): string[] {
   const next = new Map(requiredChecks(after).map((c) => [c.id, c]));
   const out: string[] = [];
   for (const c of requiredChecks(before)) {
     const n = next.get(c.id);
     if (n === undefined) out.push(`${c.id} removed (was [${c.who}] ${c.text})`);
-    else if (c.who !== "humain" && n.who === "humain") out.push(`${c.id} weakened: [${c.who}] to [humain] (${c.text})`);
-    else if (c.who === "QA" && n.who === "équipe") out.push(`${c.id} weakened: [QA] to [équipe] (${c.text})`);
+    else if (weaker(c.who, n.who)) out.push(`${c.id} weakened: [${c.who}] to [${n.who}] (${c.text})${c.text === n.text ? "" : ` (now ${n.text})`}`);
     else if (c.text !== n.text) out.push(`${c.id} reworded: (was ${c.text}) (now ${n.text})`);
   }
   return out;

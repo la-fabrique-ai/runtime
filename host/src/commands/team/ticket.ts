@@ -38,7 +38,8 @@ function requestsOf(id: string, t: unknown): Request[] {
   const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null &&
     text(r.text) && text(r.at) && textOrNull(r.answer) && textOrNull(r.answeredAt) && textOrNull(r.context) && textOrNull(r.subtask));
   if (!readable) throw new ForgeError(`${id}: the control's reply has no readable requests: the waived checks cannot be read`);
-  return list as Request[];
+  // `answer` absent vaut `null` : une demande sans réponse, jamais une réponse.
+  return (list as Request[]).map((r) => ({ ...r, answer: r.answer ?? null }));
 }
 function runsOf(id: string, t: unknown): Run[] {
   const list = (t as { runs?: unknown }).runs;
