@@ -54,12 +54,15 @@ function studio(over: Record<string, unknown> = {}): { send: typeof fetch; seen:
   return { send, seen };
 }
 
-function fakeHost(studioLink: unknown = null): { rules: ExecRule[]; written: unknown[] } {
+const hello = (capabilities: string[]): ExecRule => ({ match: "'forge-host' 'rpc'", stdout: `${JSON.stringify({ v: 1, ok: true, data: { protocol: 1, commit: "a".repeat(40), verbs: [], capabilities } })}\n` });
+
+function fakeHost(studioLink: unknown = null, capabilities: string[] = ["studio.write", "studio.organisation"]): { rules: ExecRule[]; written: unknown[] } {
   const written: unknown[] = [];
   const project = { repositories: { web: { repo: "o/web", deployKey: false, base: null } }, executors: { count: 1, memory: null }, control: { memory: null } };
   return {
     written,
     rules: [
+      hello(capabilities),
       { match: "'project-read'", stdout: `${JSON.stringify({ version: 1, project, studio: studioLink })}\n` },
       { match: "'studio-write'", stdout: `${JSON.stringify({ version: 1, connected: true })}\n`, respond: (o) => { written.push(JSON.parse(o?.input ?? "null")); } },
     ],
@@ -120,12 +123,9 @@ test("a Studio from before organisations connects as before, with no organisatio
   assert.equal("organisation" in (h.written[0] as object), false);
 });
 
-test("an older host that refuses the organisation gets the bridge without it, and the human is told", async () => {
-  const h = fakeHost();
-  // The exact refusal of a host from before organisations (released, so frozen).
-  const older = { match: "'studio-write'", input: '"organisation"', code: 1,
-    stderr: "forge team studio-write reads {origin, backlog, epic, repository, token} or {remove: true} as JSON on stdin\n" };
-  const ctx = fakeContext({ rules: [older, ...h.rules], answers: ["https://studio.example", TOKEN, 1] });
+test("a host without the organisation capability gets the bridge without it, and the human is told", async () => {
+  const h = fakeHost(null, ["studio.write"]);
+  const ctx = fakeContext({ rules: h.rules, answers: ["https://studio.example", TOKEN, 1] });
   assert.equal(await run(ctx, studio(ORG_ME("acme")).send), 0);
   assert.deepEqual(h.written, [{ origin: "https://studio.example", backlog: "PLAN", epic: "PLAN-2", repository: "web", token: TOKEN }]);
   assert.ok(ctx.err_lines.some((l) => l.includes("forge update")));
@@ -144,4 +144,15 @@ test("only an HTTPS origin is kept from what is pasted", () => {
   assert.equal(originOf(" https://Studio.example/backlogs/PLAN?x=1 "), "https://studio.example");
   assert.equal(originOf("http://studio.example"), null);
   assert.equal(originOf("https://u:p@studio.example"), null);
+});
+
+test("a host without the capability is refused before any question, and nothing is written (rule 5)", async () => {
+  for (const capabilities of [[], ["something.else"]]) {
+    const h = fakeHost(null, capabilities);
+    const ups: string[] = [];
+    const ctx = fakeContext({ rules: h.rules, answers: [] });
+    await assert.rejects(run(ctx, studio().send, ups), /does not have the Studio bridge.*forge update/);
+    assert.deepEqual(h.written, []);
+    assert.deepEqual(ups, []);
+  }
 });
