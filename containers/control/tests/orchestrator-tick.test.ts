@@ -129,10 +129,14 @@ class FakeHost implements HostApi {
     return null;
   }
   // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
+  failNotify: HostError | null = null;
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
   // Faux : la ligne n'est pas tapée (`told` faux) tant que `typed` est faux.
   typed = true;
   async notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
+    // Comme l'hôte : au plus 50 identifiants par ligne, refusés sinon (HostError).
+    if (subtasks.length > 50) throw new HostError("tell: subtasks must be up to 50 sub-task ids");
+    if (this.failNotify) throw this.failNotify;
     this.notices.push({ to, what, ticket, subtasks });
     return this.typed;
   }
@@ -2679,6 +2683,30 @@ test("a review deposited during a replacement is created when the replacement en
   await turn({ tickets, host, cursor });
   assert.equal((await fixesOf(tickets)).length, 1);
   assert.equal(host.notices.length, 1);
+});
+
+test("a review of more than 50 fixes wakes the Pilot in batches of at most 50, none lost", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  const fixes = Array.from({ length: 120 }, (_, i) => ({ fixes: "T-2.1", title: `T fix ${i}`, text: `fix ${i}` }));
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 120);
+  assert.deepEqual(host.notices.map((n) => n.subtasks.length), [50, 50, 20]);
+  assert.equal(new Set(host.notices.flatMap((n) => n.subtasks)).size, 120);
+});
+
+test("a host that refuses the wake-up is not swallowed: the error is raised after every batch was tried, and the fixes stay created once", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await tickets.setTicketStatus({ id: "T-2", status: "dev" });
+  host.failNotify = new HostError("tell: refused");
+  await deposit(tickets);
+  const problems = await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 1);
+  assert.ok(JSON.stringify(problems).includes("tell: refused"), JSON.stringify(problems));
+  host.failNotify = null;
+  await turn({ tickets, host, cursor });
+  assert.equal((await fixesOf(tickets)).length, 1);
 });
 
 test("a QA under way when the review arrives is told to stop, keeps its grace, then is released and the fixes are created", async () => {

@@ -1964,6 +1964,33 @@ test("tell: an accepted tell is journaled like the other verbs that act (who, wh
   assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
 });
 
+test("tell: a tell that typed nothing is not journaled ok: refused, with the reason (a state, rule 3)", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, held());
+  const before = d.journal.entries().length;
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  const added = d.journal.entries().slice(before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].outcome, "refused");
+  assert.match(added[0].error ?? "", /does not hold the QA/);
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+// Un `tell` au Pilote (fixes-created, returned) : l'issue réelle de la ligne, pas « mis en file » (règle 3).
+for (const what of ["fixes-created", "returned"] as const) {
+  test(`tell ${what}: with an absent Pilot nothing is typed, told is false and the journal says refused with the reason`, async () => {
+    setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+    const before = d.journal.entries().length;
+    const reply = await call(CONTROL, { op: "tell", to: "pilot", what, ticket: "T-2", subtasks: what === "fixes-created" ? ["T-2.3"] : [] });
+    assert.deepEqual(reply, { ok: true, told: false });
+    const added = d.journal.entries().slice(before);
+    assert.equal(added.length, 1);
+    assert.equal(added[0].outcome, "refused");
+    assert.match(added[0].error ?? "", /Pilot was not told/);
+    assert.equal(joined().some((c) => c.includes("send --json")), false);
+  });
+}
+
 
 // --------------------------------------------------------------- le verrou git orphelin (T-44)
 

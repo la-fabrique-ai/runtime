@@ -620,6 +620,10 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
     const out = await run(d, caller, req);
     if (out.quiet) return out.reply(0);
     // `done` a écrit sa ligne lui-même, dans la file d'`exclusive()`.
+    if (out.skipped !== undefined) {
+      const id = d.journal.append(entryFields(caller, req, "refused", out.skipped), d.now()).id;
+      return out.reply(id);
+    }
     const id = out.entry?.id ?? d.journal.append({ ...entryFields(caller, req, "ok", null), ...(out.note !== undefined && { summary: out.note }) }, d.now()).id;
     return out.reply(id);
   } catch (e) {
@@ -664,8 +668,19 @@ function entryFields(
 // Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
 // tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
 let pilotNotices: Promise<unknown> = Promise.resolve();
-function notifyPilot(ctx: Context, line: string): void {
-  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
+// Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
+type PilotOutcome = { told: true } | { told: false; why: string };
+function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
+  const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
+    try {
+      const r = await tellPilot(ctx, line);
+      return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };
+    } catch (e) {
+      return { told: false, why: `the Pilot was not told: ${e instanceof ForgeError ? e.message : "internal error"}` };
+    }
+  });
+  pilotNotices = outcome;
+  return outcome;
 }
 
 // Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
@@ -685,7 +700,8 @@ export const returnedNotice = (ticket: string): string =>
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
-type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string };
+// `skipped` : le geste n'a rien fait (un `tell` qui n'a rien tapé) ; le journal le dit `refused`, avec cette raison.
+type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string; skipped?: string };
 
 const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
 const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
@@ -737,10 +753,13 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "tell": {
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
+      let why = "";
       try {
         if (req.what === "fixes-created" || req.what === "returned") {
-          notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
-          told = true;
+          // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          if (o.told) told = true;
+          else why = o.why;
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
@@ -755,9 +774,11 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
+        why = e.message;
       }
-      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
-      return { reply: () => ({ ok: true, told }) };
+      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session. Une ligne
+      // qui n'a rien tapé n'est pas `ok` au journal : `refused`, avec la raison ; la réponse reste ok.
+      return { reply: () => ({ ok: true, told }), ...(told ? {} : { skipped: why }) };
     }
     case "usage": {
       requireExecutor(req.executor);
@@ -817,7 +838,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
       if (r.outcome === "written") {
         const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
-        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
       }
       return { reply: () => ({ ok: true, ...r }) };
     }

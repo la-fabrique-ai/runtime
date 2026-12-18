@@ -65,6 +65,9 @@ type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merge
 // constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
 const QA_STOP_GRACE_MS = 5 * 60_000;
 
+// La limite de l'hôte (`tell`, container-api/missions.ts) : au plus 50 identifiants par ligne.
+const TELL_SUBTASKS_MAX = 50;
+
 // Créer les correctifs de revues déposées (T-26) : forge agit seul, une fois par revue (elle est
 // marquée créée), le ticket repasse `dev`, et le Pilote est réveillé sur ce qui a été créé pour le
 // dire à l'humain. Le réveil est au mieux : un Pilote absent ne défait rien.
@@ -76,11 +79,20 @@ async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, 
     now = { ...now, status: "dev" };
   }
   if (ids.length === 0) return;
-  try {
-    await host.notify("pilot", "fixes-created", ticket.id, [...new Set(ids)]);
-  } catch (e) {
-    if (!(e instanceof HostError)) throw e;
+  // L'hôte refuse plus de TELL_SUBTASKS_MAX identifiants par ligne : par lots, tous. Un lot refusé
+  // n'empêche pas les suivants ; la première erreur de l'hôte est rendue à la fin, jamais avalée
+  // (les correctifs sont créés et leurs revues marquées : seul le réveil est à dire manqué).
+  const unique = [...new Set(ids)];
+  let failed: HostError | null = null;
+  for (let i = 0; i < unique.length; i += TELL_SUBTASKS_MAX) {
+    try {
+      await host.notify("pilot", "fixes-created", ticket.id, unique.slice(i, i + TELL_SUBTASKS_MAX));
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      failed ??= e;
+    }
   }
+  if (failed !== null) throw failed;
 }
 
 // Le curseur dans un fichier : `<after>`, puis les ids de `seen` séparés par
