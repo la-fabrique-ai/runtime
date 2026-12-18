@@ -117,7 +117,9 @@ export class Daemon {
     if (now - this.lastTick > 3 * ALIVE_MS) this.lastTalk = now;
     this.lastTick = now;
     if (this.readPid()?.token !== this.host.token) { this.stop(); return "stopped"; } // another engine replaced this one
-    for (const name of readdirSync(this.dir)) {
+    let names: string[];
+    try { names = readdirSync(this.dir); } catch { this.stop(); return "stopped"; } // the folder is gone: nobody can talk to this engine
+    for (const name of names) {
       if (!/^(beat|res)-/.test(name)) continue;
       let at: number;
       try {
@@ -168,6 +170,8 @@ export async function serve(dir: string, handle: Handler): Promise<void> {
   const watcher = existsSync(dir) ? watch(dir, () => daemon.scan()) : null;
   daemon.tick();
   daemon.scan();
+  // A stop asked from outside (a new engine finding this one silent): the folder is freed first.
+  process.once("SIGTERM", () => { daemon.stop(); process.exit(0); });
   await new Promise<void>((done) => {
     const timer = setInterval(() => {
       daemon.scan(); // the watch can miss one; this is its net
