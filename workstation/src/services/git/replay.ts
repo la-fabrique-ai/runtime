@@ -1,15 +1,17 @@
 // Replays a task's commits in a temporary worktree of the developer's clone,
 // signs them with the developer's own git configuration, and pushes
-// agent/<task> to GitHub. The developer's checkout is never touched. A push
-// never forces, but a rewrite (a branch the cascade rebased), of a branch of
-// the ticket being shipped only, under a lease on the exact commit the last
+// agent/<task> to GitHub. The developer's checkout is never touched. Signing
+// and pushing are two steps: signStack signs every branch of the ship in one
+// run (nothing leaves the clone), pushSigned then pushes what was signed. A
+// push never forces, but a rewrite (a branch the cascade rebased), of a branch
+// of the ticket being shipped only, under a lease on the exact commit the last
 // ship pushed: if GitHub's branch moved, it is refused.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { shippedRef, shortRef, type TaskPlan } from "./ship-plan.ts";
+import { githubRef, shippedRef, shortRef, type TaskPlan } from "./ship-plan.ts";
 
 // No hook runs in or around the temporary worktree: its tree is the agent's.
 // A relative core.hooksPath (.githooks, husky's .husky/_) resolves inside it,
@@ -32,14 +34,16 @@ const gitAttach = (ctx: Context, argv: string[]) => ctx.attach(argv, { env: LFS_
 export type SpecFile = { ticket: string; path: string; text: string };
 
 // A replay that stopped, with what forge knows: `conflict` (the pick left
-// unmerged files), or `signature` (the pick or the commit failed otherwise, in
-// practice git could not sign). Said apart from the message, which is not read.
+// unmerged files), `empty` (the pick left nothing to commit: the target
+// already has the changes), or `signature` (the pick failed with changes ready
+// to commit, in practice git could not sign). Said apart from the message,
+// which is not read.
 export class ReplayStop extends ForgeError {
-  kind: "conflict" | "signature" | "after-push";
+  kind: "conflict" | "empty" | "signature" | "after-push";
   branch: string;
   commit: string | null;
   files: string[];
-  constructor(message: string, kind: "conflict" | "signature" | "after-push", branch: string, commit: string | null, files: string[]) {
+  constructor(message: string, kind: "conflict" | "empty" | "signature" | "after-push", branch: string, commit: string | null, files: string[]) {
     super(message);
     this.kind = kind;
     this.branch = branch;
@@ -73,11 +77,15 @@ export async function findReplayConflict(ctx: Context, root: string, plans: Task
     for (const c of plan.commits) {
       const m = await gitExec(ctx, gitIn(root, "merge-tree", "--write-tree", "--name-only", `--merge-base=${c}^`, at, c));
       const [tree, ...rest] = m.stdout.split("\n");
+      // Only an output that starts with a tree id is merge-tree's answer. An
+      // older git (2.40 to 2.44, Ubuntu 24.04's 2.43 checked) refuses a tree as
+      // a side with the same exit 1 and no output: that is "I do not know".
+      if (!/^[0-9a-f]{40,64}$/.test(tree)) return null; // Not decidable here: the replay decides.
       if (m.code === 1) {
         const files = rest.slice(0, rest.indexOf("") < 0 ? rest.length : rest.indexOf("")).filter(Boolean);
         return { branch, commit: c, files };
       }
-      if (m.code !== 0 || !/^[0-9a-f]{40,64}$/.test(tree)) return null; // Not decidable here: the replay decides.
+      if (m.code !== 0) return null;
       at = tree;
     }
     results.set(branch, at);
@@ -85,27 +93,48 @@ export async function findReplayConflict(ctx: Context, root: string, plans: Task
   return null;
 }
 
+// What a signed branch of this ship is: the commit its replay ended on, in the
+// clone's object store only (no ref, nothing on GitHub).
+export type SignedTips = Map<string, string>;
+
 // `ticket`: the ticket being shipped and its branches, the only ones a rewrite
 // may replace. `spec`: for the top branch, the spec to commit on top of it,
 // unless the file already holds that exact text.
-export async function replayAndPush(
-  ctx: Context, root: string, plan: TaskPlan,
-  opts: { sign: boolean; ticket?: { id: string; branches: string[] }; spec?: SpecFile },
-): Promise<"pushed" | "nothing"> {
+type ReplayOpts = { sign: boolean; ticket?: { id: string; branches: string[] }; spec?: SpecFile };
+
+// Replays and signs every plan of the ship, bottom first, before anything
+// leaves the clone: the signing key is asked in one run, and a failure leaves
+// GitHub as it was. A branch on one replayed in this run goes onto that one's
+// signed tip, which GitHub does not have yet. The result holds a tip for each
+// branch that has something to push. `spec` goes on the last plan.
+export async function signStack(ctx: Context, root: string, plans: TaskPlan[], opts: ReplayOpts): Promise<SignedTips> {
+  const tips: SignedTips = new Map();
+  for (const [i, plan] of plans.entries()) {
+    const spec = i === plans.length - 1 ? opts.spec : undefined;
+    const tip = await signOne(ctx, root, plan, { ...opts, spec }, tips);
+    if (tip !== null) tips.set(`agent/${plan.task}`, tip);
+  }
+  return tips;
+}
+
+async function signOne(ctx: Context, root: string, plan: TaskPlan, opts: ReplayOpts, tips: SignedTips): Promise<string | null> {
   const branch = `agent/${plan.task}`;
   if (plan.rewrite) {
     if (!opts.ticket) throw new ForgeError(`${branch} was rewritten by a cascade: forge ship <ticket> replaces it`);
     if (!opts.ticket.branches.includes(branch)) throw new ForgeError(`${branch} is not a branch of ${opts.ticket.id}: not forced`);
     if (plan.lease === null) throw new ForgeError(`${branch}: no lease on GitHub's branch: not forced`);
   } else if (plan.commits.length === 0 && (!opts.spec || await specUnchanged(ctx, root, plan.onto, opts.spec))) {
-    return "nothing";
+    return null;
   }
 
   // onto is a merge-base SHA or a full ref name, the latter read exactly: a
   // missing ref (origin/agent/<below> not fetched, a base gone) must not fall
-  // back to a tag of that name.
+  // back to a tag of that name. The branch below, signed in this run, is not
+  // on GitHub yet: its signed tip is what this one goes onto.
   let start = plan.onto;
-  if (!/^[0-9a-f]{40,64}$/.test(start)) {
+  const below = tips.get(plan.prBase);
+  if (below !== undefined && plan.onto === githubRef(plan.prBase)) start = below;
+  else if (!/^[0-9a-f]{40,64}$/.test(start)) {
     const r = await gitExec(ctx, gitIn(root, "show-ref", "--verify", "--hash", plan.onto));
     if (r.code !== 0) throw new ForgeError(`agent/${plan.task}: ${shortRef(plan.onto)} is not in this clone`);
     start = r.stdout.trim();
@@ -113,10 +142,9 @@ export async function replayAndPush(
 
   const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "forge-ship-")), "wt");
   // Ctrl-C is the natural way out of a signing prompt (a terminal pinentry, a
-  // touch on a hardware key) and of an SSH key's touch at the push: a no-op
-  // handler keeps node alive, so the signal still reaches git and ssh (same
-  // process group), which exit non-zero, and the abort and cleanup below run
-  // instead of leaking the worktree.
+  // touch on a hardware key): a no-op handler keeps node alive, so the signal
+  // still reaches git (same process group), which exits non-zero, and the
+  // abort and cleanup below run instead of leaking the worktree.
   const ignoreSigint = () => {};
   process.on("SIGINT", ignoreSigint);
   try {
@@ -125,7 +153,7 @@ export async function replayAndPush(
     // attach, not exec: a signing key may need a terminal pinentry or a touch
     // on a hardware key, which only an inherited terminal can show.
     // --allow-empty keeps an originally empty commit; a commit that becomes
-    // empty on `onto` still stops like a conflict.
+    // empty on `onto` still stops, as `empty`.
     // The advice texts tell how to continue a pick in a worktree about to be deleted.
     if (plan.commits.length > 0) {
       const code = await gitAttach(ctx, gitIn(tmp,
@@ -135,13 +163,33 @@ export async function replayAndPush(
       if (code !== 0) throw await stoppedAt(ctx, tmp, plan);
     }
     if (opts.spec) await commitSpec(ctx, tmp, branch, opts.spec, opts.sign);
+    const head = await mustSucceed("git rev-parse", gitExec(ctx, gitIn(tmp, "rev-parse", "HEAD")));
+    return head.stdout.trim();
+  } finally {
+    // --force only discards the temporary worktree, which may be mid cherry-pick.
+    const removed = await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
+    fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+    // Never a repository-wide prune: it would also drop the developer's other worktrees.
+    if (removed.code !== 0) await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
+    process.off("SIGINT", ignoreSigint);
+  }
+}
 
-    // The push's output is captured to read a rejection: an SSH key's touch
-    // prompt would go unseen, so this line says what is waiting. A rewrite
-    // goes under the lease, never a bare --force.
+// Pushes the signed tip of `plan` to GitHub, under its lease when it is a
+// rewrite, and records what was pushed (the lease of the next rewrite).
+export async function pushSigned(
+  ctx: Context, root: string, plan: TaskPlan, tip: string, opts: { ticket?: { id: string } },
+): Promise<void> {
+  const branch = `agent/${plan.task}`;
+  // The push's output is captured to read a rejection: an SSH key's touch
+  // prompt would go unseen, so this line says what is waiting. Ctrl-C is held
+  // as for the signing: git and ssh get it, node stays to say what happened.
+  const ignoreSigint = () => {};
+  process.on("SIGINT", ignoreSigint);
+  try {
     ctx.out(`Pushing ${branch}${plan.rewrite ? " (rewritten)" : ""}…`);
     const lease = plan.rewrite ? [`--force-with-lease=refs/heads/${branch}:${plan.lease}`] : [];
-    const push = await gitExec(ctx, gitIn(tmp, "push", ...lease, "origin", `HEAD:refs/heads/${branch}`));
+    const push = await gitExec(ctx, gitIn(root, "push", ...lease, "origin", `${tip}:refs/heads/${branch}`));
     if (push.code !== 0) {
       if (plan.rewrite && /\[rejected\][^\n]*\((stale info|fetch first|non-fast-forward)\)/.test(push.stderr)) {
         throw new ForgeError(`GitHub's ${branch} moved since the last ship: nothing was overwritten. ` +
@@ -151,23 +199,25 @@ export async function replayAndPush(
         ? `GitHub's ${branch} moved since the fetch: run forge ship again.`
         : `git push failed: ${push.stderr.trim() || push.stdout.trim()}`);
     }
-    // What this clone pushed: the lease of the next rewrite. The push is done:
-    // a failure here still left the branch on GitHub, and says so.
+    // The push is done: a failure here still left the branch on GitHub, and says so.
     try {
-      const pushed = await mustSucceed("git rev-parse", gitExec(ctx, gitIn(tmp, "rev-parse", "HEAD")));
-      await mustSucceed("record the ship", gitExec(ctx, gitIn(root, "update-ref", shippedRef(plan.task), pushed.stdout.trim())));
+      await mustSucceed("record the ship", gitExec(ctx, gitIn(root, "update-ref", shippedRef(plan.task), tip)));
     } catch (e) {
       throw new ReplayStop(`${branch} was pushed, but this clone could not record it: ${e instanceof Error ? e.message : String(e)}`, "after-push", branch, null, []);
     }
-    return "pushed";
   } finally {
-    // --force only discards the temporary worktree, which may be mid cherry-pick.
-    const removed = await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
-    fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
-    // Never a repository-wide prune: it would also drop the developer's other worktrees.
-    if (removed.code !== 0) await gitExec(ctx, gitIn(root, "worktree", "remove", "--force", tmp));
     process.off("SIGINT", ignoreSigint);
   }
+}
+
+// One branch, signed then pushed: the composition of the two steps, for a
+// ship of one branch.
+export async function replayAndPush(ctx: Context, root: string, plan: TaskPlan, opts: ReplayOpts): Promise<"pushed" | "nothing"> {
+  const tips = await signStack(ctx, root, [plan], opts);
+  const tip = tips.get(`agent/${plan.task}`);
+  if (tip === undefined) return "nothing";
+  await pushSigned(ctx, root, plan, tip, { ...(opts.ticket ? { ticket: opts.ticket } : {}) });
+  return "pushed";
 }
 
 // The spec file at `at` (a full ref or a commit) already holds `spec.text`.
@@ -223,10 +273,16 @@ async function stoppedAt(ctx: Context, tmp: string, plan: TaskPlan): Promise<Rep
   }
   const unmerged = await gitExec(ctx, gitIn(tmp, "diff", "--name-only", "--diff-filter=U"));
   const files = unmerged.code === 0 ? unmerged.stdout.split("\n").filter(Boolean) : [];
+  // No conflict and nothing staged: the pick has nothing to commit. Staged
+  // changes and no commit: git could not make it (the signature).
+  const staged = files.length > 0 ? null : await gitExec(ctx, gitIn(tmp, "diff", "--cached", "--quiet"));
   await gitExec(ctx, gitIn(tmp, "cherry-pick", "--abort"));
   const branch = `agent/${plan.task}`;
   const where = `${branch}: replaying ${what} onto ${shortRef(plan.onto)}`;
-  return files.length > 0
-    ? new ReplayStop(`${where} stopped on a conflict in ${files.slice(0, 5).map(printable).join(", ")}`, "conflict", branch, commit, files)
+  if (files.length > 0) {
+    return new ReplayStop(`${where} stopped on a conflict in ${files.slice(0, 5).map(printable).join(", ")}`, "conflict", branch, commit, files);
+  }
+  return staged?.code === 0
+    ? new ReplayStop(`${where} stopped: it becomes empty there, its changes are already in it; nothing was signed for it`, "empty", branch, commit, [])
     : new ReplayStop(`${where} stopped: git did not make the commit (the signing failed?), no conflict`, "signature", branch, commit, []);
 }
