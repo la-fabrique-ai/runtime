@@ -84,6 +84,17 @@ export function applyReview(tickets: Connector, ticket: Ticket, review: Review, 
   return run;
 }
 
+// La cible `fixes` de chaque élément : null (transverse), ou l'id d'une sous-tâche du ticket. Une
+// cible annulée reste permise (décision 46, dite dans le ticket) ; une cible inconnue ne l'est pas.
+function targetError(subtasks: Subtask[], fixes: { fixes: string | null }[]): string | null {
+  for (const [i, f] of fixes.entries()) {
+    if (f.fixes === null) continue;
+    if (!/^[A-Za-z0-9.-]{1,40}$/.test(f.fixes)) return `fix ${i + 1} names something that is not a sub-task id`;
+    if (!subtasks.some((s) => s.id === f.fixes)) return `fix ${i + 1} names ${f.fixes}, which is not a sub-task of the ticket`;
+  }
+  return null;
+}
+
 async function applyLocked(tickets: Connector, ticket: Ticket, original: Review, closed?: Closed[]): Promise<string[]> {
   const ids: string[] = [];
   const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
@@ -91,7 +102,10 @@ async function applyLocked(tickets: Connector, ticket: Ticket, original: Review,
   if (fresh?.created) return fresh.created;
   if (fresh?.refused) throw new RuleError(`review ${original.id} of ${ticket.id} was refused: ${fresh.refused}`);
   const review = fresh ?? original;
-  const bad = reviewBoundsError(review.fixes);
+  // Les bornes du dépôt, puis la cible de chaque élément : une forme invalide ou une sous-tâche
+  // que le ticket n'a pas se refuse comme une borne (jamais une sous-tâche transverse en silence).
+  const known = await tickets.listSubtasks({ ticket: ticket.id });
+  const bad = reviewBoundsError(review.fixes) ?? targetError(known, review.fixes);
   if (bad !== null) {
     await tickets.addComment({ ticket: ticket.id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(review.id, bad) });
     throw new RuleError(`review ${review.id} of ${ticket.id} is refused, nothing was created: ${bad}`);

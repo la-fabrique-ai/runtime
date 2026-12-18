@@ -32,7 +32,7 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, FIX_TITLE_MAX, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, FIX_TITLE_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -1450,25 +1450,22 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   });
   // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
-  // Le commentaire de la revue porte tous les textes : un plafond pour l'ensemble, pas seulement pour chacun.
-  if (Buffer.byteLength(body, "utf8") > REVIEW_COMMENT_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_COMMENT_MAX} bytes`);
+  // Une seule borne de taille, celle du dépôt partagé avec applyReview : la liste, les titres, les textes
+  // et le commentaire écrit (son en-tête compris).
+  const tooBig = reviewBoundsError(items);
+  if (tooBig !== null) throw new ChannelError(`create-fixes: ${tooBig}`);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
   let review = known.find((r) => r.created === null && !r.refused && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
     const written = receivedText(items);
-    const size = Buffer.byteLength(written, "utf8");
-    if (size > REVIEW_COMMENT_MAX) {
-      throw new ChannelError(`create-fixes: the review is ${size} bytes once written in the ticket, at most ${REVIEW_COMMENT_MAX}: send fewer or shorter fixes`);
-    }
     const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: written });
     // Un adaptateur qui ne garde pas le commentaire tel quel perd la revue : on le dit
     // au lieu de répondre `pending` (docs/connector.md).
     const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
-      // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas.
-      try {
-        await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
-      } catch {}
+      // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas. Si la
+      // marque échoue, l'échec remonte (la note reste en attente, rien n'est créé par ce canal).
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };
