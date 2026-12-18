@@ -26,7 +26,7 @@ A change to a critical file is said in the report and needs a human review.
     envelope, the results, the Pilot's checks).
   - `src/container-api/`: the contract between the host and the containers (missions, the reserved
     channel's address).
-  - `src/safe-text/`: text that crosses a boundary (`validate`, `printable`, `shell`).
+  - `src/safe-text/`: text that crosses a boundary (`validate`, `printable`, `shell`, `pr-text`).
   - `src/system/`: `context`, `ipv4`, `table`, `prompt`.
   - `src/studio-http.ts`: Le Studio's HTTP client (provisional).
 - The domain side:

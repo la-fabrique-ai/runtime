@@ -42,6 +42,7 @@ import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
 import { tellPilot } from "../services/sessions/pilot.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { cleanPrText, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
@@ -680,8 +681,6 @@ export function checkCovered(qa: QaReport, tip: string | null, branch: string): 
 // de `forge ship` ; l'hôte ne juge ni la langue ni le contenu. Un ko n'en porte
 // aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, `handBack` le
 // vérifie au done contre la pile de la mission (`ships`) ; l'orchestrateur le revérifie à la réception.
-const PR_TITLE_MAX = 200;
-const PR_BODY_MAX = 20_000;
 const PR_TEXTS_MAX = 50;
 function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[]): PrText[] {
   if (verdict === "ko") {
@@ -700,16 +699,22 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (!isSubtaskId(subtask) || subtask.slice(0, subtask.indexOf(".")) !== ticket) throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
     if (seen.has(subtask)) throw new ForgeError(`done: ${where}: ${subtask} has two texts: the QA of the ticket gives one`);
     seen.add(subtask);
-    if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    if (typeof title !== "string" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    if (typeof body !== "string") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    // The text `forge ship` will read: cleaned as it cleans it (control and invisible characters
+    // removed), then counted in code points as it counts. A title that cleans to nothing is
+    // refused here, with the reason, not found empty at ship.
+    const clean = cleanPrText({ title, body });
+    if (clean.title === "") throw new ForgeError(`done: ${where}.title is empty once its control and invisible characters are removed: write a visible title`);
     // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
-    if (/^\s*(#|title:)/i.test(title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
-    if (isEmptyTitle(title)) throw new ForgeError(`done: ${where}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
-    if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
-    checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
-    if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
-    if ([...body].length > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
-    checkText(body, PR_BODY_MAX * 4, `${where}.body`, secrets);
-    return { subtask, title, body };
+    if (isEmptyTitle(clean.title)) throw new ForgeError(`done: ${where}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
+    if (/^\s*(#|title:)/i.test(clean.title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
+    if (prLength(clean.title) > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
+    checkText(clean.title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
+    if (clean.body === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    if (prLength(clean.body) > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
+    checkText(clean.body, PR_BODY_MAX * 4, `${where}.body`, secrets);
+    return { subtask, title: clean.title, body: clean.body };
   });
 }
 
