@@ -125,10 +125,23 @@ concerns starts at once. Briefs reads the folders and their tickets at each
 visit, and the files and texts of a folder only the first time (a folder
 deposited from here reads its own).
 
-**What a read costs.** The engine reads over one SSH session per host (`forge-host rpc --session`), kept open and
-closed by itself when nothing is read for a while; the reads of a page go together over it. Writes, and the
-commands that need your SSH agent, each have their own connection, as before. A host whose forge does not know
-the session is read as before, one request per read ([reading](reading.md), « Cost of a call, and the session »).
+**The engine that stays open.** The console starts one engine when it opens and keeps talking to it as long as it is
+open, instead of starting a program for each read. A Herdr App mod can run a program and read or write files, not talk
+to a running one, so the two sides talk through files in `<Herdr App home>/engine/` (private to you): the screen writes
+`req-<id>.json`, the engine answers `res-<id>.json`, with several requests in flight together
+(`workstation/console/engine/spool.ts` says the names and shapes; no port, no service, nothing to install). The engine is
+detached from the console, so nothing stops it with Herdr: it **stops by itself** when no copy of the screen has beaten
+for 20 seconds, and a console that opens while one is alive reuses it, never starting a second.
+
+**What a read costs.** The engine reads over one SSH session per host (`forge-host rpc --session`), now held for as long as
+the engine lives (it closes by itself when nothing is read for a while), and the reads of a page go together over it. Writes,
+and the commands that need your SSH agent, each have their own connection, as before. A host whose forge does not know the
+session is read as before, one request per read ([reading](reading.md), « Cost of a call, and the session »).
+
+**When the engine dies.** The screen sees its heartbeat stop and starts another, and says so once. A read that was in flight is
+read again. A write that the dead engine had taken is not sent again: it shows as of unknown result (the same as a write
+that timed out); one it never took goes to the next engine. If no engine can be started, the console reads one program per
+action as before, says so once, and tries again a little later.
 
 A ticket already opened shows its last reading at once, with a line saying how old
 it is and that the console is reading it again; a ticket never read shows its title,

@@ -52,7 +52,7 @@ function saveSnapshot(path: string, value: unknown): void {
   renameSync(tmp, path);
 }
 
-async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
+export async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
   try {
     // What this machine keeps: the settings (which host, which forge) and what it has seen.
     const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
@@ -345,7 +345,3 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
     return { error: { code, message } };
   }
 }
-
-const reply = await command(process.argv[2] as Action, process.argv[3]);
-console.log(JSON.stringify(reply));
-if ("error" in reply) process.exitCode = 1;

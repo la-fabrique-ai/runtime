@@ -1005,7 +1005,7 @@ reserved channel's client. One thing shortens it on the host, not visible to a c
   and `forge-host` loads the code of a verb when that verb is asked (a `hello` loads no ticket code).
 
 **A session** (`forge-host rpc --session`, optional: a host without it answers `Unknown option '--session'` and
-exits 1; a client without it never sends it). The console's engine keeps one SSH session per host and sends its
+exits 1; a client without it never sends it). The console's engine, which stays open as long as the console does ([console](console.md), « The engine that stays open »), keeps one SSH session per host and sends its
 reads over it, many at once, instead of one SSH channel and one `forge-host` per read; a write is never sent over
 it, and neither is a verb that needs the human's SSH agent (`pilot.open`: it forwards the agent for itself, on a
 connection of its own). One request per line on the input, **with an `id`** of 1 to 64 characters, one answer line
