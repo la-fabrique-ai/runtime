@@ -1057,7 +1057,9 @@ host; its temporary files are on your machine and are removed at the end. It rea
   given apart, then `--rounds` more (median, min, max), compared with the 300 ms of the page;
 - **at rest** (`--rest <seconds>`, 0 skips it): the programs the host starts per minute, from the `processes` counter of
   `/proc/stat` over that time, less what the counting itself starts. **Leave the console open on a ticket page, and
-  nothing else reading, while it runs**; run it again with the console closed to see the floor.
+  nothing else reading, while it runs**; run it again with the console closed to see the floor. The count is every program
+  the host starts, forge's or not: the output gives the host's load per core after the rest, and says when it is busy
+  (0.5 or more), because the executors' tests then drown the figure; measure the rest on a quiet host.
 
 Send back the whole output (or `--json`), with the host's load at the time (the executors' tests running or not).
 

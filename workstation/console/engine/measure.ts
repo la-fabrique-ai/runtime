@@ -115,6 +115,13 @@ function hostForks(host: string, seconds: number): number | null {
   return r.status === 0 && Number.isInteger(n) ? n : null;
 }
 
+/** The host's load per core, to say when the rest figure is drowned by other work (every program counts, forge's or not). */
+function hostLoad(host: string): number | null {
+  const r = spawnSync("ssh", ["-o", "BatchMode=yes", "--", host, "awk '{print $1}' /proc/loadavg; nproc"], { encoding: "utf8", timeout: 30_000 });
+  const [load, cores] = r.stdout.trim().split("\n").map(Number);
+  return r.status === 0 && load !== undefined && cores ? Math.round((load / cores) * 100) / 100 : null;
+}
+
 export async function measure(o: Options, say: (line: string) => void): Promise<Record<string, unknown> | string> {
   if (spawnSync("ssh", ["-o", "BatchMode=yes", "--", o.host, "true"], { timeout: 30_000 }).status !== 0) return `ssh ${o.host} true failed: the alias must connect without a question (open the shared connection first: forge connection open)`;
   const work = mkdtempSync(join(tmpdir(), "forge-measure-"));
@@ -155,12 +162,13 @@ export async function measure(o: Options, say: (line: string) => void): Promise<
       hotList.push((await spool.ask("issues.list", { host: o.host })).ms);
     }
 
-    let rest: number | null = null;
+    let rest: number | null = null, load: number | null = null;
     if (o.rest > 0) {
       say(`rest: counting the programs the host starts in ${o.rest} s (leave the console open on a ticket page; close the other readers)`);
       const floor = hostForks(o.host, 1);
       const counted = hostForks(o.host, o.rest);
       if (floor !== null && counted !== null) rest = perMinute(counted, o.rest, floor, 1);
+      load = hostLoad(o.host);
     }
     const hot = stats(hotPage);
     return {
@@ -169,7 +177,7 @@ export async function measure(o: Options, say: (line: string) => void): Promise<
       firstHotPage: Math.round(firstPage.ms), firstHotList: Math.round(firstHotList.ms),
       hotPage: hot, hotList: stats(hotList),
       withinBudget: hot.median <= BUDGET_MS,
-      programsPerMinuteAtRest: rest,
+      programsPerMinuteAtRest: rest, hostLoadPerCore: load,
     };
   } finally {
     spool.stop();
@@ -190,6 +198,7 @@ export function render(r: Record<string, unknown>): string {
     row("list, hot", s("hotList")),
     `budget: the hot page is ${r.withinBudget ? "within" : "OVER"} ${BUDGET_MS} ms`,
     `programs started on the host per minute at rest: ${r.programsPerMinuteAtRest === null ? "not measured" : String(r.programsPerMinuteAtRest)}`,
+    ...(r.hostLoadPerCore === null || r.hostLoadPerCore === undefined ? [] : [`host load per core after the rest: ${String(r.hostLoadPerCore)}${(r.hostLoadPerCore as number) >= 0.5 ? " (busy: the figure above counts every program of the host, the executors' tests included, so it says nothing of the console; measure on a quiet host)" : ""}`]),
   ].join("\n");
 }
 
