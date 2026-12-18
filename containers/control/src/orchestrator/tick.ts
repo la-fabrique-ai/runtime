@@ -29,7 +29,7 @@ import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
-import { examOf, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
+import { examOf, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -2384,7 +2384,8 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
         ex.mission = null;
         continue;
       }
-      const started = (await tickets.listComments({ ticket: m.ticket })).comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.split("\n", 1)[0] === RECHECK_STARTED).at(-1);
+      // Le délai court depuis le lancement (la note `running`), pas depuis l'échéance : un examen en file n'est pas en retard.
+      const started = (await tickets.listComments({ ticket: m.ticket })).comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && [RECHECK_STARTED, RECHECK_RUNNING].includes(c.text.split("\n", 1)[0]!)).at(-1);
       if (started !== undefined && t - Date.parse(started.at) > RECHECK_MAX_MS) {
         await noteResult(tickets, m.ticket, ex.name, "none", "");
         await releaseRun(tickets, host, report, ex.name, m.ticket);
@@ -2483,5 +2484,12 @@ async function launchRecheck(tickets: Connector, host: HostApi, to: string, e: D
     return false;
   }
   failed.succeeded(to);
+  // Le lancement, pour le délai de l'examen ; une note qui ne s'écrit pas retarde seulement le délai.
+  try {
+    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${RECHECK_RUNNING}\nBy: ${to}\n` });
+  } catch (err) {
+    if (!local(err)) throw err;
+    say(report, codeOf(err), `${q.ticket.id}: recheck: running note: ${message(err)}`);
+  }
   return true;
 }
