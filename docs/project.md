@@ -742,7 +742,11 @@ not have.
 
 A repository can be set so that the team publishes its own pull requests, with a
 GitHub App of your organisation. `forge project app-link`,
-`forge project app-key` and `forge project app-check` are its first steps (the link that creates the App, the App's key sent to the host, and the check that a repository is ready); the per-repository setting comes next. See
+`forge project app-key` and `forge project app-check` are its first steps (the link that creates the App, the App's key sent to the host, and the check that a repository is ready); then
+`forge project contributor <repository> on` sets a repository to it (refused, with cause and remedy,
+unless it is ready), `off` puts it back to delivery by you, and `forge project app-remove` erases the
+key and puts every repository back, after asking. The setting is the repository's `contributor` key (default
+false, written only by that command); `forge team status` names the repositories that have it. See
 [Contributor mode](contributor.md).
 
 ### The working clone

@@ -286,6 +286,10 @@ of that repository ([Previewing a ticket](preview.md#the-launch-list)), and its
   variables' verbs: the tab then shows the reason and writes nothing, and never
   the list of another repository.
 
+**Dépôt** lines (the facts of a forge's page) add *mode contributeur* for a
+repository in [contributor mode](contributor.md). The console only shows it: it
+is set and removed with `forge project contributor` and `forge project app-remove`.
+
 There is no preview of the project's base branch: what is previewed is a ticket,
 with the launch list of its repository.
 

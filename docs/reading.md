@@ -773,7 +773,7 @@ sets show as before.
 `forge team project-read`, without what a screen has no use for.
 
 ```json
-{"project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null}},
+{"project": {"repositories": {"web": {"repo": "acme/widgets", "deployKey": false, "base": null, "contributor": false}},
              "executors": {"count": 1, "memory": "4GiB", "kind": "container", "disk": null, "packages": []},
              "control": {"memory": "2GiB"}},
  "vm": false,
@@ -785,8 +785,10 @@ sets show as before.
 
 - `project`: `null` when the host has none (the verb answers without a
   project). A repository's `repo`, `deployKey` (a boolean: a key is declared,
-  never the key, its public half or its path) and `base` (the configured one,
-  `null` for the default branch); `executors.count`, `memory`, `kind`, `disk`
+  never the key, its public half or its path), `base` (the configured one,
+  `null` for the default branch) and `contributor` (a boolean: the repository is in
+  [contributor mode](contributor.md); optional, absent from a host older than the capability
+  `contributor.setting`, read as false); `executors.count`, `memory`, `kind`, `disk`
   and `packages`; `control.memory`. A size is `null` when the profile's limit
   applies. A host older than VM executors gives no `kind`, `disk` or `packages`: a project of containers.
 - `vm`: whether the host can start a VM executor (Incus's QEMU driver and
@@ -884,7 +886,7 @@ request is still validated and authorised as before.
   each novelty a machine may need to know before it sends: a new field of a
   verb, a new verb, a behaviour, or a command of the host outside the protocol
   (`forge-host team studio-write`, the capability `studio.write`, as long as the command
-  exists; `forge-host team relay-key`, the capability `contributor.relay-key`, the App's key on stdin; `forge-host team relay-ready`, the capability `contributor.relay-ready`, the readiness question: `{"repository","branch"?,"appId"?}` on stdin, one line `{version:1, ready, repository, branch, refusals:[{code, detail?, cause, remedy}]}`). Each is declared beside the code that carries it, in a
+  exists; `forge-host team relay-key`, the capability `contributor.relay-key`, the App's key on stdin; `forge-host team contributor`, the capability `contributor.setting`, the per-repository setting: `{"action":"on"|"off","repository":"<name>"}` or `{"action":"remove"}` on stdin, one line `{version:1, changed, contributor, repository, ready?, refusals?, blocked?}` (or `{version:1, removed:true, repositories}`), and `contributor` in `project-read`, `repositories` and `team status --json` (`contributor: [<names>]`, absent when none); `forge-host team relay-ready`, the capability `contributor.relay-ready`, the readiness question: `{"repository","branch"?,"appId"?}` on stdin, one line `{version:1, ready, repository, branch, refusals:[{code, detail?, cause, remedy}]}`). Each is declared beside the code that carries it, in a
   `<code>.capabilities.ts` of the host; `hello` assembles the list, and no file
   lists them all. No version number is kept in the repository: the order of two
   versions is read in git.

@@ -106,8 +106,13 @@ one of those places, it is said in the report and a human reviews it.
     The readiness check runs *in* the relay container: the App's token is made
     there and never leaves it, and the host accepts from it only a closed form
     (codes, never a text it would show).
+    The per-repository setting (`contributor` in the project) is written only by
+    `forge team contributor`, after the readiness check and with no human-delivered
+    ticket in `pr-review`; the project guide cannot set it, and removing the mode
+    erases the key (after asking, in `forge project app-remove`) while the
+    repositories go back to delivery by the human first.
     *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
-    `host/src/commands/team/relay-ready.ts`, `shared/src/contributor/ready.ts` and
+    `host/src/commands/team/relay-ready.ts`, `host/src/commands/team/contributor.ts`, `shared/src/contributor/ready.ts` and
     `relay-ready-main.ts` (what runs in the relay container),
     `host/src/services/egress/proxy.ts` (the fixed relay rule),
     `host/src/services/incus/objects.ts` (the relay's ACL and profile).
