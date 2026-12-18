@@ -250,6 +250,11 @@ string or `null` (not written yet).
 **Problem**: `{id, message}`, two strings: a ticket that could not be read,
 and why.
 
+> The replacement only when needed (T-56) adds nothing to the connector either: the
+> verified point and the examination are notes (`addComment`) the orchestrator reads
+> back, and the shared files come from the host. An adapter that knows nothing of
+> them works as before.
+
 > Required checks (#380) add nothing to the connector: the orchestrator reads the
 > spec (`readMission`), the reports (comments) and the requests it already keeps,
 > and opens a request with `openRequest`. An adapter that knows nothing of them
