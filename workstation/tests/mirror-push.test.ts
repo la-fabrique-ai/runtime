@@ -98,3 +98,8 @@ test("the reads and the push set the switches the security page lists: hooks, fs
   for (const g of gits) for (const k of ["core.fsmonitor=false", "core.askPass="]) assert.ok(g.includes(k), g);
   assert.ok(gits.filter((g) => g.includes(" fetch ") || g.includes("ls-remote --symref")).every((g) => g.includes("http.extraHeader=")));
 });
+
+test("a pushInsteadOf rule with an empty prefix covers every address, so it gets no push", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof \n" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
+});
