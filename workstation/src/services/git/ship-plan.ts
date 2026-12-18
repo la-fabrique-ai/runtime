@@ -70,7 +70,10 @@ export type TaskPlan = {
   // The commit GitHub's branch must still be at: the last ship's, recorded in
   // the clone, when it is what GitHub has. null: not a rewrite, or no lease.
   lease: string | null;
-  // A rewrite without a lease: the commits of GitHub's branch it would replace.
+  // A rewrite without a lease: the commits of GitHub's branch it would replace,
+  // all of them, never filtered for a patch-equivalent in the team's branch. They
+  // may be the team's own, shipped by another clone: forge cannot tell, so it
+  // treats them as someone else's and refuses to replace them (confirmRewrites).
   foreign: string[];
 };
 
@@ -136,7 +139,9 @@ export async function planTask(
     let foreign: string[] = [];
     if (lease === null) {
       // Beyond the last ship of this clone when GitHub's branch still holds it
-      // (what it pushed since is someone else's); else all it would replace.
+      // (what came since was not pushed by this clone); else every commit of
+      // GitHub's branch above the commit the rewrite goes onto, which is also
+      // what an earlier ship from another clone left there.
       const since = last !== null && await isAncestor(last, github!) ? last : ontoCommit;
       const replaced = await git("rev-list", "--reverse", own, ...(since ? [`^${since}`] : []));
       foreign = replaced === "" ? [] : replaced.split("\n");
