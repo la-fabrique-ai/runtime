@@ -43,7 +43,7 @@ function stripInvisible(s: string): string {
 // where the preview showed `&lt;file&gt;`. They are decoded once, before the
 // cleaning and every check, so that what is previewed, checked and published is
 // one text; a character reference that decodes again (`&amp;commat;` gives
-// `&commat;`) is then refused by DISGUISED like any other. Only these five,
+// `&commat;`) is then neutralized below like any other (it shows `&commat;`, as written). A `<file>` decoded here is raw HTML outside a code span: refused by neutralizePrText. Only these five,
 // never a numeric reference: `&#27;` stays text and never becomes a control
 // character (cleanPrText strips those anyway).
 const BASIC_ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&#39;": "'" };
@@ -76,16 +76,6 @@ const REFERENCE = new RegExp(
   "gi",
 );
 
-// Any character GitHub would decode before reading the text: a character
-// reference (numeric `&#64;`, hexadecimal `&#x40;`, named `&commat;`, `&sol;`,
-// `&period;`; the semicolon-less numeric forms too, an HTML parser reads them)
-// or a backslash before an ASCII punctuation character (`\#4`, `\@login`,
-// `\.`, `\/`). They would hide a mention, a reference or a github.com address
-// (in the text, in a markdown link destination, in an href) from the checks
-// above. They are refused rather than decoded: the checks cannot read what
-// GitHub shows if GitHub decodes more than they do, and no proposal needs them.
-const DISGUISED = /&#(?:\d+|x[0-9a-f]+)|&[a-z][a-z0-9]*;|\\[!-/:-@[-`{-~]/i;
-
 // The shapes of the secrets that most often end up in a text: refusing the
 // likely ones is the point, a scanner of the whole text is not.
 const SECRETS: [string, RegExp][] = [
@@ -99,80 +89,138 @@ const SECRETS: [string, RegExp][] = [
   ["a secret assignment", /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["']?[^\s"'`]{8,}/i],
 ];
 
-// What GitHub shows for the characters DISGUISED finds, read from left to right
-// in one pass (a reference that decodes to another one stays text:
-// `&amp;commat;` shows `&commat;`). Only what is certain is decoded: the
-// numeric references, and the named ones of the table (the punctuation a
-// pattern or a path is made of). A name outside it is `unreadable`: forge does
-// not guess what GitHub would show, so no answer of the human can let it pass.
-const ESCAPE = /\\[!-/:-@[-`{-~]|&#(?:\d+|x[0-9a-f]+);?|&[a-z][a-z0-9]*;/gi;
+// What GitHub does with the text, and what forge does about it (T-60, decision
+// of the human). The body is markdown: outside a code span GitHub decodes a
+// backslash before a punctuation character (`\(` shows `(`) and every character
+// reference (`&#64;`, `&commat;`), so a mention or a reference could hide in
+// them from the checks below. Forge writes nothing for GitHub to decode: it
+// doubles each such backslash (`\\(` shows `\(`) and writes the ampersand that
+// opens a reference as `&amp;` (`&amp;commat;` shows `&commat;`). GitHub then
+// shows exactly what is written, and the checks read what is published.
+// Inside a code span or a fenced block GitHub decodes nothing: they are left
+// as they are. Where forge cannot say as CommonMark does where a code span
+// begins and ends, or what GitHub makes of the text (a backtick never closed on
+// its line, a block never closed, raw HTML, a backslash before a backtick or a
+// pipe, a `$` next to a change, an indented line), it refuses, with the
+// fragment, and no answer lets it pass.
+// The title is not markdown: GitHub shows it as it is written (the backticks
+// only give it a code style), decoding nothing, so it is left untouched and
+// checked as written. Equivalence with GitHub rests on the CommonMark rules
+// (spec 0.31: backslash escapes, entity references, code spans, fenced code
+// blocks), not on a trial against github.com.
+export type Neutralized = { text: PrText; count: number; refusal: string | null };
+
+const PUNCT = /[!-/:-@[-`{-~]/;
+const REF_START = /^&(?:#(?:[0-9]|[xX][0-9a-fA-F])|[A-Za-z])/;
+const OPEN_FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
+
+function fragment(line: string, at: number): string {
+  return printable(line.slice(Math.max(0, at - 25), at + 35));
+}
+
+// One line outside a code block.
+function neutralizeLine(line: string): { out: string; count: number; refusal: string | null } {
+  let out = "", count = 0, i = 0;
+  const refuse = (why: string, at: number) => ({ out: line, count: 0, refusal: `${why} «${fragment(line, at)}»` });
+  while (i < line.length) {
+    const c = line[i];
+    if (c === "`") {
+      let n = 1;
+      while (line[i + n] === "`") n++;
+      // The closing run has exactly as many backticks.
+      let j = i + n, end = -1;
+      while (j < line.length) {
+        if (line[j] !== "`") { j++; continue; }
+        let m = 1;
+        while (line[j + m] === "`") m++;
+        if (m === n) { end = j + m; break; }
+        j += m;
+      }
+      if (end < 0) return refuse("a backtick is never closed on its line, forge cannot tell where the code ends", i);
+      out += line.slice(i, end);
+      i = end;
+    } else if (c === "\\") {
+      const next = line[i + 1];
+      if (next === "`" || next === "|") return refuse(`a backslash before ${next === "`" ? "a backtick" : "a pipe"}, forge cannot tell what GitHub makes of it`, i);
+      if (next !== undefined && PUNCT.test(next)) { out += "\\\\"; count++; } else out += c;
+      i++;
+    } else if (c === "&" && REF_START.test(line.slice(i, i + 4))) {
+      out += "&amp;";
+      count++;
+      i++;
+    } else if (c === "<" && /[A-Za-z/!?]/.test(line[i + 1] ?? "")) {
+      return refuse("raw HTML, forge cannot tell what GitHub makes of it", i);
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  if (count > 0 && line.includes("$")) return refuse("a $ next to a character forge would neutralize (GitHub may read a formula)", line.indexOf("$"));
+  if (count > 0 && /^(?: {4}|\t)/.test(line)) return refuse("an indented line that may be a code block", 0);
+  return { out, count, refusal: null };
+}
+
+export function neutralizePrText(t: PrText): Neutralized {
+  const lines = t.body.split("\n");
+  const out: string[] = [];
+  let count = 0;
+  let fence: { ch: string; len: number; at: number } | null = null;
+  for (const [k, line] of lines.entries()) {
+    const where = `body line ${k + 1}:`;
+    if (fence) {
+      out.push(line);
+      const close = new RegExp(`^[ \\t>]*${fence.ch === "`" ? "`" : "~"}{${fence.len},}[ \\t]*$`);
+      if (close.test(line)) fence = null;
+      continue;
+    }
+    const m = OPEN_FENCE.exec(line);
+    // A backtick fence whose info string holds a backtick is an inline span, not a fence; four spaces without a container is indented code.
+    if (m && !(m[2][0] === "`" && m[3].includes("`")) && !(!/[>\-*+\d]/.test(m[1]) && /^(?: {4}|\t)/.test(m[1]))) {
+      if (/[\\&<]/.test(m[3])) return { text: t, count: 0, refusal: `${where} the info string of a code block holds a character GitHub may decode «${fragment(line, 0)}»` };
+      fence = { ch: m[2][0], len: m[2].length, at: k };
+      out.push(line);
+      continue;
+    }
+    const r = neutralizeLine(line);
+    if (r.refusal) return { text: t, count: 0, refusal: `${where} ${r.refusal}` };
+    out.push(r.out);
+    count += r.count;
+  }
+  if (fence) return { text: t, count: 0, refusal: `body line ${fence.at + 1}: a code block is never closed «${fragment(lines[fence.at], 0)}»` };
+  return { text: { title: t.title, body: out.join("\n") }, count, refusal: null };
+}
+
+// What GitHub shows for a backslash or a character reference, read from left
+// to right in one pass (`&amp;commat;` shows `&commat;`). Only what is certain
+// is decoded, the numeric references of CommonMark (1 to 7 decimal or 1 to 6
+// hexadecimal digits and the semicolon) and the named ones of the table. Used
+// only as a second reading of the checks: a mention or a reference that would
+// show behind a decoded character, were forge's reading of the code spans
+// wrong, is refused too.
+const ESCAPE = /\\[!-/:-@[-`{-~]|&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});|&[a-z][a-z0-9]*;/gi;
 const NAMED: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", commat: "@", sol: "/", bsol: "\\", period: ".", num: "#",
   lpar: "(", rpar: ")", lsqb: "[", rsqb: "]", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}", ast: "*", lowbar: "_",
   colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
   grave: "`", vert: "|", verbar: "|", Hat: "^",
 };
-// CommonMark decodes a numeric reference only with 1 to 7 decimal or 1 to 6
-// hexadecimal digits AND the semicolon; otherwise GitHub shows it as written,
-// and what follows it is read as plain text (a mention, a reference). Forge
-// decodes exactly those, and treats any other numeric form as unreadable: it
-// has no yes, since the text forge would show is not the one GitHub shows.
-const NUMERIC_EXACT = /^&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});$/;
-function decodeOne(m: string): string | null {
+function decodeOne(m: string): string {
   if (m.startsWith("\\")) return m.slice(1);
   if (m.startsWith("&#")) {
-    if (!NUMERIC_EXACT.test(m)) return null;
     const hex = m[2] === "x" || m[2] === "X";
-    const cp = Number.parseInt(m.slice(hex ? 3 : 2).replace(/;$/, ""), hex ? 16 : 10);
-    // Not a control character (an HTML parser maps U+0080-U+009F to others), not a surrogate, not out of range.
-    if (!(cp >= 0x20 && cp <= 0x10FFFF) || (cp >= 0x7F && cp <= 0x9F) || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
-    const c = String.fromCodePoint(cp);
-    // An invisible character (a bidirectional mark, a zero-width one) is what cleanPrText strips from a literal text: an entity does not get it past that rule.
-    return stripInvisible(c) === c && c !== "\u2028" && c !== "\u2029" ? c : null;
+    const cp = Number.parseInt(m.slice(hex ? 3 : 2, -1), hex ? 16 : 10);
+    return cp >= 0x20 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;
   }
-  return NAMED[m.slice(1, -1)] ?? null;
+  return NAMED[m.slice(1, -1)] ?? m;
 }
-function decodeEscapes(s: string): { text: string; unreadable: string[] } {
-  const unreadable: string[] = [];
-  const text = s.replace(ESCAPE, (m) => {
-    const d = decodeOne(m);
-    if (d === null) { unreadable.push(m); return m; }
-    return d;
-  });
-  return { text, unreadable };
+function decodeEscapes(s: string): string {
+  return s.replace(ESCAPE, decodeOne);
 }
 
-// More than this many escaped characters cannot be checked by eye.
-const ESCAPES_SHOWN = 10;
-
-export type EscapeFragment = { where: string; written: string; shown: string };
-
-// Where each escaped character is, with the characters around it as written
-// and as GitHub shows them outside a code span (inside one GitHub shows the
-// text as written). The window never cuts an escape in two.
-export function escapeFragments(t: PrText): EscapeFragment[] {
-  const out: EscapeFragment[] = [];
-  const fields: [string, string][] = [["the title", t.title], ...t.body.split("\n").map((l, i): [string, string] => [`body line ${i + 1}`, l])];
-  for (const [where, line] of fields) {
-    const spans = [...line.matchAll(ESCAPE)].map((m) => [m.index, m.index + m[0].length] as const);
-    for (const [from, to] of spans) {
-      let a = Math.max(0, from - 20), b = Math.min(line.length, to + 20);
-      for (const [x, y] of spans) { if (a > x && a < y) a = x; if (b > x && b < y) b = y; }
-      const written = line.slice(a, b);
-      out.push({ where, written, shown: decodeEscapes(written).text });
-    }
-  }
-  return out;
-}
-
-// Why `t` (already cleaned) may not be published; [] when it may. The size is
-// checked first: the other checks are not run on a text out of bounds.
-// `allowEscapes`: the human saw every escaped character (escapeFragments) and
-// let this text pass. It lifts only the refusal of the escapes themselves, and
-// only when they are all readable and few: the text as GitHub shows it is then
-// checked as well, so what an escape hides (a mention, a reference, a secret)
-// is still refused. A recognised secret never has a yes.
-export function prTextProblems(t: PrText, ownerRepo: string, opts: { allowEscapes?: boolean } = {}): string[] {
+// Why `t` (neutralized and cleaned: the text that will be published) may not be
+// published; [] when it may. The size is checked first: the other checks are
+// not run on a text out of bounds.
+export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const out: string[] = [];
   if (t.title === "") out.push("the title is empty");
   if ([...t.title].length > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
@@ -181,16 +229,8 @@ export function prTextProblems(t: PrText, ownerRepo: string, opts: { allowEscape
   if (out.length > 0) return out;
   const text = `${t.title}\n${t.body}`;
   const views = [text];
-  if (DISGUISED.test(text)) {
-    if (!opts.allowEscapes) {
-      out.push("it writes a character as an HTML entity or behind a backslash escape: a mention or a reference could hide in it");
-    } else {
-      const d = decodeEscapes(text);
-      if (d.unreadable.length > 0) out.push(`it holds an HTML entity forge cannot read (${d.unreadable.slice(0, 3).join(", ")}): it cannot be let through`);
-      else if (escapeFragments(t).length > ESCAPES_SHOWN) out.push(`it writes more than ${ESCAPES_SHOWN} characters as an entity or behind a backslash: too many to check by eye`);
-      views.push(stripInvisible(printableText(d.text)));
-    }
-  }
+  const decoded = stripInvisible(printableText(decodeEscapes(text)));
+  if (decoded !== text) views.push(decoded);
   const own = ownerRepo.toLowerCase();
   for (const v of views) {
     const mention = MENTION.exec(v);
@@ -201,12 +241,6 @@ export function prTextProblems(t: PrText, ownerRepo: string, opts: { allowEscape
     for (const [what, re] of SECRETS) if (re.test(v)) out.push(`it holds what looks like a secret (${what})`);
   }
   return [...new Set(out)];
-}
-
-// Whether the only thing between `t` and publication is its escaped characters
-// and the human may be asked (a mention, a reference, a secret, a size: never).
-export function onlyEscapesRefuse(t: PrText, ownerRepo: string): boolean {
-  return DISGUISED.test(`${t.title}\n${t.body}`) && prTextProblems(t, ownerRepo).length === 1 && prTextProblems(t, ownerRepo, { allowEscapes: true }).length === 0;
 }
 
 // The issues of the repository itself that GitHub closes when the pull request
@@ -223,12 +257,9 @@ const CLOSING = new RegExp(
   "gi",
 );
 
-// Read on the text as written and on the text as GitHub shows it (`Fixes &#35;12`).
+// Read on the text that will be published (neutralized: `Fixes &#35;12` shows as written and closes nothing).
 export function closedIssues(t: PrText): string[] {
   const found = new Set<string>();
-  const raw = `${t.title}\n${t.body}`;
-  for (const v of [raw, stripInvisible(printableText(decodeEscapes(raw).text))]) {
-    for (const m of v.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
-  }
+  for (const m of `${t.title}\n${t.body}`.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
   return [...found];
 }

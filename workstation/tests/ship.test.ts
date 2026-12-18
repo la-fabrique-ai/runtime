@@ -601,28 +601,39 @@ test("a text that closes an issue by its full address says so too; another repos
   assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
 });
 
-test("a text refused only for an escaped character shows the fragment; a yes publishes exactly that text, a no nothing", async () => {
+// forge neutralizes what GitHub would decode: the human sees, and gh gets, the neutralized text, whole (rules 1 and 4).
+const publishedBody = (ctx: ReturnType<typeof teamContext>) => { const c = created(ctx, "agent/T-1.1")!; return c[c.indexOf("--body") + 1]; };
+const shownBody = (ctx: ReturnType<typeof teamContext>) => ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4)).join("\n");
+
+test("a backslash outside code is doubled, a reference is neutralized, code is left alone: what is shown is what gh gets, no question beyond the usual", async () => {
   chain(["T-1.1", "a.txt"]);
-  const body = "match src/\\(a|b\\)/*.ts";
+  const body = "match src/\\(a|b\\)/*.ts, `src/\\(a\\)`, &#64;x and &commat;y";
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
-  const no = teamContext({ rules, answers: [false, 3] });
-  await assert.rejects(ship(no), /nothing shipped/);
-  assert.ok(no.out_lines.some((l) => l.includes("written «") && l.includes("shown «") && l.includes("src/(a")), JSON.stringify(no.out_lines));
-  assert.ok(!ran(no, "create") && !ran(no, "cherry-pick") && onGithub("agent/T-1.1") === null);
-  const yes = teamContext({ rules, answers: [true, 1] });
-  assert.equal(await ship(yes), 0);
-  const c = created(yes, "agent/T-1.1")!;
-  assert.deepEqual([c[c.indexOf("--title") + 1], c[c.indexOf("--body") + 1]], ["feat: api", body]);
+  const ctx = teamContext({ rules, answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  const want = "match src/\\\\(a|b\\\\)/*.ts, `src/\\(a\\)`, &amp;#64;x and &amp;commat;y";
+  assert.equal(publishedBody(ctx), want);
+  assert.equal(shownBody(ctx), want);
+  assert.ok(!ctx.err_lines.some((l) => l.includes("Publish this text as it is")));
 });
 
-test("a mention or a secret behind an escape is never offered a yes", async () => {
+test("a text forge cannot read like GitHub (a backtick never closed) is refused with the fragment and has no yes; nothing is published", async () => {
   chain(["T-1.1", "a.txt"]);
-  for (const body of ["cc &#64;octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
-    // No confirm: the first answer is the menu (edit, mechanical, stop): stop.
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "see `src/\\(a")] }), creates("main", "agent/T-1.1", url(1))];
+  // Edit it, mechanical text, stop: no "open with this text" option.
+  const ctx = teamContext({ rules, answers: [3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused") && l.includes("src/")), JSON.stringify(ctx.out_lines));
+  assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null);
+});
+
+test("a mention or a secret behind an escape is not published: refused on the neutralized text", async () => {
+  chain(["T-1.1", "a.txt"]);
+  for (const body of ["cc \\@octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
+    // The menu is: edit, mechanical, stop.
     const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] })], answers: [3] });
     await assert.rejects(ship(ctx), /nothing shipped/);
-    assert.ok(!ctx.err_lines.some((l) => l.includes("Publish this text as it is")), body);
-    assert.ok(!ran(ctx, "create"));
+    assert.ok(!ran(ctx, "create"), body);
   }
 });
 
@@ -645,29 +656,32 @@ test("an editor that hands the file back unchanged (code without -w) leaves the 
   assert.ok(!ran(ctx, "create"));
 });
 
-test("a long text refused for an escape is shown whole before the question; the yes publishes only what was shown", async () => {
+test("a long neutralized text is shown whole before the question, and gh gets exactly what was shown", async () => {
   chain(["T-1.1", "a.txt"]);
   const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
   lines[55] = "match src/\\(a|b\\)/*.ts";
-  const body = lines.join("\n");
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
-  const ctx = teamContext({ rules, answers: [true, 1] });
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", lines.join("\n"))] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [1, 1] });
   assert.equal(await ship(ctx), 0);
-  const shown = ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4));
-  const c = created(ctx, "agent/T-1.1")!;
-  assert.deepEqual(c[c.indexOf("--body") + 1].split("\n"), shown.slice(0, 60));
+  assert.equal(publishedBody(ctx), shownBody(ctx));
+  assert.equal(shownBody(ctx).split("\n").length, 60);
   assert.ok(!ctx.out_lines.some((l) => l.includes("more lines")));
 });
 
-test("an issue closed behind an entity is announced before the yes question, and after a yes", async () => {
+test("an issue closed behind an entity closes nothing once neutralized; a plain one is announced", async () => {
   chain(["T-1.1", "a.txt"]);
-  const body = "match src/\\(a\\)\n\nFixes &#35;12";
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
-  const ctx = teamContext({ rules, answers: [true, 1] });
+  const rules = (b: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", b)] }), creates("main", "agent/T-1.1", url(1))];
+  const hidden = teamContext({ rules: rules("Fixes &#35;12"), answers: [1, 1] });
+  assert.equal(await ship(hidden), 0);
+  assert.ok(!hidden.out_lines.some((l) => l.includes("this text closes")));
+  assert.equal(publishedBody(hidden), "Fixes &amp;#35;12");
+});
+
+test("the mechanical text (commit subjects) is neutralized like a proposal: a subject with a backslash does not block the shipment", async () => {
+  chain(["T-1.1", "x\\(1\\).txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
   assert.equal(await ship(ctx), 0);
-  const at = ctx.out_lines.findIndex((l) => l.includes("this text closes #12"));
-  const ask = ctx.out_lines.findIndex((l) => l.includes("written «"));
-  assert.ok(at >= 0 && at < ask, JSON.stringify(ctx.out_lines));
+  assert.ok(publishedBody(ctx).includes("add x\\\\(1\\\\).txt"), publishedBody(ctx));
 });
 
 test("an edited text is checked again before it is published", async () => {

@@ -112,13 +112,13 @@ export function mergedElsewhere(pr: PrState, base: string): string {
 // that was not shown: without it, or with one that fails the checks, nothing is
 // created.
 export async function ensurePr(
-  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText, allowEscapes = false,
+  ctx: Context, root: string, ownerRepo: string, branch: string, base: string, proposed?: PrText,
 ): Promise<{ url: string; created: boolean }> {
   const { open } = await prState(ctx, root, ownerRepo, branch);
   if (open) return { url: open, created: false };
 
   if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
-  const problems = prTextProblems(proposed, ownerRepo, { allowEscapes });
+  const problems = prTextProblems(proposed, ownerRepo);
   if (problems.length > 0) throw new ForgeError(`the text of ${branch}'s pull request is refused (${problems[0]}): no PR opened`);
   const { title, body } = proposed;
   // No --fill: gh would derive its defaults from a LOCAL branch, which
@@ -146,8 +146,8 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 }
 
 // Replaces the title and body of an open pull request, once the human said yes.
-export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText, allowEscapes = false): Promise<void> {
-  const problems = prTextProblems(text, ownerRepo, { allowEscapes });
+export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
+  const problems = prTextProblems(text, ownerRepo);
   if (problems.length > 0) throw new ForgeError(`the text of ${url} is refused (${problems[0]}): the pull request keeps its text`);
   const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);

@@ -621,22 +621,30 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   edit**: a title over 200 characters or a body over 20000, a mention of an
   account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
   a github.com URL) and what looks like a secret are refused, and the
-  question then offers no way to publish it as it is. One refusal has a
-  question of its own: a character written as an HTML entity or behind a
-  backslash (a glob such as `src/\(a|b\)/*.ts` in a commit's subject, the
-  mechanical text included). `forge ship` prints each one with the characters
-  around it, as written and as GitHub would show it, and asks whether to
-  publish the text as it is; the answer is **no** by default, and a no
-  publishes nothing (the menu follows: edit it, the mechanical text, stop). The text is shown whole, never cut, before the question, and a closed issue is
-  announced before it too. A yes
-  publishes exactly that text and lifts only this refusal: the text as GitHub
-  shows it is checked too, so an entity or an escape that hides a mention, a
-  reference to another repository or a recognised secret is still refused with no
-  question, as are an entity forge cannot read (a numeric reference GitHub does not decode, that is
-  more than 7 decimal or 6 hexadecimal digits, or without its semicolon, included) and more than ten escaped
-  characters. Edit it says why when it gives nothing (no editor: `$VISUAL` and
-  `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the text
-  comes back unchanged, and says so) and, when your edited text is refused again, says why and
+  question then offers no way to publish it as it is. What GitHub would decode
+  is **neutralized by forge**, not refused (the body only; the title is not
+  markdown, GitHub shows it as written, so forge leaves it and checks it as
+  written). Outside a code span or a fenced block, a backslash before a
+  punctuation mark is doubled (`src/\(a|b\)/*.ts` is published as
+  `src/\\(a|b\\)/*.ts`, which GitHub shows as written) and an ampersand that
+  opens a character reference (`&#64;`, `&#x40;`, `&commat;`, with or without
+  the semicolon, of any length) is written as `&amp;`, so GitHub shows the
+  reference in letters instead of decoding it. Inside a code span or a fenced
+  block nothing is touched: GitHub decodes nothing there. The text shown to you
+  is the neutralized text, whole, never cut, the one that goes out, with a line
+  saying how many characters forge neutralized; you publish it by the usual
+  choice (open with this text, replace), nothing else, and there is no
+  "publish as it is" question. The checks (secret, mention, reference to
+  another repository, closed issues) read that published text, so a mention
+  hidden behind a backslash is still refused. Where forge cannot tell as
+  CommonMark does where code starts and ends (a backtick never closed on its
+  line, a code block never closed, raw HTML such as `<file>` outside code, a
+  backslash before a backtick or a pipe, a `$`, an indented line) it refuses,
+  shows the exact fragment, and no answer lets the text pass: edit it. The
+  mechanical text follows the same rule. A closed issue is
+  announced before the question, on the published text. Edit it says why when it gives nothing (no editor: `$VISUAL` and
+  `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the file is pre-filled and read back: the text
+  comes back unchanged, never empty, and says so) and, when your edited text is refused again, says why and
   shows the fragment. A text that closes an
   issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
   or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge

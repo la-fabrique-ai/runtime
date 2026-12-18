@@ -1,9 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrText, closedIssues, decodeBasicEntities, escapeFragments, onlyEscapesRefuse, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
+import { cleanPrText, closedIssues, decodeBasicEntities, neutralizePrText, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
 
 const OR = "acme/widgets";
-const problems = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR);
+// The text as forge publishes it: neutralized, then checked (a refusal of the neutralization is a problem too).
+const published = (title: string, body = "") => neutralizePrText(cleanPrText({ title, body }));
+const problems = (title: string, body = "") => {
+  const n = published(title, body);
+  return n.refusal ? [n.refusal] : prTextProblems(n.text, OR);
+};
 
 // The boundary (rule 1): a text from a container, published under the human's name. One case per way in.
 test("a plain text passes, and a reference to the repository itself", () => {
@@ -21,38 +26,6 @@ test("a mention after an underscore is refused, an e-mail address is not", () =>
 });
 test("a reference after an underscore is refused", () => {
   assert.equal(problems("fix", "_other/repo#4").length, 1);
-});
-test("an escaped or entity-encoded @ or # is refused", () => {
-  assert.equal(problems("fix", "see other/repo\\#4").length, 1);
-  assert.ok(problems("fix", "cc \\@octocat").some((p) => p.includes("escape")));
-  assert.equal(problems("fix", "cc &#64;octocat").length, 1);
-  assert.equal(problems("fix", "cc &#x40;octocat").length, 1);
-  assert.equal(problems("fix", "see other/repo&#35;4").length, 1);
-  assert.equal(problems("fix", "see other/repo&#x23;4").length, 1);
-});
-test("a mention whose first letter is a character reference is refused, in the title and in the body", () => {
-  assert.equal(problems("fix", "cc @&#111;ctocat").length, 1); // not a mention to the regex
-  assert.equal(problems("fix", "cc &#x6f;ctocat and &commat;x").length, 1);
-  assert.equal(problems("fix &#64;octocat").length, 1);
-});
-test("a disguised slash, digit or dot of a reference is refused, in the body", () => {
-  assert.equal(problems("fix", "see other&sol;repo#4").length, 1);
-  assert.equal(problems("fix", "see other&#47;repo#4").length, 1);
-  assert.equal(problems("fix", "see other/repo#&#52;").length, 1);
-  assert.equal(problems("fix", "see other\\/repo#4").length, 1);
-});
-test("a disguised github.com address is refused, as text, link destination or href", () => {
-  assert.equal(problems("fix", "see https://github&period;com/other/repo/pull/9").length, 1);
-  assert.equal(problems("fix", "see [x](https://github&#46;com/other/repo/pull/9)").length, 1);
-  assert.equal(problems("fix", 'see <a href="https://github&#x2e;com/other/repo/pull/9">x</a>').length, 1);
-  assert.equal(problems("fix", "see https://github\\.com/other/repo/pull/9").length, 1);
-  assert.equal(problems("fix", "see [x](https://github\\.com/other/repo/pull/9)").length, 1);
-});
-test("a disguised reference or address is refused in the title", () => {
-  assert.equal(problems("see other&sol;repo#4").length, 1);
-  assert.equal(problems("see other/repo#&#52;").length, 1);
-  assert.equal(problems("see https://github&#46;com/other/repo/pull/9").length, 1);
-  assert.equal(problems("see https://github\\.com/other/repo/pull/9").length, 1);
 });
 test("a reference to another repository is refused, as an issue, a commit or a URL", () => {
   assert.equal(problems("fix", "see other/repo#4").length, 1);
@@ -119,55 +92,64 @@ test("the basic entities of a proposal are decoded once: what is previewed is wh
   assert.equal(decodeBasicEntities({ title: "t", body: "&#27;" }).body, "&#27;");
 });
 
-// The human may let a text with escaped characters pass (rule 1, rule 4): only that refusal, and only when what
-// the escapes hide is nothing. One case per thing that never gets a yes.
-const allowed = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR, { allowEscapes: true });
-test("a glob behind a backslash can be let through, and the fragment shows what GitHub shows", () => {
-  const t = cleanPrText({ title: "fix: glob", body: "- match src/\\(a|b\\)/*.ts files" });
-  assert.equal(onlyEscapesRefuse(t, OR), true);
-  assert.deepEqual(allowed("fix: glob", t.body), []);
-  const [f] = escapeFragments(t);
-  assert.deepEqual([f.where, f.shown.includes("src/(a"), f.written.includes("src/\\(a")], ["body line 1", true, true]);
-});
-test("what an escape hides is still refused with a yes: a mention, a reference, a secret", () => {
-  for (const body of ["cc &#64;octocat", "cc \\@octocat", "see other/repo&#35;4", "&commat;octocat"]) {
-    assert.equal(onlyEscapesRefuse(cleanPrText({ title: "fix", body }), OR), false, body);
-    assert.ok(allowed("fix", body).length > 0, body);
-  }
-  assert.ok(allowed("fix", "ghp_" + "a".repeat(36) + " and \\(").some((p) => p.includes("secret")));
-});
-test("an entity forge cannot read, or too many escapes, have no yes", () => {
-  assert.ok(allowed("fix", "a &hearts; b").some((p) => p.includes("cannot read")));
-  assert.ok(allowed("fix", "&#1;").length > 0);
-  assert.ok(allowed("fix", "\\(".repeat(11)).length > 0);
-  assert.deepEqual(allowed("fix", "\\(".repeat(10)), []);
-});
-test("a reference that decodes to another reference is shown as it is, not decoded twice", () => {
-  assert.deepEqual(allowed("fix", "&amp;commat;octocat"), []);
-});
-test("without the yes the escapes are refused as before", () => {
-  assert.ok(problems("fix", "a \\( b").some((p) => p.includes("escape")));
-});
-test("an entity for an invisible or direction-control character has no yes", () => {
-  for (const e of ["&#x202E;", "&#8203;", "&#x2028;"]) assert.ok(allowed("fix", `a ${e} b`).some((p) => p.includes("cannot read")), e);
-});
+// Forge neutralizes what GitHub would decode (rules 1 and 4): the text that is published is checked and shown.
+// One test per way in; each reads the published text and refuses a mention or a reference that hides in the escape.
+const body = (b: string, title = "fix") => published(title, b).text.body;
 
-// A numeric reference is decoded like CommonMark does: 1-7 decimal or 1-6 hexadecimal digits, with the semicolon.
-// Any other form stays literal on GitHub, so forge cannot show it and there is no yes. One test per form.
-test("a numeric reference too long to be one for GitHub has no yes", () => {
-  assert.ok(allowed("fix", "a &#00000064;octocat b").some((p) => p.includes("cannot read")));
-  assert.ok(allowed("fix", "a &#x0000040;octocat b").some((p) => p.includes("cannot read")));
+test("a backslash before punctuation outside code is doubled, so GitHub shows it; inside code it is left alone", () => {
+  assert.equal(body("match src/\\(a|b\\)/*.ts"), "match src/\\\\(a|b\\\\)/*.ts");
+  assert.equal(body("match `src/\\(a|b\\)/*.ts` files"), "match `src/\\(a|b\\)/*.ts` files");
+  assert.equal(published("fix", "a \\( b `\\(` \\)").count, 2);
+  assert.deepEqual(problems("fix", "a \\( b"), []);
+  // a backslash before a letter is not an escape
+  assert.equal(body("C:\\dir"), "C:\\dir");
 });
-test("a numeric reference without its semicolon has no yes", () => {
-  assert.ok(allowed("fix", "a &#64octocat b").some((p) => p.includes("cannot read")));
-  assert.ok(allowed("fix", "a &#x40octocat b").some((p) => p.includes("cannot read")));
-  assert.equal(onlyEscapesRefuse(cleanPrText({ title: "fix", body: "a &#64 b" }), OR), false);
+test("a mention or a reference behind a backslash is still refused, on the published text", () => {
+  assert.ok(problems("fix", "cc \\@octocat").some((p) => p.includes("mentions")));
+  // the doubled backslash is shown, and breaks the reference: it is not one
+  assert.deepEqual(problems("fix", "see other/repo\\#4"), []);
+  assert.ok(problems("fix", "see https://github.com/other/repo/pull/9 and \\(").length > 0);
 });
-test("the longest numeric references GitHub decodes are read, and refused for what they hide", () => {
-  assert.ok(allowed("fix", "&#0000064;octocat").some((p) => p.includes("mentions")));
-  assert.ok(allowed("fix", "&#x000040;octocat").some((p) => p.includes("mentions")));
-  assert.deepEqual(allowed("fix", "a &#x2A; b"), []);
+test("a character reference outside code is written as the entity of its ampersand: numeric, hexadecimal, named", () => {
+  assert.equal(body("cc &#64;octocat"), "cc &amp;#64;octocat");
+  assert.equal(body("cc &#x40;octocat"), "cc &amp;#x40;octocat");
+  assert.equal(body("cc &commat;octocat and &sol;"), "cc &amp;commat;octocat and &amp;sol;");
+  // nothing is decoded by GitHub any more: no mention, no reference
+  assert.deepEqual(problems("fix", "cc &#64;octocat and other&sol;repo&#35;4"), []);
+  assert.equal(body("`&#64;x`"), "`&#64;x`");
 });
-test("a closing keyword behind an entity is read on the text as GitHub shows it", () => {
-  assert.deepEqual(closedIssues(cleanPrText({ title: "t", body: "Fixes &#35;12" })), ["#12"]);
+test("a numeric reference too long, or without its semicolon, or a name without it, is neutralized all the same", () => {
+  assert.equal(body("a &#00000064;octocat b"), "a &amp;#00000064;octocat b");
+  assert.equal(body("a &#64octocat b"), "a &amp;#64octocat b");
+  assert.equal(body("a &#x40octocat b"), "a &amp;#x40octocat b");
+  assert.equal(body("a &commat octocat b"), "a &amp;commat octocat b");
+  // a reference that decodes to another one shows as written, and a bare ampersand is untouched
+  assert.equal(body("&amp;commat;octocat and a & b && c"), "&amp;amp;commat;octocat and a & b && c");
+});
+test("a backtick never closed on its line is refused with the fragment, whatever follows", () => {
+  const n = published("fix", "see `src/\\(a|b\\)/*.ts and more");
+  assert.ok(n.refusal?.includes("never closed") && n.refusal.includes("src/"));
+  assert.deepEqual(n.text.body, "see `src/\\(a|b\\)/*.ts and more");
+  assert.ok(published("fix", "a `` b ` c ``  d \\( ` e").refusal?.includes("never closed"));
+});
+test("a fenced block is left alone; a block never closed, raw HTML and a backslash before a backtick are refused", () => {
+  assert.equal(body("```sh\nls src/\\(a\\) &#64;x\n```\nafter \\("), "```sh\nls src/\\(a\\) &#64;x\n```\nafter \\\\(");
+  assert.equal(body("~~~\n\\(\n```\n~~~"), "~~~\n\\(\n```\n~~~");
+  assert.ok(published("fix", "```\nls \\(").refusal?.includes("never closed"));
+  assert.ok(published("fix", "use <file> here").refusal?.includes("raw HTML"));
+  assert.ok(published("fix", "<!-- x -->").refusal?.includes("raw HTML"));
+  assert.ok(published("fix", "a \\` b").refusal);
+  assert.equal(published("fix", "a < b and a<-b").refusal, null);
+});
+test("the title is not markdown: it is checked as written and never changed", () => {
+  const n = published("fix: match src/\\(a\\) &amp; `x`", "ok");
+  assert.deepEqual([n.text.title, n.count, n.refusal], ["fix: match src/\\(a\\) &amp; `x`", 0, null]);
+  assert.ok(problems("cc \\@octocat").some((p) => p.includes("mentions")));
+});
+test("a character reference for an invisible character is shown as written, so it hides nothing", () => {
+  assert.equal(body("a &#x202E; b"), "a &amp;#x202E; b");
+});
+test("an issue closed behind an entity closes nothing once neutralized, and one written plainly is announced", () => {
+  assert.deepEqual(closedIssues(published("t", "Fixes &#35;12").text), []);
+  assert.deepEqual(closedIssues(published("t", "Fixes #12").text), ["#12"]);
 });

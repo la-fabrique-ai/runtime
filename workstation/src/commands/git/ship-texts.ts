@@ -6,7 +6,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { parseProposal } from "../../../../shared/src/ticket/review.ts";
-import { cleanPrText, closedIssues, escapeFragments, onlyEscapesRefuse, prTextProblems, type PrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, closedIssues, neutralizePrText, prTextProblems, type PrText } from "../../services/git/pr-text.ts";
 
 export type TextItem = {
   branch: string; n: number; total: number;
@@ -18,10 +18,9 @@ export type TextItem = {
   mechanical: () => Promise<PrText>;
 };
 
-// What to do with one pull request: the text to publish (the mechanical text
-// too: it is shown and checked), or null to keep the text GitHub has (an open one).
-// `allowEscapes`: the human saw the escaped characters of this very text and let it pass (pr-text.ts).
-export type TextChoice = { text: PrText; allowEscapes: boolean } | null;
+// What to do with one pull request: the text to publish (the neutralized one, the mechanical text too: it is shown and checked),
+// or null to keep the text GitHub has (an open one).
+export type TextChoice = { text: PrText } | null;
 
 const SHOWN_LINES = 40;
 
@@ -45,38 +44,35 @@ export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextI
   const out = new Map<string, TextChoice>();
   for (const item of items) {
     let mechanical = item.proposal === undefined;
-    let text = cleanPrText(item.proposal ?? await item.mechanical());
+    // `source` is the text as written (and as the editor gets it); `text` is what would be published: forge neutralizes what GitHub would decode.
+    let source = cleanPrText(item.proposal ?? await item.mechanical());
     const label = `${item.branch} (pull request ${item.n} of ${item.total})`;
     let edited = false;
     for (;;) {
-      const problems = prTextProblems(text, ownerRepo);
+      const n = neutralizePrText(source);
+      const text = n.text;
+      const problems = n.refusal ? [n.refusal] : prTextProblems(text, ownerRepo);
       if (item.open) show(ctx, `${label}: the open pull request ${printable(item.open.url)} says:`, cleanPrText(item.open.text), false);
-      // A text that may be let through is shown whole, never cut: the yes publishes all of it.
-      const askable = onlyEscapesRefuse(text, ownerRepo);
-      const complete = show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : item.proposal ? "the team proposes:" : "your text:"}`, text, problems.length === 0 || askable);
+      // The text that can be published is shown whole, never cut: it is what goes out, and the human validates exactly it.
+      const complete = show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : item.proposal ? "the team proposes:" : "your text:"}`, text, problems.length === 0);
+      if (n.count > 0 && !n.refusal) ctx.out(`  forge neutralized ${n.count} character${n.count === 1 ? "" : "s"} (a backslash before a punctuation mark doubled, an ampersand that opens a character reference written as &amp;): GitHub shows the text above exactly as written`);
       for (const p of problems) ctx.out(`  ${edited ? "your text is still refused" : "refused"}: ${p}`);
-      // Not refused, but never silent: merging the pull request closes these issues (said before any question, the yes included).
+      // Not refused, but never silent: merging the pull request closes these issues (read on the text that is published).
       const closes = closedIssues(text);
       if (closes.length > 0) ctx.out(`  this text closes ${closes.join(", ")}: merging the pull request closes ${closes.length === 1 ? "that issue" : "those issues"}`);
-      // The only refusal is a character written as an entity or behind a backslash (a glob in a commit's subject, say):
-      // the exact fragments are shown, and the human may let this text pass. "No" is the default and publishes nothing.
-      if (askable && complete) {
-        ctx.out("  these characters are written as an entity or behind a backslash; GitHub reads them (outside a code span; inside one it shows them as written):");
-        for (const f of escapeFragments(text)) ctx.out(`    ${f.where}: written «${printable(f.written)}», shown «${printable(f.shown)}»`);
-        if (await ctx.prompt.confirm("Publish this text as it is?") === true) { out.set(item.branch, { text, allowEscapes: true }); break; }
-        ctx.out("  not published as it is");
-      }
+      // Nothing is published that was not shown whole.
+      const publishable = problems.length === 0 && complete;
       const use = item.open ? "Replace the title and body of the open pull request with this text" : "Open the pull request with this text";
       // Once taken, the mechanical text is the text: it is not offered again.
       const keep = item.open ? "Keep the text on GitHub" : mechanical ? null : "Use the mechanical text (the commits' subjects)";
-      const options = [...(problems.length === 0 ? [use] : []), "Edit it", ...(keep ? [keep] : []), "Stop: ship nothing"];
+      const options = [...(publishable ? [use] : []), "Edit it", ...(keep ? [keep] : []), "Stop: ship nothing"];
       const picked = await ctx.prompt.pick(`Text of ${item.branch}'s pull request?`, options);
       const choice = picked === null ? "Stop: ship nothing" : options[picked - 1];
-      if (choice === use && problems.length === 0) { out.set(item.branch, { text, allowEscapes: false }); break; }
+      if (choice === use && publishable) { out.set(item.branch, { text }); break; }
       if (choice === keep && item.open) { out.set(item.branch, null); break; }
-      if (choice === keep) { text = cleanPrText(await item.mechanical()); mechanical = true; continue; }
+      if (choice === keep) { source = cleanPrText(await item.mechanical()); mechanical = true; edited = false; continue; }
       if (choice === "Edit it") {
-        const written = ctx.prompt.edit ? await ctx.prompt.edit(`Text of ${item.branch}'s pull request`, `${text.title}\n\n${text.body}\n`) : null;
+        const written = ctx.prompt.edit ? await ctx.prompt.edit(`Text of ${item.branch}'s pull request`, `${source.title}\n\n${source.body}\n`) : null;
         if (!ctx.prompt.edit) { ctx.out("  no editor: set $VISUAL or $EDITOR, or choose another answer"); continue; }
         // The prompt says why itself when it ran no editor (none defined, or it failed); null here is that.
         if (written === null) { ctx.out("  no text came back from the editor: the text stays as it was"); continue; }
@@ -86,11 +82,11 @@ export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextI
           continue;
         }
         const next = cleanPrText(p);
-        if (next.title === text.title && next.body === text.body) {
+        if (next.title === source.title && next.body === source.body) {
           ctx.out("  the text came back unchanged: nothing changed. Did the editor return before you saved (code without -w, say)? Use one that waits ($VISUAL or $EDITOR, e.g. code -w)");
           continue;
         }
-        text = next;
+        source = next;
         mechanical = false;
         edited = true;
         continue;

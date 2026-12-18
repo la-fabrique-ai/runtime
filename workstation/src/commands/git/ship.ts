@@ -11,7 +11,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText, decodeBasicEntities } from "../../services/git/pr-text.ts";
+import { cleanPrText, decodeBasicEntities, neutralizePrText } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
@@ -190,11 +190,11 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.allowEscapes);
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text);
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
-      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.allowEscapes);
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text);
       urls.set(subtask.id, pr.url);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
@@ -295,7 +295,8 @@ async function textItems(
       // Without a proposal an open pull request keeps the text GitHub has.
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
-      const a = cleanPrText(text), b = cleanPrText(proposal);
+      // What GitHub holds is the neutralized text that was published: the proposal is compared as it would be published.
+      const a = cleanPrText(text), b = neutralizePrText(cleanPrText(proposal)).text;
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);
