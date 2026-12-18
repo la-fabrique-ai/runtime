@@ -4573,6 +4573,7 @@ test("a write's success may carry the runtime's warnings (a Pilot not told): it 
 
 // ---- the Inbox and the servers' rail ----------------------------------------
 const inboxRules = await import(screen) as any;
+inboxRules.useOneShotEngine(); // these journeys play their own engine, one action per call
 
 test("the Inbox lists the tickets forge says wait for the human and those a problem stops, the most blocking first", () => {
   const { inboxItems, waitLabel } = inboxRules;
