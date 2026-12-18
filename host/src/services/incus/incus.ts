@@ -400,7 +400,7 @@ export function writeAsAgent(
 // Pour les valeurs venues de l'hôte (l'identité git : apostrophes, espaces,
 // accents), qui n'ont pas de jeu de caractères à valider. `timeoutMs` : un délai
 // au client incus, pour une commande que l'agent pourrait faire attendre.
-export function execAsAgentArgv(ctx: Context, name: string, argv: string[], opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+export function execAsAgentArgv(ctx: Context, name: string, argv: string[], opts: { timeoutMs?: number; input?: string } = {}): Promise<ExecResult> {
   return instanceCall(ctx, name, ["exec", name, "--user", "1001", "--group", "1001", "--env", "HOME=/home/aiuser", "--", ...argv], opts);
 }
 

@@ -4,6 +4,7 @@
 // printableText.
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { followUpLines } from "../../../../shared/src/ticket/follow-up.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
@@ -69,6 +70,11 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
       : `review ${p(r.review)}: ${pendingNote(r.fixes.length, r.wait)}`);
     for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
   }
+  // A review the host refused stays here with its reason, until it is redeposited or discarded (T-45).
+  for (const r of reply.refusedFixes ?? []) {
+    ctx.out(`review ${p(r.review)}: REFUSED, nothing was created: ${p(r.reason)} (the Pilot redeposits it or discards it)`);
+    for (const f of r.fixes) ctx.out(`  ${f.fixes === null ? "ticket" : `fix of ${p(f.fixes)}`}: ${p(f.title)}`);
+  }
   for (const l of stuckLines(reply.problems)) ctx.out(l);
   // The review report first (spec T-24): the proofs only the human can make at its head (#380), then what
   // the human must look at, what was done and verified. Without a report, the proofs alone, one a line.
@@ -83,6 +89,16 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     ctx.out("");
     ctx.out(`Proofs left for you (${proofs.length}):`);
     for (const l of proofs) ctx.out(`  ${p(l)}`);
+  }
+  // The QA's follow-up proposal (T-52): written by an agent, shown as text; nothing is created until you accept.
+  if (reply.followUp != null) {
+    const f = reply.followUp;
+    ctx.out("");
+    // Les lignes de la proposition, chaque texte d'agent sur une ligne (shared/src/ticket/follow-up.ts).
+    const [head, where, ...points] = followUpLines(f, false);
+    ctx.out(`Follow-up proposed by the QA: ${p(head!)}  (${f.state === "pending" ? `not decided: forge ticket ${t.id} follow-up accept|refuse; proposal ${p(f.comment)}` : f.state === "refused" ? "refused, nothing was created" : f.state === "withdrawn" ? "withdrawn by the QA, nothing was created" : `accepted: ${p(f.ticket ?? "?")}`})`);
+    ctx.out(`  ${p(where!)}`);
+    for (const l of points) ctx.out(`  ${p(l)}`);
   }
   ctx.out("");
   for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);

@@ -111,6 +111,10 @@ export async function planTask(
   const last = shipped ? await resolveRef(ctx, root, shippedRef(task)) : null;
   const isAncestor = async (a: string, b: string) =>
     (await ctx.exec(["git", "merge-base", "--is-ancestor", a, b], { cwd: root })).code === 0;
+  const mergeBase = async (a: string, b: string): Promise<string | null> => {
+    const r = await ctx.exec(["git", "merge-base", a, b], { cwd: root });
+    return r.code === 0 ? r.stdout.trim() : null;
+  };
   // A commit of forge's spec (its trailer, that file alone) is forge's own: it
   // is made again after a rewrite.
   const spec = opts.spec;
@@ -120,7 +124,7 @@ export async function planTask(
     if (trailer.trim() !== spec.ticket) return false;
     return (await git("diff-tree", "--no-commit-id", "--name-only", "-r", c)) === spec.path;
   };
-  if (shipped && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn)) {
+  if (shipped && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase)) {
     // Every own commit of the task, onto the branch below as this ship leaves
     // it (the bottom: onto the merge base of its base and its tip).
     const list = await git("rev-list", "--reverse", tip, `^${limit}`);
@@ -131,7 +135,10 @@ export async function planTask(
     const lease = last !== null && last === github ? last : null;
     let foreign: string[] = [];
     if (lease === null) {
-      const replaced = await git("rev-list", "--reverse", own, ...(ontoCommit ? [`^${ontoCommit}`] : []));
+      // Beyond the last ship of this clone when GitHub's branch still holds it
+      // (what it pushed since is someone else's); else all it would replace.
+      const since = last !== null && await isAncestor(last, github!) ? last : ontoCommit;
+      const replaced = await git("rev-list", "--reverse", own, ...(since ? [`^${since}`] : []));
       foreign = replaced === "" ? [] : replaced.split("\n");
     }
     return { task, tip, limit, commits, onto, prBase, shipped, rewrite: true, lease, foreign };
@@ -159,6 +166,8 @@ export async function planTask(
 // this ship leaves it is still under it, and (b) every commit GitHub has beyond
 // what the branch stands on, and that an earlier ship of this clone pushed,
 // has a patch-equivalent among the task's own commits in the team mirror.
+// (c) for a branch on the default branch, its base did not move: the team's
+// base is still under GitHub's branch.
 // Otherwise the cascade rewrote it. A commit someone else pushed on GitHub
 // (never pushed by this clone) does not make a rewrite: the replay goes on
 // top of it, as before. Without a record of the last ship (another clone),
@@ -170,6 +179,7 @@ async function needsRewrite(
     below?: { merged: boolean; changes?: boolean } },
   isAncestor: (a: string, b: string) => Promise<boolean>,
   forgeOwn: (c: string) => Promise<boolean>,
+  mergeBase: (a: string, b: string) => Promise<string | null>,
 ): Promise<boolean> {
   if (p.base.kind === "task" && p.below && !p.below.merged) {
     if (p.below.changes) return true;
@@ -179,6 +189,44 @@ async function needsRewrite(
       if (r !== (await git("rev-parse", under))) return true;
     }
   }
+  // A branch on top of the default branch: its base moved when the common
+  // point of the team's branch and its base is no longer under GitHub's branch
+  // (the team replaced it on a newer base). Same changes on another base are
+  // still a rewrite: the branch above is replayed onto what this one becomes.
+  if (p.base.kind === "branch") {
+    const r = await exists(p.limit) ? await mergeBase(p.limit, p.tip) : null;
+    if (r !== null && !(await isAncestor(r, p.own))) return true;
+  }
+  // The first live branch above a merged one: its socle is the default branch
+  // (the PR's base). The team replaced it on a newer one when the last common
+  // commit of the team's branch and that branch is strictly above the one
+  // GitHub's branch stands on. A squash leaves the team's older commits out of
+  // both, so a branch that did not move gives the older point or the same.
+  if (p.base.kind === "task" && p.below?.merged) {
+    const main = githubRef(p.prBase);
+    if (await exists(main)) {
+      const team = await mergeBase(main, p.tip), github = await mergeBase(main, p.own);
+      if (team !== null && github !== null && team !== github && await isAncestor(github, team)) return true;
+      // A merge commit keeps the merged branch's own commits in main: GitHub's
+      // common point is then that merge, whose merged side (a parent past the
+      // first) a stack the team replaced no longer holds. One it did not
+      // replace still holds it; a squash has no such parent.
+      // The merge commit of the lived case has no such parent to find: GitHub merged the signed tip of the
+      // branch below, a single-parent commit that main holds through the merge's second parent only (not on
+      // main's first-parent line), and the branch above stands on it. Then the team's branch below (`limit`)
+      // must hold nothing that GitHub's branch does not: a commit of it with no patch-equivalent under the
+      // branch GitHub has is a base the team replaced. A common point that cannot be found is undecided: stop.
+      if (github !== null && await mergedSide(git, main, github)) {
+        const common = await mergeBase(p.limit, p.own);
+        if (common === null) throw new ForgeError(`${shortRef(p.own)}: cannot tell whether the team replaced it (no common point with ${shortRef(p.limit)}): nothing signed`);
+        if ((await git("cherry", p.own, p.limit, common)).split("\n").some((l) => l.startsWith("+ "))) return true;
+      }
+      if (team !== null && github !== null && team !== github) {
+        const parents = (await git("rev-list", "--parents", "-n", "1", github)).split(" ").slice(2);
+        for (const m of parents) if (!(await isAncestor(m, p.tip))) return true;
+      }
+    }
+  }
   const cherry = await git("cherry", p.tip, p.own, p.limit);
   const missing: string[] = [];
   for (const l of cherry.split("\n")) if (l.startsWith("+ ") && !(await forgeOwn(l.slice(2)))) missing.push(l.slice(2));
@@ -186,6 +234,15 @@ async function needsRewrite(
   if (p.last === null) return true;
   for (const c of missing) if (await isAncestor(c, p.last)) return true;
   return false;
+}
+
+// Whether `commit`, under `main`, is on a branch main merged (not on main's first-parent line): the first
+// parent of the oldest first-parent commit of main past it is not `commit` itself.
+async function mergedSide(git: (...args: string[]) => Promise<string>, main: string, commit: string): Promise<boolean> {
+  const list = await git("rev-list", "--first-parent", `${commit}..${main}`);
+  if (list === "") return false;
+  const oldest = list.split("\n").at(-1)!;
+  return (await git("rev-parse", `${oldest}^`)) !== commit;
 }
 
 // How many commits of a merged task GitHub has no patch-equivalent of: on its

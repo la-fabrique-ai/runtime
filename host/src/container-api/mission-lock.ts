@@ -58,7 +58,7 @@ const SYSTEM_PROC = process.platform === "linux" ? "/proc" : undefined;
 
 const BOOT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-function bootId(proc: string): string {
+export function bootId(proc: string): string {
   const boot = readFileSync(join(proc, "sys/kernel/random/boot_id"), "utf8").trim();
   if (!BOOT_ID.test(boot)) throw new Error("invalid boot ID");
   return boot;
@@ -72,7 +72,7 @@ function readOwner(path: string) {
   }
 }
 
-function startTicks(proc: string, pid: number): string {
+export function startTicks(proc: string, pid: number): string {
   const stat = readFileSync(join(proc, String(pid), "stat"), "utf8");
   // comm may itself contain spaces and closing parentheses. starttime is field 22.
   const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];

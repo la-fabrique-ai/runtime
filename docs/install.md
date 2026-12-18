@@ -308,7 +308,9 @@ Host forge-local
 - forge writes your home's full path where this shows `~`.
 - `HostKeyAlias` and `accept-new`: the VM's port and host key change when it
   is recreated, so its key is pinned under a stable name. A remote host's
-  block has neither: OpenSSH asked about its key at the first connection.
+  block has neither, and says `StrictHostKeyChecking yes`: its key is the one
+  `forge install` or `forge attach` pinned, or one its certificate vouches for,
+  and a key ssh does not know is refused, never asked about.
 - `IdentityFile` names the public half of your GitHub key, which stays in
   your agent; `IdentitiesOnly` offers only that key.
 - An `IdentityAgent` line comes before `ForwardAgent` when your ssh uses
@@ -368,6 +370,62 @@ Lima and Ansible, which may use them for other things.
 - To start over: fetch every branch you want first (workspaces live in the
   VM), then `limactl delete forge-local`. The next `forge install` offers to
   forget the old VM and installs a new one.
+
+### How a workstation knows the host's key
+
+The first `forge install` of a remote host cannot be certified yet: OpenSSH shows the host's
+fingerprint and you compare it (your provider shows it for a cloud VM), as before. The same
+run then makes the key checkable without a question:
+
+- forge signs the host's SSH key with your login key (the one your SSH agent offers to the
+  host), through the agent: with a hardware key, one touch. The result is an SSH **host
+  certificate** for the host's address and alias, valid 52 weeks. Ansible installs it
+  (`HostCertificate`); the private half of your key never reaches the host.
+- forge adds `@cert-authority <address> <your public key>` to its own `known_hosts`, for that host
+  only. Your pinned plain key stays, so an expired certificate does not lock you out.
+
+A host installed before this release receives its certificate at the next `forge update`.
+forge signs again when fewer than 90 days remain, or when the host key or address changes.
+If the signing does not happen (no agent, a refused touch), the host keeps its pinned key and
+`forge update` tries again. A host key that changes without a valid certificate is refused.
+
+**What this means for your login key.** The key that signs is the same key that logs in, and
+every workstation that trusts it trusts the certificates it signs. Whoever can make that key
+sign (anyone who holds it, or who can use your SSH agent with it, for example through a
+forwarded agent on a machine they control) can issue a host certificate for the addresses forge
+knows, and a workstation of yours would then accept a server of their choosing at one of those
+addresses without a question. Guard the key as the authority it is: keep it on a hardware key
+that asks for a touch, do not forward your agent to machines you do not trust, and treat a lost
+or exposed key as a compromise of the hosts' identities too: replace it, install the new one,
+and let `forge update` sign again. The certificate is valid for the addresses forge lists in
+it only, and for 52 weeks.
+
+## A second workstation
+
+A host that one computer installed is reached from another with `forge attach <address>`. `forge
+install` does not know which hosts are forges: it stops, before any question and pointing here,
+only when the address's SSH key is certified by one of your agent's keys. A host with no
+certificate (installed before certificates, or whose signing did not happen) is not recognised:
+`install` treats it as new, so use `attach` for it yourself. `forge install --remote <address>
+--reinstall` installs over a recognised host after a yes.
+
+`forge attach` needs the same SSH key as the first computer (in your agent): it asks the forge
+user and the name the host has on this computer, then trusts the host's key in this order:
+
+1. **A certificate** your key signed (see above): forge reads the certificate the host shows and
+   checks the signing authority (your key), the host type, the address as principal and the dates;
+   OpenSSH then checks the host holds it. forge asks nothing, and no decision rests on a line of
+   ssh's log.
+2. **The fingerprint**, when there is no certificate: forge shows it, and `forge hosts --fingerprint
+   <name>` on the first computer shows the one it pinned. A yes pins the key; a no writes nothing.
+
+If the host refuses your key, `attach` says so and undoes what it wrote: adding a second key to a
+host does not exist yet. `attach` then reads the project, asks where your clone of each repository
+is (or "not here"), writes the brief set's text files into a folder you choose (never over a file
+that exists) and, on macOS, offers the console. Nothing runs on the host but reads of the protocol.
+`forge detach <name>` takes it all off this computer, after a yes, and leaves the host alone.
+A host attached this way is updated from the computer that installed it: `forge update` here refuses it, and says so
+(see [updating](updating.md)).
 
 ## Remote host
 
@@ -435,7 +493,7 @@ only when just remote hosts are listed.
 
 ## Updating
 
-`git pull`, then `forge update`: see [Updating](updating.md).
+`git pull`, then `forge update`: see [Updating](updating.md). `forge update` refuses a checkout that is behind the host, wherever it was installed from.
 
 ## Uninstalling
 

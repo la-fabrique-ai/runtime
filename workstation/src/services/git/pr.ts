@@ -147,6 +147,8 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 
 // Replaces the title and body of an open pull request, once the human said yes.
 export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
+  const problems = prTextProblems(text, ownerRepo);
+  if (problems.length > 0) throw new ForgeError(`the text of ${url} is refused (${problems[0]}): the pull request keeps its text`);
   const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
 }

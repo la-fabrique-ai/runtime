@@ -40,3 +40,5 @@ forge_users_packages:
   - nodejs>=24
   - claude-code
   - ansible
+# The host key the certificate goes with: the only one sshd offers (roles/hardening keeps Ubuntu's ed25519 key).
+forge_users_host_key: /etc/ssh/ssh_host_ed25519_key

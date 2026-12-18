@@ -7,9 +7,9 @@ import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/wo
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
-import { sessionExec } from "./rpc-session.ts";
+import { closeSession, sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
-import { repoRoot } from "../install/paths.ts";
+import { askHello, lacking, ownStamp, stampText } from "./capability.ts";
 
 // L'hôte n'a pas répondu (une lecture), ne dit pas si l'écriture a eu lieu, ou parle
 // autre chose que ce protocole.
@@ -24,13 +24,14 @@ export const SSH_MARGIN_MS = 15_000;
 const RPC = ["forge-host", "rpc"];
 
 export async function callHost<V extends VerbName>(
-  ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string } = {},
+  ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string; fresh?: boolean } = {},
 ): Promise<Called<V>> {
   const spec = VERBS[verb];
   const request = { v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) };
   const input = JSON.stringify(request);
   const timeoutMs = spec.budgetMs + SSH_MARGIN_MS;
   let r;
+  let viaSession = false;
   // The late repositories this machine could not push, said in the answer's warnings.
   const late: { code: string; message: string }[] = [];
   if ("forwardAgent" in spec && spec.forwardAgent) {
@@ -49,14 +50,23 @@ export async function callHost<V extends VerbName>(
       : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {
     // A read goes over the host's session when there is one (rpc-session.ts), else as a request of its own.
-    r = (spec.kind === "read" ? await sessionExec(ctx, host, request, timeoutMs) : null) ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
+    const served = spec.kind === "read" && opts.fresh !== true ? await sessionExec(ctx, host, request, timeoutMs) : null;
+    r = served ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
+    viaSession = served !== null;
   }
   const line = r.stdout.trimEnd().split("\n").at(-1) ?? "";
   const a = r.timedOut ? null : parseAnswer(line);
   if (a !== null) {
     // A verb this host's forge does not know: an older forge, which the human updates.
+    // An answer of a session that was open before `forge update --host` is the old forge's: the session is closed and the read
+    // goes again on a request of its own, which runs the host's new program. Only that one's word counts.
+    const old = viaSession && (a.ok ? !spec.result.safeParse(a.data).success : a.error.code === "unknown-verb" || a.error.code === "version");
+    if (old) {
+      closeSession(host.name);
+      return callHost(ctx, host, verb, params, { ...opts, fresh: true });
+    }
     if (!a.ok && a.error.code === "unknown-verb") {
-      return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge that does not know ${verb}: update forge on both sides (forge update --host ${host.name})` } };
+      return { ok: false, error: { code: "host-outdated", message: await unknownVerbMessage(ctx, host, verb) } };
     }
     if (!a.ok) return { ok: false, error: a.error };
     const data = spec.result.safeParse(a.data);
@@ -70,10 +80,10 @@ export async function callHost<V extends VerbName>(
   }
   // 127: the shell found no forge-host, a host from before it (plan des sous-projets, étape B).
   if (r.code === 127) {
-    return { ok: false, error: { code: "host-outdated", message: `${host.name} runs an older forge, without forge-host: forge update --host ${host.name}` } };
+    return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "forge-host") } };
   }
   if (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr)) {
-    return { ok: false, error: { code: "host-outdated", message: `${host.name} runs a forge without the protocol: forge update --host ${host.name}` } };
+    return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "the protocol") } };
   }
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
@@ -93,38 +103,26 @@ function checkedActions(data: unknown): unknown {
   return actions ? { ...reading, actions } : reading;
 }
 
+// A verb the host does not know: its commit and date come from `hello` (the common check), the one
+// message of a refusal. The host that cannot say is named without them.
+async function unknownVerbMessage(ctx: Context, host: LaptopHost, verb: VerbName): Promise<string> {
+  const read = await askHello(ctx, host);
+  const stamp = read.state === "answered" ? read.stamp : { commit: null, date: null };
+  return lacking({ host: host.name, ...stamp }, `the verb ${verb}`);
+}
+
 // The host answered ok, in a shape this client does not know. Two versions that differ: an older
 // forge on one side, which the human updates. The same version: a defect of forge, nothing the human
 // did, and a write may have happened. The host's commit is asked by `hello` (only on this path).
 async function shapeMessage(ctx: Context, host: LaptopHost, kind: "read" | "write", verb: VerbName): Promise<string> {
   const base = `${host.name} answered ${verb} in a shape this forge does not know`;
-  const mine = await ownCommit(ctx);
-  const theirs = await hostCommit(ctx, host);
-  if (mine !== null && theirs !== null && mine !== theirs) return `${base}: update forge on both sides (forge update --host ${host.name})`;
-  if (mine !== null && theirs !== null) {
+  const mine = (await ownStamp(ctx)).commit;
+  const read = await askHello(ctx, host);
+  const theirs = read.state === "answered" ? read.stamp : null;
+  if (mine !== null && theirs?.commit && mine !== theirs.commit) return `${base}: update forge on both sides (forge update --host ${host.name}); the host is at ${stampText(theirs)}`;
+  if (mine !== null && theirs?.commit) {
     const wrote = kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : "";
     return `${base}, and both sides run the same version: this is a defect of forge, not something you did${wrote}`;
   }
   return `${base}: the versions of the two sides could not be compared; update forge on both sides (forge update --host ${host.name}), and if it stays, this is a defect of forge${kind === "write" ? "; the change may have been applied: read the ticket again before retrying" : ""}`;
-}
-
-async function ownCommit(ctx: Context): Promise<string | null> {
-  try {
-    const r = await ctx.exec(["git", "-C", repoRoot(), "rev-parse", "HEAD"]);
-    return r.code === 0 && r.stdout.trim() !== "" ? r.stdout.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function hostCommit(ctx: Context, host: LaptopHost): Promise<string | null> {
-  try {
-    const r = await remoteExec(ctx, host, RPC, JSON.stringify({ v: PROTOCOL, verb: "hello", params: {} }), VERBS.hello.budgetMs + SSH_MARGIN_MS);
-    const a = r.timedOut ? null : parseAnswer(r.stdout.trimEnd().split("\n").at(-1) ?? "");
-    if (a === null || !a.ok) return null;
-    const hello = VERBS.hello.result.safeParse(a.data);
-    return hello.success ? hello.data.commit : null;
-  } catch {
-    return null;
-  }
 }

@@ -335,13 +335,6 @@ test("studio-write refuses an organisation that is not a Studio slug, and writes
   }
 });
 
-test("studio-write refuses a field it does not know with the line forge connect studio recognises", async () => {
-  // Contract: connect-studio.ts falls back on an older host by this fragment of the refusal.
-  writeFileSync(cfgFile, JSON.stringify(WITH_PROJECT));
-  const { ctx, opts } = ctxOf(JSON.stringify({ ...STUDIO, unknown: "x" }));
-  await assert.rejects(cmdTeam(ctx, ["studio-write"], opts), (e: Error) => e.message.includes("studio-write reads {origin"));
-});
-
 test("studio-write refused by the validation writes neither the configuration nor the token", async () => {
   const old = JSON.stringify(WITH_PROJECT);
   writeFileSync(cfgFile, old);

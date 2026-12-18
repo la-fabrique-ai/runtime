@@ -13,3 +13,7 @@
 - name: The API between containers
   ansible.builtin.import_tasks: api.yml
   tags: [forge-deploy]
+# The host's own SSH certificate: forge update brings it to a host installed without one.
+- name: The host's SSH certificate
+  ansible.builtin.import_tasks: host_certificate.yml
+  tags: [forge-deploy]

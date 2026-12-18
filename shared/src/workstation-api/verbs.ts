@@ -6,9 +6,11 @@ import { z } from "zod";
 import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
 import { launchSchema } from "./launch.ts";
+import { previewEnvSchema, repositoryName } from "./preview-env.ts";
+import { TICKET_TITLE_MAX } from "../ticket/model.ts";
 
-// Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés : ce
-// dossier n'importe que node:* et zod.
+// Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
+// (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
 const ticketId = z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/, "a ticket id such as T-12");
 const gesture = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "1 to 64 characters of A-Z, a-z, 0-9, ., _ and -");
 // Un exécuteur, une branche de sous-tâche et une pointe (le sha d'un objet git) : executor.branch et executor.abandon.
@@ -79,7 +81,7 @@ export const VERBS = {
   "executor.abandon": write(90_000, z.strictObject({ executor, repository: z.string().min(1).max(100), branch: subtaskBranch, tip: sha }),
     r.executorAbandonResult, [...BASE, "not-found", "stale", "refused"]),
   "ticket.new": write(30_000, z.strictObject({
-    title: z.string().min(1).max(200), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
+    title: z.string().min(1).max(TICKET_TITLE_MAX), text, gesture, repository: z.string().min(1).optional(), base: z.string().min(1).optional(),
   }), r.gestureResult, GESTURE),
   // Il rafraîchit les clones du Pilote (60 s aujourd'hui).
   "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
@@ -98,6 +100,12 @@ export const VERBS = {
   "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
   // La priorité d'un ticket, de 0 (aucune) à 4 (1 la plus urgente) ; refusée si l'adaptateur du gestionnaire ne la change pas.
   "ticket.priority": write(30_000, z.strictObject({ id: ticketId, priority: z.number().int().min(0).max(4) }), r.gestureResult, GESTURE),
+  // T-52 : l'humain accepte (en la modifiant s'il veut) ou refuse la proposition de ticket de suite de la QA ;
+  // `proposal` : le commentaire qu'il a vu (`stale` si une autre l'a remplacé). Seul ce geste crée le ticket.
+  "ticket.follow-up-accept": write(30_000, z.strictObject({
+    id: ticketId, proposal: z.string().min(1), title: z.string().min(1).max(TICKET_TITLE_MAX).optional(), text: text.optional(), priority: z.number().int().min(0).max(4).optional(),
+  }), r.gestureResult, GESTURE),
+  "ticket.follow-up-refuse": write(30_000, z.strictObject({ id: ticketId, proposal: z.string().min(1) }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
@@ -109,11 +117,12 @@ export const VERBS = {
     text: z.string().refine((s) => { const n = [...s].length; return n >= 1 && n <= 4096; }, "1 to 4096 characters"),
     conversation: conversation.optional(),
   }), r.pilotSendResult, [...PILOT_SEND, "pilot-send-unconfirmed"]),
-  // `fresh` : une session neuve même quand une tourne (le « redémarrer le Pilote » de la console).
-  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional() }), r.pilotStartResult,
+  // `fresh` : une session neuve même quand une tourne (le « Relancer le Pilote » de la console : un « clear »).
+  // Quand le Pilote travaille, l'hôte ne coupe rien et répond `working` ; `cut` : l'humain a dit oui.
+  "pilot.start": write(180_000, z.strictObject({ brief: z.string().min(1).max(4096).optional(), fresh: z.boolean().optional(), cut: z.boolean().optional() }), r.pilotStartResult,
     [...CONTROL, ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-start-unconfirmed"]),
   "pilot.open": {
-    ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional() }), r.pilotOpenResult,
+    ...write(180_000, z.strictObject({ id: ticketId, fresh: z.boolean().optional(), cut: z.boolean().optional() }), r.pilotOpenResult,
       [...CONTROL, "not-found", "refused", "connector", ...PILOT_NOTICE, ...PILOT_AGENT, "pilot-open-unconfirmed"]),
     forwardAgent: true as const,
   },
@@ -122,10 +131,17 @@ export const VERBS = {
   "agents.read": read(30_000, z.strictObject({ models: z.boolean().optional() }), r.agentsResult, [...CONTROL, "agent-settings"]),
   "agents.write": write(30_000, z.strictObject({ target: z.string().min(1).max(40), profile: agentProfile.nullable() }), r.agentsResult,
     [...BASE, "agent-settings"]),
-  // Ce qui lance le projet dans le container d'aperçu de l'hôte (forge-host team preview run) ;
-  // null l'efface. Une liste illisible sur l'hôte est internal.
-  "launch.read": read(30_000, z.strictObject({}), r.launchResult, BASE),
-  "launch.write": write(30_000, z.strictObject({ launch: launchSchema.nullable() }), r.launchResult, BASE),
+  // Ce qui lance un dépôt du projet dans le container d'aperçu de l'hôte (forge-host team preview run) : une liste par
+  // dépôt déclaré (T-46) ; null l'efface. Une liste illisible sur l'hôte est internal, un dépôt que le projet ne déclare
+  // pas not-found. Sans `repository`, un hôte neuf refuse (usage) : une console d'avant n'écrit jamais la liste d'un autre.
+  "launch.read": read(30_000, z.strictObject({ repository: repositoryName }), r.launchResult, [...BASE, "not-found"]),
+  "launch.write": write(30_000, z.strictObject({ repository: repositoryName, launch: launchSchema.nullable() }), r.launchResult,
+    [...BASE, "not-found"]),
+  // Les variables d'environnement de la prévisualisation d'un dépôt déclaré du projet (T-46) : des valeurs de test,
+  // gardées sur l'hôte, jamais lues par un container ; null les efface. `not-found` : un dépôt que le projet ne déclare pas.
+  "preview-env.read": read(30_000, z.strictObject({ repository: repositoryName }), r.previewEnvResult, [...BASE, "not-found"]),
+  "preview-env.write": write(30_000, z.strictObject({ repository: repositoryName, env: previewEnvSchema.nullable() }), r.previewEnvResult,
+    [...BASE, "not-found"]),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;

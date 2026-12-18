@@ -66,6 +66,11 @@ test("a preparation from prepare to launched: questions, answers, the spec and i
   assert.equal(inbox.ok, true);
   assert.equal((inbox.preparation as { phase: string }).phase, "interview");
   assert.notEqual((await tickets.getPreparation({ ticket: "T-1" }))!.pilotReadAt, null);
+  // Points a QA proposed and the human accepted reach the Pilot as the QA's text, apart from the human's details.
+  await tickets.addComment({ ticket: "T-1", author: "qa-proposal", kind: "note", text: "[forge follow-up] added T-9 3\nPoints from the QA\n\n- a.ts: rename" });
+  const withQa = await pilot(d, { op: "inbox", id: "T-1" }) as unknown as { qaPoints: { text: string }[]; details: unknown[] };
+  assert.equal(withQa.qaPoints.length, 1);
+  assert.deepEqual(withQa.details, []);
 
   assert.equal((await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS })).ok, true);
   const answered = await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0, by: "Ada" });
@@ -210,6 +215,10 @@ test("decision 84: open, write-mission, create-stack and answer-request are refu
   const r = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: r.id, text: "10" })).ok, true);
   assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: "1", text: "x" })).ok, false, "never a question of the Pilot");
+  // La question de forge sur un sans objet : seul l'humain y répond (ses réponses comptent vers la borne de deux).
+  const q = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: `[forge no-object] ${s.id}\n${s.id} was returned as having no object, but it carries: x.\n` });
+  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: q.id, text: "send it back" })).ok, false, "never forge's no-object question");
+  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
 });
 
 test("a question of the Pilot written like a brief change is not one: brief-changed still stops the ticket", async () => {

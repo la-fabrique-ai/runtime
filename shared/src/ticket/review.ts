@@ -17,6 +17,7 @@
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { itemsOf, reviewsOf } from "./deposit.ts";
+import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
 const PR_MARK = /^\[forge pr\] (\S+)$/;
@@ -183,6 +184,12 @@ export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
   // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
   proofs?: string[];
+  // La proposition de ticket de suite de la QA (T-52), avec ce que l'humain en a fait ; un bloc de plus, que
+  // les agents n'écrivent pas : il porte les points mineurs que la QA ne retient pas.
+  followUp?: StoredFollowUp | null;
+  // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
+  // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
+  dropped?: DroppedGroup[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -190,11 +197,22 @@ export function assembleReview(a: {
   const none = noObjectsOf(a.comments);
   const line = (n: { subtask: string; reason: string }, what: string) =>
     `- ${n.subtask}: ${what} was returned as without object, nothing was changed for it. Its reason: ${indent(n.reason)}`;
+  // Une sous-tâche que l'humain a annulée emporte ses correctifs (`live`) : ils sont nommés, avec elle.
+  const goneWith = a.subtasks.filter((x) => x.status === "cancelled" && cancelledReasonOf(a.comments, x.id) !== null).flatMap((x) => {
+    const fixes = a.subtasks.filter((f) => f.kind === "fix" && f.fixes === x.id);
+    return fixes.length === 0 ? [] : [`- ${x.id}: you cancelled this sub-task; ${fixes.map((f) => `${f.id} (${f.status})`).join(", ")}, ${fixes.length === 1 ? "its fix" : "its fixes"}, went with it.`];
+  });
   const attention: string[] = [
     ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
+    ...goneWith,
     ...a.notes.map((n) => `- ${indent(n)}`),
     ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
   ];
+  const droppedAll = droppedLines(a.dropped ?? []);
+  if (droppedAll.length > 0) {
+    attention.push("- The QA found minor points that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
+    for (const l of droppedAll) attention.push(`  - ${indent(l)}`);
+  }
   const done: string[] = [];
   const verified: string[] = [];
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
@@ -226,6 +244,17 @@ export function assembleReview(a: {
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
+    // La proposition est montrée avec son état (en attente, acceptée, refusée, retirée) : une retirée reste lisible, avec ses points.
+    ...(a.followUp == null ? [] : [
+      "## Follow-up proposal",
+      "",
+      a.followUp.state === "pending"
+        ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
+        : "Written by the QA; its state is in the first line below.",
+      "",
+      ...followUpLines(a.followUp),
+      "",
+    ]),
   ].join("\n");
 }
 

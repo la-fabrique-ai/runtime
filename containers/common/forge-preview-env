@@ -1,0 +1,58 @@
+#!/bin/bash
+# Pose un fichier d'environnement dans la copie du dépôt de l'aperçu, dans le container d'aperçu, en aiuser
+# (docs/security-principles.md, 7 : l'hôte n'écrit jamais lui-même dans un dossier que du code d'agent a rempli).
+# Usage : forge-preview-env <racine du clone> <chemin relatif>   (le contenu arrive sur stdin)
+# L'emplacement vient de l'humain mais le clone vient d'un agent : le chemin est relatif, sans `..`, sans `.`,
+# sans segment vide ni `.git` ; aucun dossier du chemin, ni le fichier, n'est un lien symbolique ; le dossier
+# résolu reste sous la racine. Un fichier déjà là est remplacé (le fichier des réglages l'emporte) : la sortie
+# dit alors `replaced`. Jamais le contenu dans une sortie ou un message.
+set -e
+
+fail() { echo "forge-preview-env: $1" >&2; exit 1; }
+
+[ "$#" -eq 2 ] || fail "usage: forge-preview-env <racine> <chemin>"
+root="$1"
+rel="$2"
+
+case "$rel" in "" | /* | */ | *//*) fail "emplacement refusé: chemin relatif, sans segment vide" ;; esac
+# Un saut de ligne ferait deux chemins d'un : refusé avant le découpage.
+case "$rel" in *$'\n'*) fail "emplacement refusé: un saut de ligne" ;; esac
+[ -d "$root" ] && [ ! -L "$root" ] || fail "la racine du clone n'est pas un dossier"
+root_real=$(realpath -e -- "$root")
+
+IFS=/ read -r -a parts <<< "$rel"
+for seg in "${parts[@]}"; do
+  case "${seg,,}" in
+    "" | . | .. | .git) fail "emplacement refusé: segment '$seg'" ;;
+  esac
+done
+
+# Les dossiers un à un : un lien, même vers un dossier du clone, est refusé ; un fichier à la place d'un dossier aussi.
+cur="$root_real"
+last=$((${#parts[@]} - 1))
+for i in "${!parts[@]}"; do
+  [ "$i" -eq "$last" ] && break
+  cur="$cur/${parts[$i]}"
+  if [ -L "$cur" ]; then fail "emplacement refusé: un lien symbolique dans le chemin"; fi
+  if [ -e "$cur" ]; then
+    [ -d "$cur" ] || fail "emplacement refusé: un fichier là où un dossier est attendu"
+  else
+    mkdir -m 755 -- "$cur"
+  fi
+done
+[ "$(realpath -e -- "$cur")" = "$cur" ] || fail "emplacement refusé: le dossier sort du clone"
+
+target="$cur/${parts[$last]}"
+replaced=""
+if [ -L "$target" ]; then fail "emplacement refusé: le fichier est un lien symbolique"; fi
+if [ -d "$target" ]; then fail "emplacement refusé: un dossier à la place du fichier"; fi
+[ -e "$target" ] && replaced="replaced"
+
+# Un temporaire du même dossier, puis rename : jamais une écriture à travers un lien ou un fichier lié ailleurs.
+tmp=$(mktemp -- "$cur/.forge-env.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp"
+chmod 600 -- "$tmp"
+mv -f -- "$tmp" "$target"
+trap - EXIT
+echo "$replaced"

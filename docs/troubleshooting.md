@@ -69,7 +69,8 @@ and it takes a trial mission when the delay passes (the delay is the only thing 
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
 session (hand in with `forge-team done`, ask with `forge-team ask`, or return
-the sub-task with `forge-team no-object` and its reason). Ten minutes after,
+the sub-task with `forge-team no-object` and its reason; a QA is told to hand in its verdict with `forge-team done --qa-report-file` or to ask), and `forge tickets`
+already shows `agent-silent` (QA missions too). Ten minutes after,
 with no answer, the mission is released and a note in the ticket says so; the
 commits already made are first copied to the team mirror and the sub-task is
 given again once. If a second mission ends the same way, forge sets the
@@ -136,13 +137,19 @@ blinks (`ssh-add -L` shows whether the agent still holds the key).
 ### An agent ended its turn without handing in
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's
-session finished while it still held a development or rebase mission, and neither
-`forge-team done`, `ask` nor `no-object` came. forge already reminded it once and
-gave the sub-task again once; this is the second time, so the executor is released
-and the sub-task set aside. Read what the agent said (`hc read <machine>/agent`).
+session finished while it still held a development, rebase or QA mission, and neither
+`forge-team done`, `ask` nor `no-object` came. Right after forge's reminder the
+problem says the mission is silent and will be released. If it names a second
+mission, or says that releasing failed three times in a row (the copy of the
+commits was refused or too slow), forge no longer tries: the sub-task is set aside
+and, in the second case, the mission stays on its executor. Read what the agent said (`hc read <machine>/agent`).
 If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
 closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
 A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
+
+### A sub-task with fixes or a pull request keeps coming back without object
+
+`no-object-repeated`: you sent it back twice after forge asked, and the agent again returned it as without object. forge sets it aside and asks no third time. Read the agent's reasons in the ticket; **Cancel sub-task** (it names what goes with it) or **Retry what is stuck** to give it out again.
 
 ### `forge team up` says WAITING
 
@@ -181,6 +188,11 @@ or lower `project.executors.memory`; the host starts the VM by itself within a m
 once). A VM you paused is not in this list: `forge team resume <executor>` checks the room and says what is
 missing.
 
+A paused VM stays stopped through `forge project` and `forge team apply`: they treat it as busy, mark it, and
+never start it, so they never check its memory. The one gesture that starts it without `resume`, and without the
+memory check, is your `git fetch` of its clone (`forge-host upload-pack`): resume it first when the host is short
+of memory.
+
 ### The host refuses the connection
 
 A host exposed publicly (`public`) that answers `Connection refused` on the SSH
@@ -198,10 +210,39 @@ fail2ban-client unban <address>
 `status sshd` lists the banned addresses; `unban` takes this machine's. Both
 need root on the host (the admin account's `sudo`).
 
+### `Host key verification failed` after the host's certificate expired
+
+A host's SSH certificate lasts 52 weeks, and `forge update` signs a new one when fewer than 90
+days remain. Past the expiry, a workstation that relies on the certificate alone refuses the
+host. Run `forge update --host <name>` from a workstation that still has the host's pinned key
+(the one that installed it), with your SSH agent running.
+
+### `forge update` says this checkout is older than what the host runs
+
+The host runs a commit this checkout does not contain, most often because another workstation
+updated it. Nothing was deployed. Run `git pull` in the checkout, then `forge update --host <name>`.
+`--force` deploys this checkout anyway, after a question that says it goes back or diverges.
+
 ### Other cases
 
 - **A preview** that does not start, a page that never answers, an executor
   left paused: see [Previewing a ticket](preview.md#when-something-goes-wrong).
+
+- **An executor stays paused**: `forge team status` says who paused it and
+  since when. By a preview that no longer runs, the host resumes it by itself
+  within a minute; if it stays, the reason is on the host's service log (often
+  the memory: free some, it retries). By the human, it is yours:
+  `forge team resume agent-executor-<n>`. The ticket line of a mission that
+  waits behind it says so in `forge tickets`. A pause by a preview that still
+  runs for more than two hours is listed in the problems, with the mission that
+  waits: stop the preview. If a resume says `stays paused` or `was not resumed`,
+  it names the cause (memory, a mark that could not be cleared) and the executor
+  stays stopped and marked: run `forge team resume agent-executor-<n>` again.
+  The API journal (`pause` and `resume` lines) tells who paused and resumed it.
+  Two gestures you launch yourself can still start a paused executor without
+  `resume` (and so without its memory check): your `git fetch` of its clone, and
+  a package change applied to a free VM (`forge team apply`). Resume it first, or
+  expect it to run until you pause it again.
 
 - **A container was half provisioned** (provisioning stopped midway):
   `forge-host team converge` reports it and leaves it alone. Delete it
@@ -259,6 +300,13 @@ need root on the host (the admin account's `sudo`).
   run `forge install` again. forge detects this before starting the VM, and
   when only `~/.cache` is on such a mount it keeps Lima's download cache under
   `LIMA_HOME` for its own `limactl` calls.
+- **A command says the host "does not have" something, with the host's
+  commit and date:** the host runs a forge from before that feature (it names
+  it, for example the Studio bridge of `forge connect studio`). Run
+  `forge update --host <host>`, then the command again. `forge --version`
+  prints the commit and date of this machine and of each host, so you can see
+  which one is behind; a host that "does not say its version" is older than
+  the capabilities.
 - **`forge remove` says it cannot tell whether work was left on a host:** the
   host, or its control container, did not answer (exit code 2). Start it (a
   local VM after a reboot: `limactl start forge-local`), check with

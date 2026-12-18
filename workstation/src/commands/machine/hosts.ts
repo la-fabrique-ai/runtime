@@ -3,11 +3,25 @@
 // never connects: a console lists the hosts without probing each in turn.
 // A project has no name of its own: `projectName` is its first repository, as
 // forge project last read or wrote it, null before forge project ran here.
-import type { Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { pinnedFingerprints } from "../../services/install/host-key.ts";
 import { loadHosts } from "../../services/host/state.ts";
 import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
-export async function cmdHosts(ctx: Context, opts: { json?: boolean } = {}): Promise<number> {
+export async function cmdHosts(ctx: Context, opts: { json?: boolean; fingerprint?: boolean; name?: string } = {}): Promise<number> {
+  // forge hosts --fingerprint <name> (T-40.2): what this machine pinned for a host, for the human who attaches
+  // another machine to compare with the fingerprint that machine shows. Reads known_hosts, never connects.
+  if (opts.fingerprint) {
+    const host = loadHosts().find((h) => h.name === opts.name);
+    if (host === undefined) throw new ForgeError(`forge hosts --fingerprint takes the name of a host of this machine: ${loadHosts().map((h) => h.name).join(", ") || "none"}`);
+    const prints = await pinnedFingerprints(ctx, host);
+    if (prints.length === 0) {
+      ctx.err(`${host.name}: no key pinned in forge's known_hosts (a host attached through its certificate has none: its key is checked by the certificate of your key, so there is no fingerprint to compare. Attach the other machine the same way).`);
+      return 1;
+    }
+    for (const p of prints) ctx.out(`${host.name} ${p}`);
+    return 0;
+  }
   const hosts = loadHosts().map((h) => {
     const repositories = h.project?.repositories ?? [];
     return { host: h.name, projectName: repositories[0] ?? null, repositories };

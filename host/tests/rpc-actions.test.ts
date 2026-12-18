@@ -65,6 +65,17 @@ test("a ticket in dev offers to cancel each live sub-task not done; the ones sta
   const fx = (id: string, status: string) => ({ id, status, kind: "fix", repository: "web", position: 5, fixes: "T-1.1" });
   const withFix = actionsOf(reading({ status: "dev", subtasks: [sub("T-1.1", 1, "in-dev"), fx("T-1.5", "in-dev"), fx("T-1.6", "ready")] })).filter((a) => a.verb === "ticket.cancel-subtask");
   assert.deepEqual(withFix.map((a) => [a.params.subtask, a.params.partial ?? null]), [["T-1.1", "T-1.5"], ["T-1.5", "T-1.5"], ["T-1.6", null]]);
+  // T-55: a delivered sub-task (a pull request) asks for the confirmation even with nothing above it.
+  const delivered = actionsOf(reading({ status: "dev", subtasks: [{ ...sub("T-1.1", 1, "ready"), pr: "https://example.test/pull/1" }] })).filter((a) => a.verb === "ticket.cancel-subtask");
+  assert.deepEqual(delivered.map((a) => [a.params.confirm, a.params.pr]), [[true, "https://example.test/pull/1"]]);
   // Not in dev: nothing to cancel by sub-task.
   assert.equal(verbs(reading({ status: "qa", subtasks: [sub("T-1.1", 1, "in-dev")] })).includes("ticket.cancel-subtask"), false);
+});
+
+test("a follow-up proposal of the QA not yet decided can be accepted or refused, on the comment the human saw; a decided one cannot (T-52)", () => {
+  const pending = reading({ status: "human-review", followUp: { comment: "000004", state: "pending" } });
+  assert.deepEqual(actionsOf(pending).filter((a) => a.verb.startsWith("ticket.follow-up")).map((a) => [a.verb, a.params]), [
+    ["ticket.follow-up-accept", { proposal: "000004" }], ["ticket.follow-up-refuse", { proposal: "000004" }],
+  ]);
+  assert.ok(!verbs(reading({ status: "human-review", followUp: { comment: "000004", state: "refused" } })).includes("ticket.follow-up-accept"));
 });

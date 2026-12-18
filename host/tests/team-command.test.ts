@@ -365,7 +365,7 @@ test("assign to a busy executor is refused by the host and journaled refused; re
   assert.deepEqual(journalLines().map((l) => [l.id, l.caller, l.op, l.outcome]), [[0, "human", "assign", "refused"], [0, "human", "release", "ok"]]);
 });
 
-test("converge: a running Pilot is left alone, and a change of its instructions is said; with none, it is started", async () => {
+test("converge: a Pilot whose instructions changed restarts at rest, is never cut mid-turn, and with none it is started", async () => {
   // The stale marker lives in the data dir: a dir of its own, never the developer's.
   const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
   const before = process.env.XDG_DATA_HOME;
@@ -374,13 +374,20 @@ test("converge: a running Pilot is left alone, and a change of its instructions 
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
   for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
-  const { ctx } = project(fake, [LIVE_IDLE]);
-  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
-  // Not a line of converge's output: the workstation reads it in status and writes it in its final block.
-  assert.ok(!ctx.out_lines.some((l) => l.includes("Pilot's instructions changed")), ctx.out_lines.join("\n"));
+  const startsOf = (c: { calls: string[][] }) => c.calls.filter((x) => x.includes("agent-control") && x.join(" ").includes("-- hc run "));
+  // Working: the update waits (bounded), then says it did not cut; the wait stays readable.
+  const WORKING: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"working"}}' };
+  const mid = project(fake, [WORKING]).ctx;
+  assert.equal(await cmdTeam(mid, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.ok(mid.out_lines.some((l) => l.includes("will restart: its instructions changed")), mid.out_lines.join("\n"));
+  assert.ok(mid.out_lines.some((l) => l.includes("did not restart")), mid.out_lines.join("\n"));
   assert.equal(pilotInstructionsStale(), true);
-  assert.ok(!ctx.calls.some((c) => c.includes("agent-control") && c.join(" ").includes("-- hc run ")));
-
+  assert.equal(startsOf(mid).length, 0, "a turn in progress is never cut");
+  // At rest: the same converge starts it on a new session; nothing stale is left.
+  const idle = project(fake, [LIVE_IDLE]).ctx;
+  assert.equal(await cmdTeam(idle, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.equal(pilotInstructionsStale(), false);
+  assert.equal(startsOf(idle).length, 1);
   const none = project(fake, [{ match: "agent-control --user 1001 --group 1001 --cwd /workspace --env HOME=/home/aiuser --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- hc get agent", code: 3, stderr: '{"error":{"kind":"not_found"}}' }, LIVE_IDLE]).ctx;
   const exec = none.exec;
   none.exec = (argv, opts) => {
@@ -485,8 +492,8 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
     stacks: [{ repository: "web", base: "origin/main", startsFrom: null, specDir: null, subtasks: [
       { id: "T-1.1", branch: "agent/T-1.1", text: "Spec T-1 (/etc/forge/mission/spec.md): the API", title: "Serve the API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", title: "The list", pr: null, carries: 1 },
-    ], previewed: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], prProposals: [],
+    ], previewed: null, launch: false }],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], followUp: null, prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
@@ -527,6 +534,11 @@ test("team ticket refuses a reply whose requests or runs are unreadable, and dro
   const dev = (startedAt: string) => ({ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "x", kind: "dev", startedAt, endedAt: null, outcome: null });
   assert.equal((await said([dev("2026-01-01T00:00:00Z")])).length, 1);
   assert.deepEqual(await said([dev("2026-01-03T00:00:00Z")]), []);
+  // A request whose answer is absent (not null) is an unanswered one, never a waiver and never a refusal.
+  const { answer: _a, ...unanswered } = waiver;
+  const ctx = run({ ...TICKET_REPLY, requests: [unanswered], runs: [] });
+  assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);
+  assert.deepEqual(JSON.parse(ctx.out_lines.join("\n")).dispensed, []);
 });
 
 test("team shipped runs the reserved channel's client as the orchestrator's user, the JSON on stdin; a refusal is relayed with exit 1", async () => {
@@ -874,7 +886,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "pendingFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["ticket", "held", "heldReason", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "followUp", "preparation", "actions"]);
   assert.equal(out.preparation, null);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);

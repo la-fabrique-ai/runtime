@@ -24,6 +24,8 @@ export type TicketLine = {
   pendingFixes?: number; pendingWait?: string | null;
   // The proofs the ticket still leaves to the human, counted by the orchestrator (#380); absent from an older host.
   proofsLeft?: number;
+  // How many reviews were refused and neither redeposited nor discarded (T-45); absent from an older host.
+  refusedFixes?: number;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
   awaits?: string | null;
   working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
@@ -47,7 +49,10 @@ export type TicketLine = {
   mirrorWait?: string | null;
   // The ticket it starts from (T-23): the candidate branch of the one ticket it waits for; the ticket is placed on it when `retained` is false. Absent from an older host.
   startsFrom?: StartsFrom | null;
+  // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
+  paused?: PausedLine[];
 };
+export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
@@ -82,6 +87,8 @@ export type TicketWhole = {
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
   pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
+  // The reviews refused and neither redeposited nor discarded, with the reason (T-45); absent from an older host.
+  refusedFixes?: { review: string; reason: string; fixes: { fixes: string | null; title: string }[] }[];
   // Where its stack stands against its base, as in the list (#240, lot 2); absent from an older host.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null; repository?: string | null;
   briefs: { path: string; hash: string | null; present: boolean; version?: number }[];
@@ -103,6 +110,8 @@ export type TicketWhole = {
   // request (spec T-24); absent from an older host, which means the mechanical text.
   reviewReport?: { id: string; at: string; text: string } | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
+  // The QA's follow-up proposal and what the human did with it (T-52); absent from an older host.
+  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; addToTitle?: string | null; points: { file: string; text: string }[] } | null;
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
   // The gestures the ticket accepts now, the known parameters filled in (host/src/workstation-api/actions.ts);
@@ -202,6 +211,7 @@ const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p
 
 const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
 const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
+const pausedLine = (x: unknown): x is PausedLine => isObj(x) && str(x.executor) && str(x.subtask) && (x.by === "human" || x.by === "preview") && str(x.since);
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
 const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom);
 
@@ -217,7 +227,8 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) && (t.proofsLeft === undefined || int(t.proofsLeft)) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
-  (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot));
+  (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot)) &&
+  (t.paused === undefined || list(t.paused, pausedLine));
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, "tickets.list", statuses.length ? { statuses: statuses as Params<"tickets.list">["statuses"] } : {});
@@ -247,6 +258,10 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
+  if (!(v.followUp === undefined || v.followUp === null || (isObj(v.followUp) && str(v.followUp.comment) && str(v.followUp.title) && str(v.followUp.why) &&
+    (v.followUp.state === "pending" || v.followUp.state === "accepted" || v.followUp.state === "refused" || v.followUp.state === "withdrawn") && strOrNull(v.followUp.ticket) && strOrNull(v.followUp.addTo) && (v.followUp.addToTitle === undefined || strOrNull(v.followUp.addToTitle)) &&
+    (v.followUp.priority === null || typeof v.followUp.priority === "number") &&
+    list(v.followUp.points, (x): x is { file: string; text: string } => isObj(x) && str(x.file) && str(x.text))))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
@@ -323,6 +338,13 @@ export function dependsNote(
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
 }
 
+// The missions of the ticket that wait behind a pause (T-30), one clause; null: none do.
+export function pausedNote(t: { paused?: PausedLine[] }): string | null {
+  const on = t.paused ?? [];
+  if (on.length === 0) return null;
+  return on.map((x) => `${p(x.subtask)} waits: ${p(x.executor)} is paused by ${x.by === "human" ? "you" : "a preview"} since ${p(x.since)}`).join(", ");
+}
+
 // What a deposited review waits for (T-26), as `forge ticket` and `forge tickets` say it.
 export const FIXES_WAITS: Record<string, string> = {
   replacement: "the end of the replacement", development: "the end of the current development", qa: "the QA delay",
@@ -334,6 +356,11 @@ export const waitOf = (w: string | null | undefined): string => (w === null || w
 export function pendingNote(n: number | undefined, wait?: string | null): string | null {
   if (wait === "closed") return "review fixes deposited, never created: closed with the ticket";
   return n === undefined || n === 0 ? null : `${n} review ${n === 1 ? "fix" : "fixes"} deposited, waits for ${waitOf(wait)}`;
+}
+
+// Reviews of the human that were refused and wait to be redeposited or discarded (T-45); null: none.
+export function refusedNote(n: number | undefined): string | null {
+  return n === undefined || n === 0 ? null : `${n} review${n === 1 ? "" : "s"} refused, redeposit or discard`;
 }
 
 // Where the ticket stands against its base (conflicts and sync, §5.5); null: on its tip, or nothing to say.

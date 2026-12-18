@@ -45,7 +45,7 @@ type LaptopOptions = {
   // forge image build|commit --vm.
   vm?: boolean;
 };
-type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; main?: boolean; ports?: string };
+type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The relay's client lives in contributor/, which only the dev VM's release holds (plan des sous-projets,
@@ -70,7 +70,7 @@ function dispatch(
     case "egress": return cmdEgress(ctx, a, b);
     case "upload-pack": return cmdUploadPack(ctx, a, undefined, b);
     case "relay": return relayCommand(ctx, a, positionals.slice(2), relay);
-    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force, main: relay.main, ports: relay.ports });
+    case "team": return cmdTeam(ctx, positionals.slice(1), { json: relay.json, quick: relay.quick, repository: relay.repository, base: relay.base, force, ports: relay.ports });
     case "api": return cmdApi(ctx, a);
     case "rpc":
       if (a !== undefined) throw new UsageError("usage: forge rpc [--session] < request.json (one request of the protocol on stdin, one answer line)");
@@ -79,7 +79,7 @@ function dispatch(
     case "hc-exec": return cmdHcExec(ctx, a, b);
     case "pilot":
       if (a === "send" || a === "messages") throw new UsageError(ON_THE_LAPTOP(a));
-      return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
+      return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "image": return cmdImage(ctx, a, b ?? (laptop.vm ? "--vm" : undefined));
     case "completion": return cmdCompletion(ctx, a);
     case "help": {
@@ -183,7 +183,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
       vm: { type: "boolean" }, session: { type: "boolean" },
-      main: { type: "boolean" }, ports: { type: "string" },
+      ports: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -228,12 +228,12 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
-  if ((values.main || values.ports !== undefined) && cmd !== "team") {
-    throw new ForgeError("--main and --ports only go with team preview run: forge team preview run --main --ports 3000=49213");
+  if (values.ports !== undefined && cmd !== "team") {
+    throw new ForgeError("--ports only goes with team preview run: forge team preview run T-24 --ports 3000=49213");
   }
   if (values.session && cmd !== "rpc") throw new UsageError("--session only goes with rpc: forge-host rpc --session");
   if (values.vm && cmd !== "image") throw new ForgeError("--vm only goes with image: forge image build --vm");
-  if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
+  if (values.yes && !(cmd === "preview" || (cmd === "pilot" && values.fresh))) throw new ForgeError("--yes only goes with preview and pilot --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -251,7 +251,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, main: values.main, ports: values.ports },
+    { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 

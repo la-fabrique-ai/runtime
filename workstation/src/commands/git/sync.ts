@@ -25,6 +25,7 @@ import { endPushed, pushRepository } from "../../services/git/mirror-push.ts";
 import { ghReady, planLevels, readDeclared } from "../../services/git/mirror-levels.ts";
 import { writeSyncMirrors, writeSyncNotes, type PrLine } from "../../services/git/sync-notes.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
+import { behindAction } from "../../services/host/behind.ts";
 
 // `stop`: ends a watch after the pass it is in (a test; the command otherwise runs until killed).
 export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop?: AbortSignal };
@@ -112,6 +113,7 @@ async function onePass(
     const todo: NextAction[] = [];
     const pass = await run(ctx, host, say, refresh, opts.watch === true, todo);
     if (opts.json) ctx.out(JSON.stringify(pass));
+    if (!opts.watch) { const behind = await behindAction(ctx, host); if (behind) todo.push(behind); }
     // A watch writes a log, not a screen: the block closes a single pass. With --json, stdout is the pass's alone.
     if (!opts.watch) printNextSteps(ctx, todo, { json: opts.json, write: opts.json ? warn : undefined });
     return 0;

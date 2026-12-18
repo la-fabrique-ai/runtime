@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
-import { appBinaryIn, consoleReady, consoleSupported, herdrAppSource, setUpConsole } from "../src/services/herdr/console.ts";
+import { consoleReady, hasScreen, herdrAppSource, setUpConsole } from "../src/services/herdr/console.ts";
 
 const ENV = ["FORGE_HOME", "CONSOLE_INSTALL", "PATH"];
 const saved: Record<string, string | undefined> = {};
@@ -24,13 +24,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("the console is supported on macOS and Linux only", () => {
-  assert.deepEqual((["darwin", "linux", "win32"] as NodeJS.Platform[]).filter(consoleSupported), ["darwin", "linux"]);
-});
-
-test("the separate installation's binary: Herdr.app on macOS, herdr-app on Linux", () => {
-  assert.equal(appBinaryIn("/i", "darwin"), "/i/Herdr.app/Contents/MacOS/Herdr");
-  assert.equal(appBinaryIn("/i", "linux"), "/i/herdr-app");
+test("hasScreen: on Linux a graphical session (DISPLAY or WAYLAND_DISPLAY) is needed, elsewhere not", () => {
+  assert.equal(hasScreen("darwin", {}), true);
+  assert.equal(hasScreen("linux", {}), false);
+  assert.equal(hasScreen("linux", { DISPLAY: ":0" }), true);
+  assert.equal(hasScreen("linux", { WAYLAND_DISPLAY: "wayland-0" }), true);
+  assert.equal(hasScreen("linux", { DISPLAY: "" , WAYLAND_DISPLAY: "" }), false);
 });
 
 test("consoleReady checks the binary of the platform, env.sh and the marked home", () => {
@@ -111,7 +110,7 @@ test("setUpConsole on Linux copies the herdr-app binary, writes env.sh, the mark
 test("setUpConsole on Linux refuses a source that is not a plain file, and stops when the chmod fails", async () => {
   const source = join(dir, "herdr-app");
   writeFileSync(source, "binary");
-  // Un dossier comme source (un lanceur vers des ressources) est refusé.
+  // Un dossier comme source est refusé (statSync suit les liens : un script exécutable passerait).
   const folder = join(dir, "herdr-app-dir");
   mkdirSync(folder);
   await assert.rejects(setUpConsole(fakeContext(), folder, process.env.CONSOLE_INSTALL, "linux"), /not a plain file/);

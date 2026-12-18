@@ -11,6 +11,8 @@ import { cmdCompletion } from "./commands/completion.ts";
 import { cmdCloud } from "./commands/machine/cloud.ts";
 import { cmdInstall } from "./commands/machine/install.ts";
 import { cmdUpdate } from "./commands/machine/update.ts";
+import { cmdAttach } from "./commands/machine/attach.ts";
+import { cmdDetach } from "./commands/machine/detach.ts";
 import { cmdRemove } from "./commands/machine/remove.ts";
 import { cmdDestroy } from "./commands/machine/destroy.ts";
 import { isTicketId } from "../../shared/src/ticket/model.ts";
@@ -37,10 +39,12 @@ import { cmdShip } from "./commands/git/ship.ts";
 import { cmdTeamLaptop } from "./commands/team/index.ts";
 import { cmdHcVia } from "./commands/team/hc-via.ts";
 import { cmdCall } from "./commands/call.ts";
+import { cmdVersion } from "./commands/machine/version.ts";
 import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
+import { cmdTicketFollowUp } from "./commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
@@ -64,13 +68,13 @@ const FROM_HERE: Record<string, string> = {
 };
 
 type LaptopOptions = {
-  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
+  remote?: string; host?: string; sshPersist?: string; askAgain?: boolean; reinstall?: boolean; fingerprint?: boolean; fresh?: boolean; bypassPermissions?: boolean; brief?: string; name?: string; file?: "spec" | "answers" | "split"; watch?: boolean; yes?: boolean;
   // forge init.
   agent?: string;
-  // forge preview.
-  main?: boolean;
   // forge call.
   by?: string; paramsFile?: string;
+  // forge ticket <id> follow-up accept|refuse.
+  proposal?: string;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -101,10 +105,12 @@ async function dispatch(
       return cmdCall(ctx, a, { host: laptop.host, paramsFile: laptop.paramsFile, by: laptop.by });
     case "hc-via": return cmdHcVia(ctx, a, b, positionals[3]);
     case "pilot":
-      return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
+      return cmdPilotLaptop(ctx, positionals.slice(1), { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
     case "completion": return cmdCompletion(ctx, a);
     case "install": return cmdInstall(ctx, laptop);
-    case "update": return cmdUpdate(ctx, { host: laptop.host });
+    case "update": return cmdUpdate(ctx, { host: laptop.host, force });
+    case "attach": return cmdAttach(ctx, a);
+    case "detach": return cmdDetach(ctx, a);
     case "remove": return cmdRemove(ctx, { host: laptop.host, force });
     case "destroy": return cmdDestroy(ctx, { force });
     case "cloud": return cmdCloud(ctx, a, { host: laptop.host });
@@ -119,11 +125,11 @@ async function dispatch(
       if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
       if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
       return cmdReview(ctx, a, { host: laptop.host });
-    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes, main: laptop.main });
+    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project": return cmdProject(ctx, { host: laptop.host, json: relay.json });
     case "init": return cmdInit(ctx, { host: laptop.host, json: relay.json, agent: laptop.agent });
-    case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions });
+    case "start": return cmdStart(ctx, { host: laptop.host, fresh: laptop.fresh, yes: laptop.yes, bypassPermissions: laptop.bypassPermissions });
     case "console":
       if (a !== undefined) throw new UsageError(`forge console takes nothing: forge console\n${usage()}`);
       return cmdConsole(ctx);
@@ -147,12 +153,16 @@ async function dispatch(
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
         return cmdTicketPriority(ctx, a, positionals[3], { host: laptop.host, json: relay.json });
       }
+      if (b === "follow-up") {
+        if (positionals.length !== 4) throw new UsageError("forge ticket <id> follow-up accept|refuse [--proposal <id>] [--json] [--host <name>]");
+        return cmdTicketFollowUp(ctx, a, positionals[3], { host: laptop.host, json: relay.json, proposal: laptop.proposal });
+      }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: relay.json, file: laptop.file });
     }
     case "sync": return cmdSync(ctx, positionals.slice(1), { host: laptop.host, json: relay.json, watch: laptop.watch });
     case "connection": return cmdConnection(ctx, positionals.slice(1), { host: laptop.host });
-    case "hosts": return cmdHosts(ctx, { json: relay.json });
+    case "hosts": return cmdHosts(ctx, { json: relay.json, fingerprint: laptop.fingerprint, name: a });
     case "help": {
       // forge help [all|host|internal] : l'aide courte, toutes les commandes de la machine, ou une autre liste.
       if (a !== undefined && a !== "all" && a !== "host" && a !== "internal") {
@@ -212,12 +222,13 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
-      "ask-again": { type: "boolean" }, yes: { type: "boolean" },
-      agent: { type: "string" }, main: { type: "boolean" },
-      by: { type: "string" },
+      "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
+      agent: { type: "string" },
+      by: { type: "string" }, proposal: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
       help: { type: "boolean", short: "h" },
+      version: { type: "boolean" },
     },
     allowPositionals: true,
   });
@@ -228,6 +239,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     ctx.out(usage());
     return 0;
   }
+  if (values.version) return () => cmdVersion(ctx, { host: values.host });
   if (positionals.length === 0) {
     if (process.stdin.isTTY) return () => cmdGuide(ctx, { host: values.host });
     ctx.out(usage());
@@ -270,8 +282,8 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
-  if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
-  if (values.main && cmd !== "preview") throw new ForgeError("--main only goes with preview: forge preview --main");
+  if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
+  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
@@ -284,10 +296,13 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values["ssh-persist"] !== undefined && cmd !== "install") {
     throw new ForgeError("--ssh-persist only goes with install: forge install --ssh-persist 2h");
   }
+  if (values.reinstall && cmd !== "install") throw new ForgeError("--reinstall only goes with install: forge install --remote <address> --reinstall");
+  if (values.fingerprint && cmd !== "hosts") throw new ForgeError("--fingerprint only goes with hosts: forge hosts --fingerprint <name>");
   const laptop = {
+    reinstall: values.reinstall === true, fingerprint: values.fingerprint === true,
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
-    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent, main: values.main === true,
-    by: values.by, paramsFile: values["params-file"],
+    watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
+    by: values.by, paramsFile: values["params-file"], proposal: values.proposal,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },

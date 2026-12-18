@@ -142,3 +142,68 @@
       ansible.builtin.file:
         path: "{{ unit_release.path }}"
         state: absent
+
+- name: Host certificate leaves nothing behind
+  hosts: render
+  gather_facts: false
+  # A certificate of another key than the host's fails its check; the file written
+  # aside for that check must not stay on the host (a bug that happened in review).
+  vars_files:
+    - ../../roles/forge_users/defaults/main.yml
+  tasks:
+    - name: Make a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: unit_cert_dir
+
+    - name: Run the case
+      block:
+        - name: Make the host key, another key and a CA
+          ansible.builtin.command:
+            argv: [ssh-keygen, -q, -t, ed25519, -N, "", -f, "{{ unit_cert_dir.path }}/{{ item }}"]
+          loop: [host, other, ca]
+          changed_when: true
+
+        - name: Sign the other key as a host certificate
+          ansible.builtin.command:
+            argv: [ssh-keygen, -q, -s, "{{ unit_cert_dir.path }}/ca", -I, unit, -h, "{{ unit_cert_dir.path }}/other.pub"]
+          changed_when: true
+
+        - name: Read the certificate
+          ansible.builtin.slurp:
+            src: "{{ unit_cert_dir.path }}/other-cert.pub"
+          register: unit_cert
+
+        # The role writes root-owned files: this needs root (sudo) on the controller.
+        - name: Run the role's certificate tasks as root
+          become: true
+          block:
+            - name: Include the role's certificate tasks
+              ansible.builtin.include_tasks: "{{ playbook_dir }}/../../roles/forge_users/tasks/host_certificate.yml"
+              vars:
+                forge_users_host_key: "{{ unit_cert_dir.path }}/host"
+                forge_host_certificate: "{{ (unit_cert.content | b64decode).split('\n')[0] }}"
+
+          rescue:
+            - name: Record the failure
+              ansible.builtin.set_fact:
+                unit_cert_run: {failed: true, msg: "{{ ansible_failed_result.msg }}"}
+
+        - name: Find what is left aside
+          ansible.builtin.stat:
+            path: "{{ unit_cert_dir.path }}/host-cert.pub.new"
+          register: unit_cert_left
+
+        - name: Check that the check failed and nothing stayed
+          ansible.builtin.assert:
+            that:
+              - unit_cert_run.failed | default(false)
+              # It failed on the key check, not on something earlier.
+              - "'another key' in unit_cert_run.msg"
+              - not unit_cert_left.stat.exists
+      always:
+        - name: Remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ unit_cert_dir.path }}"
+            state: absent
+          changed_when: false

@@ -6,7 +6,8 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, readLaunchList, writeLaunchList, type Forge } from "./forge.ts";
+import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -27,14 +28,20 @@ const NEWER = "Une version plus récente existe : rien n’est envoyé. Relisez-
 // Older settings may name aliases such as ai-dev. They only label a project or guard implicit selection.
 const settingsAlias = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
 
-// Voir : l'hôte a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une fois par
-// minute et par hôte ; une erreur de lecture vaut non.
+// Voir : le dépôt du ticket a-t-il une liste de lancement ? L'aperçu la lance sur l'hôte, sans rien de ce Mac. Lue une
+// fois par minute, par hôte et par dépôt ; une erreur de lecture (un hôte d'avant, sans liste par dépôt) vaut non.
+const repositoryOf = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value)) throw new CommandError("Dépôt invalide.");
+  return value;
+};
 const launchSeen = new Map<string, { at: number; has: boolean }>();
-async function launchListed(forge: Forge): Promise<boolean> {
-  const seen = launchSeen.get(forge.host);
+async function launchListed(forge: Forge, repository: string | null): Promise<boolean> {
+  if (repository === null) return false;
+  const key = `${forge.host} ${repository}`;
+  const seen = launchSeen.get(key);
   if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.has;
-  const has = await hasLaunchList(forge).catch(() => false);
-  launchSeen.set(forge.host, { at: Date.now(), has });
+  const has = await hasLaunchList(forge, repository).catch(() => false);
+  launchSeen.set(key, { at: Date.now(), has });
   return has;
 }
 
@@ -45,7 +52,7 @@ function saveSnapshot(path: string, value: unknown): void {
   renameSync(tmp, path);
 }
 
-async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
+export async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<A>> {
   try {
     // What this machine keeps: the settings (which host, which forge) and what it has seen.
     const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
@@ -129,10 +136,14 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
           ({ subtask, state, url, mergedInto, base, ...(openInto ? { openInto } : {}) }));
       }
       if (mission.delivery) {
+        // Voir runs the list of the ticket's repository: its name goes with the commands, so the screen says which list is missing.
+        const ticketRepositories = (read.ticket as { repositories?: unknown }).repositories;
+        const repository = previewRepository(Array.isArray(ticketRepositories) ? ticketRepositories as { name: string }[] : [], read.subtasks as { kind: string; repository: string; status: string }[]);
         mission.deliveryCommands = {
           fetch: [bin, "fetch", key, "--host", host],
           ship: [bin, "ship", key, "--host", host],
-          ...(await launchListed(forge) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
+          ...(repository !== null ? { previewRepository: repository } : {}),
+          ...(await launchListed(forge, repository) ? { preview: [bin, "preview", key, "--yes", "--host", host] } : {}),
         };
       }
       return mission;
@@ -231,19 +242,27 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
       // The Pilot's session anew: it starts with its setting (forge pilot --fresh, no ticket).
-      "agents.restartPilot": async () => {
-        const warnings = await restartPilot(forge);
-        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      "agents.restartPilot": async ({ cut }) => {
+        const { working, warnings } = await restartPilot(forge, cut === true);
+        return { data: { working }, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // The base branch's preview needs no ticket: the Issues page offers it once the project has a list.
-      "launch.read": async () => {
-        const launch = await readLaunchList(forge);
-        return { data: { launch, ...(launch !== null ? { previewMain: [bin, "preview", "--main", "--yes", "--host", host] } : {}) } };
+      // A repository's launch list (the one asked; else the project's first, until the screen asks for one).
+      "launch.read": async ({ repository }) => {
+        const name = await launchRepository(forge, repository);
+        return { data: { repository: name, launch: await readLaunchList(forge, name) } };
       },
-      "launch.write": async ({ launch }) => {
+      "launch.write": async ({ repository, launch }) => {
         // Only an explicit null removes the list: a payload without one never does.
         if (launch !== null && (typeof launch !== "object" || Array.isArray(launch))) throw new CommandError("Liste de lancement invalide.");
-        return { data: { launch: await writeLaunchList(forge, launch) } };
+        const name = await launchRepository(forge, repository);
+        return { data: { repository: name, launch: await writeLaunchList(forge, name, launch) } };
+      },
+      // A repository's preview variables: the screen always names the repository (nothing is guessed for values).
+      "preview-env.read": async ({ repository }) => ({ data: await readPreviewEnv(forge, repositoryOf(repository)) }),
+      "preview-env.write": async ({ repository, env }) => {
+        // Only an explicit null removes the variables: a payload without them never does.
+        if (env !== null && (typeof env !== "object" || Array.isArray(env))) throw new CommandError("Variables invalides.");
+        return { data: await writePreviewEnv(forge, repositoryOf(repository), env) };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
       "sync.run": async () => ({ data: await syncNow(forge) }),
@@ -274,6 +293,13 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
       "tickets.priority": async ({ issueKey, priority }) => {
         if (!Number.isInteger(priority) || priority < 0 || priority > 4) throw new CommandError("La priorité va de 0 (aucune) à 4.");
         const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
+        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // Le geste de l'humain sur la proposition de suite de la QA (T-52) : sur la proposition qu'il a vue ; l'hôte refuse une autre.
+      "tickets.followUp": async ({ issueKey, proposal, accept, title, priority, text }) => {
+        const { warnings } = accept
+          ? await gesture(forge, "ticket.follow-up-accept", { id: id(issueKey), proposal, ...(title === undefined ? {} : { title }), ...(priority === undefined ? {} : { priority }), ...(text === undefined ? {} : { text }) })
+          : await gesture(forge, "ticket.follow-up-refuse", { id: id(issueKey), proposal });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
       "missions.list": async () => {
@@ -319,7 +345,3 @@ async function command<A extends Action>(action: A, json = "{}"): Promise<Reply<
     return { error: { code, message } };
   }
 }
-
-const reply = await command(process.argv[2] as Action, process.argv[3]);
-console.log(JSON.stringify(reply));
-if ("error" in reply) process.exitCode = 1;

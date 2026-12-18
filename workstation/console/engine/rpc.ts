@@ -5,6 +5,7 @@
 import { createContext } from "../../../shared/src/system/context.ts";
 import { callHost, type ClientCode } from "../../src/services/host/rpc-client.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
+import { sessionOpen } from "../../src/services/host/rpc-session.ts";
 import { HostGate } from "../../src/services/host/backoff.ts";
 import type { ErrorCode as ProtocolCode, Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
@@ -79,7 +80,8 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
   const read = VERBS[verb].kind !== "write";
   if (read) {
     if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot);
-    const wait = gate.reserve(host);
+    // The spacing is for connections: a read that goes over the open session starts none, and waits for nothing.
+    const wait = sessionOpen(host) ? 0 : gate.reserve(host);
     if (wait > 0) await sleep(wait);
     if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot); // it failed while this read waited
   }

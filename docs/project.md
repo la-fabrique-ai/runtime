@@ -143,13 +143,16 @@ preview: the launch list runs there instead of on your machine
 ([the design](superpowers/specs/2026-12-14-host-preview-design.md)). It takes
 `preview.memory` (`"preview": { "memory": "2GiB" }`, 2 GiB without it) only
 while a preview runs. It gets the executors' image, network rules (strict when
-they are) and environment file (`executors.env`), the repositories' mirrors
+they are), the repositories' mirrors
 read-only, and nothing else: no agent login, no git identity, no way to call
-the host. The agents' code reads that environment file, in the executors and
-in the preview: put test values in it, never a production key.
+the host. The preview no longer reads `executors.env` (that file is the
+executors'): a project that used it for its preview is told at each preview and
+at `forge team converge`, and copies the variables into the repository's preview
+settings ([the environment of a repository](preview.md#the-environment-of-a-repository);
+the note says what to copy where, and the executors keep reading `executors.env`).
 
-The launch list, kept on the host (`launch.json`, written with `forge call
-launch.write`), says what the preview runs: steps, run one after the other (`pnpm install`), then services, run
+Each repository has its own launch list, kept on the host (`launch.json`, written with `forge call
+launch.write`, `{repository, launch}`; the list of a project from before becomes its first repository's). It says what the preview of a ticket of that repository runs: steps, run one after the other (`pnpm install`), then services, run
 together, each in a folder of the repository. A service with a page gives its
 `url` with its port (`http://localhost:3000`); `ports` adds other ports to
 forward (a WebSocket, Mailpit's `8025`), at most four per service and eight in
@@ -641,9 +644,13 @@ forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
 forge agents unset T-3                         # the ticket follows the roles again
 ```
 
+The QA role's model is also the one of the QA's stack review (it reads the whole ticket against its brief): give `qa` your most capable model.
+
 A change needs no converge: the next mission takes it, a running one keeps its
-tool. The Pilot keeps its session until it starts again (`forge start --fresh`
-switches it at once, and its conversation starts over). Only the human writes
+tool. The Pilot keeps its session until it starts again: changing its setting does not
+restart it, and says so with the gesture, `forge pilot --fresh` or the console's **Relancer le
+Pilote** (a "clear": its conversation starts over, after a question when it is working);
+`forge update` restarts it only for a change of its instructions, nothing else does. Only the human writes
 the file (`forge agents`, from your machine or a screen); nothing in a
 container reaches it.
 

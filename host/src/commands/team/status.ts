@@ -4,9 +4,9 @@ import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import type { ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
+import type { PauseLine, ProjectStatus, StatusTicketLine } from "../../../../shared/src/workstation-api/results.ts";
 import { pilotInstructionsStale } from "../../services/sessions/pilot.ts";
-import { baseState, memberStatuses } from "../../workstation-api/reads.ts";
+import { baseState, memberStatuses, pauseLines, pauseProblems } from "../../workstation-api/reads.ts";
 import { currentMemoryProblems } from "../../services/project/memory-state.ts";
 
 // Les problèmes du dernier tour de l'orchestrateur, demandés à son canal par
@@ -32,7 +32,7 @@ async function orchestratorProblems(ctx: Context, running: boolean): Promise<str
 // problèmes ; null si le contrôle ou le canal ne répond pas.
 const UNDER_WAY = ["spec", "dev", "qa", "human-review", "pr-review"];
 
-async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean): Promise<StatusTicketLine[] | null> {
+async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean, pauses: Map<string, PauseLine[]>): Promise<StatusTicketLine[] | null> {
   if (!running) return null;
   const r = await execAsAgentArgv(ctx, CONTROL, ["forge-team", "tickets", "--json", ...UNDER_WAY], { timeoutMs: PROBLEMS_MS });
   if (r.timedOut || r.code !== 0) return null;
@@ -45,7 +45,9 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean)
     };
     if (!Array.isArray(v) || !v.every(ok)) return null;
     const lines: StatusTicketLine[] = [];
-    for (const { stack, rebasing, ...line } of v as (StatusTicketLine & { stack?: unknown; rebasing?: unknown })[]) {
+    for (const { stack, rebasing, ...bare } of v as (StatusTicketLine & { stack?: unknown; rebasing?: unknown })[]) {
+      const paused = pauses.get(bare.id);
+      const line = paused === undefined ? bare : { ...bare, paused };
       if (stack === undefined) {
         lines.push(line);
         continue;
@@ -65,9 +67,9 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
   const { members, rows, controlUp } = await memberStatuses(ctx, p, (line) => ctx.err(line), missionLabel);
   const problems = quick ? null : await orchestratorProblems(ctx, controlUp);
   const pilotStale = pilotInstructionsStale();
-  const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp);
+  const tickets = quick ? null : await ticketsUnderWay(ctx, p, controlUp, pauseLines(members));
   // Un état déjà en dépassement (T-18.2) est un problème de l'hôte, que le contrôle ne voit pas.
-  const memory = quick ? [] : await currentMemoryProblems(ctx);
+  const memory = quick ? [] : [...await currentMemoryProblems(ctx), ...pauseProblems(members)];
   // Un orchestrateur muet ne se cache pas derrière le problème de mémoire : la liste le dit aussi.
   const all = problems === null ? (memory.length > 0 ? [...memory, ORCHESTRATOR_UNAVAILABLE] : null) : [...memory, ...problems];
   if (json) {
@@ -75,7 +77,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
-  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot <ticket> --fresh gives it a new one.");
+  if (pilotStale) ctx.out("The Pilot's session keeps old instructions: forge pilot --fresh (or the console's \"Relancer le Pilote\") gives it a new one.");
   if (quick) return 0;
   if (tickets === null) {
     ctx.out("tickets: unavailable");
@@ -96,9 +98,11 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
       // Une attente satisfaite ne s'affiche plus (T-28.2) ; retenu par le seul miroir, la ligne le dit.
       const allDone = on.every((x) => x.satisfied);
       const dep = on.length === 0 ? "" : gone ? `  (${gone.id} was cancelled: waits for the human's answer)` : t.startsFrom ? `  (starts from ${t.startsFrom.ticket}'s branch)` : allDone ? (t.retained === true ? `  (held back, not launched: ${t.mirrorWait ?? "its repository mirror is not up to date yet"})` : "") : `  (${t.retained === true ? "held back, not launched: " : ""}waits for ${on.map((x) => `${x.id} ${x.satisfied ? "done" : x.status}`).join(", ")})`;
+      const refused = (t.refusedFixes ?? 0) > 0 ? `  (${t.refusedFixes} refused review${t.refusedFixes === 1 ? "" : "s"}: redeposit or discard)` : "";
       const pend = (t.pendingFixes ?? 0) > 0 ? `  (${t.pendingFixes} review fix${t.pendingFixes === 1 ? "" : "es"} deposited, waits for ${t.pendingWait ?? "the first safe moment"})` : "";
       const b = t.base === "behind" ? `  (behind ${t.baseBranch})` : t.base === "rebasing" ? `  (rebasing on ${t.baseBranch})` : "";
-      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${b}`));
+      const stopped = (t.paused ?? []).map((x) => `  (${x.subtask} waits: ${x.executor} is paused by ${x.by === "human" ? "the human" : "a preview"} since ${x.since})`).join("");
+      ctx.out(printableText(`${t.id.padEnd(idWidth)}  ${t.status.padEnd(statusWidth)}  ${t.title}${waits}${dep}${pend}${refused}${b}${stopped}`));
     }
   }
   if (problems === null && memory.length === 0) ctx.out(ORCHESTRATOR_UNAVAILABLE);

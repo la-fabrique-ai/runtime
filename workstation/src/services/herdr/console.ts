@@ -16,6 +16,12 @@ import { installScreens, isConsoleHome, MARKER } from "../../../console/install.
 export const CONSOLE_PLATFORMS: readonly NodeJS.Platform[] = ["darwin", "linux"];
 export const consoleSupported = (platform: NodeJS.Platform): boolean => CONSOLE_PLATFORMS.includes(platform);
 
+// Un écran : sur Linux, Herdr App a besoin d'une session graphique (DISPLAY
+// ou WAYLAND_DISPLAY), que launch.sh vérifie aussi avant de démarrer l'app ;
+// ailleurs la console s'ouvre dans la session de l'humain.
+export const hasScreen = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): boolean =>
+  platform !== "linux" || (env.DISPLAY ?? "") !== "" || (env.WAYLAND_DISPLAY ?? "") !== "";
+
 export const consoleDir = (): string => process.env.CONSOLE_INSTALL ?? join(forgeHome(), ".mc1");
 const homeIn = (dir: string) => join(dir, "home");
 
@@ -83,9 +89,9 @@ export async function setUpConsole(ctx: Context, source: string, dir = consoleDi
       const r = await ctx.exec(["ditto", source, join(dir, "Herdr.app")]);
       if (r.code !== 0) throw new Error(`copying ${source} to ${join(dir, "Herdr.app")} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
     } else {
-      // Linux : un binaire seul, copié avec ses droits. Un lanceur ou un lien vers
-      // un dossier de ressources ne tiendrait pas seul : refusé ici, pas au
-      // premier lancement de la console.
+      // Linux : un binaire seul, copié avec ses droits. statSync suit les liens :
+      // seul un dossier (ou un fichier spécial) est refusé ici — herdrAppSource
+      // ne renvoie de toute façon que des fichiers ordinaires exécutables.
       if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
         throw new Error(`${source} is not a plain file: Herdr App on Linux must be one standalone binary`);
       }

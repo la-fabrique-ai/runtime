@@ -2,7 +2,8 @@
 // (`pushed.json`, à côté de bases.json) et dit à qui le demande (`forge team repositories`). Un tel dépôt
 // n'est jamais lu par l'hôte : ses rafraîchissements ne tentent ni GitHub, ni l'agent transmis.
 // La note ne contient aucun secret : la date d'entrée au niveau 2 et celle de la dernière poussée reçue.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { mirrorsDir } from "../config/paths.ts";
@@ -36,17 +37,24 @@ function writeNotes(repositories: Record<string, PushedNote>): void {
 
 // Lire puis réécrire la note se fait sous un verrou (un dossier, que mkdir crée ou refuse d'un coup) : deux
 // commandes de l'hôte en même temps (deux `pack`, un `end`) ne perdent ainsi aucune date. Un verrou plus vieux
-// que STALE_MS est celui d'un processus mort : il est repris.
+// que STALE_MS est celui d'un processus mort ou bloqué : il est repris. Le porteur laisse son jeton dans le
+// verrou et ne retire que le sien : un porteur bloqué, dont le verrou a été repris, ne retire pas celui du suivant.
 const LOCK_STALE_MS = 10_000;
 const LOCK_WAIT_MS = 15_000;
+const TOKEN = "owner";
 
-function withLock<T>(fn: () => T): T {
+// `waitMs` : combien attendre un verrou tenu ; 0 : ne pas attendre (ForgeError aussitôt).
+export function withLock<T>(fn: () => T, waitMs = LOCK_WAIT_MS): T {
   mkdirSync(mirrorsDir(), { recursive: true });
   const lock = `${notePath()}.lock`;
+  const mine = randomUUID();
   const start = Date.now();
   for (;;) {
     try {
       mkdirSync(lock);
+      // Le jeton se pose aussitôt ; un verrou sans jeton, vu par un autre, n'est jamais retiré par lui (il attend
+      // que le verrou vieillisse).
+      writeFileSync(join(lock, TOKEN), mine);
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -55,17 +63,20 @@ function withLock<T>(fn: () => T): T {
           // Reprise atomique : un seul des processus en attente réussit le rename.
           const gone = `${lock}.stale.${process.pid}`;
           renameSync(lock, gone);
-          rmdirSync(gone);
+          rmSync(gone, { recursive: true, force: true });
         }
       } catch { /* le verrou vient d'être levé */ }
-      if (Date.now() - start > LOCK_WAIT_MS) throw new ForgeError(`pushed.json is locked: ${lock}`);
+      if (Date.now() - start >= waitMs) throw new ForgeError(`pushed.json is locked: ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
     }
   }
   try {
     return fn();
   } finally {
-    try { rmdirSync(lock); } catch { /* déjà repris */ }
+    try {
+      // Le verrou n'est plus le mien (repris après STALE_MS) : il appartient au suivant, qui le retire lui-même.
+      if (readFileSync(join(lock, TOKEN), "utf8") === mine) rmSync(lock, { recursive: true, force: true });
+    } catch { /* déjà repris */ }
   }
 }
 
@@ -82,7 +93,10 @@ export function eligibleForPush(p: ProjectConfig, name: string): boolean {
 export function pushedNote(p: ProjectConfig, name: string): PushedNote | null {
   if (eligibleForPush(p, name)) return readNotes()[name] ?? null;
   // Un dépôt absent du projet garde sa note : seul un dépôt connu, devenu inéligible, la perd.
-  if (p.repositories[name] !== undefined && readNotes()[name] !== undefined) unmarkPushed(name);
+  // Un verbe de lecture n'attend jamais un verrou pour cela : le nettoyage se refait à la lecture suivante.
+  if (p.repositories[name] !== undefined && readNotes()[name] !== undefined) {
+    try { unmarkPushed(name, 0); } catch (e) { if (!(e instanceof ForgeError)) throw e; }
+  }
   return null;
 }
 
@@ -102,9 +116,9 @@ export function markPushReceived(name: string, now: Date): void {
   });
 }
 
-export function unmarkPushed(name: string): void {
+export function unmarkPushed(name: string, waitMs?: number): void {
   withLock(() => {
     const { [name]: _gone, ...rest } = readNotes();
     writeNotes(rest);
-  });
+  }, waitMs);
 }

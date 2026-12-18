@@ -3,7 +3,7 @@
 // over the host's SSH alias (rpc.ts). A refusal says nothing was written; an unknown outcome
 // may have taken effect, and the engine reads back before saying anything else.
 // `briefs.push` alone still runs the console's `forge` (briefs push, §11 of the design).
-import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList } from "./contract.ts";
+import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, PreviewEnv } from "./contract.ts";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
@@ -13,9 +13,11 @@ import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/re
 import { createContext } from "../../../shared/src/system/context.ts";
 import type { TicketLine, TicketWhole as ForgeTicket } from "../../src/services/host/reading.ts";
 import { loadHosts, validHostName } from "../../src/services/host/state.ts";
+import { ownStamp, stampText } from "../../src/services/host/capability.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, VerbName } from "../../../shared/src/workstation-api/verbs.ts";
 import { parseLaunch } from "../../../shared/src/workstation-api/launch.ts";
+import { parsePreviewEnv } from "../../../shared/src/workstation-api/preview-env.ts";
 import { pilotConversation } from "../../../shared/src/workstation-api/pilot-reading.ts";
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
@@ -56,10 +58,20 @@ export function isHostAlias(value: unknown): value is string {
 /** The hosts of this checkout (hosts.json), each read by `status`, all at once (§4 of the design). */
 export async function projects(names: Map<string, string>): Promise<Project[]> {
   const hosts = loadHosts().map((h) => h.name);
+  const mine = stampText(await ownStamp(createContext()));
   return Promise.all(hosts.map(async (host) => {
+    // The commit and date of both sides, as `hello` says them: an older host says none, and that is no failure.
+    const forge = async (): Promise<Project["forge"]> => {
+      try {
+        const { data } = await call(host, "hello", {});
+        return { workstation: mine, host: stampText({ commit: data.commit, date: data.commitDate ?? null }) };
+      } catch {
+        return { workstation: mine, host: null };
+      }
+    };
     try {
       await call(host, "status", {});
-      return { host, name: names.get(host) ?? host, reachable: true };
+      return { host, name: names.get(host) ?? host, reachable: true, forge: await forge() };
     } catch (error) {
       // A host that does not answer stays selectable: its reason goes with it.
       return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message };
@@ -164,12 +176,17 @@ export async function answer(
 
 /** Opening a ticket with the Pilot (the SSH agent forwarded, as forge pilot <ticket>). */
 export async function openPilot(forge: Forge, id: string, fresh: boolean): Promise<Warning[]> {
-  return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh } : {}) }, { pilot: true })).warnings;
+  // The console already asked the operator before a fresh conversation on a ticket: it says yes to the host's own question too.
+  return (await call(forge.host, "pilot.open", { id, ...(fresh ? { fresh, cut: true } : {}) }, { pilot: true })).warnings;
 }
 
-/** The Pilot's session anew, on no ticket, with its setting. */
-export async function restartPilot(forge: Forge): Promise<Warning[]> {
-  return (await call(forge.host, "pilot.start", { fresh: true }, { pilot: true })).warnings;
+/**
+ * The Pilot's session anew, on no ticket, with its setting: a "clear". When the Pilot works the host cuts nothing
+ * and answers `working`; the operator is asked, and `cut` is the yes.
+ */
+export async function restartPilot(forge: Forge, cut: boolean): Promise<{ working: boolean; warnings: Warning[] }> {
+  const { data, warnings } = await call(forge.host, "pilot.start", { fresh: true, ...(cut ? { cut: true } : {}) }, { pilot: true });
+  return { working: data.working === true, warnings };
 }
 
 const SYNC_TIMEOUT_MS = 170_000;
@@ -387,9 +404,17 @@ export async function setAgents(forge: Forge, target: string, profile: AgentProf
   }
 }
 
-/** Whether the host has a launch list: Voir is offered only then (the preview runs it on the host). */
-export async function hasLaunchList(forge: Forge): Promise<boolean> {
-  return (await call(forge.host, "launch.read", {})).data.launch !== null;
+/** Whether the ticket's repository has a launch list on the host: Voir is offered only then (the preview runs it there). */
+export async function hasLaunchList(forge: Forge, repository: string): Promise<boolean> {
+  return (await call(forge.host, "launch.read", { repository })).data.launch !== null;
+}
+
+/** The repository a launch list is read or written for: the one asked, else the project's first (the screen of before). */
+export async function launchRepository(forge: Forge, asked: unknown): Promise<string> {
+  if (typeof asked === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(asked)) return asked;
+  const first = (await readSize(forge)).repositories[0]?.name;
+  if (first === undefined) throw new CommandError("Le projet n’a aucun dépôt.");
+  return first;
 }
 
 // The launch list's own words, for the screen: an unreadable file on the host names itself, a refused list its fault.
@@ -400,10 +425,10 @@ const launchError = (error: unknown): unknown => {
   return error;
 };
 
-/** The project's launch list, as the host keeps it; null when it has none. Another shape is an older forge. */
-export async function readLaunchList(forge: Forge): Promise<LaunchList | null> {
+/** A repository's launch list, as the host keeps it; null when it has none. Another shape is an older forge. */
+export async function readLaunchList(forge: Forge, repository: string): Promise<LaunchList | null> {
   let data: { launch?: unknown };
-  try { data = (await call(forge.host, "launch.read", {})).data; } catch (error) { throw launchError(error); }
+  try { data = (await call(forge.host, "launch.read", { repository })).data; } catch (error) { throw launchError(error); }
   if (data.launch === null) return null;
   const parsed = parseLaunch(data.launch);
   if ("error" in parsed) throw outdated();
@@ -414,7 +439,7 @@ export async function readLaunchList(forge: Forge): Promise<LaunchList | null> {
  * Write the launch list (null removes it). Checked here by the host's own schema first: a list it would refuse never
  * leaves this machine, and the screen says the first fault with where it is.
  */
-export async function writeLaunchList(forge: Forge, launch: LaunchList | null): Promise<LaunchList | null> {
+export async function writeLaunchList(forge: Forge, repository: string, launch: LaunchList | null): Promise<LaunchList | null> {
   let checked = null;
   if (launch !== null) {
     const parsed = parseLaunch(launch);
@@ -422,7 +447,7 @@ export async function writeLaunchList(forge: Forge, launch: LaunchList | null): 
     checked = parsed.launch;
   }
   try {
-    const { launch: written } = (await call(forge.host, "launch.write", { launch: checked })).data;
+    const { launch: written } = (await call(forge.host, "launch.write", { repository, launch: checked })).data;
     return written;
   } catch (error) { throw launchError(error); }
 }
@@ -451,4 +476,40 @@ export async function briefEntriesRead(forge: Forge, set: string, known?: { file
   const listed = await listBriefs(forge, set);
   const read = await briefTickets(forge);
   return { host: forge.host, set, ...entriesOf(set, listed.files, read.tickets, read.unread) };
+}
+
+// The variables' own words, for the screen: a refused set names its first fault, never its values.
+const envError = (error: unknown): unknown => {
+  const code = protocolCode(error), said = hostMessage(error);
+  if (code === "internal" && said) return new CommandError(`Les variables sont illisibles sur l’hôte : ${said}`);
+  if ((code === "usage" || code === "refused") && said) return new CommandError(`Forge a refusé les variables : ${said}`);
+  return error;
+};
+
+type PreviewEnvRead = { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
+
+/** What the host says of a repository's variables; another shape is an older forge. */
+function envOf(data: { env?: unknown; ignored?: unknown }, repository: string): PreviewEnvRead {
+  const ignored = data.ignored;
+  if (typeof ignored !== "object" || ignored === null || Array.isArray(ignored) || !Object.values(ignored).every((v) => typeof v === "boolean")) throw outdated();
+  if (data.env === null) return { repository, env: null, ignored: ignored as Record<string, boolean> };
+  const parsed = parsePreviewEnv(data.env);
+  if ("error" in parsed) throw outdated();
+  return { repository, env: parsed.env, ignored: ignored as Record<string, boolean> };
+}
+
+/** A repository's preview variables, as the host keeps them (null: none), with what git said of each place at the last launch. */
+export async function readPreviewEnv(forge: Forge, repository: string): Promise<PreviewEnvRead> {
+  try { return envOf((await call(forge.host, "preview-env.read", { repository })).data, repository); } catch (error) { throw envError(error); }
+}
+
+/** Write them (null removes them), checked here by the host's own schema first: what it would refuse never leaves this machine. */
+export async function writePreviewEnv(forge: Forge, repository: string, env: PreviewEnv | null): Promise<PreviewEnvRead> {
+  let checked: PreviewEnv | null = null;
+  if (env !== null) {
+    const parsed = parsePreviewEnv(env);
+    if ("error" in parsed) throw new CommandError(`Variables refusées : ${parsed.error}.`);
+    checked = parsed.env;
+  }
+  try { return envOf((await call(forge.host, "preview-env.write", { repository, env: checked })).data, repository); } catch (error) { throw envError(error); }
 }

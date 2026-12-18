@@ -6,16 +6,22 @@ import type { AgentKind, AgentProfile, AgentSettings, Effort } from "../config/a
 import type { HeldMission, SessionState } from "../container-api/missions.ts";
 import type { ProjectMember } from "../config/project-config.ts";
 import { launchSchema } from "./launch.ts";
+import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
 const strOrNull = z.string().nullable();
 const loose = z.looseObject({});
 
+// `commit` est passé à git (merge-base, diff, fetch) et imprimé par le poste : seul un identifiant hexadécimal de
+// commit (le motif de `sha` dans verbs.ts) passe, toute autre chaîne vaut « sans commit » (null).
 // `capabilities` (noms courts et stables) et `commitDate` (ISO 8601) : absents d'un hôte plus ancien, que le
 // poste traite comme n'ayant aucune capacité. La liste décrit, elle n'autorise rien.
+const commitId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export const helloResult = z.looseObject({
-  protocol: z.literal(1), commit: strOrNull, verbs: z.array(str),
+  protocol: z.literal(1),
+  commit: strOrNull.transform((c) => (c !== null && commitId.test(c) ? c : null)),
+  verbs: z.array(str),
   capabilities: z.array(str).optional(), commitDate: str.optional(),
 });
 
@@ -63,6 +69,11 @@ export const ticketReadResult = z.looseObject({
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
+  // T-52, absent d'un hôte d'avant : la proposition de ticket de suite de la QA, et ce que l'humain en a fait.
+  followUp: z.looseObject({
+    comment: str, state: z.enum(["pending", "accepted", "refused", "withdrawn"]), ticket: strOrNull, title: str, why: str,
+    priority: z.number().nullable(), addTo: strOrNull, addToTitle: strOrNull.optional(), points: z.array(z.looseObject({ file: str, text: str })),
+  }).nullable().optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
 });
@@ -114,9 +125,10 @@ export const executorBranchResult = z.looseObject({
 });
 export const executorAbandonResult = z.looseObject({ executor: str, repository: str, branch: str, abandoned: z.number(), tip: str });
 
-export const pilotStartResult = z.looseObject({ running: z.boolean(), warnings });
+// `working` : le Pilote travaillait, `fresh` n'a rien coupé (T-31) ; l'appelant demande, puis redit avec `cut`.
+export const pilotStartResult = z.looseObject({ running: z.boolean(), working: z.boolean().optional(), warnings });
 export const pilotSendResult = z.looseObject({ warnings });
-export const pilotOpenResult = z.looseObject({ warnings });
+export const pilotOpenResult = z.looseObject({ working: z.boolean().optional(), warnings });
 
 // Ce que rend agents.read (forge agents l'affiche ; l'hôte le compose, agent-settings.ts).
 export type AgentsRead = {
@@ -146,7 +158,13 @@ export type ProjectMemberStatus = {
   // pour un container, et d'un hôte plus ancien.
   vm?: true;
   restart?: string;
+  // Un exécuteur en pause, ou qui attend son repos pour l'être (T-30) : depuis quand, et par qui. Absent sinon, et d'un hôte plus ancien.
+  pause?: PauseState;
 };
+// Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
+export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };
+// Une mission qui attend derrière la pause d'un exécuteur, sur la ligne de son ticket.
+export type PauseLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 // `problems` : ceux du dernier tour de l'orchestrateur, lus par son canal ;
 // `tickets` : les tickets en cours, lus de même ; null quand ils n'ont pas pu
 // être lus (ou avec --quick). StatusTicketLine : le nom de TicketLine de commands/team.ts, qui
@@ -160,12 +178,19 @@ export type StatusTicketLine = {
   // T-28.2 : pourquoi il est retenu alors que tout ce qu'il attend est fini (son miroir, que l'hôte rafraîchit seul) ; absent sinon.
   mirrorWait?: string | null;
   // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
-  pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
+  refusedFixes?: number; pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
   // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
   startsFrom?: { ticket: string; branch: string } | null;
+  // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
+  paused?: PauseLine[];
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[] | null; tickets: StatusTicketLine[] | null; pilotStale?: boolean };
 
-// Ce que rendent launch.read et launch.write : la liste de lancement du projet, null quand il n'en a pas.
-export const launchResult = z.looseObject({ launch: launchSchema.nullable() });
+// Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
+export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });
+// Les variables d'un dépôt pour la prévisualisation (null : aucune) et, par emplacement, ce que le dernier lancement a
+// vu de git : true ignoré, false non ignoré (un avertissement), absent jamais vérifié.
+export const previewEnvResult = z.looseObject({
+  repository: repositoryName, env: previewEnvSchema.nullable(), ignored: z.record(z.string(), z.boolean()),
+});

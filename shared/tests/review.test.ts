@@ -88,3 +88,22 @@ test("withAttention compares to forge's section, not to the whole report", () =>
   assert.ok(once.includes(`## Needs your attention\n\n${item}\n`));
   assert.equal(withAttention(once, note), once);
 });
+
+// T-55, règle 3 : une annulation de l'humain emporte les correctifs de la sous-tâche ; le compte rendu les nomme.
+test("the review names the fixes that went with a sub-task the human cancelled, and not those of another", () => {
+  const cancelled = [{ ...sub("T-1.1", "implementation", null), status: "cancelled" as const }, sub("T-1.2", "fix", "T-1.1"), sub("T-1.3", "implementation", null), sub("T-1.4", "fix", "T-1.3")];
+  const r = assembleReview({ ticket: "T-1", subtasks: cancelled, comments: [c("000001", "human", "[forge cancelled] T-1.1\n\nNot needed.")], qa: null, notes: [] });
+  const attention = r.slice(0, r.indexOf("## What was done"));
+  assert.ok(/T-1\.1: .*T-1\.2/.test(attention), attention);
+  assert.ok(!attention.includes("T-1.4"), attention);
+  // Annulée par un autre que l'humain (un marqueur d'un pair) : rien n'est dit.
+  const other = assembleReview({ ticket: "T-1", subtasks: cancelled, comments: [c("000001", "peer", "[forge cancelled] T-1.1\n\nx")], qa: null, notes: [] });
+  assert.ok(!other.includes("T-1.2"), other);
+});
+
+// T-52 : une proposition retirée reste dans le compte rendu avec ses points (elle n'en disparaît pas).
+test("the review report keeps a withdrawn follow-up proposal and its points", () => {
+  const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
+  assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
+});

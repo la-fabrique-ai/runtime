@@ -8,6 +8,10 @@
 - **Critical files to review:**
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
+  - `src/services/install/host-cert.ts` — signs the host key with the human's key through the agent, and writes the
+    `@cert-authority` line of forge's `known_hosts` (the keys forge pins).
+  - `src/services/install/host-key.ts`, `src/commands/machine/attach.ts` — decide which host key forge trusts or pins
+    when a computer is attached, and what it writes before that is settled.
 
 A change to a critical file is said in the report and needs a human review.
 
@@ -26,7 +30,7 @@ A change to a critical file is said in the report and needs a human review.
   help, diagnostics, the ticket picker, and the questions on `@clack/prompts`
   (`clack-prompt.ts`).
 - `console/`: Herdr App's console. `screen/` (the screens), `engine/` (a local engine the screens
-  call), `forge-bar/` (the forge bar mod), `install.ts` and `launch.sh`.
+  call: one that stays open while the console does, `daemon.ts`, through files, `spool.ts`; `measure.sh` measures its reads against a host), `forge-bar/` (the forge bar mod), `install.ts` and `launch.sh`.
 
 ## Whom it trusts
 

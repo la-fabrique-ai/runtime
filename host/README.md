@@ -13,7 +13,10 @@
   - `src/services/incus/objects.ts` — the objects setup owns: project, bridge, ACLs, profile, idmap.
   - `src/services/project/provision.ts` — creating the control and the executors: mounts, ACLs,
     sockets.
+  - `ansible/roles/forge_users/tasks/host_certificate.yml` and `ansible/roles/hardening/` — the host's
+    `HostCertificate` in sshd.
   - `src/services/project/agent-files.ts` — what forge puts into a container.
+  - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
@@ -42,7 +45,7 @@ A change to a critical file is said in the report and needs a human review.
   - `src/commands/pilot.ts`, `completion.ts`.
 - `src/container-api/`: what the host offers the containers. One Unix socket per container; the
   caller is the socket. The verbs of a mission (`assign`, `release`, `status`, `events`, `stack`,
-  `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch.
+  `replace`, `ask`, `done`…). `replace` (the control container only) runs `src/services/git/replay.ts` on one branch. The host refuses it itself for a branch an executor holds and for a base other than the one the branch's record notes (`refuseReplace`, `missions.ts`).
 - `src/workstation-api/`: what the host offers the human's machine. `forge-host rpc` reads one
   request on stdin and writes one answer line (`--session`: several reads, one line each, closed by itself).
 - `src/services/`: what the commands share, by what they talk to (`incus/`, `egress/`, `project/`,

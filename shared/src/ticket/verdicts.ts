@@ -13,7 +13,7 @@
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
 import { isCommentId, isSubtaskId, type Comment, type Ticket } from "./model.ts";
-import type { QaReport } from "../container-api/missions.ts";
+import { allDefects, type QaReport } from "../container-api/missions.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
 export type Outcome = "fixes" | "held for the human" | "to human review";
@@ -50,7 +50,7 @@ export function koStreak(verdicts: Verdict[]): number {
 // l'humain.
 export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
   if (qa.verdict === "ok") return "to human review";
-  if (qa.defects.length === 0) return "held for the human";
+  if (allDefects(qa).length === 0) return "held for the human";
   return koStreak(verdicts) >= 1 ? "held for the human" : "fixes";
 }
 
@@ -72,9 +72,10 @@ export function verdictText(
   // Une entrée ou un défaut de plusieurs lignes : ses lignes suivantes indentées.
   const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
   const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
-  const defects = qa.defects.map((d) => `- ${d.subtask ?? "(transverse)"}: ${indent(d.text)}`).join("\n");
-  if (outcome !== "held for the human") return qa.defects.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
-  if (qa.defects.length === 0) {
+  const all = allDefects(qa);
+  const defects = all.map((d) => `- ${d.subtask ?? "(transverse)"}: ${indent(d.text)}`).join("\n");
+  if (outcome !== "held for the human") return all.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
+  if (all.length === 0) {
     return `${head}\n${ran}\n${NO_DEFECT}\n`;
   }
   return `${head}\n${ran}\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;

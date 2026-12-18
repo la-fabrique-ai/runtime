@@ -1,7 +1,7 @@
-// forge preview <ticket>, forge preview --main : le bouton Voir de la console
+// forge preview <ticket> : le bouton Voir de la console
 // (spec 2026-12-14-host-preview-design.md). Le code ne tourne jamais sur ce Mac :
 // l'hôte le lance dans le container d'aperçu du projet, par sa liste de
-// lancement (forge-host team preview run). Ce Mac ouvre d'abord, pour chaque
+// lancement du dépôt du ticket (forge-host team preview run). Ce Mac ouvre d'abord, pour chaque
 // port que la liste relaie, un écouteur sur 127.0.0.1 à un port que le système
 // choisit, donne ces ports à l'hôte (FORGE_PREVIEW_URL_<port>), puis relaie
 // chaque connexion du navigateur par ssh (services/preview/tunnel.ts). Quand
@@ -15,6 +15,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
 import { forwardedPorts, urlPort, type Launch } from "../../../../shared/src/workstation-api/launch.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
+import { previewRepository } from "../../../../shared/src/ticket/previewed.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { callHost } from "../../services/host/rpc-client.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -39,18 +40,28 @@ export type PreviewDeps = {
 };
 
 export async function cmdPreview(
-  ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean; main?: boolean; deps?: PreviewDeps } = {},
+  ctx: Context, ticket: string | undefined, opts: { host?: string; yes?: boolean; deps?: PreviewDeps } = {},
 ): Promise<number> {
-  const usage = "usage: forge preview <ticket> [--yes] [--host <name>], forge preview --main [--yes] [--host <name>]";
-  if (opts.main === true ? ticket !== undefined : ticket === undefined || !isTicketId(ticket)) throw new UsageError(usage);
-  const target = opts.main === true ? "--main" : ticket!;
-  const label = opts.main === true ? "the project's base branch" : ticket!;
+  const usage = "usage: forge preview <ticket> [--yes] [--host <name>]";
+  if (ticket === undefined || !isTicketId(ticket)) throw new UsageError(usage);
   const host = await selectHost(ctx, opts.host);
 
-  const read = await callHost(ctx, host, "launch.read", {});
+  // Le dépôt du ticket (la règle de la pile que l'hôte lit), puis la liste de lancement de ce dépôt.
+  const found = await callHost(ctx, host, "ticket.read", { id: ticket });
+  if (!found.ok) throw new ForgeError(`${host.name}: ${found.error.message}`);
+  const t = found.data.ticket as { repositories?: unknown };
+  const repositories = Array.isArray(t.repositories) ? t.repositories.flatMap((r: unknown) => (typeof (r as { name?: unknown })?.name === "string" ? [{ name: (r as { name: string }).name }] : [])) : [];
+  const subtasks = found.data.subtasks.flatMap((s: unknown) => {
+    const x = s as { kind?: unknown; repository?: unknown; status?: unknown };
+    return typeof x.kind === "string" && typeof x.repository === "string" && typeof x.status === "string" ? [{ kind: x.kind, repository: x.repository, status: x.status }] : [];
+  });
+  const repository = previewRepository(repositories, subtasks);
+  if (repository === null) throw new ForgeError(`${ticket} has no sub-task with code yet: nothing to show`);
+  const read = await callHost(ctx, host, "launch.read", { repository });
   if (!read.ok) throw new ForgeError(`${host.name}: ${read.error.message}`);
   const launch = read.data.launch;
-  if (launch === null) throw new ForgeError(`${host.name}'s project has no launch list: nothing says what to run (forge call launch.write)`);
+  if (launch === null) throw new ForgeError(`${repository} has no launch list on ${host.name}: ${ticket} cannot be previewed (forge call launch.write, or the console's Prévisualisation settings)`);
+  const label = `${ticket} (${repository})`;
 
   // Le code tourne sur l'hôte, dans un container : le geste de la console vaut le oui, à la main la question est posée.
   const asked = `This runs ${label}'s code on ${host.name}, in the project's preview container, by its launch list. Go on?`;
@@ -62,7 +73,7 @@ export async function cmdPreview(
   // Un seul forge preview de cet hôte à la fois depuis ce Mac : un second refuse avant d'ouvrir quoi que ce soit.
   takeMacLock(host);
   try {
-    return await runPreview(ctx, host, target, launch, opts.deps ?? {});
+    return await runPreview(ctx, host, ticket, launch, opts.deps ?? {});
   } finally {
     releaseMacLock(host);
   }

@@ -10,7 +10,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 - **On the host**, in `agent-preview`: one container per project, built at the
   first preview from the executors' image. It gets the executors' network
-  rules (strict when they are) and environment file (`executors.env`), the
+  rules (strict when they are), the
   repositories' mirrors read-only, and nothing else: no agent login, no git
   identity, no SSH agent, no way to call the host. Each preview starts from
   its clean snapshot, clones the commit it shows, runs, then stops. One
@@ -24,7 +24,7 @@ forwards its pages ([the design](superpowers/specs/2026-12-14-host-preview-desig
 
 ## The launch list
 
-The launch list says what to run. It is kept on the host (`launch.json`), so
+Each repository has a launch list, which says what to run for a ticket of that repository; a repository without one is not previewed. It is kept on the host (`launch.json`), so
 it is written once and every machine of the team reads it. Write it in the
 console, in the **Prévisualisation** tab of the project's **Paramètres** page ([the console](console.md#project-settings)),
 or with `forge call launch.write`:
@@ -37,6 +37,7 @@ with a file such as:
 
 ```json
 {
+  "repository": "web",
   "launch": {
     "setup": [
       { "name": "install", "run": "pnpm install --frozen-lockfile" }
@@ -59,23 +60,62 @@ with a file such as:
 - **`dir`**: a folder of the repository (`.` for its root).
 - **Limits**: at most four ports per service and eight in all, each from 1024
   to 65535, none twice. A port the list does not name is never forwarded.
-- `forge call launch.read` prints it; `{"launch": null}` removes it, and
+- `forge call launch.read` (with `{"repository": "web"}`) prints it; `{"launch": null}` removes it, and
   **Voir** is then greyed.
 
-The services read the environment file the executors read
-(`project.executors.env`, see [the project](project.md)): put test values in
-it, never a production key.
+The preview no longer reads `project.executors.env` (see [the project](project.md)):
+the variables of a repository's preview are kept apart, with that repository
+([below](#the-environment-of-a-repository)).
+
+## The environment of a repository
+
+An application reads its variables from `.env` files at precise places of its
+repository. Each repository of the project has its own, in the
+**Prévisualisation** tab of **Paramètres** ([the console](console.md#project-settings)),
+or with `forge call preview-env.write`:
+
+- **Files**: each has a location in the repository (`apps/api/.env`,
+  `apps/front/.env.local`) and its variables, typed one by one (a name, a value;
+  add, change, remove a line) or filled at once by pasting the content of a
+  `.env`.
+- **Variables without a file**: exported to every step and service of that
+  repository.
+- **Addresses**: a value may cite `${FORGE_PREVIEW_URL_<port>}`
+  (`API_URL=${FORGE_PREVIEW_URL_4000}`), which the host replaces at each launch
+  by the address the browser sees for that port. Nothing else is read: no
+  `$(…)`, no other `$VAR`; a port the launch list does not forward stays as
+  written.
+- **Test values only.** The code the agents wrote runs in the preview and reads
+  these files: never a production key or a real secret (forge cannot check it,
+  and says so where the values are typed). The values are shown on screen, for
+  you to read and correct.
+- **Where they live.** On the host, in `preview-env.json` (mode 600, in the
+  configuration folder, which no container mounts). Only the human's protocol
+  (`preview-env.read`, `preview-env.write`) and a launch read them: never an
+  executor, the control container or the Pilot. At a launch they reach the
+  preview container on standard input, never an argument, and forge never
+  prints a value in the terminal or its log.
+- **Where they are written.** Before the steps, in the preview's copy of the
+  repository, by a script of the container run as the agent's user. The
+  location must stay inside the clone: no `..`, no `.git`, no empty segment, no
+  symbolic link on the way or at the file (even one the repository contains),
+  or the launch stops before anything runs. The repository itself, its mirrors
+  and the executors' clones are never touched. A file the repository already has
+  at that location is replaced by the one from the settings, and the terminal
+  says so.
+- **Git must ignore the file.** After writing, the host runs `git check-ignore`
+  on the previewed commit (it reads the `.gitignore` files of the tree and runs
+  nothing of the repository). A location git does not ignore is a **warning at
+  every launch, never a refusal**, in the terminal and on the settings screen,
+  with the line to add to the `.gitignore` (a ticket does it, not forge).
 
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal
-  opens over the console; the click is your yes. **Prévisualiser**, at the top
-  of a project's page, does the same for the project's base branch, without a
-  ticket (`forge preview --main`).
-- **By hand**: `forge preview T-24` asks first (`--yes` skips the question);
-  `forge preview --main` shows the project's base branch.
+  opens over the console; the click is your yes. The base branch has no preview.
+- **By hand**: `forge preview T-24` asks first (`--yes` skips the question).
 
-The terminal first shows the commit it runs (`T-24 at 6c579b72a99f`), then
+The terminal first shows the repository, the ticket and the commit it runs (`web: T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every
 page answers, it prints which port of your machine goes to which port of the
 container, and the first page opens. Ctrl-C, or closing the terminal, stops
@@ -124,6 +164,17 @@ preview stops, the executors it paused resume one after the other, each with
 its conversation. A no starts nothing. The control and the proxy are never
 paused. `forge team pause` and `forge team resume` do the same by hand.
 
+A preview left open keeps those executors stopped, and their missions wait.
+After two hours, `forge team status` and `forge tickets` list a problem for each
+such pause, with the mission that waits. The host never resumes it by force while
+the preview runs: stop the preview, or `forge team resume agent-executor-<n>`.
+If you run `forge team pause` on an executor the preview paused or is waiting to pause, the pause becomes yours: the
+preview's end leaves it stopped, and the command says so. A pause mark that waits for an hour without the executor
+stopping (a Ctrl-C left it) is listed in the problems too, with its age.
+Anything else that acts on executors (a restart, a removal) must leave an executor
+that carries a pause mark, stopped or still waiting to stop, alone: only the resume
+and the end of its owner may start it again.
+
 ## What you saw is what you ship
 
 Once its pages answer, the host notes on the ticket the commit it runs, with
@@ -133,8 +184,8 @@ preview whose steps fail, or whose page never answers, counts as not seen.
 repository with the stack it is about to sign: when the top is another commit,
 when a sub-task below moved since, or when nothing was previewed while the
 host has a launch list, it says so and asks first. A ticket that touches
-several repositories previews the first one's stack. A preview of `--main`
-notes nothing.
+several repositories previews the first one's stack, with the launch list of that
+repository.
 
 ## Known limits
 
@@ -165,7 +216,11 @@ above).
 
 ## When something goes wrong
 
-- **Voir is greyed**: the host has no launch list (`forge call launch.read`).
+- **A variable is missing in the app**: the terminal says how many files and
+  variables the settings gave, never their values; check the location (relative
+  to the repository's root) and whether it says a file of the repository was
+  replaced.
+- **Voir is greyed**: the ticket's repository has no launch list (`echo '{"repository":"web"}' | forge call launch.read --params-file -`); a preview of a repository without one is refused.
 - **`the preview needs … and this host has …`**: answer yes to the pause, or
   free memory yourself, or lower `preview.memory`.
 - **A page never answers**: the terminal shows the service's lines; a service
@@ -174,5 +229,8 @@ above).
   (above).
 - **`a preview already runs`**: stop the other one (Ctrl-C in its terminal,
   or close its Voir window); a lock left by a preview that died is taken over.
-- **An executor stays paused** after a preview that was killed:
-  `forge team status` shows it `paused`; `forge team resume agent-executor-<n>`.
+- **An executor stays paused** after a preview that was killed: the host
+  resumes it on its own within a minute (or when the next preview starts, or
+  when its service starts). `forge team status` shows each pause, its owner
+  and its date; one that says `by the human` is yours, and waits for
+  `forge team resume agent-executor-<n>`.

@@ -34,3 +34,10 @@ hardening_ssh_match_user:
 # Match Address blocks, devsec's format: [{address: <CIDR list>, rules: [...]}].
 # None on a forge host.
 hardening_ssh_match_address: []
+# The host certificate, when forge signed one (forge_users/tasks/host_certificate.yml installs the file): devsec's
+# template must carry the line, or its next run would drop what forge update added.
+hardening_host_certificate_file: /etc/ssh/ssh_host_ed25519_key-cert.pub
+hardening_sshd_certificate_options: >-
+  {{ ['HostCertificate ' ~ hardening_host_certificate_file]
+  if (forge_host_certificate is defined or hardening_host_certificate_stat.stat.exists | default(false))
+  else [] }}

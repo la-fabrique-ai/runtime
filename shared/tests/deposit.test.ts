@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createdText, fixesWait, pendingFixCount, pendingReviews, receivedText, reviewsOf } from "../src/ticket/deposit.ts";
+import { createdText, discardedText, refusedReviews, refusedText, fixesWait, pendingFixCount, pendingReviews, receivedText, reviewsOf } from "../src/ticket/deposit.ts";
 import type { Comment } from "../src/ticket/model.ts";
 
 const note = (id: string, text: string, author = "orchestrator"): Comment =>
@@ -47,4 +47,16 @@ test("a deposited review waits for what the ticket is busy with, and is closed b
   assert.equal(fixesWait("human-review", idle), "creation");
   for (const s of ["cancelled", "done"]) assert.equal(fixesWait(s, { rebasing: true, waiting: 1 }), "closed");
   assert.equal(pendingFixCount([note("000001", receivedText([fix]))], "closed"), 0);
+});
+
+// T-45, règle 3 : une revue refusée reste une revue à voir jusqu'à ce qu'une revue plus récente (non refusée)
+// soit déposée, ou qu'elle soit écartée ; une revue créée n'est jamais « refusée ».
+test("a refused review stays standing until a later review is deposited or it is discarded", () => {
+  const base = [note("1", receivedText([fix])), note("2", refusedText("1", "the title of fix 1 is bad"))];
+  assert.deepEqual(refusedReviews(base).map((r) => [r.id, r.refused]), [["1", "the title of fix 1 is bad"]]);
+  assert.equal(pendingReviews(base).length, 0);
+  assert.equal(refusedReviews([...base, note("3", "something else")]).length, 1);
+  assert.deepEqual(refusedReviews([...base, note("3", receivedText([fix]))]), [], "redeposited");
+  assert.deepEqual(refusedReviews([...base, note("3", discardedText("1"))]), [], "discarded");
+  assert.deepEqual(refusedReviews([...base, note("3", receivedText([fix])), note("4", refusedText("3", "bad too"))]).map((r) => r.id), ["3"]);
 });

@@ -32,7 +32,7 @@ const LOCAL: LaptopHost = {
 const NO_STUDIO: StudioSync = { configured: false, done: true, problems: [], set: null };
 
 function world(over: Partial<{ vm: string | null; team: boolean; console: boolean; vmCode: number; teamCode: number;
-  studio: StudioSync | { error: string } }> = {}) {
+  studio: StudioSync | { error: string }; screen: boolean }> = {}) {
   const ran: string[] = [];
   const state = { vm: over.vm === undefined ? "Stopped" : over.vm, team: over.team ?? false };
   const deps: StartDeps = {
@@ -45,6 +45,7 @@ function world(over: Partial<{ vm: string | null; team: boolean; console: boolea
     pullBriefs: async () => { ran.push("pull"); return 0; },
     consoleReady: () => over.console ?? true,
     openConsole: () => { ran.push("console"); return "/c/console.log"; },
+    hasScreen: () => over.screen ?? true,
   };
   return { ran, deps };
 }
@@ -75,6 +76,16 @@ test("the console opens on macOS and Linux when it is set up, not on another sys
   }
 });
 
+test("without a graphical session, forge start does not open the console nor claim it does", async () => {
+  saveHost(LOCAL);
+  const { ran, deps } = world({ vm: "Running", team: true, screen: false });
+  const ctx = fakeContext();
+  assert.equal(await cmdStart(ctx, { deps, platform: "linux" }), 0);
+  assert.deepEqual(ran, ["studio", "pilot"]);
+  assert.match(ctx.out_lines.join("\n"), /not opened: no graphical session/);
+  assert.doesNotMatch(ctx.out_lines.join("\n"), /Console: opening/);
+});
+
 test("a forge not installed, or a failure, stops there and says what to run", async () => {
   await assert.rejects(cmdStart(fakeContext(), { deps: world().deps }), (e: Error) => e instanceof ForgeError && /forge init/.test(e.message));
   saveHost({ ...LOCAL, done: ["vm"] });
@@ -94,7 +105,7 @@ test("--fresh hands the Pilot a new session, with --bypass-permissions when aske
   deps.pilot = async (_ctx, _host, fresh) => { asked.push(fresh); return 0; };
   assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux", fresh: true, bypassPermissions: true }), 0);
   assert.equal(await cmdStart(fakeContext(), { deps, platform: "linux" }), 0);
-  assert.deepEqual(asked, [{ fresh: true, bypassPermissions: true }, { fresh: undefined, bypassPermissions: undefined }]);
+  assert.deepEqual(asked, [{ fresh: true, yes: undefined, bypassPermissions: true }, { fresh: undefined, yes: undefined, bypassPermissions: undefined }]);
 });
 
 test("the Studio is synced before the console: its briefs pulled when the host's briefs folder holds its set", async () => {

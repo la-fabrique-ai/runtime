@@ -11,7 +11,9 @@ type Reading = {
   ticket: { status: string };
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
-  subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null }[];
+  subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
+  // La proposition de ticket de suite de la QA (T-52) ; absente d'un ticket qui n'en a pas.
+  followUp?: { comment: string; state: string } | null;
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
     spec: { revisions: { revision: number }[] }; split: { revisions: { revision: number }[] };
@@ -59,6 +61,11 @@ export function actionsOf(t: Reading): Action[] {
     out.push({ verb: "ticket.tell", params: {} });
     if (!out.some((a) => a.verb === "ticket.note")) out.push({ verb: "ticket.note", params: {} });
   }
+  // 5 bis. Une proposition de suite que l'humain n'a pas décidée : il l'accepte (en la modifiant s'il veut) ou la refuse.
+  if (t.followUp != null && t.followUp.state === "pending") {
+    out.push({ verb: "ticket.follow-up-accept", params: { proposal: t.followUp.comment } });
+    out.push({ verb: "ticket.follow-up-refuse", params: { proposal: t.followUp.comment } });
+  }
   // 6. Quelque chose attend.
   if (t.problems.length > 0) out.push({ verb: "ticket.retry", params: {} });
   // 6b. Une sous-tâche vivante d'un ticket en développement s'annule (T-48), en cours ou non. Celles posées
@@ -70,7 +77,10 @@ export function actionsOf(t: Reading): Action[] {
       // Un correctif commencé (le sien, ou ceux de la sous-tâche) laisse ses commits sur la branche corrigée.
       const partial = [s, ...above].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
       out.push({ verb: "ticket.cancel-subtask", params: {
-        subtask: s.id, ...(above.length === 0 ? {} : { confirm: true, stacked: above.map((x) => x.id).join(", ") }),
+        subtask: s.id, ...(above.length === 0 && (s.pr ?? null) === null ? {} : { confirm: true }),
+        ...(above.length === 0 ? {} : { stacked: above.map((x) => x.id).join(", ") }),
+        // Une sous-tâche livrée : sa pull request sort de la pile avec elle, le oui le nomme (T-55).
+        ...((s.pr ?? null) === null ? {} : { pr: s.pr }),
         ...(partial.length === 0 ? {} : { partial: partial.join(", ") }),
       } });
     }

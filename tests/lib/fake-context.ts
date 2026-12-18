@@ -14,7 +14,7 @@ for (const k of ["HERDR_ENV", "HERDR_BIN_PATH", "HERDR_PANE_ID", "HERDR_SOCKET_P
 // `input` : la règle ne prend qu'un appel dont l'entrée contient ce texte (le verbe d'une requête de `forge rpc`).
 export type ExecRule = {
   match: string; input?: string; code?: number; stdout?: string; stderr?: string; timedOut?: boolean;
-  respond?: (opts: ExecOptions | undefined) => void;
+  respond?: (opts: ExecOptions | undefined, argv: string[]) => void;
 };
 
 export type FakeOptions = {
@@ -22,7 +22,7 @@ export type FakeOptions = {
   answers?: (number | string | boolean | null)[];
   tty?: boolean;
   // Vrai : le faux prompt offre un éditeur (`edit`), qui rend la prochaine réponse texte.
-  editor?: boolean;
+  editor?: boolean | "unchanged";
   // Faux incus à état : reçoit tout appel `incus …` qu'aucune règle n'a pris,
   // par exec comme par attach.
   incus?: FakeIncus;
@@ -65,7 +65,7 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
     const joined = argv.join(" ");
     for (const rule of rules) {
       if (joined.includes(rule.match) && (rule.input === undefined || (callOpts?.input ?? "").includes(rule.input))) {
-        rule.respond?.(callOpts);
+        rule.respond?.(callOpts, argv);
         return { code: rule.code ?? 0, stdout: rule.stdout ?? "", stderr: rule.stderr ?? "", ...(rule.timedOut ? { timedOut: true } : {}) };
       }
     }
@@ -100,9 +100,11 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     },
-    ...(opts.editor ? { async edit(label: string) {
+    // "unchanged": an editor that hands the file back as it was (code without -w).
+    ...(opts.editor ? { async edit(label: string, initial?: string) {
       err_lines.push(`${label} (editor)> `);
       if (!tty) return null;
+      if (opts.editor === "unchanged") return initial ?? "";
       const a = answers.shift();
       return typeof a === "string" ? a : null;
     } } : {}),

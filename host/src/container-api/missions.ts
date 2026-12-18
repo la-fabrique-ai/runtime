@@ -12,6 +12,7 @@
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
 import { replayBranch } from "../services/git/replay.ts";
 import { knownBase } from "../services/git/repo-base.ts";
+import { LINES_MAX } from "../../../shared/src/ticket/follow-up.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
@@ -31,7 +32,7 @@ import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MA
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaReport, SessionState, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
@@ -41,18 +42,20 @@ import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
 import { tellPilot } from "../services/sessions/pilot.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { cleanPrText, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
+import { isEmptyTitle } from "../../../shared/src/safe-text/title.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
-import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
+import { isGitRef, isSubtaskId, isTicketId, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
-import { BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
-import { PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
+import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
@@ -122,7 +125,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -438,8 +441,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "returned") {
-        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created or returned");
+      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
+        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created, fixes-refused or returned");
       }
       const toExecutor = what === "qa-stopped" || what === "unreturned";
       if (toExecutor ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
@@ -497,7 +500,7 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "followUp"]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -509,9 +512,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!Array.isArray(v.defects)) throw new ForgeError("done: qa.defects must be a list");
   const list = v.defects as unknown[];
   if (v.verdict === "ok" && list.length > 0) throw new ForgeError("done: qa.defects: an ok report has no defect");
-  if (v.verdict === "ko" && (list.length === 0 || list.length > QA_DEFECTS_MAX)) {
-    throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects`);
-  }
+  if (list.length > QA_DEFECTS_MAX) throw new ForgeError(`done: qa.defects: at most ${QA_DEFECTS_MAX} defects`);
   const defects = list.map((d, i) => {
     const where = `qa.defects[${i}]`;
     if (!isObj(d)) throw new ForgeError(`done: ${where} must be an object`);
@@ -536,7 +537,145 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError("done: qa.ran: an ok verdict lists what the QA ran and exercised (the qa skill): an ok without it is not accepted; " +
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
-  return { verdict: v.verdict, defects, ran, prs: parsePrTexts(v.prs, v.verdict, ticket, secrets) };
+  // `prs` vide est omis : un orchestrateur plus ancien, qui ne connaît pas ce champ, lit un ko (ou une pile vide) sans refuser le done.
+  const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets);
+  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
+  parseStackReview(v, out, ticket, secrets);
+  // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
+  const found = allDefects(out).length;
+  if (v.verdict === "ko" && (found === 0 || found > QA_DEFECTS_MAX)) {
+    throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects (review findings count)`);
+  }
+  if (v.verdict === "ok" && found > 0) throw new ForgeError("done: qa: an ok report has no defect and no review finding");
+  return out;
+}
+
+// La relecture de la pile entière et ce qui s'y rattache (T-52), champs optionnels : un
+// rapport d'avant n'en a pas. Un ok porte la relecture (comme `ran`) : sans elle il est
+// refusé. Le commit qu'elle et les relectures exigées couvrent est une valeur (40 chiffres
+// hexadécimaux), que `checkCovered` compare au sommet de la pile ; l'hôte ne juge ni le
+// nom d'une relecture ni la langue. Un constat prouvé donne fichier, ligne et scénario ;
+// une déduction non vérifiée est une ligne de `deduced`, jamais un constat.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+const QA_LIST_MAX = 30;
+const QA_LINE_MAX = 500;
+// Autant de points que le rapport en montre (LINES_MAX) : ce que l'humain accepte est tout ce qu'il a lu.
+const FOLLOW_UP_POINTS_MAX = LINES_MAX;
+function oneLines(v: unknown, where: string, secrets: readonly string[], max = QA_LIST_MAX): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list of one-line entries`);
+  if (v.length > max) throw new ForgeError(`done: ${where} holds at most ${max} entries`);
+  return v.map((line, i) => {
+    if (typeof line !== "string" || line.trim() === "" || /[\r\n]/.test(line)) throw new ForgeError(`done: ${where}[${i}] must be one line of text`);
+    checkText(line, QA_LINE_MAX * 4, `${where}[${i}]`, secrets);
+    return line;
+  });
+}
+function parseFindings(v: unknown, where: string, ticket: string, secrets: readonly string[]): QaFinding[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list`);
+  if (v.length > QA_DEFECTS_MAX) throw new ForgeError(`done: ${where} holds at most ${QA_DEFECTS_MAX} findings`);
+  return v.map((f, i) => {
+    const at = `${where}[${i}]`;
+    if (!isObj(f)) throw new ForgeError(`done: ${at} must be an object`);
+    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text"]);
+    const sub = f.subtask;
+    if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) throw new ForgeError(`done: ${at}.subtask is not a sub-task of ${ticket}`);
+    // Un constat se prouve : le fichier et la ligne, puis le scénario qui échoue.
+    if (typeof f.file !== "string" || f.file.trim() === "" || /[\r\n]/.test(f.file)) throw new ForgeError(`done: ${at}.file must be one line: a finding names its file`);
+    if (typeof f.line !== "number" || !Number.isInteger(f.line) || f.line < 1) throw new ForgeError(`done: ${at}.line must be a line number: a finding names its line`);
+    if (typeof f.text !== "string" || f.text.trim() === "") throw new ForgeError(`done: ${at}.text must be the failing scenario`);
+    checkText(f.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
+    checkText(f.text, QA_DEFECT_MAX, `${at}.text`, secrets);
+    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text };
+  });
+}
+function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: string, secrets: readonly string[]): void {
+  if (v.review !== undefined) {
+    if (!isObj(v.review)) throw new ForgeError("done: qa.review must be an object");
+    const r = v.review;
+    unknownFields("done: qa.review", r, ["commit", "findings", "notRead", "deduced"]);
+    if (typeof r.commit !== "string" || !FULL_SHA.test(r.commit)) throw new ForgeError("done: qa.review.commit must be the full sha (40 hex digits) of the commit the review covers");
+    out.review = {
+      commit: r.commit, findings: parseFindings(r.findings, "qa.review.findings", ticket, secrets),
+      notRead: oneLines(r.notRead, "qa.review.notRead", secrets), deduced: oneLines(r.deduced, "qa.review.deduced", secrets),
+    };
+  } else if (out.verdict === "ok") {
+    throw new ForgeError("done: qa.review: an ok verdict carries the review of the whole stack (the qa skill): an ok without it is not accepted; " +
+      "read the whole stack diff against the brief and the spec with the stack reviewer, then report it");
+  }
+  if (v.required !== undefined) {
+    if (!Array.isArray(v.required)) throw new ForgeError("done: qa.required must be a list");
+    if (v.required.length > QA_LIST_MAX) throw new ForgeError(`done: qa.required holds at most ${QA_LIST_MAX} reviews`);
+    out.required = v.required.map((x: unknown, i: number) => {
+      const at = `qa.required[${i}]`;
+      if (!isObj(x)) throw new ForgeError(`done: ${at} must be an object`);
+      unknownFields(`done: ${at}`, x, ["name", "commit", "verdict", "findings"]);
+      if (typeof x.name !== "string" || x.name.trim() === "" || /[\r\n]/.test(x.name)) throw new ForgeError(`done: ${at}.name must be one line`);
+      checkText(x.name, QA_LINE_MAX * 4, `${at}.name`, secrets);
+      if (typeof x.commit !== "string" || !FULL_SHA.test(x.commit)) throw new ForgeError(`done: ${at}.commit must be the full sha (40 hex digits) of the commit the review covers`);
+      if (x.verdict !== "ok" && x.verdict !== "ko") throw new ForgeError(`done: ${at}.verdict must be "ok" or "ko"`);
+      const findings = parseFindings(x.findings, `${at}.findings`, ticket, secrets);
+      if (x.verdict === "ok" && findings.length > 0) throw new ForgeError(`done: ${at}: an ok review has no finding`);
+      if (x.verdict === "ko" && findings.length === 0) throw new ForgeError(`done: ${at}: a ko review gives its findings`);
+      return { name: x.name, commit: x.commit, verdict: x.verdict, findings };
+    });
+  }
+  if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
+  if (v.followUp === null) out.followUp = null;
+  else if (v.followUp !== undefined) {
+    const f = v.followUp;
+    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object, or null to withdraw the earlier proposal");
+    unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
+    for (const k of ["title", "why"] as const) {
+      const t = f[k];
+      if (typeof t !== "string" || t.trim() === "" || /[\r\n]/.test(t)) throw new ForgeError(`done: qa.followUp.${k} must be one non-empty line`);
+      checkText(t, QA_LINE_MAX * 4, `qa.followUp.${k}`, secrets);
+    }
+    // Un titre qui commence par un dièse se lirait comme un titre markdown dans le ticket (et un titre de dièses seuls n'est rien).
+    if ((f.title as string).trimStart().startsWith("#")) throw new ForgeError("done: qa.followUp.title must not start with #");
+    if (isEmptyTitle(f.title as string)) throw new ForgeError("done: qa.followUp.title says nothing: once cleaned it is empty or only punctuation; write the title itself");
+    // Le titre devient celui d'un ticket : le canal le refuse au-delà de TICKET_TITLE_MAX octets, l'hôte aussi.
+    if (Buffer.byteLength(f.title as string, "utf8") > TICKET_TITLE_MAX) throw new ForgeError(`done: qa.followUp.title is longer than ${TICKET_TITLE_MAX} bytes: the ticket channel refuses a longer title`);
+    const prio = f.priority ?? null;
+    if (prio !== null && (typeof prio !== "number" || !Number.isInteger(prio) || prio < 0 || prio > 4)) throw new ForgeError("done: qa.followUp.priority is 0 to 4, or null");
+    // Rien d'autre qu'un ticket existant et non commencé n'est visé : l'hôte ne le sait pas, l'humain le lit.
+    const addTo = f.addTo ?? null;
+    if (addTo !== null && (typeof addTo !== "string" || !isTicketId(addTo))) throw new ForgeError("done: qa.followUp.addTo is a ticket id, or null");
+    if (!Array.isArray(f.points) || f.points.length === 0 || f.points.length > FOLLOW_UP_POINTS_MAX) {
+      throw new ForgeError(`done: qa.followUp.points lists 1 to ${FOLLOW_UP_POINTS_MAX} points, each with its file and what it asks`);
+    }
+    const points = f.points.map((p: unknown, i: number) => {
+      const at = `qa.followUp.points[${i}]`;
+      if (!isObj(p)) throw new ForgeError(`done: ${at} must be an object`);
+      unknownFields(`done: ${at}`, p, ["file", "text"]);
+      if (typeof p.file !== "string" || p.file.trim() === "" || /[\r\n]/.test(p.file)) throw new ForgeError(`done: ${at}.file must be one line`);
+      if (typeof p.text !== "string" || p.text.trim() === "") throw new ForgeError(`done: ${at}.text must say what the point asks`);
+      checkText(p.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
+      checkText(p.text, QA_DEFECT_MAX, `${at}.text`, secrets);
+      return { file: p.file, text: p.text };
+    });
+    out.followUp = { title: f.title as string, priority: prio, why: f.why as string, points, addTo };
+  }
+}
+
+// Un ok se tient sur l'état final : la relecture de la pile et chaque relecture exigée
+// couvrent le sommet de la pile tel que le miroir d'équipe le porte (`tip`). Une valeur
+// d'un autre commit ne vaut pas : l'hôte refuse le `done`, la QA relit et recommence.
+// Un ko garde ses constats, quel que soit le commit qu'ils couvrent.
+export function checkCovered(qa: QaReport, tip: string | null, branch: string): void {
+  if (qa.verdict !== "ok") return;
+  if (tip === null || !FULL_SHA.test(tip)) throw new ForgeError(`done: qa: ${branch} is not in the team mirror: the top of the stack cannot be told`);
+  const covers: { name: string; commit: string }[] = [
+    ...(qa.review === undefined ? [] : [{ name: "qa.review", commit: qa.review.commit }]),
+    ...(qa.required ?? []).map((r) => ({ name: `qa.required "${r.name}"`, commit: r.commit })),
+  ];
+  for (const c of covers) {
+    if (c.commit !== tip) {
+      throw new ForgeError(`done: ${c.name} covers ${c.commit.slice(0, 12)}, not the top of the stack (${tip.slice(0, 12)}, ${branch}): ` +
+        "a review of an earlier commit does not count; run it again on the top, then report done again");
+    }
+  }
 }
 
 // Les textes de pull request d'une QA réussie (T-49) : un titre d'une ligne et
@@ -544,8 +683,6 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
 // de `forge ship` ; l'hôte ne juge ni la langue ni le contenu. Un ko n'en porte
 // aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, `handBack` le
 // vérifie au done contre la pile de la mission (`ships`) ; l'orchestrateur le revérifie à la réception.
-const PR_TITLE_MAX = 200;
-const PR_BODY_MAX = 20_000;
 const PR_TEXTS_MAX = 50;
 function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[]): PrText[] {
   if (verdict === "ko") {
@@ -553,7 +690,9 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     return [];
   }
   const fix = "give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>";
-  if (!Array.isArray(v) || v.length === 0) throw new ForgeError(`done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; ${fix}`);
+  // Un ok sans texte passe ici : que la pile en demande un (ou aucun, tout étant fusionné), `handBack` le tranche contre `ships`.
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError(`done: qa.prs must be a list: ${fix}`);
   if (v.length > PR_TEXTS_MAX) throw new ForgeError(`done: qa.prs holds at most ${PR_TEXTS_MAX} texts`);
   const seen = new Set<string>();
   return (v as unknown[]).map((t, i) => {
@@ -564,15 +703,21 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (!isSubtaskId(subtask) || subtask.slice(0, subtask.indexOf(".")) !== ticket) throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
     if (seen.has(subtask)) throw new ForgeError(`done: ${where}: ${subtask} has two texts: the QA of the ticket gives one`);
     seen.add(subtask);
-    if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    if (typeof title !== "string" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
+    if (typeof body !== "string") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    // The text `forge ship` will read: cleaned as it cleans it (control and invisible characters
+    // removed), then counted in code points as it counts. A title that cleans to nothing (or to
+    // punctuation only) is refused here, with the reason, not found empty at ship.
+    const clean = cleanPrText({ title, body });
     // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
-    if (/^\s*(#|title:)/i.test(title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
-    if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
-    checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
-    if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
-    if ([...body].length > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
-    checkText(body, PR_BODY_MAX * 4, `${where}.body`, secrets);
-    return { subtask, title, body };
+    if (isEmptyTitle(clean.title)) throw new ForgeError(`done: ${where}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
+    if (/^\s*(#|title:)/i.test(clean.title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
+    if (prLength(clean.title) > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
+    checkText(clean.title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
+    if (clean.body === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
+    if (prLength(clean.body) > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
+    checkText(clean.body, PR_BODY_MAX * 4, `${where}.body`, secrets);
+    return { subtask, title: clean.title, body: clean.body };
   });
 }
 
@@ -620,6 +765,10 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
     const out = await run(d, caller, req);
     if (out.quiet) return out.reply(0);
     // `done` a écrit sa ligne lui-même, dans la file d'`exclusive()`.
+    if (out.skipped !== undefined) {
+      const id = d.journal.append(entryFields(caller, req, "refused", out.skipped), d.now()).id;
+      return out.reply(id);
+    }
     const id = out.entry?.id ?? d.journal.append({ ...entryFields(caller, req, "ok", null), ...(out.note !== undefined && { summary: out.note }) }, d.now()).id;
     return out.reply(id);
   } catch (e) {
@@ -664,20 +813,37 @@ function entryFields(
 // Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
 // tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
 let pilotNotices: Promise<unknown> = Promise.resolve();
-function notifyPilot(ctx: Context, line: string): void {
-  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
+// Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
+type PilotOutcome = { told: true } | { told: false; why: string };
+function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
+  const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
+    try {
+      const r = await tellPilot(ctx, line);
+      return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };
+    } catch (e) {
+      return { told: false, why: `the Pilot was not told: ${e instanceof ForgeError ? e.message : "internal error"}` };
+    }
+  });
+  pilotNotices = outcome;
+  return outcome;
 }
 
 // Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
 export const qaStoppedNotice = (ticket: string): string =>
   `[forge] qa: stop. The human's review of ${ticket} arrived: the code is about to change, so this QA has no object. ` +
   "If you already have findings, report them now with forge-team done (the verdict ko and its defects, as the qa skill says); then stop. Start no new check.";
-export const unreturnedNotice = (ticket: string): string =>
-  `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
+export const unreturnedNotice = (ticket: string, qa = false): string => qa
+  ? `[forge] qa ${ticket}: your turn ended and your QA is not handed in. Call forge-team done --qa-report-file <json> --report-file <report> (your verdict, its defects and what you ran, as the qa skill says), ` +
+    "or forge-team ask if a doubt the spec does not settle blocks you (your clone must be clean). A QA commits nothing and has no no-object. Nothing else ends the mission."
+  : `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
   "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
+
+export const fixesRefusedNotice = (ticket: string): string =>
+  `[forge] review ${ticket}: forge refused a review of the human that was deposited but altered in the ticket base: nothing was created from it. ` +
+  "Read it with forge-team ticket, tell the human why it was refused, then deposit it again (forge-team create-fixes) or discard it (forge-team discard-fixes).";
 
 export const returnedNotice = (ticket: string): string =>
   `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
@@ -685,7 +851,8 @@ export const returnedNotice = (ticket: string): string =>
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
 // quelques secondes : acceptée, elle n'est pas journalisée ; refusée, si.
-type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string };
+// `skipped` : le geste n'a rien fait (un `tell` qui n'a rien tapé) ; le journal le dit `refused`, avec cette raison.
+type Outcome = { reply: (id: number) => ApiReply; entry?: Entry; quiet?: boolean; note?: string; skipped?: string };
 
 const restarter = (d: ApiDeps) => ({ ctx: d.ctx, cfg: d.cfg, restartVm: d.restartVm ?? restartFreeVm });
 const member = (p: ProjectConfig, name: string): ProjectMember => projectMembers(p).find((m) => m.name === name)!;
@@ -715,6 +882,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       requireExecutor(req.to);
       const { to } = req;
       await exclusive(() => withMissionLock(async () => {
+        if (req.publish) await refuseIfPausedAndStopped(bounded(d.ctx), to);
         if (req.publish) await publishHeldWork(bounded(d.ctx), to);
         await release(bounded(d.ctx), to);
       }, { target: to }));
@@ -737,27 +905,32 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "tell": {
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
+      let why = "";
       try {
-        if (req.what === "fixes-created" || req.what === "returned") {
-          notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
-          told = true;
+        if (req.what === "fixes-created" || req.what === "fixes-refused" || req.what === "returned") {
+          // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          if (o.told) told = true;
+          else why = o.why;
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
-          // tient une mission de développement ou de replacement de ce ticket, de ce qu'elle ne l'a pas rendue.
+          // tient une mission de ce ticket (développement, replacement ou QA), de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
           const stop = req.what === "qa-stopped";
-          if (held === "unreadable" || held === null || (held.kind === "qa") !== stop || held.ticket !== req.ticket) {
-            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a development mission"} of ${req.ticket}`);
+          if (held === "unreadable" || held === null || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
+            throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a mission"} of ${req.ticket}`);
           }
-          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket));
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
           told = true;
         }
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
+        why = e.message;
       }
-      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session.
-      return { reply: () => ({ ok: true, told }) };
+      // Journalisé comme les verbes qui agissent : il tape une ligne dans une session. Une ligne
+      // qui n'a rien tapé n'est pas `ok` au journal : `refused`, avec la raison ; la réponse reste ok.
+      return { reply: () => ({ ok: true, told }), ...(told ? {} : { skipped: why }) };
     }
     case "usage": {
       requireExecutor(req.executor);
@@ -774,8 +947,17 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "replace": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
       // Un à la fois avec `done`, qui copie des branches dans le même miroir ; la
-      // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts).
-      const r = await exclusive(() => replayBranch(d.ctx, req.repository, req.branch, req.base));
+      // réf ne bouge que si elle est encore à l'ancienne pointe (replay.ts). Les
+      // refus se lisent dans la section, après le dernier assign : l'orchestrateur
+      // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
+      const r = await exclusive(async () => {
+        const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
+        refuseReplace(
+          req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
+          branchRecord(req.repository, req.branch),
+        );
+        return replayBranch(d.ctx, req.repository, req.branch, req.base);
+      });
       return { reply: () => ({ ok: true, ...r }) };
     }
     case "base": {
@@ -817,7 +999,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
       if (r.outcome === "written") {
         const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
-        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
       }
       return { reply: () => ({ ok: true, ...r }) };
     }
@@ -979,17 +1161,19 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   }
   await mustSucceed("record the mission",
     inTime(`recording the mission of ${to}`, INCUS_MS, configSet(ctx, to, MISSION_KEY, JSON.stringify(heldOf(m)), { timeoutMs: INCUS_MS })));
-  if (m.kind === "qa" && m.ships !== undefined) {
-    await mustSucceed("record the stack of the QA",
-      inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
-  } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
-    await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
-  }
   // Claude Code reçoit l'id de sa conversation ; une autre session (Codex, OpenCode) laisse sa
   // marque sans id, pour qu'un passage ne prenne jamais la consommation d'une session d'avant.
   const sessionId = profile.agent === "claude" ? randomUUID() : null;
   await markSession(ctx, to, target.config[SESSIONS_KEY], sessionId);
   try {
+    // La pile de la QA se pose et se retire dans ce `try` : une panne d'Incus ici ne laisse pas
+    // l'exécuteur marqué occupé (MISSION_KEY posée) sans session.
+    if (m.kind === "qa" && m.ships !== undefined) {
+      await mustSucceed("record the stack of the QA",
+        inTime(`recording the stack of ${to}`, INCUS_MS, configSet(ctx, to, QA_SHIPS_KEY, JSON.stringify(m.ships), { timeoutMs: INCUS_MS })));
+    } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+      await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+    }
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
@@ -1409,6 +1593,8 @@ async function readCloneBranch(ctx: Context, p: ProjectConfig, to: string, repos
   if (target === undefined) throw new AbandonError("not-found", `${to} does not exist: converge the project first`);
   const held = readHeld(target.config[MISSION_KEY]);
   if (held === "unreadable") throw new AbandonError("refused", `${to} has an unreadable mission key: release it first`);
+  // Une lecture ne démarre jamais un exécuteur en pause (ni qui attend son repos) : seule sa reprise le fait (T-30).
+  if (pauseMarked(target.config) && target.status !== "Running") throw new AbandonError("refused", `${to} is paused: forge team resume ${to} first`);
   await ensureRunning(ctx, to, { timeoutMs: INCUS_MS });
   const git = gitIn(ctx, to, repository);
   await mustSucceed("git fetch team", git(FETCH_MS, "fetch", "team"));
@@ -1580,7 +1766,7 @@ async function release(ctx: Context, to: string): Promise<void> {
   if (paused !== null) {
     if (paused.session !== null) {
       await mustSucceed("forget the paused session", inTime(`forgetting the paused session of ${to}`, INCUS_MS,
-        configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: paused.at, session: null }), { timeoutMs: INCUS_MS })));
+        configSet(ctx, to, PAUSED_KEY, JSON.stringify({ at: paused.at, session: null, by: ownerText(paused) }), { timeoutMs: INCUS_MS })));
     }
     return;
   }
@@ -1608,6 +1794,16 @@ async function release(ctx: Context, to: string): Promise<void> {
 // reste tenue et l'orchestrateur le dit, plutôt que de laisser des commits que seul ce clone a.
 // Les changements suivis non commités ne sont pas copiés : ils restent dans le clone, qui est
 // alors `unknown` pour tout nouvel assign tant que quelqu'un ne les a pas commités ou défaits.
+// Une instance arrêtée et marquée en pause ne démarre pas pour la copie : `upload-pack` la
+// démarrerait sans contrôle de pause ni de mémoire (`assign` fait les deux). La mission reste
+// tenue ; elle sera rendue ou libérée à la reprise.
+async function refuseIfPausedAndStopped(ctx: Context, to: string): Promise<void> {
+  const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to);
+  if (inst !== undefined && inst.status !== "Running" && pauseMarked(inst.config)) {
+    throw new ForgeError(`${to} is stopped and paused: its commits are not copied and its mission is kept; it is released or returned once \`forge team resume ${to}\` has run`);
+  }
+}
+
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
@@ -1660,6 +1856,28 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
   if (holds || state === "unknown") return state;
   const clones = await cloneStates(ctx, name, p);
   return clones.every((c) => c.state === "clean") ? state : "unknown";
+}
+
+// Les deux refus propres à l'hôte du verbe `replace` : une branche qu'un
+// exécuteur tient (un replacement sous lui lui ferait perdre son travail, ou le
+// ferait diverger), et une base qui n'est pas celle que la fiche de la branche
+// note (la branche ne se replace que sur sa base). Une clé de mission abîmée
+// cache ce qu'un exécuteur tient : refus aussi. Sans fiche, rien ne se refuse
+// ici : le replacement répond lui-même `no-base-record`.
+export function refuseReplace(
+  req: { repository: string; branch: string; base: string },
+  holders: { name: string; held: HeldMission | null | "unreadable" }[],
+  record: { base: string } | null,
+): void {
+  for (const { name, held } of holders) {
+    if (held === "unreadable") throw new ForgeError(`replace ${req.branch}: ${name} has an unreadable mission key: release it first`);
+    if (held !== null && held.repository === req.repository && held.branch === req.branch) {
+      throw new ForgeError(`replace ${req.branch}: ${name} holds ${held.subtask}, on this branch`);
+    }
+  }
+  if (record !== null && record.base !== req.base) {
+    throw new ForgeError(`replace ${req.branch}: its base is ${record.base}, not ${req.base}`);
+  }
 }
 
 // Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la
@@ -1854,13 +2072,19 @@ async function handBack(
     if (qa.verdict === "ok") {
       let ships: unknown;
       try { ships = JSON.parse(await configRead(d.ctx, caller.name, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { ships = null; }
-      if (Array.isArray(ships) && ships.every((x) => typeof x === "string")) {
+      if (!Array.isArray(ships) || !ships.every((x) => typeof x === "string")) {
+        // Pile inconnue (mission d'avant `ships`) : un ok porte au moins un texte, comme avant.
+        if ((qa.prs ?? []).length === 0) throw new ForgeError("done: qa.prs: an ok report carries the pull request text of each sub-task to ship: none given; give the title and the description of each sub-task to ship with forge-team done --pr-texts-file <file>");
+      } else {
+        // Une pile vide (tout est fusionné) n'attend aucun texte.
         const missing = (ships as string[]).filter((id) => !(qa!.prs ?? []).some((t) => t.subtask === id));
         if (missing.length > 0) {
           throw new ForgeError(`done: qa.prs: the pull request text of ${missing.join(", ")} is missing: give its title and description (forge-team done --pr-texts-file), then report done again`);
         }
       }
     }
+    // Un ok couvre le sommet de la pile : le miroir d'équipe le porte, l'hôte compare (T-52).
+    if (qa.verdict === "ok") checkCovered(qa, await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`), m.branch);
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }
@@ -1961,7 +2185,7 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
     "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
     "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,
     "fetch", "--no-tags", "src", `+refs/heads/${branch}:refs/heads/${branch}`,
-  ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: MIRROR_MS });
+  ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0", [FROM_HOST_ENV]: "1" }, timeoutMs: MIRROR_MS });
   if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
   if (r.code !== 0) {
     throw new ForgeError(`${branch} could not be copied to the team mirror: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);

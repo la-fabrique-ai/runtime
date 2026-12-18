@@ -4,13 +4,14 @@ import { execAsAgentArgv } from "../../services/incus/incus.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import { dispensedChecks, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import type { Request, Run } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
-import { readLaunch } from "../../services/project/launch.ts";
+import { hasLaunch } from "../../services/project/launch.ts";
 import { ticketComments } from "../../workstation-api/reads.ts";
 import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 
@@ -18,15 +19,6 @@ import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
 // nombre de correctifs, ce qui n'est pas fini et les fichiers de mission. Lu
 // par le canal du Pilote, en aiuser, comme `forge team status`.
-// Une liste illisible compte comme présente : forge ship demande, et la lecture du ticket ne tombe pas avec elle.
-function hasLaunch(): boolean {
-  try {
-    return readLaunch() !== null;
-  } catch {
-    return true;
-  }
-}
-
 // Les demandes et les passages du contrôle sont lus après avoir vérifié leur forme : une
 // dispense illisible n'est jamais « aucune dispense » (même règle que les commentaires).
 const text = (v: unknown): boolean => typeof v === "string";
@@ -38,7 +30,8 @@ function requestsOf(id: string, t: unknown): Request[] {
   const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null &&
     text(r.text) && text(r.at) && textOrNull(r.answer) && textOrNull(r.answeredAt) && textOrNull(r.context) && textOrNull(r.subtask));
   if (!readable) throw new ForgeError(`${id}: the control's reply has no readable requests: the waived checks cannot be read`);
-  return list as Request[];
+  // `answer` absent vaut `null` : une demande sans réponse, jamais une réponse.
+  return (list as Request[]).map((r) => ({ ...r, answer: r.answer ?? null }));
 }
 function runsOf(id: string, t: unknown): Run[] {
   const list = (t as { runs?: unknown }).runs;
@@ -75,7 +68,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   const mission = m as { spec: string | null; answers: string | null };
   const comments = ticketComments(id, t);
   // Le dernier commit vu en aperçu de chaque pile, dans son dépôt (null : aucun).
-  const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository) }));
+  const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository), launch: hasLaunch(p, s.repository) }));
   const requests = requestsOf(id, t);
   const runs = runsOf(id, t);
   ctx.out(JSON.stringify({
@@ -86,12 +79,13 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     spec: mission.spec, answers: mission.answers,
     // Le dernier verdict de QA (la borne de la boucle) : forge ship demande avant de livrer un ko.
     lastQa: lastVerdict(comments)?.verdict ?? null,
-    // Si le projet a de quoi faire un aperçu : forge ship compare alors le haut de chaque pile au commit vu.
-    launch: hasLaunch(),
+    // Si un dépôt a de quoi faire un aperçu (par pile aussi) : forge ship compare alors le haut de la pile au commit vu.
+    launch: stacks.some((s) => s.launch),
     // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
     proofsLeft: proofsLeft(comments),
     dispensed: dispensedChecks(mission.spec, comments, requests, runs),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
+    followUp: followUpOf(comments),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;

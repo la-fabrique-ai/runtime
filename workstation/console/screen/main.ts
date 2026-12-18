@@ -5,9 +5,9 @@
 // terminal, and the orchestrator hands each sub-task to an executor.
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
-import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, run, setShared, settings, shared, terminals, window as appWindow } from "herdr";
+import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -106,7 +106,9 @@ export interface LaunchForm {
 }
 
 /** Said beside the offer to restart Pilot, in Suivi and in Paramètres, when neither has a later note of its own. */
-const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à son prochain démarrage.";
+const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à sa relance : « Relancer le Pilote » le fait repartir sur une conversation neuve.";
+/** What a restart cuts, said when the Pilot works (T-31): nothing was cut yet, a no does nothing. */
+const PILOT_CUT_QUESTION = "Le Pilote travaille. Une conversation neuve coupe celle en cours, même un échange ou une préparation à moitié faite. Ce qu’il sait d’un ticket est dans le ticket ; un message en attente est gardé pour la session neuve. Couper ?";
 
 /** The fields of a list (a list without one: one service to fill in). */
 export function formOfLaunch(list: LaunchList | null): LaunchForm {
@@ -149,10 +151,110 @@ export function launchOfForm(form: LaunchForm): { launch: LaunchList } | { error
   return { launch: { setup, services } };
 }
 
+/** A variable as the Paramètres page edits it: both fields a text, as typed. */
+export interface EnvRow { name: string; value: string }
+/** A repository's preview variables as the page edits them: files (a place in the repository), and the variables with no file. */
+export interface EnvForm { files: { path: string; vars: EnvRow[] }[]; vars: EnvRow[] }
+
+export function formOfEnv(env: PreviewEnv | null): EnvForm {
+  return { files: (env?.files ?? []).map((file) => ({ path: file.path, vars: file.vars.map((v) => ({ ...v })) })), vars: (env?.vars ?? []).map((v) => ({ ...v })) };
+}
+
+/**
+ * The lines of a pasted `.env`: `NAME=value`, a leading `export` dropped, a pair of quotes around a value dropped, a
+ * comment after a space and `#` on an unquoted value dropped. Nothing else is read into a value: a `$(…)` or a `$NAME` stays
+ * text. A line that is no variable (a name that is not one, several lines in one value) is counted, not guessed at.
+ */
+export function parseDotenv(text: string): { vars: EnvRow[]; skipped: number } {
+  const vars: EnvRow[] = [];
+  let skipped = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^export\s+/, "");
+    if (line === "" || line.startsWith("#")) continue;
+    const at = line.indexOf("=");
+    const name = at < 0 ? "" : line.slice(0, at).trim();
+    let value = at < 0 ? "" : line.slice(at + 1).trim();
+    const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value);
+    if (quoted) value = quoted[2]!;
+    else value = value.replace(/\s+#.*$/, "");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /[\u0000-\u001f\u007f-\u009f]/.test(value)) { skipped++; continue; }
+    vars.push({ name, value });
+  }
+  return { vars, skipped };
+}
+
+/** The rows with pasted ones added: a name already there takes the pasted value in its place, a new one goes last; lines left empty are dropped. */
+export function mergeVars(rows: EnvRow[], pasted: EnvRow[]): EnvRow[] {
+  const out = rows.filter((row) => row.name.trim() !== "" || row.value !== "").map((row) => ({ ...row }));
+  for (const one of pasted) {
+    const at = out.findIndex((row) => row.name.trim() === one.name);
+    if (at >= 0) out[at] = { ...one }; else out.push({ ...one });
+  }
+  return out;
+}
+
+/**
+ * The variables the fields say, or what is missing, with where. A line left empty is dropped; nothing at all is no
+ * variables (null, which removes them). The host's schema (checked by the engine, then by the host) decides the rest:
+ * a place inside the repository, a name that is not forge's own, one line a value.
+ */
+export function envOfForm(form: EnvForm): { env: PreviewEnv | null } | { error: string } {
+  const lines = (rows: EnvRow[], where: string): { vars: EnvRow[] } | { error: string } => {
+    const vars: EnvRow[] = [];
+    for (const row of rows) {
+      const name = row.name.trim();
+      if (name === "" && row.value === "") continue;
+      if (name === "") return { error: `${where} : une valeur sans nom.` };
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { error: `${where} : « ${name} » n’est pas un nom de variable (lettres, chiffres et _, sans commencer par un chiffre).` };
+      if (vars.some((v) => v.name === name)) return { error: `${where} : « ${name} » est donnée deux fois.` };
+      vars.push({ name, value: row.value });
+    }
+    return { vars };
+  };
+  const files: NonNullable<PreviewEnv>["files"] = [];
+  for (const [index, file] of form.files.entries()) {
+    const path = file.path.trim();
+    const where = path ? `Fichier ${path}` : `Fichier ${index + 1}`;
+    const read = lines(file.vars, where);
+    if ("error" in read) return read;
+    if (path === "" && read.vars.length === 0) continue;
+    if (path === "") return { error: `${where} : il lui faut un emplacement dans le dépôt (apps/api/.env).` };
+    if (files.some((f) => f.path === path)) return { error: `${where} : cet emplacement est donné deux fois.` };
+    files.push({ path, vars: read.vars });
+  }
+  const free = lines(form.vars, "Variables sans fichier");
+  if ("error" in free) return free;
+  if (files.length === 0 && free.vars.length === 0) return { env: null };
+  return { env: { files, vars: free.vars } };
+}
+
+/** The places of files that git does not ignore, as the host saw them at the last launch: each is a warning (never a refusal). */
+export function unignoredPlaces(env: PreviewEnv | null, ignored: Record<string, boolean>): string[] {
+  return (env?.files ?? []).map((file) => file.path).filter((path) => ignored[path] === false);
+}
+
+/**
+ * What Voir says of a ticket's preview: `ready` (its repository has a list), `no-list` (it has a repository, and the
+ * host has no list for it, or none it could read: the settings say which), `none` (no repository to run).
+ */
+export function previewState(detail: Pick<MissionDetail, "deliveryCommands">): "ready" | "no-list" | "none" {
+  const commands = detail.deliveryCommands;
+  if (commands?.preview !== undefined) return "ready";
+  return commands?.previewRepository !== undefined ? "no-list" : "none";
+}
+
 /** A project's launch list on the Paramètres page, and the list being edited. */
-interface LaunchState { list: LaunchList | null; previewMain?: string[]; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface LaunchState { list: LaunchList | null; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+/** A repository's preview variables on the Paramètres page: as the host keeps them, what git said of each place, and the write under way. */
+interface EnvState { env: PreviewEnv | null; ignored: Record<string, boolean>; read: boolean; error: string; loading: boolean; busy: boolean; note: string; warn: boolean; removing: boolean }
+interface EnvRowInputs { name: InputState; value: InputState }
+interface EnvFileInputs { path: InputState; vars: EnvRowInputs[]; paste: TextareaState }
+/** The variables being edited: a block per file and one for the variables with no file, each with the box where a `.env` is pasted. */
+interface EnvEdit { host: string; repository: string; files: EnvFileInputs[]; vars: EnvRowInputs[]; paste: TextareaState; error: string }
+
 interface LaunchEdit {
   host: string;
+  repository: string;
   setup: Record<"name" | "dir" | "run", InputState>[];
   services: Record<"name" | "dir" | "run" | "url" | "ports", InputState>[];
   error: string;
@@ -286,11 +388,13 @@ export function ticketId(host: string | undefined, key: string): string {
 }
 
 /** The small line under a project in the side menu (mockups: "3 missions · ai-dev"). */
-export function projectLine(project: Pick<Project, "host" | "reachable"> & { outdated?: boolean }, missions: number | null): string {
-  if (project.outdated) return `forge à mettre à jour · ${project.host}`;
+export function projectLine(project: Pick<Project, "host" | "reachable" | "forge"> & { outdated?: boolean }, missions: number | null): string {
+  // The commit and date of both sides, so that two machines at different versions are seen at a glance.
+  const versions = project.forge ? ` · forge hôte ${project.forge.host ?? "inconnu"}, poste ${project.forge.workstation}` : "";
+  if (project.outdated) return `forge à mettre à jour · ${project.host}${versions}`;
   if (!project.reachable) return `injoignable · ${project.host}`;
   if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
-  return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}`;
+  return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}${versions}`;
 }
 
 /** What a reading says of its host: a host that runs another forge answered, so it is up, and outdated. */
@@ -776,16 +880,6 @@ export function browserStart(bin: string, cwd: string, page?: string): string[] 
  * finished), or not listed (a terminal just started, or an inventory that came late: never taken for an end at once).
  */
 export type BrowserState = "none" | "live" | "ended" | "unlisted";
-/**
- * The base branch's preview terminal of each host (Prévisualiser), kept in the shared store: a reload of the screens
- * (launch.sh reinstalls them) keeps it, so a click finds the preview still running instead of starting a second one,
- * which forge refuses.
- */
-export function mainPreviewTerminals(value: unknown): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).filter(([, address]) => typeof address === "string" && address !== "")) as Record<string, string>;
-}
-
 export function browserState(list: readonly Record<string, unknown>[], kept: unknown): BrowserState {
   if (typeof kept !== "string" || kept === "") return "none";
   const one = list.find((terminal) => terminal.address === kept);
@@ -2929,7 +3023,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -2969,7 +3063,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "tickets.followUp", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -2990,7 +3084,8 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.restartPilot") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp") return data === null;
+  if (action === "agents.restartPilot") return isRecord(data) && typeof data.working === "boolean";
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -3093,20 +3188,259 @@ export function runningName(container: string): string {
   return executor ? `Exécuteur ${executor[1]}` : container;
 }
 
-async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
+// ---------------------------------------------------------------- the engine that stays open (T-54.2)
+// A mod can run a program and read or write a file, not talk to a running program. So the engine is started once,
+// detached (`engine.sh serve <dir>`), and each request is a file in <dir> that the engine answers with another
+// (engine/spool.ts says the names and shapes; tests/console-engine-link.test.ts runs this side against the real
+// engine). The engine stops by itself when no copy of the screen has beaten for a while.
+
+export type LinkIO = {
+  exec(command: string, args: string[], timeout: number): Promise<void>;
+  read(path: string): Promise<string | null>;
+  write(path: string, text: string, expected: string | null): Promise<void>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+};
+/** What an ask came to: the engine's reply; no answer in time; lost with the engine (a write may have happened); or never sent. */
+export type Asked = { reply: unknown } | { timedOut: true } | { lost: true } | { down: true };
+type Wait = { reply: unknown } | { timedOut: true } | { died: true; taken: boolean };
+
+const LINK = { aliveStaleMs: 7000, pollMs: 30, startWaitMs: 8000, retryAfterFailureMs: 10000, checkEvery: 10 };
+export const RELAUNCHED = "Le moteur de la console s’était arrêté : un autre a été lancé.";
+export const ENGINE_LOST = "Le moteur s’est arrêté pendant l’envoi : le résultat n’est pas connu.";
+export const ENGINE_LOST_READ = "Le moteur s’est arrêté avant de répondre. Réessayez.";
+export const ONE_BY_ONE = "Le moteur de la console n’a pas pu rester ouvert : chaque lecture lance un programme, et sera plus lente.";
+
+export const CODE_SCREEN = (launch: string) => `Le code de la console est plus ancien que celui du clone. Relancez ${launch} : elle recharge ses écrans, sans tout quitter, et le moteur repart avec elle.`;
+export const CODE_ENGINE = "Le moteur de la console est plus ancien que le clone : il se relance seul dès qu’il n’a plus de demande en cours.";
+
+/**
+ * Which of the console's two codes is older than the clone's. The engine says the stamp it started with (`code`) and the clone's
+ * as it last looked (`now`); the screen knows the stamp it was installed with. A side that cannot say (an older engine, a screen
+ * installed before stamps) is taken as current: the console never claims a change it cannot show.
+ */
+export function codeVerdict(screen: string | null, alive: { code?: unknown; now?: unknown } | null): "current" | "screen" | "engine" | "both" {
+  if (alive === null || typeof alive.now !== "string") return "current";
+  const screenOld = screen !== null && screen !== alive.now;
+  const engineOld = typeof alive.code === "string" && alive.code !== alive.now;
+  return screenOld && engineOld ? "both" : screenOld ? "screen" : engineOld ? "engine" : "current";
+}
+
+const jsonOf = (text: string | null): Record<string, unknown> | null => {
+  try {
+    const v: unknown = text === null ? null : JSON.parse(text);
+    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch { return null; }
+};
+
+/**
+ * One copy's link to the console's engine. States: `closed` (never looked), `starting` (the engine was asked to start),
+ * `open` (its heartbeat is fresh), `dead` (it was seen up and went silent, or would not start). A death is said once,
+ * by `say`, when another engine (this copy's launch, or a sister copy's) replaces it.
+ */
+export class EngineLink {
+  state: "closed" | "starting" | "open" | "dead" = "closed";
+  token: string | null = null;
+  private launching: Promise<boolean> | null = null;
+  private failedAt = -Infinity;
+  private counter = 0;
+  private beaten: string | null = null;
+  /** This screen's installed stamp (undefined: not read yet; null: none). */
+  private stamp: string | null | undefined = undefined;
+  private toldScreen: string | null = null;
+  private toldEngine: string | null = null;
+  /** The engine known is leaving because its code is older: its successor is not a surprise. */
+  private retiring = false;
+
+  private readonly code: { stampFile: string; launch: string } | null;
+  private readonly io: LinkIO;
+  private readonly dir: string;
+  private readonly engine: string;
+  readonly view: string;
+  private readonly say: (text: string) => void;
+
+  constructor(io: LinkIO, dir: string, engine: string, view: string, say: (text: string) => void = () => {}, code: { stampFile: string; launch: string } | null = null) {
+    this.code = code;
+    this.io = io;
+    this.dir = dir;
+    this.engine = engine;
+    this.view = view;
+    this.say = say;
+  }
+
+  private file = (name: string) => `${this.dir}/${name}`;
+
+  /** The token of the engine that is up, or null. A token that is not the one known is a replacement: said once. */
+  private async look(): Promise<string | null> {
+    const alive = jsonOf(await this.io.read(this.file("engine.alive")).catch(() => null));
+    const fresh = alive !== null && typeof alive.token === "string" && typeof alive.at === "number" && this.io.now() - alive.at <= LINK.aliveStaleMs;
+    if (!fresh) {
+      if (this.state === "open") this.state = "dead";
+      return null;
+    }
+    const token = alive.token as string;
+    if (this.token !== null && this.token !== token) {
+      if (!this.retiring) this.say(RELAUNCHED);
+      this.retiring = false;
+    }
+    this.token = token;
+    await this.checkCode(alive, token);
+    this.state = "open";
+    return token;
+  }
+
+  /** Says once what is older than the clone: the screens once per clone's stamp, an engine once. */
+  private async checkCode(alive: Record<string, unknown>, token: string): Promise<void> {
+    if (this.code === null) return;
+    if (this.stamp === undefined) this.stamp = (jsonOf(await this.io.read(this.code.stampFile).catch(() => null))?.stamp as string | undefined) ?? null;
+    const verdict = codeVerdict(this.stamp, alive);
+    if ((verdict === "screen" || verdict === "both") && this.toldScreen !== alive.now) {
+      this.toldScreen = alive.now as string;
+      this.say(CODE_SCREEN(this.code.launch));
+    } else if (verdict === "engine" && this.toldEngine !== token) this.say(CODE_ENGINE);
+    if (verdict === "engine" || verdict === "both") { this.toldEngine = token; this.retiring = true; }
+  }
+
+  /** The engine is up (started if it was not): false when it could not be, and is not tried again for a while. */
+  async ensure(): Promise<boolean> {
+    if (await this.look() !== null) return true;
+    if (this.io.now() - this.failedAt < LINK.retryAfterFailureMs) return false;
+    this.launching ??= this.launch().finally(() => { this.launching = null; });
+    return this.launching;
+  }
+
+  private async launch(): Promise<boolean> {
+    this.state = "starting";
+    try { await this.io.exec("sh", [this.engine, "serve", this.dir], 15000); } catch { /* seen below: it is up or it is not */ }
+    const until = this.io.now() + LINK.startWaitMs;
+    while (this.io.now() < until) {
+      if (await this.look() !== null) return true;
+      await this.io.sleep(50);
+    }
+    this.state = "dead";
+    this.failedAt = this.io.now();
+    return false;
+  }
+
+  private async wait(id: string, token: string, deadline: number): Promise<Wait> {
+    const reply = async () => {
+      const res = jsonOf(await this.io.read(this.file(`res-${id}.json`)).catch(() => null));
+      return res !== null && res.id === id && "reply" in res ? { reply: res.reply } : null;
+    };
+    for (let n = 1; ; n++) {
+      const got = await reply();
+      if (got !== null) return got;
+      if (this.io.now() >= deadline) return { timedOut: true };
+      if (n % LINK.checkEvery === 0 && await this.look() !== token) {
+        // The engine this request was for is gone (or replaced): its last word first, then whether it ever took the request.
+        const late = await reply();
+        if (late !== null) return late;
+        return { died: true, taken: await this.io.read(this.file(`req-${id}.json`)).catch(() => null) === null };
+      }
+      await this.io.sleep(LINK.pollMs);
+    }
+  }
+
+  /**
+   * One request, several may be in flight. A read whose engine dies is sent again to the next one (once); a write that the
+   * dead engine had taken is `lost` (it may have happened), one it never took is sent again.
+   */
+  async ask(action: string, payload: unknown, opts: { write: boolean; timeoutMs: number }): Promise<Asked> {
+    const deadline = this.io.now() + opts.timeoutMs;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!await this.ensure()) return { down: true };
+      const token = this.token!;
+      const id = `${this.view}-${++this.counter}`;
+      try {
+        await this.io.write(this.file(`req-${id}.json`), JSON.stringify({ v: 1, id, engine: token, action, payload }), null);
+      } catch { return { down: true }; } // nothing was written: the request was never sent
+      const out = await this.wait(id, token, deadline);
+      if ("reply" in out || "timedOut" in out) return out;
+      if (opts.write && out.taken) return { lost: true };
+    }
+    return { lost: true };
+  }
+
+  /** This copy's heartbeat: while one is fresh the engine stays; each copy has its own file, so none ever disputes another's. */
+  async beat(): Promise<void> {
+    const text = String(this.io.now());
+    try {
+      await this.io.write(this.file(`beat-${this.view}`), text, this.beaten);
+      this.beaten = text;
+    } catch {
+      this.beaten = await this.io.read(this.file(`beat-${this.view}`)).catch(() => null); // the next beat writes over what is there
+    }
+  }
+}
+
+let link: EngineLink | null = null;
+let timer: { after(ms: number, handler: (cx: any) => void): unknown } | null = null;
+let oneShot = false;
+let toldOneByOne = false;
+
+/** Tests of the screen run their own engine, one action per call (`engine.sh <action>`), as before. */
+export function useOneShotEngine(): void { oneShot = true; }
+
+function engineLink(): EngineLink {
+  if (link === null) {
+    const io: LinkIO = {
+      exec: async (command, args, timeout) => { await exec(command, args, { timeout }); },
+      read: (path) => readTextFile(path),
+      write: async (path, text, expected) => { await writeTextFile(path, text, expected); },
+      now: () => Date.now(),
+      sleep: (ms) => new Promise<void>((resolve) => { if (timer) timer.after(ms, () => resolve()); else void exec("/bin/sleep", [String(ms / 1000)]).then(() => resolve(), () => resolve()); }),
+    };
+    // Said by the page's copy only: the other copies see the same death and keep quiet.
+    const say = (props() as { part?: string }).part === undefined || (props() as { part?: string }).part === "page"
+      ? (text: string) => { notify({ title: "Console", body: text, level: "warning" }); } : () => {};
+    const { engine } = props() as { engine: string };
+    link = new EngineLink(io, `${appHome()}/engine`, engine, Math.random().toString(36).slice(2, 10), say,
+      { stampFile: `${appHome()}/mods/console/code.json`, launch: `${engine.replace(/[^/]*$/, "")}launch.sh` });
+  }
+  return link;
+}
+
+/** Called from `init` of every copy: gives the link its timer, and beats while the console is open. */
+function keepEngineOpen(cx: Pick<Context, "timer">, open: boolean): void {
+  if (oneShot) return;
+  timer = cx.timer as unknown as typeof timer;
+  const l = engineLink();
+  cx.timer.every(2000, () => { void l.beat(); });
+  void l.beat();
+  if (open) void l.ensure(); // the page opens it: the first read does not wait for it to start
+}
+
+/** The engine's answer text for an action, or the error it comes to; one-shot when the engine cannot stay open. */
+async function runEngine(action: Action, payload: unknown, timeout: number, write: boolean): Promise<{ stdout: string } | { error: { code: string; message: string } }> {
+  if (!oneShot) {
+    const asked = await engineLink().ask(action, payload, { write, timeoutMs: timeout });
+    if ("reply" in asked) return { stdout: JSON.stringify(asked.reply) };
+    if ("timedOut" in asked) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
+    if ("lost" in asked) return { error: write ? { code: "outcome_unknown", message: ENGINE_LOST } : { code: "failed", message: ENGINE_LOST_READ } };
+    if (!toldOneByOne) {
+      toldOneByOne = true;
+      notify({ title: "Console", body: ONE_BY_ONE, level: "warning" });
+    }
+  }
   const started = Date.now();
-  const timeout = engineTimeout(action, typeof (payload as { host?: unknown }).host === "string");
-  const write = WRITES.includes(action);
-  let stdout: string;
   try {
     const { engine } = props() as { engine: string };
-    ({ stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout }));
+    const { stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout });
+    return { stdout };
   } catch {
     // exec rejects on its timeout as on any failure to run: the time spent tells them apart.
     if (Date.now() - started >= timeout - 1000) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
     // A write whose process could not be run or was killed may still have happened: its result is not known.
     return { error: write ? { code: "outcome_unknown", message: UNREADABLE_WRITE } : { code: "failed", message: "Console n’a pas pu lire la réponse de son moteur." } };
   }
+}
+
+async function call<A extends Action>(action: A, payload: Payloads[A]): Promise<Reply<A>> {
+  const timeout = engineTimeout(action, typeof (payload as { host?: unknown }).host === "string");
+  const write = WRITES.includes(action);
+  const ran = await runEngine(action, payload, timeout, write);
+  if ("error" in ran) return { error: ran.error } as Reply<A>;
+  const stdout = ran.stdout;
   let reply: unknown;
   try {
     reply = JSON.parse(stdout);
@@ -3182,6 +3516,9 @@ export default class Console extends View {
   /** The priority being sent for a ticket (the buttons wait meanwhile), and why the last change failed. */
   prioritizing: { key: string; host: string | undefined } | null = null;
   priorityError = "";
+  /** The QA's follow-up proposal being decided (T-52): its buttons wait meanwhile; why the last decision failed. */
+  decidingFollowUp: string | null = null;
+  followUpError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -3351,6 +3688,7 @@ export default class Console extends View {
   init(_props: unknown, cx: Spawner & Pick<Context, "timer">) {
     if (checking()) return;
     this.part = (props() as { part?: Part }).part;
+    keepEngineOpen(cx, drawsPage(this.part));
     this.planScroll = planScrollFor(this.part);
     // The side menu and the tab strip draw what the page copy tells them: they read nothing themselves.
     if (this.part === "pilot-composer" || this.part === "pilot-chat") {
@@ -3693,8 +4031,7 @@ export default class Console extends View {
 
   refresh(cx: Spawner) {
     if (this.page === "settings" && this.settingsTab === "models") this.readAgents(this.settingsOn(), cx);
-    if (this.page === "settings" && this.settingsTab === "preview") this.readLaunch(this.settingsOn(), cx);
-    if (this.page === "issues") this.readLaunch(this.hostOnScreen(), cx); // Prévisualiser is offered once the project has a launch list
+    if (this.page === "settings" && this.settingsTab === "preview") this.readPreview(this.settingsOn(), cx);
     if (this.page === "briefs") for (const host of this.hosts()) this.readBriefs(host, cx);
     this.loadProjects(cx);
     for (const host of this.hosts()) this.readMirrors(host, cx);
@@ -3792,9 +4129,9 @@ export default class Console extends View {
       // and none is kept once the last server left.
       this.project = this.serverNow() ?? undefined;
       this.leavePilot();
-      // The page on screen reads the launch list it needs once its host is known (Prévisualiser, Paramètres).
-      const launchOf = this.page === "issues" ? this.hostOnScreen() : this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
-      if (launchOf && !this.launchBy.get(launchOf)?.read) this.readLaunch(launchOf, cx);
+      // The page on screen reads the launch list it needs once its host is known (Paramètres).
+      const launchOf = this.page === "settings" && this.settingsTab === "preview" ? this.settingsOn() : undefined;
+      if (launchOf && !this.previewRead(launchOf)) this.readPreview(launchOf, cx);
       if (this.page === "settings" && this.settingsTab === "models" && this.settingsOn() && !this.agentsBy.get(this.settingsOn()!)?.view) this.readAgents(this.settingsOn(), cx);
       // Once the hosts are read by their alias, what was read without one is the same host's: dropped, never counted twice.
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
@@ -3946,8 +4283,40 @@ export default class Console extends View {
     });
   }
 
-  /** Suivi's "Relancer le Pilote maintenant", offered once Pilot's setting changed: its session starts again with it. */
-  restartFromSuivi(host: string, cx: Context) {
+  /** The hosts whose operator is asked whether to cut a Pilot that works (nothing was sent: a no does nothing). */
+  pilotCutAsking = new Set<string>();
+
+  /** The restart's controls, the same in Suivi and in Paramètres: the button, or the question when the Pilot works. */
+  pilotRestartControls(host: string, idPrefix: string, enabled: boolean, act: (cut: boolean, cx: Context) => void): NativeElement[] {
+    const chip = (id: string, label: string, on?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(12.5).font_semibold().text_color(on ? "#C0C6CF" : "#6F7883").child(label);
+      return on ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => on(cx)) : el.opacity(0.6);
+    };
+    if (this.pilotCutAsking.has(host)) {
+      return [
+        div().min_w_0().text_size(12.5).text_color("#F1C25B").child(PILOT_CUT_QUESTION),
+        chip(`${idPrefix}-cut-yes`, "Couper", enabled ? (cx) => { this.pilotCutAsking.delete(host); act(true, cx); } : undefined),
+        chip(`${idPrefix}-cut-no`, "Non", (cx) => { this.pilotCutAsking.delete(host); cx.notify(); }),
+      ];
+    }
+    return [chip(idPrefix, "Relancer le Pilote", enabled ? (cx) => act(false, cx) : undefined)];
+  }
+
+  /** What a restart says once forge answered: the question when the Pilot works (nothing cut), else the result. */
+  pilotRestartDone(host: string, reply: Awaited<ReturnType<typeof call<"agents.restartPilot">>>): void {
+    if ("data" in reply && reply.data.working) {
+      this.pilotCutAsking.add(host);
+      return;
+    }
+    // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
+    if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
+    if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage et ses consignes : sa conversation repart de zéro, un message en attente est gardé.", false);
+    else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+  }
+
+  /** Suivi's "Relancer le Pilote", offered once Pilot's setting changed: its session starts again (`cut`: the operator said yes). */
+  restartFromSuivi(host: string, cut: boolean, cx: Context) {
     const lists = this.listsOf(host);
     if (this.agentsWriting(host)) return;
     lists.assigning = "pilot";
@@ -3955,12 +4324,9 @@ export default class Console extends View {
     lists.assignNote = "Le Pilote redémarre…";
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("agents.restartPilot", { host });
+      const reply = await call("agents.restartPilot", { host, ...(cut ? { cut: true } : {}) });
       lists.assigning = undefined;
-      // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
-      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
-      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
-      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+      this.pilotRestartDone(host, reply);
       this.readFacts(host, cx, true);
       cx.notify();
     });
@@ -4087,6 +4453,8 @@ export default class Console extends View {
     this.cancelSubError = "";
     this.prioritizing = null;
     this.priorityError = "";
+    this.decidingFollowUp = null;
+    this.followUpError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -4849,7 +5217,7 @@ export default class Console extends View {
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
-                .child(project.host ? projectLine({ host: project.host, reachable: up, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
+                .child(project.host ? projectLine({ host: project.host, reachable: up, forge: project.forge, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
@@ -4955,6 +5323,7 @@ export default class Console extends View {
         this.settingsHost = undefined;
         this.agentsOpen = null;
         if (this.launchEdit && this.launchEdit.host !== command.host) this.launchEdit = null;
+        if (this.envEdit && this.envEdit.host !== command.host) this.envEdit = null;
       }
       // Back on a server: its page as it was left, the ticket included. A first visit keeps the page shown, except a
       // ticket, which belongs to the server left: its project's page.
@@ -6823,7 +7192,7 @@ export default class Console extends View {
         .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
           : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
     return [
-      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), this.previewMainButton(),
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), undefined,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
       v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
@@ -6971,79 +7340,12 @@ export default class Console extends View {
           .child("Sans connexion, OpenCode n’a que ses modèles gratuits (opencode/…) : forge add opencode depuis votre poste pour vos fournisseurs.")))
         .when(said !== null, (el) => el.child(h_flex().items_center().gap(12)
           .child(div().min_w_0().text_size(12.5).text_color(said!.warn ? "#F1C25B" : "#9AA2AD").child(said!.text))
-          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.child(h_flex().id(`suivi-restart-pilot-${project.host}`).flex_none().h(30).px(12).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
-            .text_size(12.5).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((style) => style.text_color("#ffffff"))
-            .child("Relancer le Pilote maintenant").on_click((_event, cx) => this.restartFromSuivi(project.host, cx))))))))
+          .when(this.pilotToRestart.has(project.host) && !writing, (row) => row.children(this.pilotRestartControls(project.host, `suivi-restart-pilot-${project.host}`, true, (cut, cx) => this.restartFromSuivi(project.host, cut, cx))))))))
       .when(!!lists?.sizeError, (el) => el.child(this.note(`Taille de la forge illisible : ${lists!.sizeError}`, "#F1C25B")));
     return v_flex().id(`suivi-forge-${project.host}`).flex_none().w_full().gap(10)
       .child(panel)
       .child(team ? h_flex().w_full().gap(10).items_stretch().children(columns)
         : this.note(lists?.teamError ? `Équipe illisible : ${lists.teamError}` : "Chargement…", lists?.teamError ? "#F1C25B" : "#9AA2AD"));
-  }
-
-  // ---- the base branch's preview, without a ticket (forge preview --main) ----
-  /** Per host: while its base branch's preview starts, and why one did not; the terminal itself is in the shared store. */
-  mainPreviews = new Map<string, { starting: boolean; error?: string }>();
-
-  /**
-   * Prévisualiser, on the Issues page: the project's base branch run in the host's preview container, in a terminal
-   * over the console, as Voir does for a ticket. Without a launch list, it opens the Prévisualisation settings.
-   */
-  previewMainButton(): NativeElement | undefined {
-    const host = this.hostOnScreen();
-    if (!host) return undefined;
-    const state = this.launchBy.get(host);
-    const run = this.mainPreviews.get(host);
-    const button = h_flex().id("preview-main").flex_none().h(36).px(16).gap(8).items_center().rounded(10).border_1().border_color("#6B6CF5").bg("#2A2B5E")
-      .text_size(14).font_semibold().text_color("#F4F6F8").child("▶").child(run?.starting ? "Prévisualisation…" : "Prévisualiser");
-    const unread = !state?.read;
-    const act = unread || run?.starting ? undefined
-      : state!.previewMain ? (cx: Context) => this.previewMain(host, cx)
-      : (cx: Context) => { this.settingsTab = "preview"; this.navigate({ kind: "show", page: "settings" }, cx); };
-    const tip = state?.previewMain ? "Lance la branche de base dans le container d’aperçu de l’hôte, sans ticket"
-      : unread ? "Lecture de la liste de lancement…" : "Aucune liste de lancement : l’écrire dans Paramètres › Prévisualisation";
-    return v_flex().flex_none().items_end().gap(4)
-      .child(act ? button.tooltip(tip).cursor_pointer().hover((style) => style.bg("#33357A")).on_click((_event, cx) => act(cx)) : button.tooltip(tip).opacity(0.5))
-      .when(run?.error !== undefined, (el) => el.child(div().text_size(12).text_color("#F1C25B").child(run!.error!)));
-  }
-
-  /**
-   * Starts the base branch's preview, in place of the last one: its terminal (kept across a reload of the screens) is
-   * ended first, with what runs in it, so a second preview is never refused. A terminal stays live on a shell once
-   * forge has exited: being live says nothing of a preview still running, and is never a reason to show it again.
-   */
-  previewMain(host: string, cx: Context) {
-    const argv = this.launchBy.get(host)?.previewMain;
-    let run = this.mainPreviews.get(host);
-    if (!run) this.mainPreviews.set(host, (run = { starting: false }));
-    if (!argv || run.starting) return;
-    const title = `Prévisualisation · ${this.projectName(host) || host}`;
-    const known = mainPreviewTerminals(shared("console.mainPreviews"))[host];
-    run.starting = true;
-    run.error = undefined;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const failed = "Le terminal de la prévisualisation n’a pas démarré.";
-      try {
-        // The last preview's terminal ends first (its preview with it): forge allows one preview per host from this Mac.
-        // A terminal the core no longer lists is gone already.
-        const gone = known === undefined || browserState(terminals(), known) === "unlisted" || await this.endTerminal(known);
-        if (!gone) run.error = "La prévisualisation précédente ne s’arrête pas : fermez sa fenêtre, puis recliquez.";
-        else {
-          const started = await hc(deliveryStart(argv, home()));
-          const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
-          if (typeof address === "string") {
-            setShared("console.mainPreviews", { ...mainPreviewTerminals(shared("console.mainPreviews")), [host]: address });
-            // Shown over the project's page only: never over Pilot, a browser or another page chosen meanwhile.
-            if (this.page === "issues" && this.hostOnScreen() === host && (!this.part || tabOf(shared("console.tab")) === "console")) this.showTerminal(address, title);
-          } else run.error = failed;
-        }
-      } catch {
-        run.error = failed;
-      }
-      run.starting = false;
-      cx.notify();
-    });
   }
 
   // ---- the agents' settings (forge agents) ---------------------------------
@@ -7480,7 +7782,7 @@ export default class Console extends View {
     });
   }
 
-  restartPilot(host: string, cx: Context) {
+  restartPilot(host: string, cut: boolean, cx: Context) {
     const state = this.agentsState(host);
     if (this.agentsWriting(host)) return;
     state.busy = "restart";
@@ -7488,11 +7790,9 @@ export default class Console extends View {
     state.warn = false;
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("agents.restartPilot", { host });
+      const reply = await call("agents.restartPilot", { host, ...(cut ? { cut: true } : {}) });
       state.busy = null;
-      if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
-      if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage : sa conversation repart de zéro.", false);
-      else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
+      this.pilotRestartDone(host, reply);
       this.readAgents(host, cx);
       cx.notify();
     });
@@ -7582,11 +7882,6 @@ export default class Console extends View {
     const view = state?.view;
     if (!view) return [this.note(state?.error || "Chargement…", state?.error ? "#F1C25B" : "#9AA2AD")];
 
-    const button = (id: string, label: string, act?: (cx: Context) => void) => {
-      const el = h_flex().id(id).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
-        .text_size(13).font_semibold().text_color(act ? "#C0C6CF" : "#6F7883").child(label);
-      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
-    };
     const idle = !this.agentsWriting(host);
     const toRestart = this.pilotToRestart.has(host);
     const said = this.agentsNote(host, state!.note, state!.warn);
@@ -7594,7 +7889,7 @@ export default class Console extends View {
     if (said) {
       out.push(h_flex().items_center().gap(12).px(14).py(10).rounded(10).bg(said.warn ? "#2B2414" : "#1A1F2A")
         .child(div().flex_1().min_w_0().text_size(13).text_color(said.warn ? "#F1C25B" : "#C0C6CF").child(said.text))
-        .when(toRestart, (el) => el.child(button("agents-restart-pilot", "Relancer le Pilote maintenant", idle ? (cx) => this.restartPilot(host, cx) : undefined))));
+        .when(toRestart, (el) => el.children(this.pilotRestartControls(host, "agents-restart-pilot", idle, (cut, cx) => this.restartPilot(host, cut, cx)))));
     }
 
     const role = this.agentsRole;
@@ -7620,42 +7915,115 @@ export default class Console extends View {
     return out;
   }
 
-  // ---- the project's settings: the preview's launch list (launch.read, launch.write) -----------------------
-  /** Each host's launch list as last read (`read`: once read); `busy`: a write under way; `note`: what it said. */
+  // ---- the project's settings: the preview of each repository (launch.read, launch.write, preview-env.read, preview-env.write) -----
+  /** Each repository's launch list as last read, by host and repository (`read`: once read); `busy`: a write under way; `note`: what it said. */
   launchBy = new Map<string, LaunchState>();
   /** The list being edited, its fields made by the click that opened it (an input is never made while drawing). */
   launchEdit: LaunchEdit | null = null;
+  /** Each repository's preview variables as last read, same key. */
+  envBy = new Map<string, EnvState>();
+  /** The variables being edited. */
+  envEdit: EnvEdit | null = null;
+  /** The repository the Prévisualisation tab shows, by host; none chosen: the project's first. */
+  previewChoice = new Map<string, string>();
+  /** Why a host's repositories could not be read, by host. */
+  previewError = new Map<string, string>();
 
-  launchState(host: string): LaunchState {
-    let state = this.launchBy.get(host);
+  previewKey(host: string, repository: string): string {
+    return `${host}\n${repository}`;
+  }
+
+  /** The project's repositories as `host.size` read them; none until read. */
+  repositoriesOf(host: string): string[] | undefined {
+    return this.hostLists.get(host)?.size?.repositories.map((repository) => repository.name);
+  }
+
+  /** The repository the tab shows: the one chosen if the project still has it, else its first. */
+  previewRepository(host: string): string | undefined {
+    const names = this.repositoriesOf(host) ?? [];
+    const chosen = this.previewChoice.get(host);
+    return chosen !== undefined && names.includes(chosen) ? chosen : names[0];
+  }
+
+  launchState(host: string, repository: string): LaunchState {
+    const key = this.previewKey(host, repository);
+    let state = this.launchBy.get(key);
     if (!state) {
       state = { list: null, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
-      this.launchBy.set(host, state);
+      this.launchBy.set(key, state);
     }
     return state;
   }
 
-  readLaunch(host: string | undefined, cx: Spawner) {
+  envState(host: string, repository: string): EnvState {
+    const key = this.previewKey(host, repository);
+    let state = this.envBy.get(key);
+    if (!state) {
+      state = { env: null, ignored: {}, read: false, error: "", loading: false, busy: false, note: "", warn: false, removing: false };
+      this.envBy.set(key, state);
+    }
+    return state;
+  }
+
+  /** Whether what the tab shows is read: the repositories, then the list and the variables of the one chosen. */
+  previewRead(host: string): boolean {
+    const repository = this.previewRepository(host);
+    return repository !== undefined && this.launchState(host, repository).read && this.envState(host, repository).read;
+  }
+
+  /** The tab's readings: the project's repositories first (host.size), then the list and the variables of the one shown. */
+  readPreview(host: string | undefined, cx: Spawner) {
     if (!host) return;
-    const state = this.launchState(host);
+    const repository = this.previewRepository(host);
+    if (repository !== undefined) {
+      this.readLaunch(host, repository, cx);
+      this.readEnv(host, repository, cx);
+      return;
+    }
+    const name = `preview-size:${host}`;
+    if (this.inflight.has(name)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const size = await call("host.size", { host });
+      this.inflight.delete(name);
+      if ("data" in size) {
+        this.listsOf(host).size = size.data;
+        this.previewError.delete(host);
+        this.readPreview(host, cx);
+      } else this.previewError.set(host, size.error.message);
+      cx.notify();
+    });
+  }
+
+  /** Chooses the repository the tab shows; what is being edited for another one goes with the choice. */
+  choosePreviewRepository(host: string, repository: string, cx: Spawner) {
+    this.previewChoice.set(host, repository);
+    if (this.launchEdit && this.launchEdit.repository !== repository) this.launchEdit = null;
+    if (this.envEdit && this.envEdit.repository !== repository) this.envEdit = null;
+    this.readPreview(host, cx);
+  }
+
+  readLaunch(host: string | undefined, repository: string, cx: Spawner) {
+    if (!host) return;
+    const state = this.launchState(host, repository);
     if (state.loading || state.busy) return;
     state.loading = true;
     cx.spawn(async (cx) => {
-      const reply = await call("launch.read", { host });
+      const reply = await call("launch.read", { host, repository });
       state.loading = false;
-      if ("data" in reply) { state.list = reply.data.launch; state.previewMain = reply.data.previewMain; state.read = true; state.error = ""; }
+      if ("data" in reply) { state.list = reply.data.launch; state.read = true; state.error = ""; }
       else if (!state.read) state.error = reply.error.message;
       cx.notify();
     });
   }
 
   /** The fields of the list shown, filled with it; made here, in the click's handler. */
-  editLaunch(host: string, list: LaunchList | null, cx: Context) {
+  editLaunch(host: string, repository: string, list: LaunchList | null, cx: Context) {
     const form = formOfLaunch(list);
-    this.launchEdit = { host, error: "", setup: [], services: [] };
+    this.launchEdit = { host, repository, error: "", setup: [], services: [] };
     for (const step of form.setup) this.addLaunchRow("setup", step);
     for (const service of form.services) this.addLaunchRow("services", service);
-    const state = this.launchState(host);
+    const state = this.launchState(host, repository);
     state.removing = false;
     state.note = "";
     cx.notify();
@@ -7671,33 +8039,247 @@ export default class Console extends View {
   }
 
   /** Write a list (null removes it): the engine checks it by the host's schema first, the host again. */
-  writeLaunch(host: string, launch: LaunchList | null, cx: Context) {
-    const state = this.launchState(host);
+  writeLaunch(host: string, repository: string, launch: LaunchList | null, cx: Context) {
+    const state = this.launchState(host, repository);
     if (state.busy) return;
     state.busy = true;
     state.note = "";
     state.warn = false;
     cx.notify();
     cx.spawn(async (cx) => {
-      const reply = await call("launch.write", { host, launch });
+      const reply = await call("launch.write", { host, repository, launch });
       state.busy = false;
       state.removing = false;
+      const editing = this.launchEdit?.host === host && this.launchEdit.repository === repository;
       if ("data" in reply) {
         state.list = reply.data.launch;
         state.read = true;
-        if (this.launchEdit?.host === host) this.launchEdit = null;
-        // The base branch's preview follows the list: none without one, its command read back with a new one.
-        state.previewMain = undefined;
-        if (reply.data.launch !== null) this.readLaunch(host, cx);
+        if (editing) this.launchEdit = null;
+        if (reply.data.launch !== null) this.readLaunch(host, repository, cx);
         state.note = reply.data.launch === null ? "Liste supprimée : Voir reste grisé tant qu’il n’y en a pas." : "Liste enregistrée sur l’hôte : Voir la lance, pour toute l’équipe.";
       } else if (gestureOutcome(reply) === "unknown") {
         state.warn = true;
         state.note = "Forge n’a pas confirmé l’écriture : la console relit la liste.";
-        this.readLaunch(host, cx);
-      } else if (this.launchEdit?.host === host && launch !== null) this.launchEdit.error = reply.error.message;
+        this.readLaunch(host, repository, cx);
+      } else if (editing && launch !== null) this.launchEdit!.error = reply.error.message;
       else { state.warn = true; state.note = reply.error.message; }
       cx.notify();
     });
+  }
+
+  // ---- the preview's variables of a repository ----
+  readEnv(host: string | undefined, repository: string, cx: Spawner) {
+    if (!host) return;
+    const state = this.envState(host, repository);
+    if (state.loading || state.busy) return;
+    state.loading = true;
+    cx.spawn(async (cx) => {
+      const reply = await call("preview-env.read", { host, repository });
+      state.loading = false;
+      if ("data" in reply) { state.env = reply.data.env; state.ignored = reply.data.ignored; state.read = true; state.error = ""; }
+      else if (!state.read) state.error = reply.error.message;
+      cx.notify();
+    });
+  }
+
+  envRow(row: Partial<EnvRow> = {}): EnvRowInputs {
+    return { name: InputState.new({ placeholder: "API_URL", value: row.name ?? "" }), value: InputState.new({ placeholder: "valeur", value: row.value ?? "" }) };
+  }
+
+  envFile(file: { path?: string; vars?: EnvRow[] } = {}): EnvFileInputs {
+    return { path: InputState.new({ placeholder: "apps/api/.env", value: file.path ?? "" }), vars: (file.vars ?? []).map((row) => this.envRow(row)), paste: TextareaState.new({ placeholder: "Collez ici le contenu d’un .env", rows: 3 }) };
+  }
+
+  /** The fields of the variables shown, filled with them; made here, in the click's handler. */
+  editEnv(host: string, repository: string, env: PreviewEnv | null, cx: Context) {
+    const form = formOfEnv(env);
+    this.envEdit = { host, repository, files: form.files.map((file) => this.envFile(file)), vars: form.vars.map((row) => this.envRow(row)), paste: TextareaState.new({ placeholder: "Collez ici le contenu d’un .env", rows: 3 }), error: "" };
+    const state = this.envState(host, repository);
+    state.removing = false;
+    state.note = "";
+    cx.notify();
+  }
+
+  /** What the fields say now. */
+  envFormOf(edit: EnvEdit): EnvForm {
+    const rows = (list: EnvRowInputs[]) => list.map((row) => ({ name: row.name.value(), value: row.value.value() }));
+    return { files: edit.files.map((file) => ({ path: file.path.value(), vars: rows(file.vars) })), vars: rows(edit.vars) };
+  }
+
+  /** A block of the draft: a file (by its place in the list) or the variables with no file (null). */
+  envBlock(file: number | null): { vars: EnvRowInputs[]; paste: TextareaState } | undefined {
+    const edit = this.envEdit;
+    return !edit ? undefined : file === null ? edit : edit.files[file];
+  }
+
+  addEnvVar(file: number | null) {
+    this.envBlock(file)?.vars.push(this.envRow());
+  }
+
+  removeEnvVar(file: number | null, index: number) {
+    this.envBlock(file)?.vars.splice(index, 1);
+  }
+
+  addEnvFile() {
+    this.envEdit?.files.push(this.envFile({ vars: [{ name: "", value: "" }] }));
+  }
+
+  removeEnvFile(index: number) {
+    this.envEdit?.files.splice(index, 1);
+  }
+
+  /** The pasted `.env` fills the block's lines at once: its names replace the ones already there, the others are added. */
+  pasteEnv(file: number | null) {
+    const edit = this.envEdit, block = this.envBlock(file);
+    if (!edit || !block) return;
+    const text = block.paste.value();
+    const { vars, skipped } = parseDotenv(text);
+    const rows = mergeVars(block.vars.map((row) => ({ name: row.name.value(), value: row.value.value() })), vars);
+    block.vars.splice(0, block.vars.length, ...rows.map((row) => this.envRow(row)));
+    block.paste.set_value("");
+    edit.error = skipped > 0 ? `${skipped === 1 ? "Une ligne" : `${skipped} lignes`} du collage ne sont pas des variables (NOM=valeur) : ${skipped === 1 ? "elle est laissée" : "elles sont laissées"} de côté.` : "";
+  }
+
+  /** Write the variables (null removes them): the engine checks them by the host's schema first, the host again. */
+  writeEnv(host: string, repository: string, env: PreviewEnv | null, cx: Context) {
+    const state = this.envState(host, repository);
+    if (state.busy) return;
+    state.busy = true;
+    state.note = "";
+    state.warn = false;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("preview-env.write", { host, repository, env });
+      state.busy = false;
+      state.removing = false;
+      const editing = this.envEdit?.host === host && this.envEdit.repository === repository;
+      if ("data" in reply) {
+        state.env = reply.data.env;
+        state.ignored = reply.data.ignored;
+        state.read = true;
+        if (editing) this.envEdit = null;
+        state.note = reply.data.env === null ? "Variables supprimées." : "Variables enregistrées sur l’hôte : la prochaine prévisualisation les écrit dans sa copie du dépôt.";
+      } else if (gestureOutcome(reply) === "unknown") {
+        state.warn = true;
+        state.note = "Forge n’a pas confirmé l’écriture : la console relit les variables.";
+        this.readEnv(host, repository, cx);
+      } else if (editing && env !== null) this.envEdit!.error = reply.error.message;
+      else { state.warn = true; state.note = reply.error.message; }
+      cx.notify();
+    });
+  }
+
+  /** A labelled text field of a settings form, a fixed width or the rest of the line. */
+  settingsField(label: string, input: InputState, width?: number): NativeElement {
+    return v_flex().gap(3).min_w_0()
+      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
+      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
+      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
+  }
+
+  /** The × that takes a line off a settings form. */
+  settingsRemove(id: string, act: () => void, top = 18): NativeElement {
+    return h_flex().id(id).flex_none().mt(top).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
+      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
+      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+  }
+
+  /** What is said where the variables are typed and shown: test values only, written by agents' code to read. */
+  envWarning(): NativeElement {
+    return div().id("env-warning").px(12).py(8).rounded(8).bg("#2B2414").text_size(12.5).text_color("#F1C25B")
+      .child("Des valeurs de test seulement. Le code écrit par les agents tourne dans la prévisualisation et lit ces fichiers : jamais une clé de production ni un secret réel (forge ne peut pas le vérifier). Les valeurs s’affichent ici telles que l’hôte les garde.");
+  }
+
+  /** The variables of the repository: as the host keeps them, or the fields being edited. */
+  envCards(host: string, repository: string): NativeElement[] {
+    const state = this.envBy.get(this.previewKey(host, repository));
+    const out: NativeElement[] = [];
+    if (state?.note) out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
+    const card = v_flex().id("settings-env").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+      .child(v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child(`Variables d’environnement · ${repository}`))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Des fichiers que l’hôte écrit dans la copie du dépôt de la prévisualisation, avant les étapes ; des variables sans fichier, données à toutes les étapes et à tous les services. Une valeur peut citer ${FORGE_PREVIEW_URL_4000} (le port du service), remplacée au lancement ; rien d’autre n’est interprété.")));
+    const edit = this.envEdit?.host === host && this.envEdit.repository === repository ? this.envEdit : null;
+    if (edit) out.push(card.children(this.envEditor(host, repository, edit)));
+    else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
+    else out.push(card.children(this.envShown(host, repository, state)));
+    return out;
+  }
+
+  /** The variables as the host keeps them, values shown, a place git does not ignore warned, and what can be done with them. */
+  envShown(host: string, repository: string, state: EnvState): NativeElement[] {
+    const idle = !state.busy;
+    const env = state.env;
+    const out: NativeElement[] = [this.envWarning()];
+    const empty = env === null || (env.files.length === 0 && env.vars.length === 0);
+    if (empty) {
+      out.push(div().text_size(13).text_color("#C0C6CF").child("Aucune variable pour ce dépôt."));
+      out.push(h_flex().child(this.settingsButton("env-write", "Ajouter des variables", idle ? (cx) => this.editEnv(host, repository, null, cx) : undefined, true)));
+      return out;
+    }
+    const line = (id: string, name: string, value: string) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(6).rounded(8).bg("#1B1F27")
+      .child(div().flex_none().w(220).truncate().font_family("JetBrains Mono").text_size(12.5).font_semibold().text_color("#F4F6F8").child(name))
+      .child(div().flex_1().min_w_0().truncate().font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(value));
+    for (const [index, file] of env.files.entries()) {
+      out.push(div().pt(4).font_family("JetBrains Mono").text_size(12).font_semibold().text_color("#9AA2AD").child(`FICHIER · ${file.path}`));
+      if (state.ignored[file.path] === false) {
+        out.push(div().id(`env-file-${index}-unignored`).px(12).py(8).rounded(8).bg("#2B2414").text_size(12.5).text_color("#F1C25B")
+          .child(`Git n’ignore pas cet emplacement : le fichier pourrait entrer dans ce que git suit. Ajoutez la ligne « ${file.path} » au .gitignore du dépôt, par un ticket (forge ne le fait pas). Chaque lancement le redit.`));
+      }
+      out.push(file.vars.length ? v_flex().gap(4).children(file.vars.map((v, at) => line(`env-file-${index}-var-${at}`, v.name, v.value))) : div().text_size(13).text_color("#9AA2AD").child("Aucune variable."));
+    }
+    if (env.vars.length > 0) {
+      out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SANS FICHIER · toutes les étapes et tous les services"));
+      out.push(v_flex().gap(4).children(env.vars.map((v, at) => line(`env-free-var-${at}`, v.name, v.value))));
+    }
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("env-edit", "Modifier", idle ? (cx) => this.editEnv(host, repository, env, cx) : undefined, true));
+    if (!state.removing) actions.child(this.settingsButton("env-remove", "Supprimer les variables", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
+    else {
+      actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer toutes les variables de ce dépôt ?"))
+        .child(this.settingsButton("env-remove-yes", "Supprimer", idle ? (cx) => this.writeEnv(host, repository, null, cx) : undefined))
+        .child(this.settingsButton("env-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
+    }
+    out.push(actions);
+    return out;
+  }
+
+  /** The lines of a block of variables: a name and a value each, its ×, the line to add and the box to paste a `.env` into. */
+  envBlockEditor(id: string, file: number | null, rows: EnvRowInputs[], paste: TextareaState): NativeElement {
+    return v_flex().gap(8)
+      .children(rows.map((row, index) => h_flex().id(`${id}-var-${index}`).w_full().gap(8).items_start()
+        .child(this.settingsField("Nom", row.name, 220)).child(this.settingsField("Valeur", row.value))
+        .child(this.settingsRemove(`${id}-var-${index}-remove`, () => this.removeEnvVar(file, index)))))
+      .child(h_flex().child(this.settingsButton(`${id}-add`, "+ Ajouter une variable", (cx) => { this.addEnvVar(file); cx.notify(); })))
+      .child(v_flex().gap(6).child(div().text_size(11.5).text_color("#9AA2AD").child("Ou collez le contenu d’un .env : ses lignes remplissent les variables ci-dessus (un nom déjà là prend la valeur collée)."))
+        .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Textarea.new(paste)))
+        .child(h_flex().child(this.settingsButton(`${id}-paste-go`, "Remplir les lignes", (cx) => { this.pasteEnv(file); cx.notify(); }))));
+  }
+
+  /** The fields of the variables: a block per file, one for the variables with no file, and what is missing said at the first fault. */
+  envEditor(host: string, repository: string, edit: EnvEdit): NativeElement[] {
+    const busy = this.envState(host, repository).busy;
+    const out: NativeElement[] = [this.envWarning()];
+    for (const [index, file] of edit.files.entries()) {
+      out.push(v_flex().id(`env-edit-file-${index}`).w_full().gap(8).p(10).rounded(8).bg("#1B1F27")
+        .child(h_flex().w_full().gap(8).items_start().child(this.settingsField("Fichier, dans le dépôt", file.path))
+          .child(this.settingsRemove(`env-edit-file-${index}-remove`, () => this.removeEnvFile(index))))
+        .child(this.envBlockEditor(`env-edit-file-${index}`, index, file.vars, file.paste)));
+    }
+    out.push(h_flex().child(this.settingsButton("env-add-file", "+ Ajouter un fichier", (cx) => { this.addEnvFile(); cx.notify(); })));
+    out.push(div().pt(4).text_size(12).font_semibold().text_color("#9AA2AD").child("SANS FICHIER · toutes les étapes et tous les services du dépôt"));
+    out.push(v_flex().id("env-edit-free").w_full().gap(8).p(10).rounded(8).bg("#1B1F27").child(this.envBlockEditor("env-edit-free", null, edit.vars, edit.paste)));
+    out.push(div().text_size(12).text_color("#9AA2AD").child("L’emplacement d’un fichier est relatif à la racine du dépôt (apps/api/.env) : sans « .. », sans « .git ». Un fichier du dépôt au même emplacement est remplacé par celui-ci, et le terminal de la prévisualisation le dit. Le fichier doit être ignoré par git."));
+    if (edit.error) out.push(div().id("env-error").px(12).py(8).rounded(8).bg("#2B2414").text_size(13).text_color("#F1C25B").child(edit.error));
+    const save = (cx: Context) => {
+      const parsed = envOfForm(this.envFormOf(edit));
+      if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
+      edit.error = "";
+      this.writeEnv(host, repository, parsed.env, cx);
+    };
+    out.push(h_flex().gap(8).pt(4)
+      .child(this.settingsButton("env-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
+      .child(this.settingsButton("env-cancel", "Annuler", busy ? undefined : (cx) => { this.envEdit = null; cx.notify(); })));
+    return out;
   }
 
   settingsButton(id: string, label: string, act?: (cx: Context) => void, primary = false): NativeElement {
@@ -7744,31 +8326,49 @@ export default class Console extends View {
     return [header, ...picker, tabs, v_flex().id("settings-page").flex_1().min_h_0().gap(14).overflow_y_scrollbar().children(content)];
   }
 
-  /** The Prévisualisation tab: the preview's launch list, which every machine of the team reads. */
+  /** The Prévisualisation tab: for a repository of the project, its launch list and its variables, which every machine of the team reads. */
   previewTab(host: string): NativeElement[] {
-    const state = this.launchBy.get(host);
     const out: NativeElement[] = [];
+    const repositories = this.repositoriesOf(host);
+    const repository = this.previewRepository(host);
+    if (repositories === undefined || repository === undefined) {
+      const said = this.previewError.get(host) || (repositories !== undefined ? "Le projet n’a aucun dépôt à prévisualiser." : "Chargement…");
+      return [v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
+        .child(div().text_size(13).text_color(this.previewError.has(host) ? "#F1C25B" : "#9AA2AD").child(said))];
+    }
+    // A repository at a time: each has its own list and its own variables; a ticket runs the list of its repository.
+    if (repositories.length > 1) {
+      out.push(h_flex().id("preview-repositories").flex_wrap().gap(8).children(repositories.map((name) => {
+        const on = name === repository;
+        return h_flex().id(`preview-repo-${name}`).flex_none().h(30).px(12).items_center().rounded(8).border_1()
+          .border_color(on ? "#6B6CF5" : "#262A33").bg(on ? "#2A2B5E" : "#20242D").text_size(13).text_color(on ? "#F4F6F8" : "#C0C6CF")
+          .when(!on, (el) => el.cursor_pointer().on_click((_event, cx) => { this.choosePreviewRepository(host, name, cx); cx.notify(); }))
+          .child(name);
+      })));
+    }
+    const state = this.launchBy.get(this.previewKey(host, repository));
     if (state?.note) {
       out.push(div().px(14).py(10).rounded(10).bg(state.warn ? "#2B2414" : "#1A1F2A").text_size(13).text_color(state.warn ? "#F1C25B" : "#C0C6CF").child(state.note));
     }
     const card = v_flex().id("settings-preview").w_full().gap(12).p(18).rounded(12).border_1().border_color("#262A33").bg("#161920")
       .child(v_flex().gap(2)
-        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child("Ce que lance la prévisualisation"))
-        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
-    const edit = this.launchEdit?.host === host ? this.launchEdit : null;
-    if (edit) out.push(card.children(this.launchEditor(host, edit)));
+        .child(div().text_size(15).font_semibold().text_color("#F4F6F8").child(`Ce que lance la prévisualisation · ${repository}`))
+        .child(div().text_size(12.5).text_color("#9AA2AD").child("Ce que Voir lance dans le container d’aperçu de l’hôte pour un ticket de ce dépôt : des étapes de préparation, l’une après l’autre, puis des services, ensemble. La liste est gardée sur l’hôte : chaque poste de l’équipe la lit.")));
+    const edit = this.launchEdit?.host === host && this.launchEdit.repository === repository ? this.launchEdit : null;
+    if (edit) out.push(card.children(this.launchEditor(host, repository, edit)));
     else if (!state?.read) out.push(card.child(div().text_size(13).text_color(state?.error ? "#F1C25B" : "#9AA2AD").child(state?.error || "Chargement…")));
-    else out.push(card.children(this.launchShown(host, state)));
+    else out.push(card.children(this.launchShown(host, repository, state)));
+    out.push(...this.envCards(host, repository));
     return out;
   }
 
   /** The list as the host keeps it, and what can be done with it. */
-  launchShown(host: string, state: LaunchState): NativeElement[] {
+  launchShown(host: string, repository: string, state: LaunchState): NativeElement[] {
     const idle = !state.busy;
     const list = state.list;
     if (list === null) {
-      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement : Voir reste grisé sur les tickets de ce projet."),
-        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, null, cx) : undefined, true))];
+      return [div().text_size(13).text_color("#C0C6CF").child("Aucune liste de lancement pour ce dépôt : Voir reste grisé sur ses tickets."),
+        h_flex().child(this.settingsButton("launch-write", "Écrire la liste", idle ? (cx) => this.editLaunch(host, repository, null, cx) : undefined, true))];
     }
     const row = (id: string, label: string, run: string, more: string[]) => h_flex().id(id).w_full().gap(12).items_center().px(12).py(8).rounded(8).bg("#1B1F27")
       .child(div().flex_none().w(150).truncate().text_size(13).font_semibold().text_color("#F4F6F8").child(label))
@@ -7784,12 +8384,12 @@ export default class Console extends View {
       ...(service.dir ? [`dossier ${service.dir}`] : []), ...(service.url ? [service.url] : []), ...(service.ports?.length ? [`ports ${service.ports.join(", ")}`] : []),
       ...(!service.url && !service.ports?.length ? ["reste dans le container"] : []),
     ]))));
-    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, list, cx) : undefined, true));
+    const actions = h_flex().gap(8).pt(4).items_center().child(this.settingsButton("launch-edit", "Modifier", idle ? (cx) => this.editLaunch(host, repository, list, cx) : undefined, true));
     // Removing asks first: the click shows the question, Supprimer removes, Annuler leaves the list as it is.
     if (!state.removing) actions.child(this.settingsButton("launch-remove", "Supprimer la liste", idle ? (cx) => { state.removing = true; state.note = ""; cx.notify(); } : undefined));
     else {
       actions.child(div().text_size(13).text_color("#F1C25B").child("Supprimer la liste ? Voir sera grisé."))
-        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, null, cx) : undefined))
+        .child(this.settingsButton("launch-remove-yes", "Supprimer", idle ? (cx) => this.writeLaunch(host, repository, null, cx) : undefined))
         .child(this.settingsButton("launch-remove-no", "Annuler", idle ? (cx) => { state.removing = false; cx.notify(); } : undefined));
     }
     out.push(actions);
@@ -7797,15 +8397,10 @@ export default class Console extends View {
   }
 
   /** The fields of the list: a line per step and per service, each with its own ×, and the lines to add. */
-  launchEditor(host: string, edit: LaunchEdit): NativeElement[] {
-    const busy = this.launchState(host).busy;
-    const field = (label: string, input: InputState, width?: number) => v_flex().gap(3).min_w_0()
-      .when(width === undefined, (el) => el.flex_1()).when(width !== undefined, (el) => el.flex_none().w(width!))
-      .child(div().text_size(11.5).text_color("#9AA2AD").child(label))
-      .child(div().px(8).py(5).rounded(7).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(Input.new(input)));
-    const remove = (id: string, act: () => void) => h_flex().id(id).flex_none().mt(18).w(26).h(26).items_center().justify_center().rounded(6).text_size(14).text_color("#9AA2AD")
-      .cursor_pointer().hover((style) => style.bg("#262A33").text_color("#ffffff")).tooltip("Retirer cette ligne")
-      .on_click((_event, cx) => { act(); cx.notify(); }).child("×");
+  launchEditor(host: string, repository: string, edit: LaunchEdit): NativeElement[] {
+    const busy = this.launchState(host, repository).busy;
+    const field = (label: string, input: InputState, width?: number) => this.settingsField(label, input, width);
+    const remove = (id: string, act: () => void) => this.settingsRemove(id, act);
     const out: NativeElement[] = [];
     out.push(div().text_size(12).font_semibold().text_color("#9AA2AD").child("PRÉPARATION · l’une après l’autre, chacune jusqu’au bout"));
     out.push(v_flex().gap(8).children(edit.setup.map((step, index) => h_flex().id(`launch-edit-step-${index}`).w_full().gap(8).items_start()
@@ -7825,7 +8420,7 @@ export default class Console extends View {
       const parsed = launchOfForm({ setup: edit.setup.map(values), services: edit.services.map(values) });
       if ("error" in parsed) { edit.error = parsed.error; return void cx.notify(); }
       edit.error = "";
-      this.writeLaunch(host, parsed.launch, cx);
+      this.writeLaunch(host, repository, parsed.launch, cx);
     };
     out.push(h_flex().gap(8).pt(4)
       .child(this.settingsButton("launch-save", busy ? "Enregistrement…" : "Enregistrer", busy ? undefined : save, true))
@@ -8999,6 +9594,25 @@ export default class Console extends View {
     });
   }
 
+  /**
+   * What stands under the delivery's buttons about Voir: what it does, or why it is greyed. A repository without a list
+   * leads to the page that writes it, on that repository.
+   */
+  previewNote(detail: MissionDetail): NativeElement[] {
+    const state = previewState(detail);
+    const line = (text: string) => div().id("preview-note").px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(text);
+    if (state === "ready") return [line("« Voir » relit, lance le projet sur votre machine, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance.")];
+    if (state === "none") return [line("« Voir » est grisé : ce ticket n’a pas de dépôt à lancer.")];
+    const repository = detail.deliveryCommands!.previewRepository!;
+    const host = detail.host;
+    return [line(`« Voir » est grisé : le dépôt ${repository} n’a pas de liste de lancement que l’hôte puisse lire.`),
+      ...(host ? [h_flex().px(10).mt(6).child(this.settingsButton("preview-open-settings", `Écrire la liste de ${repository}`, (cx) => {
+        this.settingsTab = "preview";
+        this.previewChoice.set(host, repository);
+        this.navigate({ kind: "project", host, page: "settings" }, cx); // the project's own page: it shows that host's settings
+      }))] : [])];
+  }
+
   deliveryTitle(gesture: Gesture, detail: MissionDetail): string {
     return `${gesture === "fetch" ? "Relire" : gesture === "preview" ? "Voir" : "Livrer"} · ${detail.issueKey}${detail.host ? ` · ${detail.host}` : ""}`;
   }
@@ -9604,6 +10218,7 @@ export default class Console extends View {
       ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
       // The review report first: what needs the human, then what was done and verified (the comments stay on the ticket).
       ...(detail.reviewReport ? verbatim("COMPTE RENDU DE RELECTURE", detail.reviewReport) : []),
+      ...(detail.followUp ? this.followUpCard(detail, detail.followUp, verbatim) : []),
       ...(detail.prProposals?.length ? verbatim("TEXTE PROPOSÉ POUR LES PR (livrer le montre, et le laisse corriger)",
         detail.prProposals.map((x) => `${x.subtask} · ${x.title}`).join("\n")) : []),
       ...(detail.delivery === "pr-review" ? prList() : []),
@@ -9625,9 +10240,7 @@ export default class Console extends View {
             : detail.delivery === "pr-review" ? "Déjà livré : les PR attendent votre fusion sur GitHub."
             : "Livrer attend une page à jour : la console relit le ticket.")),
         // The commands the buttons run, to copy when they cannot.
-        div().px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(detail.deliveryCommands.preview
-          ? "« Voir » relit, lance le projet sur votre machine, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance."
-          : "« Voir » est grisé : votre clone de ce dépôt n’est pas un projet web (ni index.html, ni framework web), rien à lancer."),
+        ...this.previewNote(detail),
         ...verbatim("LES COMMANDES, À COPIER AU BESOIN", [detail.deliveryCommands.fetch, detail.deliveryCommands.preview, detail.deliveryCommands.ship]
           .flatMap((argv) => argv ? [shownCommand(argv)] : []).join("\n")),
       ] : []),
@@ -9750,7 +10363,7 @@ export default class Console extends View {
   }
 
   /** The sub-tasks the human can still cancel on this page (ready or under way), each with the ones stacked on it. */
-  cancellable(key: string): { id: string; status: string; stacked: string[]; partial: string[] }[] {
+  cancellable(key: string): { id: string; status: string; stacked: string[]; partial: string[]; pr: string | null }[] {
     const detail = this.detail;
     if (!detail || detail.issueKey !== key || !detail.plan) return [];
     const all = detail.plan.tickets;
@@ -9765,7 +10378,10 @@ export default class Console extends View {
       ].map((x) => x.id);
       // A fix under way (this one, or one that goes with it) may have left commits on the branch it fixes: they stay there.
       const partial = [t, ...all.filter((x) => x.kind === "fix" && x.fixes === t.id)].filter((x) => x.kind === "fix" && x.status === "in-dev").map((x) => x.id);
-      return { id: t.id, status: t.status ?? "ready", stacked, partial };
+      // The pull request forge recorded for an implementation (a fix has none: it shares its target's): cancelling leaves it unclosed.
+      // Read from the plan (`ticket.read`), not from the run: a sub-task handed back `ready` has no run left but keeps its pull request.
+      const pr = t.kind === "fix" ? null : t.pr ?? null;
+      return { id: t.id, status: t.status ?? "ready", stacked, partial, pr };
     });
   }
 
@@ -9791,10 +10407,11 @@ export default class Console extends View {
       const reason = this.cancelSubReason?.value().trim() ?? "";
       const stacked = one?.stacked ?? [];
       const partial = one?.partial ?? [];
-      return h_flex().flex_none().items_center().gap(8)
+      const pr = one?.pr ?? null;
+      return h_flex().flex_none().items_center().gap(8).children(error)
         .child(div().w(260).child(this.cancelSubReason ? Input.new(this.cancelSubReason) : div()))
-        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
-        .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, stacked.length > 0, cx)))
+        .child(div().max_w(360).text_size(13).text_color("#C0C6CF").child(`Annuler ${mine.subtask} ? Son exécuteur est libéré, le ticket continue.${stacked.length > 0 ? ` ${stacked.join(", ")} (posées dessus) continuent sans elle.` : ""}${pr !== null ? ` Sa pull request (${pr}) sort de la pile sans être fermée.` : ""}${partial.length > 0 ? ` Les commits déjà faits par ${partial.join(", ")} restent sur la branche corrigée : rien n’est défait.` : ""}`))
+        .child(button("subtask-cancel-confirm", "Oui, annuler", true, reason === "" ? undefined : (cx) => this.cancelSubtask(key, host, reason, { stacked, pr }, cx)))
         .child(button("subtask-cancel-keep", "Non", false, (cx) => { this.cancelSub = null; cx.notify(); }));
     }
     if (mine?.phase === "pick") {
@@ -9813,9 +10430,17 @@ export default class Console extends View {
   }
 
   /** The confirmed cancellation of a sub-task: ticket.cancel-subtask, then the ticket read again, whatever the answer. */
-  cancelSubtask(key: string, host: string | undefined, reason: string, stacked: boolean, cx: Context) {
+  cancelSubtask(key: string, host: string | undefined, reason: string, shown: { stacked: string[]; pr: string | null }, cx: Context) {
     const asked = this.cancelSub;
     if (this.page !== "request" || this.requested !== key || asked?.key !== key || asked.phase !== "reason" || asked.subtask === undefined) return void cx.notify();
+    // The yes confirms what was shown: if the stack or the pull request changed since the screen drew it, nothing is sent and
+    // the screen draws the new one (the channel only knows a yes, so the comparison is the console's).
+    const now = this.cancellable(key).find((o) => o.id === asked.subtask);
+    if (!now || now.stacked.join(",") !== shown.stacked.join(",") || now.pr !== shown.pr) {
+      this.cancelSubError = "Ce qui est montré a changé : relisez avant de confirmer.";
+      return void cx.notify();
+    }
+    const stacked = shown.stacked.length > 0 || shown.pr !== null;
     const target = asked.host;
     if (this.ticketProject() !== target) { this.cancelSub = null; return void cx.notify(); }
     const subtask = asked.subtask;
@@ -9899,6 +10524,49 @@ export default class Console extends View {
       .when(this.priorityError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.priorityError)))
       .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
       .children([0, 1, 2, 3, 4].map(chip));
+  }
+
+  /**
+   * The QA's follow-up proposal (T-52): its text as the agent wrote it, shown, and while the human has not decided,
+   * the two gestures. Accepting creates the ticket (it starts from this one); refusing creates nothing.
+   */
+  followUpCard(detail: MissionDetail, f: NonNullable<MissionDetail["followUp"]>, verbatim: (label: string, value: string) => NativeElement[]): NativeElement[] {
+    // Les lignes que le moteur a faites comme celles du rapport de revue (followUpLines) : un texte d'agent sur une ligne, le titre sans `#`.
+    const state = f.state === "pending" ? "à décider" : f.state === "refused" ? "refusée : rien n’a été créé" : f.state === "withdrawn" ? "retirée par la QA : rien n’a été créé" : `acceptée : ${f.ticket ?? ""}`;
+    const body = f.lines.join("\n");
+    const busy = this.decidingFollowUp === f.comment;
+    const button = (id: string, label: string, accept: boolean) => {
+      const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(10).border_1().border_color(accept ? "#4DD4AE" : "#262A33")
+        .bg(accept ? "#224C43" : "#20242D").text_size(13.5).font_semibold().text_color("#ffffff").child(label);
+      return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => this.decideFollowUp(detail.issueKey, detail.host, f.comment, accept, cx));
+    };
+    return [
+      ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
+      ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()
+        .child(button("follow-up-accept", f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${f.addToTitle.replace(/\s+/g, " ").trim().slice(0, 40)}` : ""}`, true)).child(button("follow-up-refuse", "Refuser", false))
+        .when(this.followUpError !== "", (el) => el.child(div().max_w(420).text_size(13).text_color("#F1C25B").truncate().child(this.followUpError)))] : []),
+    ];
+  }
+
+  /** tickets.followUp on the proposal shown, then the mission read again, whatever the answer. */
+  decideFollowUp(key: string, host: string | undefined, proposal: string, accept: boolean, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.decidingFollowUp !== null) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify();
+    this.decidingFollowUp = proposal;
+    this.followUpError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.followUp", { issueKey: key, proposal, accept, ...(target ? { host: target } : host ? { host } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.decidingFollowUp = null;
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.followUpError = "Forge n’a pas confirmé la décision : la console relit le ticket.";
+      else if ("error" in reply) this.followUpError = reply.error.message;
+      this.follow(cx);
+      cx.notify();
+    });
   }
 
   /** ticket.priority, then the ticket read again, whatever the answer. */

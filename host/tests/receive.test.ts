@@ -3,7 +3,7 @@
 // accepte) est dans contract/receive.test.ts, avec le vrai git.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { receiveCommand } from "../src/commands/team/receive.ts";
 import { sync } from "../src/commands/team/sync.ts";
 import { repositories } from "../src/commands/team/repositories.ts";
 import { ensureRepoMirrors, repoOriginMirror } from "../src/services/project/project.ts";
-import { isPushed } from "../src/services/project/pushed.ts";
+import { isPushed, pushedNote, withLock } from "../src/services/project/pushed.ts";
 import type { ProjectConfig } from "../../shared/src/config/project-config.ts";
 
 let dir: string;
@@ -184,4 +184,37 @@ test("a push marks pushedAt only when the mirror accepted a reference or was alr
   assert.equal(await pushedAt(), NEXT().toISOString(), "mirror already up to date");
   await receiveCommand(fakeContext(), p, ["pack", "web"], { now: () => new Date("2027-01-01T00:00:00.000Z") });
   assert.equal(await pushedAt(), NEXT().toISOString(), "no trace, no proof");
+});
+
+// Machine à états du verrou de pushed.json (règle 3).
+const lockDir = () => join(dir, "mirrors", "pushed.json.lock");
+
+test("a holder whose lock was taken over leaves the next holder's lock alone", () => {
+  withLock(() => {
+    // Blocked past the stale delay, the lock is taken over by the next holder while this one still runs.
+    rmSync(lockDir(), { recursive: true });
+    mkdirSync(lockDir());
+    writeFileSync(join(lockDir(), "owner"), "the-next-holder");
+  });
+  assert.equal(readFileSync(join(lockDir(), "owner"), "utf8"), "the-next-holder");
+});
+
+test("a holder releases its own lock", () => {
+  withLock(() => assert.ok(existsSync(lockDir())));
+  assert.equal(existsSync(lockDir()), false);
+});
+
+test("a read of the notes never waits for the lock: the clean-up of a stale note is left for the next read", async () => {
+  await receiveCommand(fakeContext(), project(), ["init", "web"], { now: NOW });
+  mkdirSync(lockDir());
+  writeFileSync(join(lockDir(), "owner"), "another-process");
+  const t = Date.now();
+  // A deploy key makes the note stale: reading it would erase it, which takes the lock.
+  assert.equal(pushedNote(project({ deployKey: "/k" }), "web"), null);
+  assert.ok(Date.now() - t < 2000, "the read waited for the lock");
+  assert.equal(readFileSync(join(lockDir(), "owner"), "utf8"), "another-process");
+  // Once the lock is free, the next read does the clean-up.
+  rmSync(lockDir(), { recursive: true });
+  assert.equal(pushedNote(project({ deployKey: "/k" }), "web"), null);
+  assert.equal(pushedNote(project(), "web"), null);
 });

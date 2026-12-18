@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { leftOver } from "../src/commands/git/ship.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { cmdFetch, fetchAgents } from "../src/commands/git/fetch.ts";
 import { cmdShip } from "../src/commands/git/ship.ts";
@@ -100,7 +101,7 @@ const line = (ref: string) => `  ${git(layout.container, "log", "-1", "--format=
 const onGithub = (branch: string): string | null => {
   try { return git(layout.github, "rev-parse", "-q", "--verify", `refs/heads/${branch}`); } catch { return null; }
 };
-const pushes = (ctx: FakeContext) => ctx.calls.filter((c) => c[0] === "git" && c.includes("push")).map((c) => c.at(-1));
+const pushes = (ctx: FakeContext) => ctx.calls.filter((c) => c[0] === "git" && c.includes("push")).map((c) => c.at(-1)!.split(":")[1]);
 const ran = (ctx: FakeContext, word: string) => ctx.calls.some((c) => c.includes(word));
 const snapshot = () => ({
   head: git(layout.clone, "rev-parse", "HEAD"),
@@ -148,6 +149,32 @@ test("gh missing stops before any fetch", async () => {
   assert.deepEqual(ctx.calls, [["gh", "--version"]]);
 });
 
+// T-60.3 point 4 (rule 3): everything is signed before anything is pushed.
+test("no push before the last signature, and the second branch goes onto the first one's signed tip", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const ctx = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  const at = (word: string) => ctx.calls.map((c, i) => (c.includes(word) ? i : -1)).filter((i) => i >= 0);
+  const picks = at("cherry-pick"), pushed = at("push");
+  assert.equal(picks.length, 2);
+  assert.equal(pushed.length, 2);
+  assert.ok(picks.at(-1)! < pushed[0], JSON.stringify(ctx.calls));
+  // The second branch sits on the commit the first one was pushed at.
+  assert.equal(onGithub("agent/T-1.2")!.length, 40);
+  assert.equal(git(layout.github, "rev-parse", "agent/T-1.2~1"), git(layout.github, "rev-parse", "agent/T-1.1"));
+});
+
+test("a signing failure on the first branch leaves GitHub untouched: no push, no pull request", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  git(layout.clone, "config", "gpg.program", "/bin/false");
+  const ctx = plainContext({ rules: [ticket()], answers: [1] });
+  await fetched();
+  await assert.rejects(cmdShip(ctx, "T-1", { cwd: layout.clone, sign: true }), (e: unknown) => e instanceof ForgeError);
+  assert.deepEqual(pushes(ctx), []);
+  assert.ok(!ran(ctx, "create") && !shippedSent(ctx));
+  assert.equal(onGithub("agent/T-1.1"), null);
+});
+
 test("a ticket still in qa, or with a sub-task not done, is refused before anything is signed", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
   for (const over of [{ status: "qa" }, { unfinished: ["T-1.2"] }]) {
@@ -163,7 +190,7 @@ test("a first ship of a stack of two pushes A then B, opens B's PR against agent
   const ctx = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
   assert.equal(await ship(ctx), 0);
   assert.deepEqual(signQuestions(ctx).map(signed), [3]);
-  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.1", "HEAD:refs/heads/agent/T-1.2"]);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-1.1", "refs/heads/agent/T-1.2"]);
   const gh = (ref: string) => git(layout.github, "rev-parse", ref);
   assert.equal(gh("agent/T-1.1~1"), gh("main"));
   assert.equal(gh("agent/T-1.2~2"), gh("agent/T-1.1"));
@@ -212,7 +239,7 @@ test("a sub-task's text holding an escape sequence reaches gh without it", async
   assert.equal(create[create.indexOf("--title") + 1], "Paginate]0;pwned the list");
 });
 
-test("a conflict in the second branch leaves the first one shipped, marks nothing and cleans up", async () => {
+test("a conflict in the second branch is found before anything is signed or pushed, and says no question was asked", async () => {
   layout.commit(layout.container, "agent/T-1.1", "a1.txt");
   git(layout.container, "push", "-q", "origin", "agent/T-1.1");
   // A shipped by this clone: it records what it pushed (the lease of a rewrite).
@@ -220,14 +247,15 @@ test("a conflict in the second branch leaves the first one shipped, marks nothin
   git(layout.clone, "update-ref", "refs/forge/shipped/agent/T-1.1", git(layout.github, "rev-parse", "agent/T-1.1"));
   // On GitHub, someone adds the b.txt that the agent's B adds as well.
   pushElsewhere("agent/T-1.1", "b.txt", "outside\n");
+  const moved = git(layout.github, "rev-parse", "agent/T-1.1");
   layout.commit(layout.container, "agent/T-1.1", "a2.txt");
   git(layout.container, "branch", "agent/T-1.2", "agent/T-1.1");
   layout.commit(layout.container, "agent/T-1.2", "b.txt");
   const ctx = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1] });
   const before = snapshot();
   await assert.rejects(ship(ctx), (e: unknown) =>
-    e instanceof ForgeError && /^agent\/T-1\.2: replaying [0-9a-f]{7,} add b\.txt onto origin\/agent\/T-1\.1 stopped/.test(e.message));
-  assert.equal(git(layout.github, "log", "-1", "--format=%s", "agent/T-1.1"), "add a2.txt");
+    e instanceof ForgeError && e.message.includes("agent/T-1.2") && e.message.includes("b.txt") && e.message.includes("not the team's"));
+  assert.equal(git(layout.github, "rev-parse", "agent/T-1.1"), moved);
   assert.equal(onGithub("agent/T-1.2"), null);
   assert.ok(!shippedSent(ctx));
   assert.deepEqual(snapshot(), before);
@@ -238,7 +266,7 @@ test("a stack whose bottom pull request is merged ships only the branch above, o
   squashMerged("T-1.1");
   const ctx = plainContext({ rules: [ticket(), prs("agent/T-1.1", [url(1), "MERGED"]), creates("main", "agent/T-1.2", url(2))], answers: [1] });
   assert.equal(await ship(ctx), 0);
-  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.2"]);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-1.2"]);
   assert.equal(git(layout.github, "rev-parse", "agent/T-1.2~1"), git(layout.github, "rev-parse", "main"));
   // The merged one's pull request is in the ticket's links all the same; one open: no stack to link.
   assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
@@ -272,21 +300,95 @@ test("a commit subject cannot hide a commit in the signing list: no control char
   assert.deepEqual(signQuestions(ctx).map(signed), [2]);
 });
 
-test("a rewrite without a lease shows the commits of GitHub it would replace, and asks first", async () => {
+test("a rewrite without a lease names the commits of someone else and refuses: no question, nothing signed or pushed", async () => {
   chain(["T-1.1", "a.txt"]);
   // GitHub's agent/T-1.1 holds a commit this clone never pushed (another laptop shipped it).
   git(layout.container, "checkout", "-q", "-b", "elsewhere", "main");
   layout.commit(layout.container, "elsewhere", "z.txt");
   git(layout.container, "push", "-q", layout.github, "elsewhere:refs/heads/agent/T-1.1");
-  const ctx = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [2] });
   const before = onGithub("agent/T-1.1");
-  await assert.rejects(ship(ctx), /agent\/T-1\.1 was not replaced/);
+  // Even with a yes ready, there is nothing to say yes to.
+  const ctx = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1, 1] });
+  await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /^nothing shipped: /.test(e.message));
   assert.ok(ctx.out_lines.some((l) => / add z\.txt$/.test(l)), ctx.out_lines.join("\n"));
+  assert.deepEqual(ctx.err_lines.filter((l) => /^(Replace|Sign and push) /.test(l)), []);
+  assert.deepEqual(pushes(ctx), []);
   assert.equal(onGithub("agent/T-1.1"), before);
-  // Yes: replaced, under the lease of what GitHub had.
-  const yes = plainContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), prs("agent/T-1.1", [url(1), "OPEN"])], answers: [1, 1] });
-  assert.equal(await shipNow(yes), 0);
-  assert.equal(git(layout.github, "log", "-1", "--format=%s", "agent/T-1.1"), "add a.txt");
+  assert.ok(!shippedSent(ctx));
+});
+
+// T-60.2, règle 3 (raisons 4 et 6), vu sur T-49 : la pile livrée, puis replacée par l'équipe sur un socle qui a avancé.
+// La première branche garde ses changements, la seconde porte une résolution qui n'existe que sur le nouveau socle.
+test("a delivered stack replaced on a moved base is delivered again, its first branch too, the one above on top of it", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  assert.equal(await ship(plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] })), 0);
+  const first = onGithub("agent/T-1.1");
+  // The base moves (n.txt), the team replaces both branches on it; B resolves against n.txt.
+  const oldA = git(layout.container, "rev-parse", "agent/T-1.1");
+  layout.commit(layout.container, "newer", "n.txt");
+  git(layout.container, "push", "-q", "origin", "newer:main");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--ff-only", "newer");
+  git(layout.container, "rebase", "-q", "main", "agent/T-1.1");
+  git(layout.container, "rebase", "-q", "--onto", "agent/T-1.1", oldA, "agent/T-1.2");
+  fs.writeFileSync(path.join(layout.container, "n.txt"), "resolved\n");
+  git(layout.container, "add", "n.txt");
+  git(layout.container, "commit", "-q", "-m", "resolve n.txt");
+  git(layout.container, "checkout", "-q", "main");
+
+  const ctx = plainContext({ rules: [ticket({ status: "pr-review" }), prs("agent/T-1.1", [url(1), "OPEN"]), prs("agent/T-1.2", [url(2), "OPEN"])], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  // The question: the first branch (one commit, rewritten) and the second (two commits).
+  assert.deepEqual(signQuestions(ctx).map(signed), [3]);
+  assert.ok(ctx.out_lines.includes("agent/T-1.1 (rewritten):"), ctx.out_lines.join("\n"));
+  // GitHub: A replaced on the new main, B on top of the new A, with its resolution.
+  const gh = (ref: string) => git(layout.github, "rev-parse", ref);
+  assert.notEqual(onGithub("agent/T-1.1"), first);
+  assert.equal(gh("agent/T-1.1~1"), gh("main"));
+  assert.equal(gh("agent/T-1.2~2"), gh("agent/T-1.1"));
+  assert.equal(git(layout.github, "show", "agent/T-1.2:n.txt"), "resolved");
+  assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+});
+
+// T-60.12, revue de l'humain (troisième tour, point 3) : le cas vécu. La pile est livrée, la pull request du bas est
+// fusionnée par un COMMIT DE FUSION (GitHub fusionne le sommet signé de la branche, qui n'a qu'un parent), l'équipe
+// replace le reste sur un socle qui a avancé : la deuxième branche garde ses changements, la troisième porte une résolution.
+test("a delivered stack whose bottom pull request was merged by a merge commit, replaced by the team, is delivered in one command", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"], ["T-1.3", "c.txt"]);
+  const subtasks = [sub(1, "The API"), sub(2, "The list"), sub(3, "The page")];
+  const open = (n: number) => prs(`agent/T-1.${n}`, [url(n), "OPEN"]);
+  assert.equal(await ship(plainContext({ rules: [ticket({ subtasks }), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2)), creates("agent/T-1.2", "agent/T-1.3", url(3))], answers: [1] })), 0);
+  // The base moves (n.txt) before GitHub merges the first pull request with a merge commit: main then holds the
+  // signed tip of agent/T-1.1 through the merge's second parent, a commit with a single parent on the old base.
+  const oldA = git(layout.container, "rev-parse", "agent/T-1.1");
+  const oldB = git(layout.container, "rev-parse", "agent/T-1.2");
+  git(layout.container, "checkout", "-q", "-b", "newer", `${oldA}~1`);
+  layout.commit(layout.container, "newer", "n.txt");
+  git(layout.container, "push", "-q", "origin", "newer:main");
+  git(layout.container, "checkout", "-q", "-B", "main", "newer");
+  git(layout.container, "fetch", "-q", "origin", "agent/T-1.1");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "FETCH_HEAD");
+  git(layout.container, "push", "-q", "origin", "HEAD:main");
+  // The team replaces the stack on the moved base (not on the merge): the first branch keeps its changes, the
+  // second is identical, the third resolves against n.txt.
+  git(layout.container, "checkout", "-q", "-B", "main", "origin/main");
+  git(layout.container, "rebase", "-q", "newer", "agent/T-1.1");
+  git(layout.container, "rebase", "-q", "--onto", "agent/T-1.1", oldA, "agent/T-1.2");
+  git(layout.container, "rebase", "-q", "--onto", "agent/T-1.2", oldB, "agent/T-1.3");
+  git(layout.container, "checkout", "-q", "agent/T-1.3");
+  fs.writeFileSync(path.join(layout.container, "n.txt"), "resolved\n");
+  git(layout.container, "add", "n.txt");
+  git(layout.container, "commit", "-q", "-m", "resolve n.txt");
+  git(layout.container, "checkout", "-q", "main");
+
+  const ctx = plainContext({ rules: [ticket({ subtasks, status: "pr-review" }), prs("agent/T-1.1", [url(1), "MERGED"]), open(2), open(3)], answers: [1] });
+  assert.equal(await ship(ctx), 0);
+  const gh = (ref: string) => git(layout.github, "rev-parse", ref);
+  // The second branch is replayed on the new main, the third on top of it with its resolution.
+  assert.equal(gh("agent/T-1.2~1"), gh("main"));
+  assert.equal(gh("agent/T-1.3~2"), gh("agent/T-1.2"));
+  assert.equal(git(layout.github, "show", "agent/T-1.3:n.txt"), "resolved");
+  assert.deepEqual(pushes(ctx).sort(), ["refs/heads/agent/T-1.2", "refs/heads/agent/T-1.3"]);
 });
 
 test("with a specDir, the ship adds one signed commit of the spec on top of the stack, counted and named in the question", async () => {
@@ -379,7 +481,7 @@ test("forge ship T-1 run from the home directory ships from the configured clone
   saveHost({ ...h, clones: { web: layout.clone } });
   const ctx = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
   assert.equal(await cmdShip(ctx, "T-1", { cwd: tmp, sign: false }), 0);
-  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-1.1", "HEAD:refs/heads/agent/T-1.2"]);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-1.1", "refs/heads/agent/T-1.2"]);
 });
 
 test("forge ship with a configured path that is now a clone of another repository pushes nothing", async () => {
@@ -497,6 +599,95 @@ test("a text that closes an issue by its full address says so too; another repos
   const other = teamContext({ rules: rules("Fixes https://github.com/other/repo/issues/12"), answers: [3] });
   await assert.rejects(ship(other), ForgeError);
   assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
+});
+
+// forge neutralizes what GitHub would decode: the human sees, and gh gets, the neutralized text, whole (rules 1 and 4).
+const publishedBody = (ctx: ReturnType<typeof teamContext>) => { const c = created(ctx, "agent/T-1.1")!; return c[c.indexOf("--body") + 1]; };
+const shownBody = (ctx: ReturnType<typeof teamContext>) => ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4)).join("\n");
+
+test("a backslash outside code is doubled, a reference is neutralized, code is left alone: what is shown is what gh gets, no question beyond the usual", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const body = "match src/\\(a|b\\)/*.ts, `src/\\(a\\)`, &#64;x and &commat;y";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  const want = "match src/\\\\(a|b\\\\)/*.ts, `src/\\(a\\)`, &amp;#64;x and &amp;commat;y";
+  assert.equal(publishedBody(ctx), want);
+  assert.equal(shownBody(ctx), want);
+});
+
+test("a text forge cannot read like GitHub (a backtick never closed) is refused with the fragment and has no yes; nothing is published", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "see `src/\\(a")] }), creates("main", "agent/T-1.1", url(1))];
+  // Edit it, mechanical text, stop: no "open with this text" option.
+  const ctx = teamContext({ rules, answers: [3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null);
+});
+
+test("a mention or a secret behind an escape is not published: refused on the neutralized text", async () => {
+  chain(["T-1.1", "a.txt"]);
+  for (const body of ["cc \\@octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
+    // The menu is: edit, mechanical, stop.
+    const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] })], answers: [3] });
+    await assert.rejects(ship(ctx), /nothing shipped/);
+    assert.ok(!ran(ctx, "create"), body);
+  }
+});
+
+test("Edit it: no editor changes nothing; a text refused again publishes nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const none = teamContext({ rules, answers: [1, 3] });
+  await assert.rejects(ship(none), /nothing shipped/);
+  assert.ok(!ran(none, "create"));
+  const ed = teamContext({ editor: true, rules, answers: [1, "feat: api\n\nsee other/repo#4", 3] });
+  await assert.rejects(ship(ed), /nothing shipped/);
+  assert.ok(!ran(ed, "create"));
+});
+
+test("an editor that hands the file back unchanged (code without -w) leaves the text as it was and publishes nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [1, 3] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create"));
+});
+
+test("an editor that changes nothing leaves the state of the choice as it was: the mechanical text taken stays taken, and is not offered again", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  // Refused proposal: options are edit, mechanical, stop. Take the mechanical text (options: use, edit, stop), edit with an editor that
+  // changes nothing, then answer 3: stop. If the unchanged text reset the choice, 3 would offer the mechanical text again, 1 would use it and the last 1 would sign.
+  const ctx = teamContext({ editor: "unchanged", rules, answers: [2, 2, 3, 1, 1] });
+  await assert.rejects(ship(ctx), /nothing shipped/);
+  assert.ok(!ran(ctx, "create"));
+});
+
+test("a long neutralized text is shown whole before the question, and gh gets exactly what was shown", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  lines[55] = "match src/\\(a|b\\)/*.ts";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", lines.join("\n"))] }), creates("main", "agent/T-1.1", url(1))];
+  const ctx = teamContext({ rules, answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  assert.equal(publishedBody(ctx), shownBody(ctx));
+  assert.equal(shownBody(ctx).split("\n").length, 60);
+});
+
+test("an issue closed behind an entity closes nothing once neutralized; a plain one is announced", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = (b: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", b)] }), creates("main", "agent/T-1.1", url(1))];
+  const hidden = teamContext({ rules: rules("Fixes &#35;12"), answers: [1, 1] });
+  assert.equal(await ship(hidden), 0);
+  assert.equal(publishedBody(hidden), "Fixes &amp;#35;12");
+});
+
+test("the mechanical text (commit subjects) is neutralized like a proposal: a subject with a backslash does not block the shipment", async () => {
+  chain(["T-1.1", "x\\(1\\).txt"]);
+  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await ship(ctx), 0);
+  assert.ok(publishedBody(ctx).includes("add x\\\\(1\\\\).txt"), publishedBody(ctx));
 });
 
 test("an edited text is checked again before it is published", async () => {
@@ -655,7 +846,7 @@ test("once the ticket it starts from is shipped, its first pull request aims at 
   assert.equal(await ship(first), 0);
   const ctx = teamContext({ rules: [...stacked("pr-review"), creates("agent/T-1.2", "agent/T-2.1", url(3))], answers: [1, 1] });
   assert.equal(await shipNow(ctx, "T-2"), 0);
-  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-2.1"]);
   // Only the ticket's own commit is signed: T-1's are on GitHub already.
   assert.deepEqual(signQuestions(ctx).map(signed), [1]);
   assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "agent/T-1.2"));
@@ -706,7 +897,7 @@ test("once the ticket it starts from is done, its first pull request aims at the
   assert.equal(await ship(first), 0);
   const ctx = teamContext({ rules: [...stacked("done"), prs("agent/T-1.2", [url(2), "MERGED"]), creates("main", "agent/T-2.1", url(3))], answers: [1, 1] });
   assert.equal(await shipNow(ctx, "T-2"), 0);
-  assert.deepEqual(pushes(ctx), ["HEAD:refs/heads/agent/T-2.1"]);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-2.1"]);
   assert.equal(git(layout.github, "rev-parse", "agent/T-2.1~1"), git(layout.github, "rev-parse", "main"));
 });
 
@@ -784,4 +975,12 @@ test("ship bounds the proofs it says: twenty lines of three hundred characters",
   assert.equal(shown.length, 20);
   assert.equal(Math.max(...shown.map((l) => l.length)), 2 + 300);
   assert.ok(!said.out_lines.some((l) => l.startsWith("  V21:")));
+});
+
+// T-60.3: what forge knows of a stop depends on what already left.
+test("a stop knows which branches of the run left and which did not", () => {
+  const steps = [{ plan: { task: "T-1.1", commits: ["x"], rewrite: false } }, { plan: { task: "T-1.2", commits: ["y"], rewrite: false } }] as never;
+  assert.deepEqual(leftOver(steps, 0, []), { pushed: [], notPushed: ["agent/T-1.1", "agent/T-1.2"] });
+  assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1"]), { pushed: ["agent/T-1.1"], notPushed: ["agent/T-1.2"] });
+  assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1", "agent/T-1.2"]), { pushed: ["agent/T-1.1", "agent/T-1.2"], notPushed: [] });
 });

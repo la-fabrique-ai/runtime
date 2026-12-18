@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -88,7 +88,7 @@ export interface HostApi {
   // Une ligne que l'hôte écrit (T-26) : `qa-stopped` à l'exécuteur dont la QA n'a plus d'objet, `unreturned` à celui dont le tour est fini sans rendre sa mission,
   // `fixes-created` au Pilote, réveillé sur ce que forge a créé seul (ids seulement). Rend
   // si la ligne a été tapée ; une session absente ou occupée n'est pas une erreur.
-  notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
+  notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "fixes-refused" | "returned", ticket: string, subtasks?: string[]): Promise<boolean>;
 }
 
 const USAGE_FIELDS = ["requests", "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"] as const;
@@ -194,13 +194,25 @@ const bad = (): never => {
   throw new Error("évènement invalide");
 };
 
-// Un `done` journalisé avant `ran` ou `prs` n'en a pas : une liste vide, jamais
-// un évènement invalide (qui bloquerait le tour).
+// Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
+// liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp"];
+function parseFindings(v: unknown): QaFinding[] {
+  if (!Array.isArray(v)) return bad();
+  return v.map((f) => {
+    if (!exact(f, ["subtask", "file", "line", "text"]) || !(f.subtask === null || isStr(f.subtask)) || !isStr(f.file) || typeof f.line !== "number" || !isStr(f.text)) bad();
+    const o = f as Obj;
+    return { subtask: o.subtask as string | null, file: o.file as string, line: o.line as number, text: o.text as string };
+  });
+}
+function parseStrings(v: unknown): string[] {
+  return Array.isArray(v) && v.every(isStr) ? (v as string[]) : bad();
+}
 function parseQa(v: unknown): QaReport {
-  const keys = ["verdict", "defects", ...(isObj(v) && "ran" in v ? ["ran"] : []), ...(isObj(v) && "prs" in v ? ["prs"] : [])];
+  const keys = ["verdict", "defects", ...(isObj(v) ? QA_OPTIONAL.filter((k) => k in v) : [])];
   if (!exact(v, keys) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
   const r = v as Obj;
-  const ran = r.ran === undefined ? [] : Array.isArray(r.ran) && r.ran.every(isStr) ? (r.ran as string[]) : bad();
+  const ran = r.ran === undefined ? [] : parseStrings(r.ran);
   const defects = (r.defects as unknown[]).map((d) => {
     if (!exact(d, ["subtask", "text"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
     const o = d as Obj;
@@ -211,7 +223,36 @@ function parseQa(v: unknown): QaReport {
     const o = t as Obj;
     return { subtask: o.subtask as string, title: o.title as string, body: o.body as string };
   }) : bad();
-  return { verdict: r.verdict as "ok" | "ko", defects, ran, prs };
+  const out: QaReport = { verdict: r.verdict as "ok" | "ko", defects, ran, prs };
+  if (r.review !== undefined) {
+    if (!exact(r.review, ["commit", "findings", "notRead", "deduced"]) || !isStr(r.review.commit)) bad();
+    const o = r.review as Obj;
+    out.review = { commit: o.commit as string, findings: parseFindings(o.findings), notRead: parseStrings(o.notRead), deduced: parseStrings(o.deduced) };
+  }
+  if (r.required !== undefined) {
+    if (!Array.isArray(r.required)) bad();
+    out.required = (r.required as unknown[]).map((x) => {
+      if (!exact(x, ["name", "commit", "verdict", "findings"]) || !isStr(x.name) || !isStr(x.commit) || (x.verdict !== "ok" && x.verdict !== "ko")) bad();
+      const o = x as Obj;
+      return { name: o.name as string, commit: o.commit as string, verdict: o.verdict as "ok" | "ko", findings: parseFindings(o.findings) };
+    });
+  }
+  if (r.attention !== undefined) out.attention = parseStrings(r.attention);
+  if (r.followUp === null) out.followUp = null;
+  else if (r.followUp !== undefined) {
+    const f = r.followUp;
+    if (!exact(f, ["title", "priority", "why", "points", "addTo"]) || !isStr(f.title) || !(f.priority === null || typeof f.priority === "number") || !isStr(f.why) ||
+      !(f.addTo === null || isStr(f.addTo)) || !Array.isArray(f.points)) bad();
+    const o = f as Obj;
+    out.followUp = {
+      title: o.title as string, priority: o.priority as number | null, why: o.why as string, addTo: o.addTo as string | null,
+      points: (o.points as unknown[]).map((p) => {
+        if (!exact(p, ["file", "text"]) || !isStr(p.file) || !isStr(p.text)) bad();
+        return { file: (p as Obj).file as string, text: (p as Obj).text as string };
+      }),
+    };
+  }
+  return out;
 }
 
 function parseStack(r: Obj, asked: number): StackState[] {

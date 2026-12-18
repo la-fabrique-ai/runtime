@@ -39,19 +39,21 @@ Start
                                     qa run the chosen agent from the first mission), the first brief; run again,
                                     it resumes at the first step not done (--json: each step's state). --agent
                                     chooses the agent that runs the forge and stores the choice on this machine
-  start [--fresh [--bypass-permissions]] [--host <name>]
+  start [--fresh [--yes] [--bypass-permissions]] [--host <name>]
                                     Back to your forge after closing everything: start the VM if it is stopped,
                                     bring the team up if it is not, sync Le Studio (tickets and briefs, the
                                     briefs pulled here), start the Pilot, open the console on it
-                                    (--fresh: the Pilot in a new session even if one runs)
+                                    (--fresh: the Pilot in a new session even if one runs; asks first when it works, --yes says yes)
   console                           Open the console that forge init set up (macOS, Linux); not set up, says how
-  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
+  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again] [--reinstall]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
                                     the shared SSH connection lasts 8h after its last use, or --ssh-persist
-                                    (30m, 2d); --ask-again asks the questions answered no before
-  update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
-                                    what team up does (forge install also updates the system)
+                                    (30m, 2d); --ask-again asks the questions answered no before; a host that is
+                                    already a forge stops it (forge attach), --reinstall installs over it
+  update [--host <name>] [--force]  Deploy this checkout's forge on an installed host, run forge setup, then
+                                    what team up does (forge install also updates the system); it refuses a
+                                    checkout that does not contain what the host runs, --force goes on after a yes
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
                                     clones here, its size, where the briefs live (--json: the project as it is)
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
@@ -86,9 +88,9 @@ Work
   briefs remove <set>[/<brief>] [--host <name>]
                                     Remove a brief, or a whole set, from the host, after a yes; never the
                                     Studio's, nor one that tickets under way come from
-  pilot [<ticket>] [--fresh [--bypass-permissions]] [--host <name>]
+  pilot [<ticket>] [--fresh [--yes] [--bypass-permissions]] [--host <name>]
                                     Open a ticket with the Pilot: refresh the mirrors, then tell the Pilot
-                                    (--fresh: in a new session); without a ticket, start the Pilot on none
+                                    (--fresh: in a new session, asked first when it works); without a ticket, start the Pilot on none
                                     when its session is not running; --bypass-permissions: the new session
                                     runs without auto mode's checker, until its next restart
   tickets [<status>…] [--json] [--host <name>]
@@ -128,9 +130,9 @@ Ship
   fetch [<ticket>] [--json] [--host <name>]
                                     Fetch the agents' branches into this clone and list the sub-tasks (with a
                                     ticket, its stack; --json: its clone and the two commits of its stack)
-  preview <ticket>|--main [--yes] [--host <name>]
-                                    After a yes (--yes: no question), run a ticket's stack, or the project's base,
-                                    on the host in its preview container, by its launch list; forward its ports to
+  preview <ticket> [--yes] [--host <name>]
+                                    After a yes (--yes: no question), run a ticket's stack on the host in
+                                    its preview container, by its repository's launch list; forward its ports to
                                     this Mac and show the first page in the console. Ctrl-C stops it
   review <ticket> [--host <name>]   Fetch a ticket's stack, then run your review command on it (docs/commands.md)
   review setup                      Set your review command: a tool that takes a range, one run in the folder
@@ -146,6 +148,12 @@ Ship
 
 Machines
   hosts [--json]                    The forge hosts of this computer and their project, without connecting
+  --version [--host <name>]         The commit and date of this computer's forge and of each host's
+  attach [<user>@]<address>         Attach this computer to a host another computer installed: its key checked
+                                    (a certificate, else a fingerprint you confirm), the project, your clones and
+                                    briefs; it only reads the host
+  detach <name>                     Take a host off this computer (asks first); the host is not touched
+  hosts --fingerprint <name>        The key fingerprint this computer pinned for a host, to compare when attaching
   remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what

@@ -113,8 +113,11 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // Les réglages de Claude Code appartiennent à root : l'agent ne peut pas les
   // réécrire en place.
   ctx.out("Installing the agents' settings...");
+  // Ses réglages entrent dans ce que le Pilote reçoit : un changement compte comme des consignes changées.
+  const settings = settingsFor(m);
+  const settingsBefore = await pullText(ctx, m.name, "/home/aiuser/.claude/settings.json");
   await mustSucceed("push Claude settings",
-    pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settingsFor(m), { uid: 0, gid: 0, mode: "644" }));
+    pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settings, { uid: 0, gid: 0, mode: "644" }));
   // Ceux de Codex, à aiuser : Codex peut y écrire (une confiance accordée en
   // séance), forge les réécrit à chaque converge.
   // Codex le réécrit en séance : qu'il diffère ne dit pas que les instructions
@@ -136,7 +139,7 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
   const opencodeKitChanged = await installReferenceKit(ctx, { ...m, agent: "opencode" });
   return {
-    instructionsChanged: before !== text || codexBefore !== codexText || opencodeBefore !== opencodeText || envChanged || kitChanged ||
+    instructionsChanged: before !== text || settingsBefore !== settings || codexBefore !== codexText || opencodeBefore !== opencodeText || envChanged || kitChanged ||
       codexKitChanged || opencodeKitChanged,
   };
 }

@@ -50,6 +50,14 @@
   when: hardening_suid_dumpable.stdout != '0'
   changed_when: true
 
+# A certificate already on the host (forge update put it) stays offered when this run has none to
+# install (forge could not sign this time): dropping the line would put a workstation attached by
+# certificate alone outside, where the plain pinned key only covers one pinned by key.
+- name: Look for an installed host certificate
+  ansible.builtin.stat:
+    path: "{{ hardening_host_certificate_file }}"
+  register: hardening_host_certificate_stat
+
 - name: Harden sshd with devsec.hardening.ssh_hardening
   ansible.builtin.import_role:
     name: devsec.hardening.ssh_hardening
@@ -61,8 +69,7 @@
     ssh_server_match_user: "{{ hardening_ssh_match_user }}"
     ssh_server_match_address: "{{ hardening_ssh_match_address }}"
     # devsec does not template this one, and OpenSSH defaults it to yes.
-    sshd_custom_options:
-      - AllowStreamLocalForwarding no
+    sshd_custom_options: "{{ ['AllowStreamLocalForwarding no'] + hardening_sshd_certificate_options }}"
     # Keep Ubuntu's ed25519 host key. Otherwise devsec regenerates the RSA key
     # (Ubuntu's is 3072 bits, devsec wants 4096) and clients see a new key.
     ssh_host_key_files:

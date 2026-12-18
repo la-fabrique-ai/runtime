@@ -352,7 +352,7 @@ priority stays whatever `createTicket` was given.
 
 ### The review report and the pull request text (no operation)
 
-forge keeps the review report and the proposed title and body of each pull request (written by the successful QA of the ticket only) as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>` and `[forge pr] <sub-task>`. Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
+forge keeps the review report and the proposed title and body of each pull request (written by the successful QA of the ticket only) as notes the orchestrator writes with `addComment` (kind `note`, author `orchestrator`), recognised by their first line: `[forge review] <ticket>`, `[forge pr] <sub-task>` and, for the follow-up ticket the QA proposes for its minor points, `[forge follow-up] proposed <event>` (the proposal, as JSON under the first line), `[forge follow-up] accepted <comment> <ticket>` and `[forge follow-up] refused <comment>` (what the human decided), `[forge follow-up] added <origin> <proposal>` (the QA's minor points added, on the human's yes, to a `todo` ticket not yet started: a note of the author `qa-proposal`, not the human's, which the Pilot reads as information and not as an instruction), `[forge follow-up] withdrawn <comment>` (a later QA withdrew the proposal) and `[forge follow-up] dropped <event>` (minor points left out of a proposal because their file is in one already decided; a JSON list under the first line). Nothing is added to the connector: an adapter that keeps notes keeps them, one that drops them gives the mechanical text of before. Do not rewrite or reorder them.
 
 ## The vocabulary of statuses
 
@@ -417,7 +417,11 @@ The conformance suite checks each of them:
   when it does not come back as written it refuses `create-fixes` with that cause
   and creates nothing, instead of answering `pending`. The comment is bounded to
   262144 bytes (the JSON list of fixes included); a larger review is refused, with the
-  size, before anything is written.
+  size, before anything is written. A review read back from the base is checked again
+  against the same bounds (at most 20 fixes, a one-line title of at most 200 bytes, a text
+  of at most 65536 bytes) before its fixes are created; one that does not fit, or that was
+  refused at the deposit, is marked by `[forge fixes] refused <comment id>: <reason>` and
+  never created. Nothing new is asked of the connector: it is one more note.
 - A sub-task's `title`, a comment's `subtask` and a request's `at` come back
   as they were given or set; a ticket's `updatedAt` never goes back after a
   write of the ticket.

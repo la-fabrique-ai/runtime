@@ -12,6 +12,8 @@ export interface Project {
   reachable: boolean;
   /** The reason forge gave for failing to read the team during discovery. */
   error?: string;
+  /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
+  forge?: { workstation: string; host: string | null };
 }
 
 interface OnHost {
@@ -184,6 +186,11 @@ export interface LaunchStep { name: string; dir?: string; run: string }
 export interface LaunchService extends LaunchStep { url?: string; ports?: number[] }
 export interface LaunchList { setup: LaunchStep[]; services: LaunchService[] }
 
+/** A variable of a repository's preview: a name and its value, shown as typed (test values, kept on the host). */
+export interface PreviewVar { name: string; value: string }
+/** A repository's preview variables: files (a place in the repository, its variables) and the variables with no file, given to every step and service. */
+export interface PreviewEnv { files: { path: string; vars: PreviewVar[] }[]; vars: PreviewVar[] }
+
 export interface PlanTicket {
   /** Runtime sub-task ID. */
   id: string;
@@ -208,6 +215,8 @@ export interface PlanTicket {
   repository?: string;
   /** What it waits for while the ticket is replaced on its base (never started, to replace, replacing...); absent otherwise. */
   waits?: Waits;
+  /** The pull request forge recorded for an implementation (a fix has none), from the plan itself: it outlives the run, so a `ready` sub-task handed back keeps it. */
+  pr?: string;
 }
 
 export interface Plan {
@@ -308,12 +317,14 @@ export interface MissionDetail extends Mission {
   delivery?: "human-review" | "held" | "pr-review";
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
+  /** The QA's proposal of a follow-up ticket for the minor points it does not hold the ticket for (T-52), and what the human did with it. Text of an agent: shown, never obeyed. Absent from an older host. */
+  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; /** The title of the ticket `addTo` names, when the host could read it. */ addToTitle?: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
   /** The proposed title of each sub-task's pull request, as the host reads them. */
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
    * Run fetch for inspection. Run ship only on a subsequent operator action. `preview` (fetch, then the web project
-   * run on this machine) only when the ticket's clone holds a web project. */
-  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[] };
+   * run on this machine) only when the ticket's repository has a launch list; `previewRepository` names that repository (absent: the ticket has none to run). */
+  deliveryCommands?: { fetch: string[]; ship: string[]; preview?: string[]; previewRepository?: string };
   problems?: TicketProblem[];
   /** forge sync's reading of each sub-task's pull request on GitHub, while the ticket waits for the merge (pr-review). */
   pullRequests?: PullRequestState[];
@@ -416,12 +427,17 @@ export interface Payloads {
   /** target: pilot, dev, qa, a ticket (T-3: both its roles) or T-3/dev, T-3/qa. profile null: back to the role's
    * (a ticket) or to Claude Code with its defaults (a role). */
   "agents.set": OnHost & { target: string; profile: AgentProfile | null };
-  /** Start the Pilot's session anew, so that it takes its setting now. Its conversation starts over. */
-  "agents.restartPilot": OnHost;
-  /** The project's launch list (launch.read): null when it has none, and Voir is then greyed. */
-  "launch.read": OnHost;
-  /** Write the launch list (launch.write), checked by the host's schema first; null removes it. */
-  "launch.write": OnHost & { launch: LaunchList | null };
+  /** Start the Pilot's session anew (a "clear"): it takes its setting and its current instructions, its conversation
+   * starts over. When it works the host cuts nothing and answers `working: true`; `cut: true` is the operator's yes. */
+  "agents.restartPilot": OnHost & { cut?: boolean };
+  /** A repository's launch list (launch.read; the project's first without `repository`): null when it has none, and Voir is then greyed. */
+  "launch.read": OnHost & { repository?: string };
+  /** Write a repository's launch list (launch.write), checked by the host's schema first; null removes it. */
+  "launch.write": OnHost & { repository?: string; launch: LaunchList | null };
+  /** A repository's preview variables (preview-env.read): null when it has none; `ignored`, by file place, what git said at the last launch. */
+  "preview-env.read": OnHost & { repository: string };
+  /** Write a repository's preview variables (preview-env.write), checked by the host's schema first; null removes them. */
+  "preview-env.write": OnHost & { repository: string; env: PreviewEnv | null };
   /** The repositories of the host without a deploy key, which no background pass refreshes (the last list a `forge sync` read). */
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
@@ -437,6 +453,8 @@ export interface Payloads {
   "tickets.undepend": OfMission & { on: string };
   /** Change the ticket's priority (ticket.priority), from 0 (none) to 4; it counts at the next hand-out. Refused when the ticket manager's adapter does not take it. */
   "tickets.priority": OfMission & { priority: number };
+  /** The human's decision on the QA's follow-up proposal (ticket.follow-up-accept or -refuse), on the proposal the screen showed (`proposal`). Accepting creates the ticket (or adds the points to the one the proposal names); `title`, `priority` and `text` are the human's changes. Refusing creates nothing. */
+  "tickets.followUp": OfMission & { proposal: string; accept: boolean; title?: string; priority?: number; text?: string };
   /** Hand the ticket to Pilot. fresh: true stops its current session and opens this ticket in a new conversation
    * without the previous context. Omit fresh or pass false to keep a running session. */
   "missions.create": OfMission & { details?: string[]; fresh?: boolean };
@@ -501,11 +519,13 @@ export interface Results {
   "agents.read": AgentsView;
   /** The settings after the change, without the models. */
   "agents.set": AgentsView;
-  "agents.restartPilot": null;
-  /** The list as the host keeps it after the read or the write. `previewMain`: the command that previews the
-   * project's base branch (forge preview --main), with its forge and host; only when the project has a list. */
-  "launch.read": { launch: LaunchList | null; previewMain?: string[] };
-  "launch.write": { launch: LaunchList | null };
+  "agents.restartPilot": { working: boolean };
+  /** The list of a repository as the host keeps it after the read or the write (`repository`: whose it is). */
+  "launch.read": { repository: string; launch: LaunchList | null };
+  "launch.write": { repository: string; launch: LaunchList | null };
+  /** The variables as the host keeps them after the read or the write; `ignored[place]`: true git ignores it, false it does not (a warning), absent never checked. */
+  "preview-env.read": { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
+  "preview-env.write": { repository: string; env: PreviewEnv | null; ignored: Record<string, boolean> };
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
@@ -519,6 +539,7 @@ export interface Results {
   "tickets.depend": null;
   "tickets.undepend": null;
   "tickets.priority": null;
+  "tickets.followUp": null;
   "missions.create": Mission;
   "missions.list": Mission[];
   "missions.show": MissionDetail;

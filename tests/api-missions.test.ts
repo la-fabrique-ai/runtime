@@ -1,3 +1,4 @@
+import { TICKET_TITLE_MAX } from "../shared/src/ticket/model.ts";
 import { agentSettingsPath, applyChange, defaultSettings, writeAgentSettings } from "../host/src/services/project/agents.ts";
 import { parseTarget } from "../shared/src/config/agent.ts";
 import { test, beforeEach, afterEach } from "node:test";
@@ -49,6 +50,8 @@ const spec = (over: Partial<MissionSpec> = {}): MissionSpec => ({
   kind: "dev", ticket: "T-1", subtask: "T-1.1", repository: "web", branch: "agent/T-1.1", base: "origin/main",
   instruction: "Fais la sous-tâche 1", files: { spec: null, answers: null, split: null }, briefs: [], ...over,
 });
+const TOP = "a".repeat(40);
+const REVIEW = { commit: TOP, findings: [], notRead: [], deduced: [] };
 const PRS = [{ subtask: "T-1.1", title: "feat: x", body: "b" }, { subtask: "T-1.2", title: "feat: y", body: "b" }];
 const held = (over: Partial<MissionSpec> = {}): HeldMission => {
   const { instruction: _, files: _f, briefs: _b, ...rest } = spec(over);
@@ -1015,6 +1018,18 @@ test("release with publish copies the unreturned commits to the team mirror firs
   hangs = [];
 });
 
+// Règle 1 : une instance arrêtée et marquée en pause ne démarre pas pour la copie du retrait.
+test("release with publish on a stopped, paused executor copies nothing, starts nothing and keeps the mission", async () => {
+  fake.addInstance("agent-forge", E1, { status: "Stopped", vm: true, config: {
+    "user.forge.paused": JSON.stringify({ at: "2026-12-14T10:00:00.000Z", session: null }) } });
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
+  refused(await call(CONTROL, { op: "release", to: E1, publish: true }), /stopped and paused/);
+  assert.ok(!mirrorFetch());
+  assert.notEqual(keys(E1)[MISSION_KEY], undefined);
+  assert.equal(fake.instances.get("agent-forge")!.get(E1)!.status, "Stopped");
+});
+
 // --------------------------------------------------------------- no-object : rien à changer (T-48)
 
 // Règle 6 : les deux cas du 17 décembre. Un replacement dont le commit est sauté, un correctif dont la
@@ -1229,13 +1244,13 @@ test("a QA report is checked field by field, each refusal naming its field", () 
   const defect = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", text: "the list is empty", ...over });
   assert.throws(qa({ verdict: "ko", defects: [defect()], extra: 1 }), /qa: unknown field: "extra"/);
   assert.throws(qa({ verdict: "ko", defects: [] }), /qa\.defects: a ko report has 1 to 50 defects/);
-  assert.throws(qa({ verdict: "ok", defects: [defect()] }), /qa\.defects: an ok report has no defect/);
+  assert.throws(qa({ verdict: "ok", defects: [defect()], review: REVIEW }), /qa\.defects: an ok report has no defect/);
   assert.throws(qa({ verdict: "ko", defects: [defect({ subtask: "T-2.1" })] }), /qa\.defects\[0\]\.subtask is not a sub-task of T-1/);
   assert.throws(qa({ verdict: "ko", defects: [defect(), defect({ text: "voici tok-123" })] }), /qa\.defects\[1\]\.text.*secret/);
-  assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: a ko report has 1 to 50 defects/);
+  assert.throws(qa({ verdict: "ko", defects: Array.from({ length: 51 }, () => defect()) }), /qa\.defects: at most 50 defects/);
   assert.throws(qa({ verdict: "maybe", defects: [] }), /qa\.verdict must be "ok" or "ko"/);
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [defect(), defect({ subtask: null })] }, "T-1", []),
-    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [], prs: [] });
+    { verdict: "ko", defects: [defect(), defect({ subtask: null })], ran: [] });
 });
 
 // Décision du mainteneur, après la recette des briefs : une QA ne rend pas ok
@@ -1244,33 +1259,122 @@ test("a QA report is checked field by field, each refusal naming its field", () 
 test("a QA report names its ticket: another ticket's report is refused, naming the one expected", () => {
   const ran = ["npm start, then the page"];
   const prs = [{ subtask: "T-21.1", title: "feat: x", body: "b" }];
-  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran, prs }, "T-21", []),
+  assert.throws(() => parseQaReport({ ticket: "T-20", verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []),
     /done: qa\.ticket is T-20: this mission is the QA of T-21/);
-  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran, prs }, "T-21", []), /qa\.ticket must be T-21/);
-  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran, prs }, "T-21", []), { verdict: "ok", defects: [], ran, prs });
+  assert.throws(() => parseQaReport({ verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []), /qa\.ticket must be T-21/);
+  assert.deepEqual(parseQaReport({ ticket: "T-21", verdict: "ok", defects: [], ran, prs, review: REVIEW }, "T-21", []), { verdict: "ok", defects: [], ran, prs, review: REVIEW });
 });
 
 test("a QA report's ran: an ok needs 1 to 20 one-line entries; a ko may leave it empty", () => {
-  const qa = (v: unknown) => () => parseQaReport({ ticket: "T-1", prs: PRS, ...(v as object) }, "T-1", ["tok-123"]);
+  const qa = (v: unknown) => () => parseQaReport({ ticket: "T-1", prs: PRS, review: REVIEW, ...(v as object) }, "T-1", ["tok-123"]);
   for (const ok of [{ verdict: "ok", defects: [] }, { verdict: "ok", defects: [], ran: [] }]) {
     assert.throws(qa(ok), /qa\.ran: an ok verdict lists/);
   }
   const ran = ["npm run dev, then the cart page in Chrome: added two items, removed one", "curl POST /api/cart: 201"];
-  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: PRS }, "T-1", []), { verdict: "ok", defects: [], ran, prs: PRS });
+  assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW }, "T-1", []), { verdict: "ok", defects: [], ran, prs: PRS, review: REVIEW });
   assert.deepEqual(parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran: [] }, "T-1", []).ran, []);
   assert.throws(qa({ verdict: "ok", defects: [], ran: ["two\nlines"] }), /qa\.ran\[0\] must be one line/);
   assert.throws(qa({ verdict: "ok", defects: [], ran: Array.from({ length: 21 }, () => "x") }), /qa\.ran holds at most 20 entries/);
   assert.throws(qa({ verdict: "ok", defects: [], ran: ["ran with tok-123"] }), /qa\.ran\[0\].*secret/);
 });
 
+// T-52 (règle 2 : le contrat du rapport). Un ok porte la relecture de la pile ; les champs
+// sont optionnels pour un ko et pour un rapport d'avant ; un constat se prouve.
+test("a QA report's review: an ok without it is refused, a ko needs none, a finding names its file, line and scenario", () => {
+  const ran = ["npm start, then the page"];
+  const base = { ticket: "T-1", defects: [], ran, prs: PRS };
+  const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
+  assert.throws(parse({ verdict: "ok" }), /qa\.review: an ok verdict carries the review of the whole stack/);
+  assert.throws(parse({ verdict: "ok", review: { ...REVIEW, commit: "abc" } }), /qa\.review\.commit must be the full sha/);
+  assert.throws(parse({ verdict: "ok", review: { ...REVIEW, extra: 1 } }), /unknown field: "extra"/);
+  const finding = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", file: "src/a.ts", line: 4, text: "x fails when y", ...over });
+  assert.throws(parse({ verdict: "ok", review: { ...REVIEW, findings: [finding()] } }), /an ok report has no defect and no review finding/);
+  assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ line: 0 })] } }), /findings\[0\]\.line must be a line number/);
+  assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ file: "" })] } }), /findings\[0\]\.file must be one line/);
+  assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ subtask: "T-2.1" })] } }), /is not a sub-task of T-1/);
+  assert.throws(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding({ text: "tok-123" })] } }), /secret/);
+  // Un ko sans défaut lancé mais avec un constat prouvé passe ; sans l'un ni l'autre, non.
+  assert.equal(parse({ verdict: "ko", prs: undefined, review: { ...REVIEW, findings: [finding()] } })().review?.findings.length, 1);
+  assert.throws(parse({ verdict: "ko", prs: undefined, review: REVIEW }), /a ko report has 1 to 50 defects/);
+  // Un ko peut n'avoir rien relu (arrêt de la QA) ; un rapport d'avant garde sa forme.
+  assert.deepEqual(parse({ verdict: "ko", prs: undefined, defects: [{ subtask: null, text: "slow" }] })(),
+    { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran });
+});
+
+test("a QA report's required reviews, attention points and follow-up are checked; a ko required review gives its findings", () => {
+  const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW };
+  const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
+  const req = (over: Record<string, unknown> = {}) => ({ name: "security", commit: TOP, verdict: "ok", findings: [], ...over });
+  assert.deepEqual(parse({ required: [req()] })().required, [req()]);
+  assert.throws(parse({ required: [req({ commit: "main" })] }), /qa\.required\[0\]\.commit must be the full sha/);
+  assert.throws(parse({ required: [req({ verdict: "ko" })] }), /a ko review gives its findings/);
+  assert.throws(parse({ required: [req({ verdict: "maybe" })] }), /verdict must be "ok" or "ko"/);
+  assert.throws(parse({ attention: ["two\nlines"] }), /qa\.attention\[0\] must be one line/);
+  assert.deepEqual(parse({ attention: ["a sensitive file is touched"] })().attention, ["a sensitive file is touched"]);
+  const followUp = { title: "Minor points of T-1", priority: 3, why: "same files, one cycle", addTo: null, points: [{ file: "docs/a.md", text: "accord the doc" }] };
+  assert.deepEqual(parse({ followUp })().followUp, followUp);
+  // `null` est le retrait explicite de la proposition précédente, gardé tel quel.
+  assert.equal(parse({ followUp: null })().followUp, null);
+  assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 20/);
+  assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
+  // Un champ absent ne retire rien.
+  assert.equal("followUp" in parse({})(), false);
+  assert.throws(parse({ followUp: { ...followUp, title: "###" } }), /followUp\.title must not start with #/);
+  for (const bad of ["--", "…", " . ", "\u200b-\u200b"]) assert.throws(parse({ followUp: { ...followUp, title: bad } }), /followUp\.title says nothing/);
+  assert.throws(parse({ followUp: { ...followUp, title: "## Needs your attention" } }), /must not start with #/);
+  assert.throws(parse({ followUp: { ...followUp, title: "uses tok-123" } }), /followUp\.title.*secret/);
+  // La borne du canal (200 octets) : au-dessus, refusé ici avec la raison ; à la borne, accepté.
+  assert.throws(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX + 1) } }), /followUp\.title is longer than 200 bytes/);
+  assert.equal(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX) } })().followUp?.title.length, TICKET_TITLE_MAX);
+});
+
+// T-52 (règle 3 : forge, pas l'agent, juge le sommet). Un verdict d'un commit qui n'est plus le sommet ne vaut pas.
+test("a QA ok whose review or required review covers another commit than the top of the stack is refused; a ko is kept", async () => {
+  const tipRule = { match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` };
+  const ok = (over: Record<string, unknown> = {}) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...over });
+  hold(E1, qaHeld());
+  setup([tipRule]);
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: ok() }), { ok: true, id: 1 });
+  const older = "b".repeat(40);
+  refused(await call(E1, { op: "done", report: "r", qa: ok({ review: { ...REVIEW, commit: older } }) }), /qa\.review covers bbbbbbbbbbbb, not the top of the stack/);
+  refused(await call(E1, { op: "done", report: "r", qa: ok({ required: [{ name: "security", commit: older, verdict: "ok", findings: [] }] }) }), /qa\.required "security" covers bbbbbbbbbbbb/);
+  assert.equal(d.journal.entries().filter((e) => e.outcome === "ok").length, 1);
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: { ...KO, review: { ...REVIEW, commit: older } } }), { ok: true, id: 4 });
+});
+
+// T-52 (règle 2 : ce que l'hôte écrit, l'orchestrateur le relit) : le rapport complet fait l'aller-retour du journal.
+test("a QA done carrying the review fields reaches the orchestrator's client unchanged", async () => {
+  const qa = {
+    ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: { ...REVIEW, notRead: ["docs/big.md"], deduced: ["a race, unproven"] },
+    required: [{ name: "security", commit: TOP, verdict: "ok", findings: [] }], attention: ["a sensitive file is touched"],
+    followUp: { title: "Minor points", priority: null, why: "one place", addTo: "T-9", points: [{ file: "docs/a.md", text: "accord" }] },
+  };
+
+  hold(E1, qaHeld());
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
+  const { ticket: _t, ...stored } = qa;
+  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, stored));
+});
+
+// Le retrait explicite d'une proposition en attente (`followUp: null`) arrive à l'orchestrateur, que le champ absent ne le fait pas.
+test("a QA done withdrawing the follow-up (followUp: null) reaches the orchestrator's client as null", async () => {
+  const qa = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, followUp: null };
+  hold(E1, qaHeld());
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
+  await withHost(async (host) => assert.equal(((await host.events(0)).events[0] as { qa?: { followUp?: unknown } }).qa?.followUp, null));
+});
+
 // T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
 // vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
 test("a QA report's pull request texts: an ok carries them, once per sub-task of its ticket, one-line title, bounded, no secret; a ko writes none", () => {
   const ran = ["npm start, then the page"];
-  const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
+  const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
   const text = (over: Record<string, unknown> = {}) => ({ subtask: "T-1.1", title: "feat: x", body: "why and what", ...over });
-  assert.throws(ok(undefined), /qa\.prs: .*none given.*--pr-texts-file/);
-  assert.throws(ok([]), /qa\.prs: .*none given/);
+  // Que la pile attende un texte, `handBack` le tranche contre ses `ships` (une pile vide n'en attend aucun).
+  assert.equal("prs" in ok(undefined)(), false);
+  assert.throws(ok("nope"), /qa\.prs must be a list/);
   assert.throws(ok([text({ subtask: "T-2.1" })]), /qa\.prs\[0\]\.subtask is not a sub-task of T-1/);
   assert.throws(ok([text(), text({ title: "again" })]), /qa\.prs\[1\]: T-1\.1 has two texts/);
   assert.throws(ok([text({ title: "two\nlines" })]), /qa\.prs\[0\]\.title must be one non-empty line/);
@@ -1280,21 +1384,54 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
   // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
   assert.throws(ok([text({ title: "# feat: x" })]), /qa\.prs\[0\]\.title must be the title itself.*starts with #/);
+  for (const bad of ["--", "...", "\u200b"]) assert.throws(ok([text({ title: bad })]), /qa\.prs\[0\]\.title says nothing/);
   assert.throws(ok([text({ title: "Title: feat: x" })]), /qa\.prs\[0\]\.title must be the title itself/);
   assert.throws(ok([text({ extra: 1 })]), /unknown field: "extra"/);
   assert.throws(ok(Array.from({ length: 51 }, (_, i) => text({ subtask: `T-1.${i + 1}` }))), /at most 50 texts/);
   assert.deepEqual(ok([text()])().prs, [text()]);
   const ko = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ko", defects: [{ subtask: null, text: "slow" }], prs }, "T-1", []);
   assert.throws(ko([text()]), /a ko report writes no pull request text/);
-  assert.deepEqual(ko([])().prs, []);
+  // Contract with an older orchestrator (rule 2): an empty list is not journaled, it would be an unknown field for it.
+  assert.equal("prs" in ko([])(), false);
+  assert.equal("prs" in ko(undefined)(), false);
+});
+
+// The boundary and `forge ship` read one text the same way (spec T-59, rule 2): same cleaning, same unit.
+test("a QA report's pull request texts are cleaned and counted like forge ship does: invisible title refused, bounds in code points", async () => {
+  const { cleanPrText, prTextProblems } = await import("../workstation/src/services/git/pr-text.ts");
+  const ran = ["npm start"];
+  const send = (title: string, body: string) => () =>
+    parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, prs: [{ subtask: "T-1.1", title, body }] }, "T-1", []);
+  // A title that cleans to nothing is refused with its reason.
+  for (const t of ["\u200b\u200d", "\u001b\u0007", "\u2060 \ufeff", "\u034f\ufe0e"]) {
+    assert.equal(cleanPrText({ title: t, body: "b" }).title, "");
+    assert.throws(send(t, "b"), /title says nothing: once cleaned it is empty/);
+  }
+  // At the bound, accepted on both sides; one past it, refused on both sides. Outside the basic plane a character counts one.
+  for (const unit of ["x", "\u{1F600}"]) {
+    for (const [n, ok] of [[20_000, true], [20_001, false]] as const) {
+      const body = unit.repeat(n);
+      const host = (() => { try { send("feat: x", body)(); return true; } catch { return false; } })();
+      const ship = prTextProblems(cleanPrText({ title: "feat: x", body }), "o/r").length === 0;
+      assert.deepEqual([host, ship], [ok, ok], `${unit} x ${n}`);
+    }
+    for (const [n, ok] of [[200, true], [201, false]] as const) {
+      const title = (unit === "x" ? "x" : "\u{10400}").repeat(n); // a letter: a title of symbols only says nothing
+      const host = (() => { try { send(title, "b")(); return true; } catch { return false; } })();
+      const ship = prTextProblems(cleanPrText({ title, body: "b" }), "o/r").length === 0;
+      assert.deepEqual([host, ship], [ok, ok], `title ${unit} x ${n}`);
+    }
+  }
+  // The host hands on the cleaned text.
+  assert.deepEqual(send("feat:\u200b x", "a\u001bb")().prs, [{ subtask: "T-1.1", title: "feat: x", body: "ab" }]);
 });
 
 test("a dev done cannot carry pull request texts: only the QA of a ticket deposits them", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), { ok: false, error: "this is not a QA mission" });
+  assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), { ok: false, error: "this is not a QA mission" });
   hold(E1, held({ kind: "qa", ticket: "T-2", subtask: "T-2.2", branch: "agent/T-2.2", base: "agent/T-2.1" }));
-  refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
+  refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
 });
 
 // T-49 (règle 2) : la pile de la mission de QA est tenue par l'hôte, qui refuse au done un ok sans
@@ -1302,10 +1439,34 @@ test("a dev done cannot carry pull request texts: only the QA of a ticket deposi
 test("a QA ok without the text of a sub-task of its stack is refused at done, naming it; a complete ok passes", async () => {
   hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   keys(E1)[QA_SHIPS_KEY] = JSON.stringify(["T-1.1", "T-1.2"]);
-  setup([]);
-  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs });
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  const ok = (prs: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs, review: REVIEW });
   refused(await call(E1, { op: "done", qa: ok([PRS[0]]) }), /qa\.prs: the pull request text of T-1\.2 is missing/);
   assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
+});
+
+// T-59 point 7 (rule 2): a stack with nothing left to ship (all merged) expects no text; a mission that
+// records no stack keeps the old rule, an ok carries at least one text.
+test("a QA ok on an empty stack passes without text; with no recorded stack it still needs one", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  keys(E1)[QA_SHIPS_KEY] = "[]";
+  setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
+  const ok = (prs?: unknown) => ({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...(prs === undefined ? {} : { prs }) });
+  assert.equal((await call(E1, { op: "done", qa: ok() })).ok, true);
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
+  delete keys(E1)[QA_SHIPS_KEY];
+  refused(await call(E1, { op: "done", qa: ok() }), /qa\.prs: .*none given.*--pr-texts-file/);
+  assert.equal((await call(E1, { op: "done", qa: ok(PRS) })).ok, true);
+});
+
+// T-59 point 6 (rule 3): the stack key is set inside the `try` that clears the mission key: an Incus
+// failure there leaves neither key behind.
+test("a QA assign whose stack key cannot be recorded leaves no mission key and no stack key", async () => {
+  setup([absent("refs/remotes/team/agent/T-1.2"), absent("refs/heads/agent/T-1.2"), { match: `${E1} ${QA_SHIPS_KEY}`, code: 1, stderr: "incus down" }]);
+  const r = await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1", ships: ["T-1.1", "T-1.2"] }) });
+  assert.equal(r.ok, false);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.equal(keys(E1)[QA_SHIPS_KEY], undefined);
 });
 
 test("a QA assign records its stack, and one that is not a QA's or not the ticket's is refused", () => {
@@ -1324,9 +1485,10 @@ test("a QA done with a valid ko report copies nothing, and its event carries the
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")), joined().join("\n"));
   const ev = await call(CONTROL, { op: "events", after: 0 });
   assert.deepEqual(ev, { ok: true, last: 1, events: [{
-    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [], prs: [] },
+    id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.2", branch: "agent/T-1.2", report: "ran it", mission: "qa", qa: { verdict: KO.verdict, defects: KO.defects, ran: [] },
   }] });
-  await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], (ev as { events: unknown[] }).events[0]));
+  // T-59 (rule 2): the journaled ko has no `prs`; the orchestrator's reader fills an empty list.
+  await withHost(async (host) => assert.deepEqual((await host.events(0)).events[0], { ...(ev as { events: { qa: object }[] }).events[0], qa: { ...(ev as { events: { qa: object }[] }).events[0]!.qa, prs: [] } }));
 });
 
 test("a QA done without its report, a dev done carrying a report of QA: refused", async () => {
@@ -1921,6 +2083,7 @@ test("tell: only the control has it, and only with ids; the executor's session g
   setup([]);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "qa-stopped", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-refused", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "fixes-created", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "fixes-created", ticket: "T-2", subtasks: ["x y"] })).ok, false);
   assert.equal((await call(CONTROL, { op: "tell", to: E1, what: "returned", ticket: "T-2", subtasks: [] })).ok, false);
@@ -1928,11 +2091,9 @@ test("tell: only the control has it, and only with ids; the executor's session g
 });
 
 // T-48.3 : la relance d'un tour fini sans rendre ne va qu'à l'exécuteur qui tient une mission de
-// développement ou de replacement de ce ticket, jamais à une QA ni à un autre ticket.
-test("tell unreturned: only the session that holds a development mission of that ticket gets the host's line", async () => {
+// mission de ce ticket ; une QA reçoit sa propre ligne (verdict ou question, ni commit ni sans objet).
+test("tell unreturned: only the session that holds a mission of that ticket gets the host's line; a QA gets its own", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
-  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
-  hold(E1, { ...held(), kind: "qa" });
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: false });
   hold(E1, held());
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
@@ -1940,6 +2101,13 @@ test("tell unreturned: only the session that holds a development mission of that
   assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
   const sent = joined().find((c) => c.includes("send --json"));
   assert.ok(sent !== undefined && sent.includes("forge-team no-object"), String(sent));
+  // Une QA est relancée, sans le conseil que l'hôte lui refuse.
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, { ...held(), kind: "qa" });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
+  const qaSent = joined().find((c) => c.includes("send --json"));
+  assert.ok(qaSent !== undefined && qaSent.includes("--qa-report-file") && !qaSent.includes("forge-team no-object"), String(qaSent));
   // Ni le Pilote ni un exécuteur n'ont ce verbe.
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
   assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
@@ -1963,6 +2131,33 @@ test("tell: an accepted tell is journaled like the other verbs that act (who, wh
   await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2; rm", subtasks: [] });
   assert.equal(d.journal.entries().at(-1)?.outcome, "refused");
 });
+
+test("tell: a tell that typed nothing is not journaled ok: refused, with the reason (a state, rule 3)", async () => {
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, held());
+  const before = d.journal.entries().length;
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "qa-stopped", ticket: "T-2", subtasks: [] }), { ok: true, told: false });
+  const added = d.journal.entries().slice(before);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].outcome, "refused");
+  assert.match(added[0].error ?? "", /does not hold the QA/);
+  assert.equal(joined().some((c) => c.includes("send --json")), false);
+});
+
+// Un `tell` au Pilote (fixes-created, returned) : l'issue réelle de la ligne, pas « mis en file » (règle 3).
+for (const what of ["fixes-created", "returned"] as const) {
+  test(`tell ${what}: with an absent Pilot nothing is typed, told is false and the journal says refused with the reason`, async () => {
+    setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+    const before = d.journal.entries().length;
+    const reply = await call(CONTROL, { op: "tell", to: "pilot", what, ticket: "T-2", subtasks: what === "fixes-created" ? ["T-2.3"] : [] });
+    assert.deepEqual(reply, { ok: true, told: false });
+    const added = d.journal.entries().slice(before);
+    assert.equal(added.length, 1);
+    assert.equal(added[0].outcome, "refused");
+    assert.match(added[0].error ?? "", /Pilot was not told/);
+    assert.equal(joined().some((c) => c.includes("send --json")), false);
+  });
+}
 
 
 // --------------------------------------------------------------- le verrou git orphelin (T-44)

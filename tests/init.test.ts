@@ -39,7 +39,7 @@ const LOCAL: LaptopHost = {
 };
 
 // Une machine qui avance à mesure que les fausses étapes tournent.
-function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null; agentsToWrite: string[] }> = {}) {
+function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmBytes: number | null; herdrApp: string | null; agentsToWrite: string[]; screen: boolean }> = {}) {
   const ran: string[] = [];
   const state = { vm: over.vmBytes ?? null as number | null, project: false, team: false, brief: null as string | null, pilot: [] as (string | null)[], console: false, agent: null as string | null };
   const deps: InitDeps = {
@@ -69,6 +69,7 @@ function world(over: Partial<{ tools: Prerequisite[]; installFails: boolean; vmB
     herdrApp: () => (over.herdrApp === undefined ? "/Applications/Herdr.app" : over.herdrApp),
     setUpConsole: async (_c, source) => { ran.push(`console ${source}`); state.console = true; },
     openConsole: () => { ran.push("open console"); return "/c/console.log"; },
+    hasScreen: () => over.screen ?? true,
   };
   return { ran, state, deps };
 }
@@ -309,6 +310,31 @@ test("forge init on Linux sets up the console from the herdr-app binary after a 
   assert.deepEqual(ran, ["console /home/me/.local/bin/herdr-app", "pilot -", "open console"]);
   assert.match(ctx.err_lines.join("\n"), /Set up the console/);
   assert.doesNotMatch(ctx.out_lines.join("\n"), /What do you want to build\?/);
+});
+
+// Sans écran (SSH sur Linux) : la console n'est ni proposée ni ouverte, et le
+// premier brief est demandé ici, comme sans console.
+test("without a graphical session, forge init does not set up nor open the console and asks what to build", async () => {
+  const withBriefs = { ...LOCAL, briefs: { folder: join(dir, "briefs"), set: "brief" } };
+  const { ran, deps, state } = world({ vmBytes: 8 * GIB, screen: false });
+  saveHost(withBriefs);
+  state.project = true;
+  state.team = true;
+  state.console = true; // déjà préparée : elle n'est pas ouverte sans écran
+  const ctx = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx, { tty: true, deps, platform: "linux" }), 0);
+  assert.deepEqual(ran, ["pilot -"]);
+  assert.match(ctx.out_lines.join("\n"), /No graphical session/);
+  assert.match(ctx.out_lines.join("\n"), /What do you want to build\?/);
+  // Console pas encore faite : pas proposée non plus sans écran.
+  const fresh = world({ vmBytes: 8 * GIB, screen: false });
+  saveHost(withBriefs);
+  fresh.state.project = true;
+  fresh.state.team = true;
+  const ctx2 = fakeContext({ answers: [] });
+  assert.equal(await cmdInit(ctx2, { tty: true, deps: fresh.deps, platform: "linux" }), 0);
+  assert.deepEqual(fresh.ran, ["pilot -"]);
+  assert.doesNotMatch(ctx2.err_lines.join("\n"), /Set up the console/);
 });
 
 test("without Herdr App, or after a no, forge init sends to Herdr App and opens nothing", async () => {

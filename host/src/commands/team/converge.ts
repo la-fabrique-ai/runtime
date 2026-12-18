@@ -6,16 +6,17 @@ import { restartApiService } from "../../container-api/access.ts";
 import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
 import { provisioningMarker } from "../../services/incus/containers.ts";
-import { PAUSED_KEY, pauseMarked, readPaused } from "../../container-api/pause-marks.ts";
+import { convergeStance } from "../../container-api/pause-marks.ts";
 import { readEnvFile } from "../../services/project/dotenv.ts";
 import { forgeProject, incus, listInstances, type Instance } from "../../services/incus/incus.ts";
 import { checkDeployKey } from "../../services/project/deploy-key.ts";
 import { hostPath } from "../../services/config/host-paths.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { ensurePilot, markPilotInstructionsStale } from "../../services/sessions/pilot.ts";
+import { markPilotInstructionsStale, restartPilotForUpdate } from "../../services/sessions/pilot.ts";
 import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
+import { migrateLaunch } from "../../services/project/launch.ts";
+import { executorsEnvNotice, convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
@@ -34,6 +35,10 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   }
   // Un .env illisible, ouvert aux autres ou mal formé arrête tout, avant le premier container.
   if (p.executors.env !== null) readEnvFile(p.executors.env);
+  // La liste de lancement d'avant (une par projet) devient celle du premier dépôt ; l'aperçu ne lit plus ce .env (T-46).
+  const unreadable = migrateLaunch(p);
+  if (unreadable !== null) ctx.err(`WARNING: the launch list is left as it is: ${printableText(unreadable)}`);
+  executorsEnvNotice(ctx, p);
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
   // Une clé de déploiement absente ou ouverte arrête tout, avant le premier miroir.
   for (const r of Object.values(p.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));
@@ -79,13 +84,16 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
       continue;
     }
     // En pause (arrêté) : converge le démarrerait, et lui rendrait la mémoire qu'il a
-    // rendue ; il converge la fois suivante, une fois repris. Un exécuteur qui tourne
-    // encore en attendant son repos (une marque d'attente seule) converge comme les autres.
+    // rendue ; il converge la fois suivante, une fois repris. Même règle que provision.ts : seul un exécuteur arrêté et
+    // marqué est en pause. Un exécuteur qui tourne encore en attendant son repos (une marque d'attente seule) converge
+    // comme les autres ; un qui tourne avec une marque de pause faite est un état à dire, et converge.
     const inst = existing.get(m.name);
-    if (m.kind === "executor" && pauseMarked(inst?.config) && (readPaused(inst?.config?.[PAUSED_KEY]) !== null || inst?.status !== "Running")) {
+    const stance = m.kind === "executor" ? convergeStance(inst?.config, inst?.status) : "free";
+    if (stance === "paused") {
       ctx.out(`${m.name}: paused, left as is; forge team resume ${m.name}, then converge again, updates it`);
       continue;
     }
+    if (stance === "inconsistent") ctx.out(`NOTE: ${m.name} is marked paused but runs: forge team resume ${m.name} repairs it.`);
     ctx.out(`Updating ${m.name}...`);
     const holding = m.kind === "executor" ? heldMission(existing.get(m.name)) : null;
     // Une mission illisible n'est pas libre : une VM qui la porte ne redémarre pas.
@@ -119,17 +127,19 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   return 0;
 }
 
-// La session du Pilote : lancée si elle ne tourne pas ; une session qui parle
-// avec l'humain n'est jamais coupée, un changement de ses instructions se dit.
+// La session du Pilote : lancée si elle ne tourne pas ; si ses consignes ont changé, elle repart sur une
+// session neuve (T-31), après la fin d'un tour en cours, sans question. Un tour qui dure au-delà d'un délai
+// court n'est pas coupé : le Pilote garde ses anciennes consignes, la station le lit dans
+// `forge team status --json` (pilotStale) et laisse le geste à l'humain (`forge pilot --fresh`).
 // Une session qui ne démarre pas est un avertissement : le reste du projet tourne.
 async function pilotSession(ctx: Context, instructionsChanged: boolean): Promise<void> {
   try {
-    if ((await ensurePilot(ctx)) === "started") {
-      ctx.out(`Started the Pilot's session in ${CONTROL}.`);
-    } else if (instructionsChanged) {
-      // Dit en bloc final par la station (forge team status --json : pilotStale), pas ici.
-      markPilotInstructionsStale();
-    }
+    if (instructionsChanged) markPilotInstructionsStale();
+    const outcome = await restartPilotForUpdate(ctx);
+    if (outcome === "started") ctx.out(`Started the Pilot's session in ${CONTROL}.`);
+    else if (outcome === "restarted") ctx.out("The Pilot restarted on a new session: it reads its new instructions.");
+    else if (outcome === "gone") ctx.out("The Pilot's session is not running: the next one reads the new instructions.");
+    else if (outcome === "kept") ctx.out("The Pilot did not restart: it was still working. It keeps its old instructions until you give it a new session (forge pilot --fresh).");
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
     ctx.err(`WARNING: the Pilot's session did not start: ${e.message}`);

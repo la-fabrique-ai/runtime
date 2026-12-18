@@ -131,7 +131,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team receive init|pack|default|end <repository>   (a repository your machine pushes to: pack is what git push --receive-pack runs, default reads a branch name on stdin)
        forge team repositories   (called by forge sync and forge fetch: one JSON line)
        forge team preview start|stop   (the project's preview container: built if needed, reset to its clean state and started; or stopped)
-       forge team preview run <ticket>|--main [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)
+       forge team preview run <ticket> [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)
        forge team preview pipe <port>   (one connection to a port the running preview forwards, on stdin and stdout)
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
        forge team project-read | project-write | project-waits | repo-check <repository>…   (called by forge project; project-write and project-waits read the project on stdin)
@@ -143,7 +143,7 @@ export const TEAM_USAGE = `Usage: forge team converge
 export type TeamOptions = {
   json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>; hostMemory?: number;
   // team preview run : la base du projet plutôt qu'un ticket, et les ports du Mac.
-  main?: boolean; ports?: string;
+  ports?: string;
   // Les tests remplacent les processus suivis et la fin du terminal.
   run?: RunDeps;
   // Le chemin de /dev/kvm, que les tests fixent.

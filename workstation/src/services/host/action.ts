@@ -24,6 +24,8 @@ const LABELS: Record<string, string> = {
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
   "ticket.cancel": "Cancel the ticket",
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
+  "ticket.follow-up-accept": "Accept the QA's follow-up proposal (creates a ticket, or adds its points to the ticket it names)",
+  "ticket.follow-up-refuse": "Refuse the QA's follow-up proposal (creates nothing)",
   "ticket.retry": "Retry what is stuck",
 };
 const NO_CONFIRMATION = new Set(["ticket.retry"]);
@@ -56,10 +58,11 @@ export function labelOf(a: HostAction): string {
   }
   const template = LABELS[a.verb];
   // The sub-tasks stacked on the one to cancel are named in the question the human answers with a yes.
-  if (a.verb === "ticket.cancel-subtask" && (typeof a.params.stacked === "string" || typeof a.params.partial === "string")) {
+  if (a.verb === "ticket.cancel-subtask" && (typeof a.params.stacked === "string" || typeof a.params.partial === "string" || typeof a.params.pr === "string")) {
     const stacked = typeof a.params.stacked === "string" ? ` (${a.params.stacked} are stacked on it and go on without it)` : "";
     const partial = typeof a.params.partial === "string" ? `; ${keptCommitsText(a.params.partial.split(", "))}` : "";
-    return `Cancel sub-task ${String(a.params.subtask)}${stacked}, its executor is released${partial}`;
+    const pr = typeof a.params.pr === "string" ? ` (its pull request ${a.params.pr} leaves the stack)` : "";
+    return `Cancel sub-task ${String(a.params.subtask)}${stacked}${pr}, its executor is released${partial}`;
   }
   if (template !== undefined) return template.replace(/\{(\w+)\}/g, (_m, key: string) => String(a.params[key] ?? "?"));
   const shown = Object.entries(a.params).filter(([k]) => k !== "id").map(([k, v]) => `${k}: ${String(v)}`);

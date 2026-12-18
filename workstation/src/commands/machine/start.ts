@@ -7,7 +7,7 @@
 // pas faite renvoie à forge init.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { limaInstance, LIMA_NAME } from "../../services/install/lima.ts";
-import { consoleReady as realConsoleReady, consoleSupported, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
+import { consoleReady as realConsoleReady, consoleSupported, hasScreen as realHasScreen, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { stepsFor } from "./install.ts";
@@ -27,17 +27,19 @@ export type StartDeps = {
   startVm(ctx: Context): Promise<number>;
   teamReady(ctx: Context, host: LaptopHost): Promise<boolean>;
   teamUp(ctx: Context, host: LaptopHost): Promise<number>;
-  pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; bypassPermissions?: boolean }): Promise<number>;
+  pilot(ctx: Context, host: LaptopHost, fresh?: { fresh?: boolean; yes?: boolean; bypassPermissions?: boolean }): Promise<number>;
   // Une passe du pont du Studio, attendue quelques secondes ; une raison quand elle n'a pas eu lieu.
   studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }>;
   // forge briefs pull dans le dossier des briefs de l'hôte.
   pullBriefs(ctx: Context, host: LaptopHost): Promise<number>;
   consoleReady(): boolean;
   openConsole(): string;
+  // S'il y a un écran où ouvrir la console (Linux : DISPLAY ou WAYLAND_DISPLAY).
+  hasScreen(): boolean;
 };
 
 // `fresh`: the Pilot in a new session, as if nothing ran before (a demo, a clean start).
-export type StartOptions = { host?: string; fresh?: boolean; bypassPermissions?: boolean; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
+export type StartOptions = { host?: string; fresh?: boolean; yes?: boolean; bypassPermissions?: boolean; platform?: NodeJS.Platform; deps?: Partial<StartDeps> };
 
 const realDeps: StartDeps = {
   limaStatus: async (ctx) => (await limaInstance(ctx, LIMA_NAME))?.status ?? null,
@@ -50,6 +52,7 @@ const realDeps: StartDeps = {
   pullBriefs: (ctx, host) => cmdBriefs(ctx, ["pull"], { host: host.name }),
   consoleReady: () => realConsoleReady(),
   openConsole: () => realOpenConsole(),
+  hasScreen: () => realHasScreen(),
 };
 
 async function studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }> {
@@ -138,12 +141,19 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   // 3. Le Studio, tickets et briefs, avant que la console ne les montre.
   await syncStudio(ctx, deps, host);
 
-  // 4. Le Pilote, puis la console ouverte sur lui.
-  const code = await deps.pilot(ctx, host, { fresh: opts.fresh, bypassPermissions: opts.bypassPermissions });
+  // 4. Le Pilote, puis la console ouverte sur lui — seulement avec un écran :
+  // sans session graphique (DISPLAY/WAYLAND_DISPLAY sur Linux), launch.sh
+  // s'arrête en 1, forge ne l'annonce pas comme ouvert.
+  const code = await deps.pilot(ctx, host, { fresh: opts.fresh, yes: opts.yes, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
   if (consoleSupported(platform) && deps.consoleReady()) {
-    const log = deps.openConsole();
-    ctx.out(`Console: opening on the Pilot (the app's output: ${log}).`);
+    if (deps.hasScreen()) {
+      const log = deps.openConsole();
+      ctx.out(`Console: opening on the Pilot (the app's output: ${log}).`);
+      return 0;
+    }
+    ctx.out("Console: set up, but not opened: no graphical session (DISPLAY or WAYLAND_DISPLAY).");
+    ctx.out(`Pilot: running. Talk to it in this terminal: forge pilot --host ${host.name}.`);
     return 0;
   }
   ctx.out(`Pilot: running. Open Herdr App, machine ${machineName(host.name, "agent-control")}, terminal agent.`);

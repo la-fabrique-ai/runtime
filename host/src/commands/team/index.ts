@@ -60,8 +60,8 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if ((opts.repository !== undefined || opts.base !== undefined) && sub !== "assign") {
     throw new ForgeError(`--repository and --base only go with assign\n${TEAM_USAGE}`);
   }
-  if ((opts.main || opts.ports !== undefined) && sub !== "preview") {
-    throw new ForgeError(`--main and --ports only go with preview run: forge team preview run --main\n${TEAM_USAGE}`);
+  if (opts.ports !== undefined && sub !== "preview") {
+    throw new ForgeError(`--ports only goes with preview run: forge team preview run T-24 --ports 3000=49213\n${TEAM_USAGE}`);
   }
   if (opts.force && sub !== "remove") throw new ForgeError(`--force only goes with remove: forge team remove <executor> --force\n${TEAM_USAGE}`);
   // forge project : avec ou sans projet, une ligne JSON.
@@ -87,7 +87,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "sync": return sync(ctx, p, a);
     case "assign": return assignCommand(ctx, cfg, p, a, b, opts);
     case "release": return releaseCommand(ctx, p, a);
-    case "pause": return pauseCommand(ctx, p, a);
+    case "pause": return pauseCommand(ctx, cfg, p, a);
     case "resume": return resumeCommand(ctx, cfg, p, a);
     case "remove": return removeCommand(ctx, p, a, opts.force === true);
     case "for-repo": return forRepo(ctx, p, a);

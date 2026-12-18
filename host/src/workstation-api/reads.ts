@@ -17,9 +17,10 @@ import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
-import { fixesWait, pendingReviews } from "../../../shared/src/ticket/deposit.ts";
+import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
+import { followUpOf, withTargetTitle } from "../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf, reviewOf } from "../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
@@ -37,7 +38,55 @@ import { readControl } from "./control.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
-import { pausedFor } from "../container-api/pause-marks.ts";
+import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
+import type { PauseLine, PauseState } from "../../../shared/src/workstation-api/results.ts";
+
+// La pause d'un exécuteur, faite ou demandée ; null sans marque.
+export function pauseOf(config: Record<string, string> | undefined): PauseState | null {
+  const done = readPaused(config?.[PAUSED_KEY]);
+  if (done !== null) return { state: "paused", by: done.by, since: done.at };
+  const asked = readDrain(config?.[DRAIN_KEY]);
+  return asked === null ? null : { state: "pausing", by: asked.by, since: asked.at };
+}
+
+// Les missions qui attendent derrière une pause, par ticket : sur sa ligne, le ticket dit que rien n'avance.
+export function pauseLines(members: ProjectMemberStatus[]): Map<string, PauseLine[]> {
+  const by = new Map<string, PauseLine[]>();
+  for (const m of members) {
+    if (m.pause?.state !== "paused" || m.mission === null) continue;
+    const line: PauseLine = { executor: m.name, subtask: m.mission.subtask, by: m.pause.by, since: m.pause.since };
+    by.set(m.mission.ticket, [...(by.get(m.mission.ticket) ?? []), line]);
+  }
+  return by;
+}
+
+// Une pause de preview qui dure trop : un preview oublié ouvert garde des exécuteurs arrêtés et leurs missions en attente. La durée
+// est celle du constructeur (2 h) ; la pause n'est jamais levée de force, le problème dit les missions qui attendent.
+export const PREVIEW_PAUSE_LONG_MS = 2 * 3_600_000;
+
+// Une marque `pausing` qui dure : un Ctrl-C ou une longue attente l'a laissée, l'exécuteur ne reçoit plus de mission et rien ne la lève.
+export const PAUSING_LONG_MS = 3_600_000;
+
+export function pauseProblems(members: ProjectMemberStatus[], now: Date = new Date()): string[] {
+  const lines: string[] = [];
+  for (const m of members) {
+    if (m.pause?.state === "pausing") {
+      const waited = now.getTime() - Date.parse(m.pause.since);
+      if (!(waited > PAUSING_LONG_MS)) continue;
+      const holds = m.mission === null ? "it holds no mission" : `${m.mission.subtask} (${m.mission.ticket}) waits`;
+      lines.push(`${m.name} has been marked for a pause by ${m.pause.by === "human" ? "the human" : "a preview"} for ${Math.floor(waited / 3_600_000)} h ` +
+        `(since ${m.pause.since}) and is not paused: it gets no mission, ${holds}; forge team resume ${m.name} cancels the mark`);
+      continue;
+    }
+    if (m.pause?.state !== "paused" || m.pause.by !== "preview") continue;
+    const age = now.getTime() - Date.parse(m.pause.since);
+    if (!(age > PREVIEW_PAUSE_LONG_MS)) continue;
+    const waits = m.mission === null ? "no mission waits" : `${m.mission.subtask} (${m.mission.ticket}) waits`;
+    lines.push(`${m.name} has been paused by a preview for ${Math.floor(age / 3_600_000)} h (since ${m.pause.since}): ${waits}; ` +
+      `stop the preview, or forge team resume ${m.name}`);
+  }
+  return lines;
+}
 
 export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSION_KEY]);
 
@@ -47,6 +96,10 @@ export const heldMission = (i: Instance | undefined) => readHeld(i?.config[MISSI
 export async function memberStatuses(
   ctx: Context, p: ProjectConfig, warn: ((line: string) => void) | null,
   label: (m: ProjectMember, held: HeldMission | null | "unreadable") => string = () => "",
+  // `marks` : rien n'entre dans une instance, tout vient de la liste d'Incus et des marques de l'hôte (la pause,
+  // la mission tenue) ; la session et l'orchestrateur restent « inconnus ». La liste des tickets se rafraîchit sans
+  // dépendre d'un `incus exec` par membre.
+  opts: { marks?: boolean } = {},
 ): Promise<{ members: ProjectMemberStatus[]; rows: string[][]; controlUp: boolean }> {
   const instances = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
   // Chaque membre se lit pour lui-même (session, orchestrateur, clones) : ils partent ensemble, et les avertissements
@@ -58,7 +111,7 @@ export async function memberStatuses(
     const held = m.kind === "executor" ? heldMission(inst) : null;
     if (held === "unreadable") warn2(`WARNING: ${m.name} has an unreadable ${MISSION_KEY}: release it.`);
     const paused = m.kind === "executor" && pausedFor(inst?.config, held !== null && held !== "unreadable", inst?.status === "Running");
-    const session = paused ? "paused" : inst?.status === "Running" ? await sessionState(ctx, m.name) : "none";
+    const session = paused ? "paused" : inst?.status !== "Running" ? "none" : opts.marks ? "unknown" : await sessionState(ctx, m.name);
     // L'agent attend à son écran (l'écran de confiance de Claude Code, une
     // question) : la mission n'avance plus sans l'humain.
     if (m.kind === "executor" && held !== null && held !== "unreadable" && session === "blocked") {
@@ -78,15 +131,18 @@ export async function memberStatuses(
     const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
     let text = label(m, held);
     if (m.kind === "control") {
-      row.orchestrator = inst?.status === "Running" ? await orchestratorState(ctx, m.name) : "inactive";
+      row.orchestrator = inst?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, m.name);
       text = `orchestrator ${row.orchestrator}`;
     }
     // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.
     const vm = inst?.type === "virtual-machine";
     const waits = inst?.config[RESTART_KEY];
     if (vm) row.vm = true;
+    const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
+    if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
+    if (pause !== null) text = `${text}; ${pauseText(pause)}`;
     // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
     const failed = inst?.config[RESTART_FAILED_KEY];
     if (failed !== undefined) {
@@ -100,6 +156,12 @@ export async function memberStatuses(
   const rows: string[][] = reads.map((r) => r.line);
   if (warn !== null) for (const r of reads) for (const line of r.warnings) warn(line);
   return { members, rows, controlUp: instances.get(CONTROL)?.status === "Running" };
+}
+
+export function pauseText(p: PauseState): string {
+  const who = p.by === "human" ? "the human" : "a preview";
+  return `${p.state === "paused" ? "paused" : "waits to be paused"} by ${who} since ${p.since}` +
+    (p.by === "human" ? `: forge team resume restarts it` : `: the host resumes it when the preview is gone`);
 }
 
 // `status` : celui de `forge team status --json --quick`.
@@ -120,12 +182,16 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   for (const w of wanted) if (w.tip) (asked.get(w.tip.mirror) ?? asked.set(w.tip.mirror, new Set()).get(w.tip.mirror)!).add(w.tip.ref);
   const tips = new Map<string, Map<string, string>>();
   await Promise.all([...asked].map(async ([mirror, refs]) => { tips.set(mirror, await mirrorTips(ctx, mirror, [...refs])); }));
+  // Une annotation : si la lecture des exécuteurs échoue, la liste des tickets se lit quand même.
+  const seen = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => r.members, () => []);
+  const pauses = pauseLines(seen);
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
-    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state) };
+    const paused = pauses.get(String(line.id));
+    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...problems] };
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...pauseProblems(seen), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;
@@ -227,6 +293,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
   // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
   const runs = reply.runs ?? [];
+  // Le titre du ticket où la proposition de la QA ajoute ses points : l'humain décide en le voyant, pas en lisant un numéro.
+  const proposal = followUpOf(comments);
+  const followUp = proposal === null || proposal.addTo === null ? proposal : withTargetTitle(proposal, await titleOf(ctx, proposal.addTo));
   return {
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
@@ -237,6 +306,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     heldReason: heldReason(tk, comments),
     // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.
     pendingFixes: pendingReviews(comments).map((r) => ({ review: r.id, wait: pendingWait, fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
+    // Les revues refusées que l'humain n'a ni redéposées ni écartées (T-45), avec la raison du refus.
+    refusedFixes: pendingWait === "closed" ? [] : refusedReviews(comments).map((r) => ({ review: r.id, reason: r.refused ?? "", fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     awaits, waitingSince,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
@@ -264,9 +335,21 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
     reviewReport: reviewOf(comments),
     prProposals: proposalsOf(comments),
+    // La proposition de ticket de suite de la QA et ce que l'humain en a fait (T-52) ; null sans proposition.
+    followUp,
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
     preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
   };
+}
+
+// Le titre d'un ticket, ou null s'il ne se lit pas (supprimé, contrôle injoignable) : un titre manquant ne fait pas échouer la lecture.
+async function titleOf(ctx: Context, id: string): Promise<string | null> {
+  try {
+    const t = (await readControl(ctx, ["forge-team", "ticket", id, "--json"])) as { ticket?: { title?: unknown } };
+    return typeof t.ticket?.title === "string" ? t.ticket.title : null;
+  } catch {
+    return null;
+  }
 }
 
 // `ticket.revision` : une version entière (lot 4, §7).

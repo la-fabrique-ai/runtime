@@ -24,7 +24,7 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -32,17 +32,19 @@ import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, REVIEW_COMMENT_MAX, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
-import { awaitsAndSince, awaitsOf, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
+import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
+import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText as followUpRefusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -126,6 +128,10 @@ const HUMAN_VERBS: VerbSet = {
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
+  // La proposition de ticket de suite de la QA (T-52) : l'humain l'accepte (en la modifiant s'il veut) ou la refuse.
+  // Jamais le Pilote : un texte d'agent ne devient un ticket que par ce geste. `proposal` : le commentaire vu.
+  "follow-up-accept": { need: ["id", "proposal"], may: ["title", "text", "priority", "by"] },
+  "follow-up-refuse": { need: ["id", "proposal"], may: ["by"] },
   // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
   new: { need: ["title", "text", "gesture", "repository"], may: ["base", "by"] },
 };
@@ -150,6 +156,8 @@ const VERBS: VerbSet = {
   "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
+  // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain.
+  "discard-fixes": { need: ["id", "review"] },
   "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
   priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
@@ -175,9 +183,7 @@ const HOST_REQUEST_MAX = 2_097_152;
 const TICKETS_MAX = 50;
 const BRIEFS_MAX = 50;
 const STACK_MAX = 50;
-const FIXES_MAX = 20;
-const REVIEW_MAX = 262_144;
-const TITLE_MAX = 200;
+const TITLE_MAX = TICKET_TITLE_MAX;
 
 const NO_PRIORITY = "the ticket manager's adapter does not take priority changes: change the priority in the ticket manager itself";
 
@@ -498,7 +504,7 @@ async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: str
     const head = q.text.split("\n", 1)[0] ?? "";
     const id = removed.find((x) => head === `[forge wait] cancelled ${x}`);
     if (id === undefined || q.subtask === null) continue;
-    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n` });
+    await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n`, by: FORGE_ANSWERER });
   }
 }
 
@@ -532,6 +538,13 @@ async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
     d.log(`replace ${ticket.id}: ${first.id} is in-dev, not rebased`);
     return;
   }
+  // La note d'abord, comme `sendBack` (tick.ts) : le garde contre un retour en human-review sans QA
+  // lit cette note (`replacedSinceVerdict`), pas le passage, que `openRunOf` laisse manquer quand
+  // il ne peut pas s'écrire. Une note qui ne s'écrit pas laisse la sous-tâche où elle est.
+  await tickets.addComment({
+    ticket: ticket.id, author: "orchestrator", kind: "note", subtask: first.id,
+    text: `[forge rebase] ${first.id} goes to an agent: its base changed (an awaited ticket was cancelled), then QA again.\n`,
+  });
   await tickets.setSubtaskStatus({ id: first.id, status: "ready", reason: "rebase" });
   if (ticket.status !== "dev") await tickets.setTicketStatus({ id: ticket.id, status: "dev" });
   d.log(`replace ${ticket.id}: ${first.id} to rebase onto its new base`);
@@ -655,7 +668,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, proofsLeft: 0, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -676,7 +689,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), proofsLeft: proofsLeft(comments).length, heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -733,7 +746,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const p = prepOf[i]!;
           let awaits = awaitsOf(t.status, waiting[i]!, more[i]!.held);
           let since = waitingSince(awaits, open[i]!, comments);
-          if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, p.requests, p.revisions, comments));
+          // Les demandes d'une sous-tâche annulée n'attendent plus (T-55) : la lecture du ticket préparé les écarte aussi.
+          if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, askedByLive(subsOf.get(t.id) ?? [], p.requests), p.revisions, comments));
           return {
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
@@ -834,12 +848,25 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isChecksRequest(r))) {
         throw new ChannelError(`answer-request: request ${req.request} asks for required checks: only the human answers it (Dispense)`);
       }
+      // La question de forge sur une sous-tâche sans objet : la réponse de l'humain compte vers la borne de deux, pas celle du Pilote.
+      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isNoObjectAsk(r))) {
+        throw new ChannelError(`answer-request: request ${req.request} is forge's question about a sub-task returned as having no object: only the human answers it`);
+      }
       await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
       d.log(`answer-request ${id}: request ${req.request}`);
       return { ok: true };
     }
     case "create-fixes":
       return createFixes(d, ticketId(req.id), req.fixes);
+    case "discard-fixes": {
+      const id = ticketId(req.id);
+      if (typeof req.review !== "string" || !/^[^\s:]{1,64}$/.test(req.review)) throw new ChannelError("discard-fixes: review must be a review id");
+      const standing = refusedReviews((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === req.review);
+      if (standing === undefined) throw new ChannelError(`discard-fixes: ${id} has no refused review ${req.review} to discard`, "refused");
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: discardedText(standing.id) });
+      d.log(`discard-fixes ${id}: review ${standing.id}`);
+      return { ok: true };
+    }
     case "create-ticket": {
       const from = await tickets.getTicket({ id: ticketId(req.from) });
       const title = req.title;
@@ -917,6 +944,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       if (!isSeq(req.request)) throw new ChannelError("answer: request must be a request number");
       const by = label(req.by, "answer");
+      if (by === FORGE_ANSWERER) throw new ChannelError(`answer: ${FORGE_ANSWERER} is the name forge answers under`);
       const asked = (await tickets.listRequests({ ticket: id })).find((r) => r.id === req.request);
       if (asked !== undefined && asked.subtask === null) return answerQuestion(d, id, asked, req, by);
       // Le canal tranche, pas la phrase de la base : un client lit le code.
@@ -1014,6 +1042,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "new":
       return newTicket(d, req);
+    case "follow-up-accept":
+      return acceptFollowUp(d, ticketId(req.id), req);
+    case "follow-up-refuse":
+      return refuseFollowUp(d, ticketId(req.id), req);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -1138,6 +1170,10 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     throw new ChannelError(`cancel-subtask: ${dependents.map((x) => x.id).join(", ")} ${dependents.length === 1 ? "is" : "are"} stacked on ${s.id}; ` +
       "send confirm once you have seen them: they go on without it", "refused");
   }
+  // Une sous-tâche livrée a une pull request : l'annuler la sort de la pile sans la fermer (T-55).
+  if (s.status !== "cancelled" && s.pr !== null && req.confirm !== true) {
+    throw new ChannelError(`cancel-subtask: ${s.id} has a pull request (${s.pr}); send confirm once you have seen it: it leaves the stack`, "refused");
+  }
   // Le dernier travail vivant du ticket : sans lui, rien ne le ferait avancer. Ce geste-là est `ticket.cancel`.
   // Ses correctifs sortent avec elle (`live`) : on compte ce qui reste une fois elle annulée.
   if (s.status !== "cancelled" && live(subtasks.map((x) => (x.id === s.id ? { ...x, status: "cancelled" as const } : x))).length === 0) {
@@ -1159,7 +1195,14 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     }
     // Un correctif commencé (celui qu'on annule, ou ceux qui sortent avec leur cible) a déjà pu laisser des commits
     // sur la branche corrigée : le ticket le dit (note de l'orchestrateur, hors de la raison de l'humain), une fois.
-    const started = subtasks.filter((x) => x.kind === "fix" && x.status === "in-dev" && fixesOf.has(x.id)).map((x) => x.id);
+    // Un correctif rendu par `ask`, ou libéré pour silence (remis `ready`), a copié ses commits dans le miroir d'équipe : il compte aussi (T-55).
+    let asked = new Set<string>();
+    try {
+      asked = new Set((await tickets.listRuns({ ticket: id })).filter((r) => r.outcome === "asked" || r.outcome === "released").map((r) => r.subtask));
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+    }
+    const started = subtasks.filter((x) => x.kind === "fix" && fixesOf.has(x.id) && (x.status === "in-dev" || (x.status === "ready" && asked.has(x.id)))).map((x) => x.id);
     if (started.length > 0 && !comments.some((c) => c.text.startsWith(`${KEPT_COMMITS_MARK} ${s.id}\n`))) {
       await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", subtask: s.id, text: `${KEPT_COMMITS_MARK} ${s.id}\n\n${keptCommitsText(started)}` });
     }
@@ -1441,21 +1484,22 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   });
   // Écrite dans le ticket avant tout le reste ; la même liste déposée et pas encore créée est reprise.
   const body = JSON.stringify(items);
-  // Le commentaire de la revue porte tous les textes : un plafond pour l'ensemble, pas seulement pour chacun.
-  if (Buffer.byteLength(body, "utf8") > REVIEW_MAX) throw new ChannelError(`create-fixes: the fixes together are longer than ${REVIEW_MAX} bytes`);
+  // Une seule borne de taille, celle du dépôt partagé avec applyReview : la liste, les titres, les textes
+  // et le commentaire écrit (son en-tête compris).
+  const tooBig = reviewBoundsError(items);
+  if (tooBig !== null) throw new ChannelError(`create-fixes: ${tooBig}`);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
-  let review = known.find((r) => r.created === null && JSON.stringify(r.fixes) === body);
+  let review = known.find((r) => r.created === null && !r.refused && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
     const written = receivedText(items);
-    const size = Buffer.byteLength(written, "utf8");
-    if (size > REVIEW_COMMENT_MAX) {
-      throw new ChannelError(`create-fixes: the review is ${size} bytes once written in the ticket, at most ${REVIEW_COMMENT_MAX}: send fewer or shorter fixes`);
-    }
     const c = await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: written });
     // Un adaptateur qui ne garde pas le commentaire tel quel perd la revue : on le dit
     // au lieu de répondre `pending` (docs/connector.md).
     const back = reviewsOf((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === c.id);
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
+      // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas. Si la
+      // marque échoue, l'échec remonte (la note reste en attente, rien n'est créé par ce canal).
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };
@@ -1585,6 +1629,106 @@ async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   });
   d.log(`new ${t.id}: ${req.repository} on ${checked}`);
   return reply(t.id, false);
+}
+
+// La proposition que le geste vise : la dernière du ticket, celle que l'humain a vue (`stale` sinon).
+async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string) {
+  const f = followUpOf((await tickets.listComments({ ticket: id })).comments);
+  if (typeof req.proposal !== "string") throw new ChannelError(`${verb}: proposal must be a comment id`);
+  if (f === null) throw new ChannelError(`${id} has no follow-up proposal`, "not-found");
+  if (f.comment !== req.proposal) throw new ChannelError(`${verb}: ${req.proposal} is not the last proposal of ${id} (${f.comment}): read it again`, "stale");
+  return f;
+}
+
+// `follow-up-accept` (T-52) : seul l'humain crée ce ticket. Une proposition qui nomme un ticket pas
+// commencé et d'un dépôt du ticket d'origine (`addTo`) y ajoute ses points en note, d'un auteur qui dit « proposition de QA acceptée » (jamais l'humain) ; sinon un ticket `todo` naît, du dépôt du ticket
+// d'origine et qui part de lui (il l'attend, comme un ticket de suite fait à la main). Rejoué, le ticket
+// du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
+// ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
+// la note `accepted` vient en dernier.
+async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const by = label(req.by, "follow-up-accept");
+  const f = await proposalOf(tickets, id, req, "follow-up-accept");
+  if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
+  if (f.state === "withdrawn") throw new ChannelError(`${id}: the QA withdrew the proposal (its points are settled): nothing is created from it`, "refused");
+  if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
+  const gesture = `fu-${id}-${f.comment}`;
+  const title = req.title === undefined ? titleLine(f.title) : req.title;
+  if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
+    throw new ChannelError(`follow-up-accept: title must be one line of at most ${TITLE_MAX} bytes`);
+  }
+  const priority = req.priority === undefined ? (f.priority ?? 0) as Priority : priorityOf(req.priority, "follow-up-accept");
+  const body = req.text === undefined ? followUpDescription(id, f) : text(req.text, "follow-up-accept: text");
+  const origin = await tickets.getTicket({ id });
+  let target: string;
+  if (f.addTo !== null) {
+    const t = await tickets.getTicket({ id: f.addTo });
+    if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
+      throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
+    }
+    // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
+    // dépôt n'a rien qui dise où les points vont : refusé.
+    const mine = origin.repositories.map((r) => r.name);
+    if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
+    if (!t.repositories.every((r) => mine.includes(r.name))) {
+      throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
+    }
+    const { comments } = await tickets.listComments({ ticket: t.id });
+    if (!comments.some((c) => c.gesture === gesture)) {
+      await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
+    }
+    target = t.id;
+  } else {
+    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
+    // Un ticket retrouvé d'une autre origine (une clé posée à la main) n'est jamais pris pour le sien.
+    // Sans dépendance, il vient d'être créé et l'écriture de sa dépendance a été interrompue : on la reprend.
+    if (mine !== undefined && (mine.dependsOn ?? []).length > 0 && !(mine.dependsOn ?? []).includes(id)) {
+      throw new ChannelError(`${mine.id} carries the gesture ${gesture} but does not wait for ${id}: it is not made from this proposal`, "refused");
+    }
+    if (mine === undefined) await checkNewDepends(d, [id], "follow-up-accept");
+    const t = mine ?? await tickets.createTicket({
+      title, description: body, priority, repositories: origin.repositories, gesture, ...given(by),
+    });
+    await writeDependsOn(d, t.id, [id], "follow-up-accept", true);
+    target = t.id;
+  }
+  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
+  d.log(`follow-up-accept ${id}: ${target}`);
+  return { ok: true, already: false, created: target, phase: null, wake: false };
+}
+
+// Une acceptation interrompue entre la création du ticket (ou la note d'ajout) et sa note `accepted` laisse la
+// proposition en attente alors que son ticket existe. Avant d'écrire une autre proposition (dans le couloir du
+// ticket), la note manquante est écrite : sinon la nouvelle, acceptée, créerait un second ticket des mêmes points.
+export async function settleAcceptance(tickets: Connector, id: string): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket: id });
+  const f = followUpOf(comments);
+  if (f === null || f.state !== "pending") return;
+  const gesture = `fu-${id}-${f.comment}`;
+  let target: string | null = null;
+  if (f.addTo !== null) {
+    const t = await tickets.getTicket({ id: f.addTo }).catch(() => null);
+    if (t !== null && (await tickets.listComments({ ticket: t.id })).comments.some((c) => c.gesture === gesture)) target = t.id;
+  } else {
+    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture && ((t.dependsOn ?? []).length === 0 || (t.dependsOn ?? []).includes(id)));
+    // Créé, sa dépendance pas encore écrite : elle l'est avant la note (le ticket de suite attend son origine).
+    if (mine !== undefined && (mine.dependsOn ?? []).length === 0) await tickets.setTicketDependsOn?.({ id: mine.id, dependsOn: [id] });
+    target = mine?.id ?? null;
+  }
+  if (target !== null) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
+}
+
+// `follow-up-refuse` : rien n'est créé ; les points restent lisibles dans le rapport.
+async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  label(req.by, "follow-up-refuse");
+  const f = await proposalOf(tickets, id, req, "follow-up-refuse");
+  if (f.state === "accepted") throw new ChannelError(`${id}: the proposal was accepted (${f.ticket}): cancel that ticket instead`, "refused");
+  if (f.state === "refused" || f.state === "withdrawn") return { ok: true, already: true, created: null, phase: null, wake: false };
+  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: followUpRefusedText(f.comment) });
+  d.log(`follow-up-refuse ${id}`);
+  return { ok: true, already: false, created: null, phase: null, wake: false };
 }
 
 // `prepare` : un ticket `todo` passe `spec` avec une préparation en `interview`.
@@ -1809,6 +1953,8 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
+    // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
+    qaPoints: comments.filter(isAddedNote).map(said),
     questions: questions.map((q) => ({
       id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
     })),
@@ -1884,7 +2030,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
 // lisent puis réécrivent.
 const lanes = new Map<string, Promise<void>>();
 const NEW_LANE = " new";
-async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(key: string | null, fn: () => Promise<T>): Promise<T> {
   if (key === null) return fn();
   const before = lanes.get(key) ?? Promise.resolve();
   let release!: () => void;

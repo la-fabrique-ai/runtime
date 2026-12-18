@@ -10,8 +10,8 @@ import type { MissionDetail, QaRun, Question, Request, Stage, TicketRun } from "
 // the real view with a fake engine, a fake shared store and a record of every `hc` call.
 const STAND_IN = "export class View {}; const H = (globalThis.__herdr ??= {});"
   + " const none = (name) => (...args) => { if (H[name]) return H[name](...args); throw new Error('not in Herdr App'); };"
-  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), settings = none('settings'), window = none('window'), checking = () => !globalThis.consoleStarts;"
-  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = {}, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = {}, ScrollHandle = { get new() { return H.scrollHandleNew; } }, Scrollbar = { horizontal: (...args) => none('div')(...args) }, Popover = { new: (...args) => none('popover')(...args) };";
+  + " export const div = none('div'), svg = none('svg'), v_flex = none('v_flex'), h_flex = none('h_flex'), exec = none('exec'), notify = none('notify'), props = none('props'), run = none('run'), terminals = none('terminals'), pickFolder = none('pickFolder'), layout = none('layout'), nextCommand = none('nextCommand'), setShared = none('setShared'), shared = none('shared'), hc = none('hc'), home = none('home'), openOverlay = none('openOverlay'), closeOverlay = none('closeOverlay'), appHome = none('appHome'), readTextFile = none('readTextFile'), writeTextFile = none('writeTextFile'), settings = none('settings'), window = none('window'), checking = () => !globalThis.consoleStarts;"
+  + " export const TextView = { markdown: (...args) => none('markdown')(...args) }, Input = { new: (...args) => none('input')(...args) }, InputState = { new: (o = {}) => { let v = o.value ?? ''; return { value: () => v, set_value: (x) => { v = x; } }; } }, Textarea = { new: (...args) => none('input')(...args) }, TextareaState = { new: (o = {}) => { let v = o.value ?? ''; return { value: () => v, set_value: (x) => { v = x; } }; } }, ScrollHandle = { get new() { return H.scrollHandleNew; } }, Scrollbar = { horizontal: (...args) => none('div')(...args) }, Popover = { new: (...args) => none('popover')(...args) };";
 registerHooks({
   resolve(specifier, context, next) {
     if (["gpui-kit", "gpui-base", "herdr"].includes(specifier)) return { url: `data:text/javascript,${encodeURIComponent(STAND_IN)}`, shortCircuit: true };
@@ -312,7 +312,7 @@ test("no delay of the screen is under what the engine may take for the action, t
     "requests.answer": answer, "questions.reply": answer, "questions.validate": answer,
     "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"),
     "pilot.messages": c("pilot.messages"), "pilot.send": c("pilot.send"), "agents.restartPilot": c("pilot.start"),
-    "agents.read": c("agents.read"), "agents.set": c("agents.write"), "launch.read": c("launch.read"), "launch.write": c("launch.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
+    "agents.read": c("agents.read"), "agents.set": c("agents.write"), "launch.read": c("launch.read"), "launch.write": c("launch.write"), "preview-env.read": c("preview-env.read"), "preview-env.write": c("preview-env.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
   };
   for (const [action, max] of Object.entries(engine)) {
     assert.ok(engineTimeout(action) > max, `${action}: the screen waits ${engineTimeout(action)} ms, the engine may take ${max}`);
@@ -4573,6 +4573,7 @@ test("a write's success may carry the runtime's warnings (a Pilot not told): it 
 
 // ---- the Inbox and the servers' rail ----------------------------------------
 const inboxRules = await import(screen) as any;
+inboxRules.useOneShotEngine(); // these journeys play their own engine, one action per call
 
 test("the Inbox lists the tickets forge says wait for the human and those a problem stops, the most blocking first", () => {
   const { inboxItems, waitLabel } = inboxRules;
@@ -5582,6 +5583,29 @@ const LAUNCH: LaunchList = {
   services: [{ name: "Web", dir: "apps/web", run: "pnpm dev", url: "http://localhost:3000/" }, { name: "Mailpit", run: "mailpit", ports: [8025, 1025] }],
 };
 
+// The project's two repositories, as host.size reads them, and an engine that answers the Prévisualisation tab: the list of
+// each repository and its variables (none), `more` answering first for what a test watches.
+const REPOSITORIES = ["web", "api"].map((name) => ({ name, repo: `o/${name}`, base: null, readable: true, deployKey: false }));
+const SIZE = { executors: { count: 1, memory: null, cpu: null, kind: null, disk: null }, control: { memory: null }, vm: false, repositories: REPOSITORIES, packages: [] };
+const previewEngine = (more?: (action: string, payload: any) => unknown) => (action: string, payload: any) => {
+  const own = more?.(action, payload);
+  if (own !== undefined) return own;
+  if (action === "host.size") return { data: SIZE };
+  if (action === "launch.read") return { data: { repository: payload.repository, launch: LAUNCH } };
+  if (action === "preview-env.read") return { data: { repository: payload.repository, env: null, ignored: {} } };
+  return new Promise(() => {});
+};
+// The Prévisualisation tab on screen, its repositories, list and variables read.
+const previewOpen = async (h: ReturnType<typeof harness>, more?: (action: string, payload: any) => unknown) => {
+  h.state.engine = previewEngine(more);
+  const page = h.view({ part: "page" }) as any;
+  page.page = "settings";
+  page.project = "forge-a";
+  h.act(page, () => page.readPreview("forge-a", h.cx));
+  for (let i = 0; i < 4; i++) await flush();
+  return page;
+};
+
 // What the page sends is the list the host's schema reads (launch.write): the fields of a list give it back as it was.
 test("the launch list's fields give the list the host reads: empty lines dropped, empty fields left out, ports as numbers", () => {
   assert.deepEqual(launchOfForm(formOfLaunch(LAUNCH)), { launch: LAUNCH });
@@ -5607,92 +5631,156 @@ test("a line of the launch list without its name, its command or with a port out
 });
 
 // Removing the list greys Voir for the whole team: the first click asks, Annuler writes nothing.
-test("removing the launch list asks first: Annuler writes nothing, Supprimer writes null", async () => {
+test("removing the launch list asks first: Annuler writes nothing, Supprimer writes null, for the repository shown", async () => {
   const h = harness();
   const sent: unknown[] = [];
-  h.state.engine = (action: string, payload: any) => {
-    if (action === "launch.read") return { data: { launch: LAUNCH } };
-    if (action === "launch.write") { sent.push(payload); return { data: { launch: null } }; }
-    return new Promise(() => {});
-  };
-  const page = h.view({ part: "page" }) as any;
-  page.page = "settings";
-  page.project = "forge-a";
-  h.act(page, () => page.readLaunch("forge-a", h.cx));
-  await flush();
+  const page = await previewOpen(h, (action, payload) => action === "launch.write" ? (sent.push(payload), { data: { repository: payload.repository, launch: null } }) : undefined);
   await h.click(page, "launch-remove");
   assert.deepEqual(sent, []);
   await h.click(page, "launch-remove-no");
   assert.deepEqual(sent, []);
-  assert.deepEqual(page.launchBy.get("forge-a").list, LAUNCH);
+  assert.deepEqual(page.launchBy.get("forge-a\nweb").list, LAUNCH);
   await h.click(page, "launch-remove");
   await h.click(page, "launch-remove-yes");
-  assert.deepEqual(sent, [{ host: "forge-a", launch: null }]);
-  assert.equal(page.launchBy.get("forge-a").list, null);
+  assert.deepEqual(sent, [{ host: "forge-a", repository: "web", launch: null }]);
+  assert.equal(page.launchBy.get("forge-a\nweb").list, null);
+  assert.deepEqual(page.launchBy.get("forge-a\napi"), undefined); // the other repository's list is never read nor touched
+});
+
+// ---------------------------------------------------------------- the preview's variables, repository by repository
+
+const envRules = rest as unknown as {
+  parseDotenv: (text: string) => { vars: { name: string; value: string }[]; skipped: number };
+  mergeVars: (rows: { name: string; value: string }[], pasted: { name: string; value: string }[]) => { name: string; value: string }[];
+  envOfForm: (form: unknown) => { env: unknown } | { error: string };
+  unignoredPlaces: (env: unknown, ignored: Record<string, boolean>) => string[];
+  previewState: (detail: unknown) => string;
+};
+
+// Raison 1 and 7: a pasted `.env` gives variables as text, never read into anything else; what the fields say is what is sent.
+test("a pasted .env gives its variables as text: quotes and export dropped, $() and $NAME left alone, a line that is no variable counted", () => {
+  const { vars, skipped } = envRules.parseDotenv("# a comment\nexport A=1\nB=\"x y\"\nC='${FORGE_PREVIEW_URL_4000}'\nD=$(id) $HOME\nE=v # c\nF=\"q\" # c\nnot a variable\n1BAD=2\n\n");
+  assert.deepEqual(vars, [{ name: "A", value: "1" }, { name: "B", value: "x y" }, { name: "C", value: "${FORGE_PREVIEW_URL_4000}" }, { name: "D", value: "$(id) $HOME" }, { name: "E", value: "v" }, { name: "F", value: "q" }]);
+  assert.equal(skipped, 2);
+  assert.deepEqual(envRules.mergeVars([{ name: "A", value: "old" }, { name: "", value: "" }], [{ name: "A", value: "new" }, { name: "Z", value: "1" }]), [{ name: "A", value: "new" }, { name: "Z", value: "1" }]);
+});
+
+test("the variables the fields say: empty lines dropped, nothing at all is null, a value without a name or a file without a place is refused", () => {
+  const row = (name: string, value: string) => ({ name, value });
+  assert.deepEqual(envRules.envOfForm({ files: [{ path: " apps/api/.env ", vars: [row("A", " 1 "), row("", "")] }], vars: [row("B", "2")] }),
+    { env: { files: [{ path: "apps/api/.env", vars: [{ name: "A", value: " 1 " }] }], vars: [{ name: "B", value: "2" }] } });
+  assert.deepEqual(envRules.envOfForm({ files: [{ path: "", vars: [row("", "")] }], vars: [row("", "")] }), { env: null });
+  for (const bad of [{ files: [], vars: [row("", "x")] }, { files: [], vars: [row("A", "1"), row("A", "2")] }, { files: [{ path: "", vars: [row("A", "1")] }], vars: [] },
+    { files: [], vars: [row("1A", "x")] }, { files: [{ path: "a/.env", vars: [] }, { path: "a/.env", vars: [] }], vars: [] }]) {
+    assert.ok("error" in envRules.envOfForm(bad), JSON.stringify(bad));
+  }
+});
+
+// Raison 3: the screen's state after an addition, a paste and a removal, and what a save sends.
+test("adding a file, a line, pasting a .env and removing a line change the draft, and Enregistrer sends what the fields say for the repository shown", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  const page = await previewOpen(h, (action, payload) => action === "preview-env.write" ? (sent.push(payload), { data: { repository: payload.repository, env: payload.env, ignored: {} } }) : undefined);
+  await h.click(page, "env-write");
+  assert.deepEqual(page.envFormOf(page.envEdit), { files: [], vars: [] });
+  await h.click(page, "env-add-file");
+  const file = page.envEdit.files[0];
+  file.path.set_value("apps/api/.env");
+  await h.click(page, "env-edit-file-0-add");
+  file.vars[0].name.set_value("PORT");
+  file.vars[0].value.set_value("4000");
+  file.paste.set_value("export API_URL=\"${FORGE_PREVIEW_URL_4000}\"\nPORT=5000\nnot a variable\n");
+  await h.click(page, "env-edit-file-0-paste-go");
+  assert.deepEqual(page.envFormOf(page.envEdit).files[0].vars, [{ name: "PORT", value: "5000" }, { name: "API_URL", value: "${FORGE_PREVIEW_URL_4000}" }]);
+  assert.equal(file.paste.value(), "");
+  assert.notEqual(page.envEdit.error, ""); // the line that was no variable is said
+  await h.click(page, "env-edit-file-0-var-0-remove");
+  assert.deepEqual(page.envFormOf(page.envEdit).files[0].vars, [{ name: "API_URL", value: "${FORGE_PREVIEW_URL_4000}" }]);
+  await h.click(page, "env-edit-free-add");
+  page.envEdit.vars[0].name.set_value("MODE");
+  page.envEdit.vars[0].value.set_value("test");
+  await h.click(page, "env-save");
+  assert.deepEqual(sent, [{ host: "forge-a", repository: "web", env: { files: [{ path: "apps/api/.env", vars: [{ name: "API_URL", value: "${FORGE_PREVIEW_URL_4000}" }] }], vars: [{ name: "MODE", value: "test" }] } }]);
+  assert.equal(page.envEdit, null);
+  assert.equal(page.envBy.get("forge-a\nweb").env.vars[0].name, "MODE");
+  // Another repository is its own: choosing it reads its variables, and what is written goes to it.
+  await h.click(page, "preview-repo-api");
+  assert.deepEqual(h.calls.filter((c) => c.action === "preview-env.read").map((c) => c.payload.repository), ["web", "api"]);
+  await h.click(page, "env-write");
+  assert.equal(page.envEdit.repository, "api");
+});
+
+test("a variable the host would refuse never leaves the screen; the draft stays, with where", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  const page = await previewOpen(h, (action, payload) => action === "preview-env.write" ? (sent.push(payload), { data: { repository: "web", env: null, ignored: {} } }) : undefined);
+  await h.click(page, "env-write");
+  await h.click(page, "env-edit-free-add");
+  page.envEdit.vars[0].name.set_value("1BAD");
+  await h.click(page, "env-save");
+  assert.deepEqual(sent, []);
+  assert.notEqual(page.envEdit.error, "");
+  assert.ok(page.envEdit);
+});
+
+// Raison 3: a place git does not ignore is a warning on that file alone, never a refusal; a file ignored carries none.
+test("a file place that git does not ignore is warned about, the others are not, and nothing is refused", async () => {
+  const h = harness();
+  const env = { files: [{ path: "apps/api/.env", vars: [{ name: "A", value: "1" }] }, { path: ".env.local", vars: [{ name: "B", value: "2" }] }, { path: "x/.env", vars: [] }], vars: [] };
+  const page = await previewOpen(h, (action, payload) => action === "preview-env.read" ? { data: { repository: payload.repository, env, ignored: { "apps/api/.env": true, ".env.local": false } } } : undefined);
+  assert.deepEqual(envRules.unignoredPlaces(env, page.envBy.get("forge-a\nweb").ignored), [".env.local"]);
+  const drawn = h.draw(page);
+  assert.ok(find(drawn, "env-file-1-unignored"));
+  assert.equal(find(drawn, "env-file-0-unignored"), undefined);
+  assert.equal(find(drawn, "env-file-2-unignored"), undefined); // never checked: no warning invented
+  assert.ok(find(drawn, "env-edit")); // still editable
+  assert.ok(find(drawn, "env-warning")); // the test-values-only note stands where the values are shown
+});
+
+// Raison 3, and the old and the new: a host that does not know the verbs is an older forge; the variables are not written blind.
+test("an older host that does not know the variables' verbs leaves them unread: no edit offered, the list still works", async () => {
+  const h = harness();
+  const page = await previewOpen(h, (action) => action === "preview-env.read" ? { error: { code: "host_outdated", message: "forge doit être mis à jour sur l’hôte" } } : undefined);
+  const state = page.envBy.get("forge-a\nweb");
+  assert.equal(state.read, false);
+  assert.notEqual(state.error, "");
+  const drawn = h.draw(page);
+  assert.equal(find(drawn, "env-write"), undefined);
+  assert.equal(find(drawn, "env-edit"), undefined);
+  assert.ok(find(drawn, "launch-edit")); // the repository's list is read all the same
+});
+
+// Raison 3: what Voir says of a ticket's repository, and where it leads when that repository has no list.
+test("Voir is ready with a list, says which repository lacks one, and leads to that repository's settings", async () => {
+  const h = harness();
+  assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [], preview: ["p"], previewRepository: "web" } }), "ready");
+  assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [], previewRepository: "api" } }), "no-list");
+  assert.equal(envRules.previewState({ deliveryCommands: { fetch: [], ship: [] } }), "none");
+  h.state.engine = previewEngine();
+  const page = twoServers(h);
+  const detail = { host: "forge-a", issueKey: "T-1", deliveryCommands: { fetch: [], ship: [], previewRepository: "api" } };
+  const nodes = page.previewNote(detail).map((el: any) => el.__node);
+  const go = nodes.map((n: any) => find(n, "preview-open-settings")).find(Boolean);
+  assert.ok(go);
+  h.act(page, () => go.click({}, h.cx));
+  assert.deepEqual([page.page, page.settingsTab, page.settingsOn(), page.previewChoice.get("forge-a")], ["settings", "preview", "forge-a", "api"]);
+  assert.equal(page.previewNote({ host: "forge-a", deliveryCommands: { fetch: [], ship: [] } }).map((el: any) => find(el.__node, "preview-open-settings")).find(Boolean), undefined);
 });
 
 // The Paramètres page holds the preview and the models: each tab reads its own setting, of the one project the page shows.
-test("the settings' tabs read the launch list, then the agents' models, of the same project", async () => {
+test("the settings' tabs read the repository's list and variables, then the agents' models, of the same project", async () => {
   const h = harness();
-  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  h.state.engine = previewEngine();
   const page = h.view({ part: "page" }) as any;
   page.page = "settings";
   page.project = "forge-a";
   h.act(page, () => page.refresh(h.cx));
-  await flush();
-  const read = () => h.calls.filter((c) => c.action === "launch.read" || c.action === "agents.read").map((c) => [c.action, c.payload.host]);
-  assert.deepEqual(read(), [["launch.read", "forge-a"]]);
+  for (let i = 0; i < 4; i++) await flush();
+  const read = () => h.calls.filter((c) => /^(launch|preview-env|agents)\.read$/.test(c.action)).map((c) => [c.action, c.payload.host, c.payload.repository]);
+  assert.deepEqual(read(), [["launch.read", "forge-a", "web"], ["preview-env.read", "forge-a", "web"]]);
   await h.click(page, "settings-tab-models");
   assert.equal(page.settingsTab, "models");
-  assert.deepEqual(read().at(-1), ["agents.read", "forge-a"]);
-});
-
-// Prévisualiser on the Issues page: the base branch's preview, without a ticket, runs the engine's argv as Voir does;
-// a project without a launch list is sent to the setting that writes one.
-test("Prévisualiser runs the engine's forge preview --main, and without a launch list opens the Prévisualisation settings", async () => {
-  const h = harness();
-  const argv = ["/f/forge", "preview", "--main", "--yes", "--host", "forge-a"];
-  let reply: unknown = { data: { launch: LAUNCH, previewMain: argv } };
-  h.state.engine = (action: string) => action === "launch.read" ? reply : new Promise(() => {});
-  H.home = () => "/home";
-  const page = h.view({ part: "page" }) as any;
-  page.page = "issues";
-  page.project = "forge-a";
-  h.act(page, () => page.refresh(h.cx));
-  await flush();
-  await h.click(page, "preview-main");
-  assert.deepEqual(h.hcCalls.at(-1)?.[0], deliveryStart(argv, "/home"));
-  reply = { data: { launch: null } };
-  h.act(page, () => page.readLaunch("forge-a", h.cx));
-  await flush();
-  const before = h.hcCalls.length;
-  await h.click(page, "preview-main");
-  assert.equal(h.hcCalls.length, before); // nothing runs
-  assert.deepEqual([page.page, page.settingsTab], ["settings", "preview"]);
-});
-
-// The bugs that happened: launch.sh reloaded the screens while the base branch's preview ran, and the next click
-// started a second one, which forge refused (`a preview of forge-local already runs from this Mac`); then the
-// terminal of that refusal, live on its shell, was shown at each click instead of a new preview.
-test("Prévisualiser ends the last preview's terminal, kept across a reload of the screens, then starts a new one", async () => {
-  const h = harness();
-  const argv = ["/f/forge", "preview", "--main", "--yes", "--host", "forge-a"];
-  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH, previewMain: argv } } : new Promise(() => {});
-  H.home = () => "/home";
-  const ran: unknown[][] = [];
-  H.hc = async (args: unknown[]) => { ran.push(args); return args[0] === "kill" ? { code: 0 } : { code: 0, stdout: JSON.stringify({ address: "local/t9" }) }; };
-  h.store.set("console.mainPreviews", { "forge-a": "local/t7" }); // what the copy before the reload kept
-  H.terminals = () => [{ address: "local/t7", name: "t7", state: "live" }];
-  const page = h.view({ part: "page" }) as any; // a fresh copy: it knows nothing but the store
-  page.page = "issues";
-  page.project = "forge-a";
-  h.act(page, () => page.refresh(h.cx));
-  await flush();
-  await h.click(page, "preview-main");
-  assert.deepEqual(ran[0], ["kill", "local/t7"]);
-  assert.deepEqual(ran.at(-1), deliveryStart(argv, "/home"));
-  assert.deepEqual(h.store.get("console.mainPreviews"), { "forge-a": "local/t9" });
-  H.terminals = () => [];
+  assert.deepEqual(read().at(-1), ["agents.read", "forge-a", undefined]);
 });
 
 // ---------------------------------------------------------------- the settings under the rail, and the two places that set the agents
@@ -5712,25 +5800,21 @@ const openList = (id: string) => {
 test("a server chosen on the rail takes Paramètres with it: nothing is written to the server chosen on the page before", async () => {
   const h = harness();
   const sent: any[] = [];
-  h.state.engine = (action: string, payload: any) => {
-    if (action === "launch.read") return { data: { launch: LAUNCH } };
-    if (action === "launch.write") { sent.push(payload); return { data: { launch: null } }; }
-    return new Promise(() => {});
-  };
+  h.state.engine = previewEngine((action, payload) => action === "launch.write" ? (sent.push(payload), { data: { repository: payload.repository, launch: null } }) : undefined);
   const page = twoServers(h);
   page.projects.push({ host: "forge-c", name: "C", reachable: true });
   h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
-  await flush();
+  for (let i = 0; i < 4; i++) await flush();
   assert.equal(page.settingsOn(), "forge-a");
   await h.click(page, "settings-project-forge-b");
-  await flush();
+  for (let i = 0; i < 4; i++) await flush();
   assert.equal(page.settingsOn(), "forge-b");
   h.act(page, () => page.carryOut({ kind: "server", host: "forge-c" }, h.cx));
-  await flush();
+  for (let i = 0; i < 4; i++) await flush();
   assert.equal(page.settingsOn(), "forge-c");
   await h.click(page, "launch-remove");
   await h.click(page, "launch-remove-yes");
-  assert.deepEqual(sent, [{ host: "forge-c", launch: null }]);
+  assert.deepEqual(sent, [{ host: "forge-c", repository: "web", launch: null }]);
   // A project chosen on the page, then gone from the inventory: the page shows the server on screen, never its controls.
   await h.click(page, "settings-project-forge-b");
   page.projects = page.projects.filter((project: { host: string }) => project.host !== "forge-b");
@@ -5769,7 +5853,7 @@ test("Pilot's restart is offered in Suivi and in Paramètres once its setting ch
   let roles = { pilot: claude, dev: claude, qa: claude };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
-    if (action === "agents.restartPilot") return { data: null };
+    if (action === "agents.restartPilot") return { data: { working: false } };
     return new Promise(() => {});
   };
   const page = twoServers(h);
@@ -5882,7 +5966,7 @@ test("a reading of the agents sent before a write never brings the former profil
 // and a list being edited for the server chosen on the rail was dropped by that very click.
 test("the rail brings a server's page back as it was left, a project's page included, and keeps a list edited for the server chosen", async () => {
   const h = harness();
-  h.state.engine = (action: string) => action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
+  h.state.engine = previewEngine();
   const page = twoServers(h);
   h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx)); // A: the general entry
   h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
@@ -5896,25 +5980,11 @@ test("the rail brings a server's page back as it was left, a project's page incl
   h.act(page, () => page.carryOut({ kind: "show", page: "settings" }, h.cx));
   await flush();
   page.settingsHost = "forge-b";
-  page.launchEdit = { host: "forge-b", error: "", setup: [], services: [] }; // as Modifier opens it
+  page.launchEdit = { host: "forge-b", repository: "web", error: "", setup: [], services: [] }; // as Modifier opens it
   h.act(page, () => page.carryOut({ kind: "server", host: "forge-b" }, h.cx));
   assert.equal(page.launchEdit?.host, "forge-b");
   h.act(page, () => page.carryOut({ kind: "server", host: "forge-a" }, h.cx)); // another server: the draft is B's, it goes
   assert.equal(page.launchEdit, null);
-});
-
-// The bug: at start the page was drawn before the inventory, and Prévisualiser stayed greyed, its launch list never read.
-test("the launch list of the page on screen is read once the inventory names its host", async () => {
-  const h = harness();
-  h.state.engine = (action: string) => action === "projects.list" ? { data: [{ host: "forge-a", name: "A", reachable: true }] }
-    : action === "launch.read" ? { data: { launch: LAUNCH } } : new Promise(() => {});
-  const page = h.view({ part: "page" }) as any;
-  page.page = "issues";
-  const reads = () => h.calls.filter((call) => call.action === "launch.read").map((call) => call.payload.host);
-  h.act(page, () => page.refresh(h.cx)); // no host yet: nothing to read
-  await flush();
-  await flush();
-  assert.deepEqual(reads(), ["forge-a"]);
 });
 
 // The bug: an acknowledgement lost left the count of writes as it was, and a reading sent before the write, back after
@@ -5964,7 +6034,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   H.popover = openList;
   t.after(() => { delete H.popover; });
   let roles = { pilot: claude, dev: claude, qa: claude };
-  let restart: unknown = { data: null };
+  let restart: unknown = { data: { working: false } };
   h.state.engine = (action: string, payload: any) => {
     if (action === "agents.set") { roles = { ...roles, [payload.target]: payload.profile }; return { data: agentsView("forge-a", roles) }; }
     if (action === "agents.restartPilot") return restart;
@@ -5996,7 +6066,7 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
   assert.match(textIn(suivi()), /Le Pilote est occupé/);
   // Tried again from Suivi, with success: Paramètres no longer shows the refusal.
-  restart = { data: null };
+  restart = { data: { working: false } };
   await h.click(page, "suivi-restart-pilot-forge-a");
   assert.match(textIn(suivi()), done);
   assert.match(textIn(settings()), done);
@@ -6011,6 +6081,38 @@ test("the note about Pilot's restart follows the restart owed, in both places; a
   assert.match(textIn(suivi()), /regardez le terminal du Pilote/);
   assert.match(textIn(settings()), /regardez le terminal du Pilote/);
   assert.doesNotMatch(textIn(settings()), done);
+});
+
+// T-31 (rule 4): "Relancer le Pilote" is a "clear". When the Pilot works the host cuts nothing: the console says what a
+// new conversation loses and asks; a no sends nothing more, a yes repeats the gesture with `cut`.
+test("Relancer le Pilote on a working Pilot asks first: a no does nothing, a yes cuts", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  h.state.engine = (action: string, payload: any) => {
+    if (action === "agents.restartPilot") return { data: { working: payload.cut !== true } };
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").team = [];
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  page.pilotToRestart.add("forge-a");
+  page.pilotRestartSaid.delete("forge-a");
+  const sent = () => h.calls.filter((call) => call.action === "agents.restartPilot").map((call: any) => call.payload.cut === true);
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  settings();
+  await h.click(page, "agents-restart-pilot");
+  assert.deepEqual(sent(), [false], "first asked without cut");
+  assert.match(textIn(settings()), /Le Pilote travaille/);
+  await h.click(page, "agents-restart-pilot-cut-no");
+  assert.deepEqual(sent(), [false], "a no sends nothing");
+  assert.ok(find(settings(), "agents-restart-pilot"), "still offered");
+  await h.click(page, "agents-restart-pilot");
+  await h.click(page, "agents-restart-pilot-cut-yes");
+  assert.deepEqual(sent(), [false, false, true]);
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined, "restarted: no longer owed");
 });
 
 // The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read

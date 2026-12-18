@@ -10,6 +10,7 @@
 - **Critical files to review:**
   - `src/safe-text/` — the whole folder: the text boundaries.
   - `src/workstation-api/briefs-archive.ts` — the hardened reader of a briefs archive.
+  - `src/workstation-api/preview-env.ts` — what a preview environment file may be named, and its variables.
   - `src/workstation-api/pilot-checks.ts` — `checkPilotMessage` decides what is typed in the
     Pilot's terminal.
 
@@ -25,7 +26,7 @@ A change to a critical file is said in the report and needs a human review.
     envelope, the results, the Pilot's checks).
   - `src/container-api/`: the contract between the host and the containers (missions, the reserved
     channel's address).
-  - `src/safe-text/`: text that crosses a boundary (`validate`, `printable`, `shell`).
+  - `src/safe-text/`: text that crosses a boundary (`validate`, `printable`, `shell`, `pr-text`).
   - `src/system/`: `context`, `ipv4`, `table`, `prompt`.
   - `src/studio-http.ts`: Le Studio's HTTP client (provisional).
 - The domain side:

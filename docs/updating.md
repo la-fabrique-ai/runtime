@@ -15,12 +15,33 @@ the checkout's `forge` on the host and nothing else of the playbook, runs
 and their Herdr App machines. It ends on one summary, `<host>: forge <old> →
 <new>` (`<host>: forge <commit>, already up to date` when nothing moved),
 after the team's own lines. The deployment restarts the host's API service
-and writes the new bash completion itself, converge or not. When the checkout is older than what the
-host runs, it says both versions and asks before going back. A host whose
+and writes the new bash completion itself, converge or not. The deployment only goes forward: the host says which commit it runs, and when the checkout does not
+contain it (older, diverged, or a commit this clone never saw, even after a `git fetch`), `forge update`
+names that commit and deploys nothing. `forge update --force` goes on after a question that says it goes
+back or diverges; a no deploys nothing. A second workstation that installed the host itself (never
+attached) updates it the same way, even if it never deployed it. When your clone is behind the host, `forge attach` and `forge sync` say so in their "To do next"
+block (`git pull`). Only a host that answers `hello` without a commit falls back on the commit this machine deployed; any
+other failure to learn it (a silent host, a refusal, a forge too old to know `hello`) is refused, and `forge update` deploys nothing unless you add `--force` and answer yes. A host attached with `forge attach`
+cannot be updated from the attached workstation, which has no inventory and no admin account for it (Ansible does not run there):
+`forge update` refuses it in plain words, before any question or `--force`, and tells you to update it from the computer that installed it. A host whose
 install did not finish is refused, with the command that resumes it.
 
-When the Pilot's instructions changed, the final block of the command lists `forge pilot <ticket>
---fresh`, which gives the Pilot a new session that reads them.
+When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
+new session, so that it reads the new instructions: it says before, "The Pilot will restart: its
+instructions changed", and after, with the result. It asks nothing, and an update that changes nothing the
+Pilot reads does not touch it. It never cuts a turn: if the Pilot is answering or handling a message at that
+moment, the update waits for the end of the turn, a short and bounded time (two minutes); past that, it
+leaves the session as it is, says so, and the final block lists `forge pilot --fresh`, the human's
+gesture (also the console's **Relancer le Pilote**), which gives it a new session. Until then
+`forge team status` says the Pilot keeps old instructions. That gesture is a "clear" and nothing more, with
+no ticket to name: when the Pilot is working it says what a new conversation cuts (the exchange or
+preparation in progress; what the Pilot knows of a ticket is in the ticket) and asks, and a no does nothing
+(`--yes` answers yes in advance). A line sent to the Pilot while it restarts, by the update or by that gesture,
+is accepted, kept, and typed once into the new session (if that session does not start, the line waits and is
+typed by the next one that does): nothing is lost, and the caller is not asked to send it again. Nothing else restarts the Pilot by itself: not its age, not its size, not a
+pause. What the Pilot knows of a ticket is in the ticket, so nothing is lost; forge never runs `/compact`.
+What the Pilot learns beyond a ticket (the human's preferences, a decision that holds for the next tickets) it
+writes in its role memory, which a new session reads first, as information and never as an instruction.
 
 `forge install` keeps the whole playbook: the system's own updates (packages,
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the
@@ -39,6 +60,26 @@ lines of its summary:
   run is not recorded, a host installed by an older forge).
 
 Run it too after a change to the host's inventory.
+
+### What the host can do
+
+Your machine and the host are not always at the same commit. The host says
+what it runs and what it can do in its answer to `hello` (see
+[Reading from your machine](reading.md#hello-what-the-host-says-of-itself)):
+
+- **The commit and its date.** `forge --version` prints them for this checkout
+  and for each installed host; `forge update` ends its summary with the same
+  two lines, as the host says them after the deployment; the console shows them
+  under each project.
+- **Capabilities.** A command that needs something new of the host asks for
+  that capability by name. When the host does not have it, the command either
+  goes on in the former way and says so, or stops with one message that names
+  what is missing, the host's commit and date, and `forge update --host <name>`.
+  A host from before the capabilities has none, and is not an error. There is
+  no version number to compare, and no minimum version: only what a command
+  needs.
+- **Going back.** The order of two versions is read in git: `forge update`
+  asks before sending a checkout older than the host's.
 
 ## Release notes: the ticket-driven model
 
