@@ -40,6 +40,26 @@ lines of its summary:
 
 Run it too after a change to the host's inventory.
 
+### What the host can do
+
+Your machine and the host are not always at the same commit. The host says
+what it runs and what it can do in its answer to `hello` (see
+[Reading from your machine](reading.md#hello-what-the-host-says-of-itself)):
+
+- **The commit and its date.** `forge --version` prints them for this checkout
+  and for each installed host; `forge update` ends its summary with the same
+  two lines, as the host says them after the deployment; the console shows them
+  under each project.
+- **Capabilities.** A command that needs something new of the host asks for
+  that capability by name. When the host does not have it, the command either
+  goes on in the former way and says so, or stops with one message that names
+  what is missing, the host's commit and date, and `forge update --host <name>`.
+  A host from before the capabilities has none, and is not an error. There is
+  no version number to compare, and no minimum version: only what a command
+  needs.
+- **Going back.** The order of two versions is read in git: `forge update`
+  asks before sending a checkout older than the host's.
+
 ## Release notes: the ticket-driven model
 
 The teams of agents (a lead, developers, a reviewer, a pilot that talked to the
