@@ -28,13 +28,20 @@ export function decodeBasicEntities(t: PrText): PrText {
 // apart is GitHub's business: any `@` that could be a mention is refused.
 const MENTION = /(?<![A-Za-z0-9])@[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9_.-]+)?/;
 
-// owner/repo#N, owner/repo@sha, and github.com URLs to an issue, a pull request,
-// a discussion or a commit, with or without a scheme or `www.`: GitHub turns
-// each of them into a link, and a reference notifies the other repository.
+// owner/repo#N, owner/repo@sha, user@sha (a commit of a fork), and github.com
+// URLs to an issue, a pull request, a discussion, a commit, a file (blob), a
+// directory (tree) or a comparison: GitHub turns each of them into a link, and
+// a reference notifies the other repository. Seen on github.com (T-68): the
+// `x/` of `x/owner/repo#1` stays text and `owner/repo#1` behind it is linked,
+// so only a letter or a digit before the reference hides it; a compare address
+// is rendered as a reference. blob and tree show another repository's content:
+// refused too (human rule: a doubt is refused). `user@sha` is refused unless
+// `user` is the owner of this repository (a fork's commit is not this repository).
 const REFERENCE = new RegExp(
   [
-    String.raw`(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues|pull|discussions|commit)/\w+`,
-    String.raw`(?<![A-Za-z0-9/])([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)(?:#\d+|@[0-9a-f]{7,40}(?!\w))`,
+    String.raw`(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues|pull|discussions|commit|blob|tree|compare)/\w+`,
+    String.raw`(?<![A-Za-z0-9])([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)(?:#\d+|@[0-9a-f]{7,40}(?!\w))`,
+    String.raw`(?<![A-Za-z0-9])([A-Za-z0-9-]+)@[0-9a-f]{7,40}(?!\w)`,
   ].join("|"),
   "gi",
 );
@@ -190,7 +197,7 @@ function decodeOne(m: string): string {
   if (m.startsWith("&#")) {
     const hex = m[2] === "x" || m[2] === "X";
     const cp = Number.parseInt(m.slice(hex ? 3 : 2, -1), hex ? 16 : 10);
-    return cp >= 0x20 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;
+    return (cp === 9 || cp === 10 || cp >= 0x20) && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;
   }
   return NAMED[m.slice(1, -1)] ?? m;
 }
@@ -225,7 +232,7 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
     const mention = MENTION.exec(v);
     if (mention) out.push(`it mentions an account (${mention[0]}): the person would be notified`);
     const refs = [...v.matchAll(REFERENCE)]
-      .filter((m) => `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own).map((m) => m[0]);
+      .filter((m) => (m[5] !== undefined ? m[5].toLowerCase() !== own.split("/")[0] : `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own)).map((m) => m[0]);
     if (refs.length > 0) out.push(`it refers to another repository (${refs.slice(0, 3).join(", ")}): only ${ownerRepo} may be referenced`);
     for (const [what, re] of SECRETS) if (re.test(v)) out.push(`it holds what looks like a secret (${what})`);
   }
@@ -233,7 +240,9 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
 }
 
 // The issues of the repository itself that GitHub closes when the pull request
-// is merged: a closing keyword followed by `#N`, `owner/repo#N` or the full
+// is merged: a closing keyword followed by `#N`, `owner/repo#N`, `GH-N` (an
+// autolink prefix: GitHub applies the keywords to it where one is defined; a
+// false announcement is accepted) or the full
 // address of the issue (`owner/repo` being this repository: the other
 // repositories are refused above). Not refused, an agent's text may close an
 // issue, but forge ship shows it apart so that the human sees it before
@@ -242,13 +251,13 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
 // `www.`) closes it like `#12` does; an address in another repository is
 // refused by prTextProblems before this is read.
 const CLOSING = new RegExp(
-  String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#(\d+)|(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/(\d+)(?!\w))`,
+  String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#(\d+)|GH-(\d+)|(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/(\d+)(?!\w))`,
   "gi",
 );
 
 // Read on the text that will be published and on its decoded readings: a `Fixes` written with a character reference inside code forge recognized is announced.
 export function closedIssues(t: PrText): string[] {
   const found = new Set<string>();
-  for (const v of readings(`${t.title}\n${t.body}`)) for (const m of v.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2]}`);
+  for (const v of readings(`${t.title}\n${t.body}`)) for (const m of v.matchAll(CLOSING)) found.add(`#${m[1] ?? m[2] ?? m[3]}`);
   return [...found];
 }
