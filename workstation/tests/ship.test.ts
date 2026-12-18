@@ -601,6 +601,43 @@ test("a text that closes an issue by its full address says so too; another repos
   assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
 });
 
+test("a text refused only for an escaped character shows the fragment; a yes publishes exactly that text, a no nothing", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const body = "match src/\\(a|b\\)/*.ts";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const no = teamContext({ rules, answers: [false, 3] });
+  await assert.rejects(ship(no), /nothing shipped/);
+  assert.ok(no.out_lines.some((l) => l.includes("written «") && l.includes("shown «") && l.includes("src/(a")), JSON.stringify(no.out_lines));
+  assert.ok(!ran(no, "create") && !ran(no, "cherry-pick") && onGithub("agent/T-1.1") === null);
+  const yes = teamContext({ rules, answers: [true, 1] });
+  assert.equal(await ship(yes), 0);
+  const c = created(yes, "agent/T-1.1")!;
+  assert.deepEqual([c[c.indexOf("--title") + 1], c[c.indexOf("--body") + 1]], ["feat: api", body]);
+});
+
+test("a mention or a secret behind an escape is never offered a yes", async () => {
+  chain(["T-1.1", "a.txt"]);
+  for (const body of ["cc &#64;octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
+    // No confirm: the first answer is the menu (edit, mechanical, stop): stop.
+    const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] })], answers: [3] });
+    await assert.rejects(ship(ctx), /nothing shipped/);
+    assert.ok(!ctx.err_lines.some((l) => l.includes("Publish this text as it is")), body);
+    assert.ok(!ran(ctx, "create"));
+  }
+});
+
+test("Edit it: no editor, an empty file and a text refused again are each said", async () => {
+  chain(["T-1.1", "a.txt"]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const none = teamContext({ rules, answers: [1, 3] });
+  await assert.rejects(ship(none), /nothing shipped/);
+  assert.ok(none.out_lines.some((l) => l.includes("no editor")));
+  const ed = teamContext({ editor: true, rules, answers: [1, "", 1, "feat: api\n\nsee other/repo#4", 3] });
+  await assert.rejects(ship(ed), /nothing shipped/);
+  assert.ok(ed.out_lines.some((l) => l.includes("came back empty") && l.includes("-w")), JSON.stringify(ed.out_lines));
+  assert.ok(ed.out_lines.some((l) => l.includes("still refused: it refers to another repository")), JSON.stringify(ed.out_lines));
+});
+
 test("an edited text is checked again before it is published", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({

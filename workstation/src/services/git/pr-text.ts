@@ -99,9 +99,71 @@ const SECRETS: [string, RegExp][] = [
   ["a secret assignment", /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["']?[^\s"'`]{8,}/i],
 ];
 
+// What GitHub shows for the characters DISGUISED finds, read from left to right
+// in one pass (a reference that decodes to another one stays text:
+// `&amp;commat;` shows `&commat;`). Only what is certain is decoded: the
+// numeric references, and the named ones of the table (the punctuation a
+// pattern or a path is made of). A name outside it is `unreadable`: forge does
+// not guess what GitHub would show, so no answer of the human can let it pass.
+const ESCAPE = /\\[!-/:-@[-`{-~]|&#(?:\d+|x[0-9a-f]+);?|&[a-z][a-z0-9]*;/gi;
+const NAMED: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", commat: "@", sol: "/", bsol: "\\", period: ".", num: "#",
+  lpar: "(", rpar: ")", lsqb: "[", rsqb: "]", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}", ast: "*", lowbar: "_",
+  colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
+  grave: "`", vert: "|", verbar: "|", Hat: "^",
+};
+function decodeOne(m: string): string | null {
+  if (m.startsWith("\\")) return m.slice(1);
+  if (m.startsWith("&#")) {
+    const hex = m[2] === "x" || m[2] === "X";
+    const cp = Number.parseInt(m.slice(hex ? 3 : 2).replace(/;$/, ""), hex ? 16 : 10);
+    // Not a control character (an HTML parser maps U+0080-U+009F to others), not a surrogate, not out of range.
+    if (!(cp >= 0x20 && cp <= 0x10FFFF) || (cp >= 0x7F && cp <= 0x9F) || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
+    return String.fromCodePoint(cp);
+  }
+  return NAMED[m.slice(1, -1)] ?? null;
+}
+function decodeEscapes(s: string): { text: string; unreadable: string[] } {
+  const unreadable: string[] = [];
+  const text = s.replace(ESCAPE, (m) => {
+    const d = decodeOne(m);
+    if (d === null) { unreadable.push(m); return m; }
+    return d;
+  });
+  return { text, unreadable };
+}
+
+// More than this many escaped characters cannot be checked by eye.
+const ESCAPES_SHOWN = 10;
+
+export type EscapeFragment = { where: string; written: string; shown: string };
+
+// Where each escaped character is, with the characters around it as written
+// and as GitHub shows them outside a code span (inside one GitHub shows the
+// text as written). The window never cuts an escape in two.
+export function escapeFragments(t: PrText): EscapeFragment[] {
+  const out: EscapeFragment[] = [];
+  const fields: [string, string][] = [["the title", t.title], ...t.body.split("\n").map((l, i): [string, string] => [`body line ${i + 1}`, l])];
+  for (const [where, line] of fields) {
+    const spans = [...line.matchAll(ESCAPE)].map((m) => [m.index, m.index + m[0].length] as const);
+    for (const [from, to] of spans) {
+      let a = Math.max(0, from - 20), b = Math.min(line.length, to + 20);
+      for (const [x, y] of spans) { if (a > x && a < y) a = x; if (b > x && b < y) b = y; }
+      const written = line.slice(a, b);
+      out.push({ where, written, shown: decodeEscapes(written).text });
+    }
+  }
+  return out;
+}
+
 // Why `t` (already cleaned) may not be published; [] when it may. The size is
 // checked first: the other checks are not run on a text out of bounds.
-export function prTextProblems(t: PrText, ownerRepo: string): string[] {
+// `allowEscapes`: the human saw every escaped character (escapeFragments) and
+// let this text pass. It lifts only the refusal of the escapes themselves, and
+// only when they are all readable and few: the text as GitHub shows it is then
+// checked as well, so what an escape hides (a mention, a reference, a secret)
+// is still refused. A recognised secret never has a yes.
+export function prTextProblems(t: PrText, ownerRepo: string, opts: { allowEscapes?: boolean } = {}): string[] {
   const out: string[] = [];
   if (t.title === "") out.push("the title is empty");
   if ([...t.title].length > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
@@ -109,15 +171,33 @@ export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   if (t.body.length > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
   const text = `${t.title}\n${t.body}`;
-  const mention = MENTION.exec(text);
-  if (mention) out.push(`it mentions an account (${mention[0]}): the person would be notified`);
-  if (DISGUISED.test(text)) out.push("it writes a character as an HTML entity or behind a backslash escape: a mention or a reference could hide in it");
+  const views = [text];
+  if (DISGUISED.test(text)) {
+    if (!opts.allowEscapes) {
+      out.push("it writes a character as an HTML entity or behind a backslash escape: a mention or a reference could hide in it");
+    } else {
+      const d = decodeEscapes(text);
+      if (d.unreadable.length > 0) out.push(`it holds an HTML entity forge cannot read (${d.unreadable.slice(0, 3).join(", ")}): it cannot be let through`);
+      else if (escapeFragments(t).length > ESCAPES_SHOWN) out.push(`it writes more than ${ESCAPES_SHOWN} characters as an entity or behind a backslash: too many to check by eye`);
+      views.push(stripInvisible(printableText(d.text)));
+    }
+  }
   const own = ownerRepo.toLowerCase();
-  const refs = [...text.matchAll(REFERENCE)]
-    .filter((m) => `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own).map((m) => m[0]);
-  if (refs.length > 0) out.push(`it refers to another repository (${refs.slice(0, 3).join(", ")}): only ${ownerRepo} may be referenced`);
-  for (const [what, re] of SECRETS) if (re.test(text)) out.push(`it holds what looks like a secret (${what})`);
-  return out;
+  for (const v of views) {
+    const mention = MENTION.exec(v);
+    if (mention) out.push(`it mentions an account (${mention[0]}): the person would be notified`);
+    const refs = [...v.matchAll(REFERENCE)]
+      .filter((m) => `${m[1] ?? m[3]}/${m[2] ?? m[4]}`.toLowerCase() !== own).map((m) => m[0]);
+    if (refs.length > 0) out.push(`it refers to another repository (${refs.slice(0, 3).join(", ")}): only ${ownerRepo} may be referenced`);
+    for (const [what, re] of SECRETS) if (re.test(v)) out.push(`it holds what looks like a secret (${what})`);
+  }
+  return [...new Set(out)];
+}
+
+// Whether the only thing between `t` and publication is its escaped characters
+// and the human may be asked (a mention, a reference, a secret, a size: never).
+export function onlyEscapesRefuse(t: PrText, ownerRepo: string): boolean {
+  return DISGUISED.test(`${t.title}\n${t.body}`) && prTextProblems(t, ownerRepo).length === 1 && prTextProblems(t, ownerRepo, { allowEscapes: true }).length === 0;
 }
 
 // The issues of the repository itself that GitHub closes when the pull request

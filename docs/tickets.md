@@ -621,7 +621,21 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   edit**: a title over 200 characters or a body over 20000, a mention of an
   account (`@login`, even in code), a reference to another repository (`owner/repo#4`,
   a github.com URL) and what looks like a secret are refused, and the
-  question then offers no way to publish it as it is. A text that closes an
+  question then offers no way to publish it as it is. One refusal has a
+  question of its own: a character written as an HTML entity or behind a
+  backslash (a glob such as `src/\(a|b\)/*.ts` in a commit's subject, the
+  mechanical text included). `forge ship` prints each one with the characters
+  around it, as written and as GitHub would show it, and asks whether to
+  publish the text as it is; the answer is **no** by default, and a no
+  publishes nothing (the menu follows: edit it, the mechanical text, stop). A yes
+  publishes exactly that text and lifts only this refusal: the text as GitHub
+  shows it is checked too, so an entity or an escape that hides a mention, a
+  reference to another repository or a recognised secret is still refused with no
+  question, as are an entity forge cannot read and more than ten escaped
+  characters. Edit it says why when it gives nothing (no editor: `$VISUAL` and
+  `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the file
+  comes back empty) and, when your edited text is refused again, says why and
+  shows the fragment. A text that closes an
   issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
   or `Fixes https://github.com/<org>/<repo>/issues/12`) is not refused: forge
   says so apart (`this text closes #12`) before it asks. A pull request that is

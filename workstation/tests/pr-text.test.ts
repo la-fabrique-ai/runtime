@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrText, decodeBasicEntities, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
+import { cleanPrText, decodeBasicEntities, escapeFragments, onlyEscapesRefuse, prTextProblems, PR_BODY_MAX, PR_TITLE_MAX } from "../src/services/git/pr-text.ts";
 
 const OR = "acme/widgets";
 const problems = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR);
@@ -117,4 +117,34 @@ test("the basic entities of a proposal are decoded once: what is previewed is wh
   assert.ok(prTextProblems(hidden, "o/r").length > 0);
   // a numeric reference to a control character is never decoded
   assert.equal(decodeBasicEntities({ title: "t", body: "&#27;" }).body, "&#27;");
+});
+
+// The human may let a text with escaped characters pass (rule 1, rule 4): only that refusal, and only when what
+// the escapes hide is nothing. One case per thing that never gets a yes.
+const allowed = (title: string, body = "") => prTextProblems(cleanPrText({ title, body }), OR, { allowEscapes: true });
+test("a glob behind a backslash can be let through, and the fragment shows what GitHub shows", () => {
+  const t = cleanPrText({ title: "fix: glob", body: "- match src/\\(a|b\\)/*.ts files" });
+  assert.equal(onlyEscapesRefuse(t, OR), true);
+  assert.deepEqual(allowed("fix: glob", t.body), []);
+  const [f] = escapeFragments(t);
+  assert.deepEqual([f.where, f.shown.includes("src/(a"), f.written.includes("src/\\(a")], ["body line 1", true, true]);
+});
+test("what an escape hides is still refused with a yes: a mention, a reference, a secret", () => {
+  for (const body of ["cc &#64;octocat", "cc \\@octocat", "see other/repo&#35;4", "&commat;octocat"]) {
+    assert.equal(onlyEscapesRefuse(cleanPrText({ title: "fix", body }), OR), false, body);
+    assert.ok(allowed("fix", body).length > 0, body);
+  }
+  assert.ok(allowed("fix", "ghp_" + "a".repeat(36) + " and \\(").some((p) => p.includes("secret")));
+});
+test("an entity forge cannot read, or too many escapes, have no yes", () => {
+  assert.ok(allowed("fix", "a &hearts; b").some((p) => p.includes("cannot read")));
+  assert.ok(allowed("fix", "&#1;").length > 0);
+  assert.ok(allowed("fix", "\\(".repeat(11)).length > 0);
+  assert.deepEqual(allowed("fix", "\\(".repeat(10)), []);
+});
+test("a reference that decodes to another reference is shown as it is, not decoded twice", () => {
+  assert.deepEqual(allowed("fix", "&amp;commat;octocat"), []);
+});
+test("without the yes the escapes are refused as before", () => {
+  assert.ok(problems("fix", "a \\( b").some((p) => p.includes("escape")));
 });
