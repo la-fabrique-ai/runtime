@@ -44,7 +44,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
-import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText as followUpRefusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -1726,7 +1726,7 @@ async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   const f = await proposalOf(tickets, id, req, "follow-up-refuse");
   if (f.state === "accepted") throw new ChannelError(`${id}: the proposal was accepted (${f.ticket}): cancel that ticket instead`, "refused");
   if (f.state === "refused" || f.state === "withdrawn") return { ok: true, already: true, created: null, phase: null, wake: false };
-  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: refusedText(f.comment) });
+  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: followUpRefusedText(f.comment) });
   d.log(`follow-up-refuse ${id}`);
   return { ok: true, already: false, created: null, phase: null, wake: false };
 }
