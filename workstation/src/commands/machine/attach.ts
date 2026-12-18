@@ -93,8 +93,8 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
   ctx.out(`${name}: attached (${basis.kind === "certificate" ? "its key is certified by your key" : "its key is pinned after your yes"}).`);
 
   // 5. The project, the clones, the briefs, the console: each read or asked, none written to the host.
-  await projectAndClones(ctx, host);
-  await briefs(ctx, host);
+  // Without a project the host refuses briefs.list: nothing to bring, attach goes on.
+  if (await projectAndClones(ctx, host)) await briefs(ctx, host);
   await console_(ctx, deps.platform);
   printNextSteps(ctx, [{ todo: "see what the host holds", command: `forge tickets --host ${name}`, canWait: true }]);
   return 0;
@@ -152,13 +152,13 @@ async function firstRead(ctx: Context, host: LaptopHost, key: string): Promise<v
 }
 
 // project.read, then where each repository's clone is on this machine.
-async function projectAndClones(ctx: Context, host: LaptopHost): Promise<void> {
+async function projectAndClones(ctx: Context, host: LaptopHost): Promise<boolean> {
   const data = await request(ctx, host, "project.read", {});
   const repositories = data?.project?.repositories ?? {};
   const names = Object.keys(repositories).filter((n) => REPO_NAME.test(n));
   if (names.length === 0) {
     ctx.out(`${host.name} has no project yet: forge project --host ${host.name} describes it.`);
-    return;
+    return false;
   }
   const clones: Record<string, string> = {};
   for (const n of names) {
@@ -179,6 +179,7 @@ async function projectAndClones(ctx: Context, host: LaptopHost): Promise<void> {
     }
   }
   saveHost({ ...loadHosts().find((h) => h.name === host.name)!, project: { repositories: names }, ...(Object.keys(clones).length > 0 ? { clones } : {}) });
+  return true;
 }
 
 // The brief set, read file by file by the protocol, into the folder the human chooses; a file that exists is kept.

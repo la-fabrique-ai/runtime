@@ -100,6 +100,14 @@ test("attach on a certified host sends only reads of the protocol, and runs noth
   assert.ok(!known.includes(HOST_KEY));
 });
 
+test("a host with no project yet: attach ends cleanly and never asks briefs.list, which the host refuses without a project", async () => {
+  const NO_PROJECT = rpcAnswers("project.read", { project: { repositories: {}, executors: { count: 1, memory: null }, control: { memory: null } }, vm: false, host: { memoryBytes: 1, cpus: 1, reserveBytes: 0 }, bases: {}, read: {}, studio: null });
+  const ctx = fakeContext({ rules: [AGENT, ...CERTIFIED, HELLO, NO_PROJECT], answers: ["", "acme", 1] });
+  assert.equal(await cmdAttach(ctx, ADDRESS, { platform: "linux" }), 0);
+  assert.deepEqual(verbsSent(ctx), ["hello", "project.read"]);
+  assert.equal(loadHosts()[0].name, "forge-acme");
+});
+
 test("an attached host counts as installed: start, update and init test stepsFor against done", async () => {
   const ctx = fakeContext({ rules: attachRules(...CERTIFIED), answers: ANSWERS });
   await cmdAttach(ctx, ADDRESS, { platform: "linux" });
