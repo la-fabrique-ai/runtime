@@ -668,8 +668,19 @@ function entryFields(
 // Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
 // tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
 let pilotNotices: Promise<unknown> = Promise.resolve();
-function notifyPilot(ctx: Context, line: string): void {
-  pilotNotices = pilotNotices.then(() => tellPilot(ctx, line)).catch(() => {});
+// Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
+type PilotOutcome = { told: true } | { told: false; why: string };
+function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
+  const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
+    try {
+      const r = await tellPilot(ctx, line);
+      return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };
+    } catch (e) {
+      return { told: false, why: `the Pilot was not told: ${e instanceof ForgeError ? e.message : "internal error"}` };
+    }
+  });
+  pilotNotices = outcome;
+  return outcome;
 }
 
 // Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
@@ -745,8 +756,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       let why = "";
       try {
         if (req.what === "fixes-created" || req.what === "returned") {
-          notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
-          told = true;
+          // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          if (o.told) told = true;
+          else why = o.why;
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
@@ -825,7 +838,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
       if (r.outcome === "written") {
         const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
-        notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
       }
       return { reply: () => ({ ok: true, ...r }) };
     }
