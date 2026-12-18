@@ -76,6 +76,7 @@ profil `agent-super`) n'existe que dans la v1, sur `main`.
 
 ### Les contrats
 - **Le connecteur** (`containers/control/src/tickets/connector.ts` et ses enregistrements) : une nouveauté est **optionnelle par défaut**. Un adaptateur qui ne la connaît pas continue de marcher, et forge se comporte comme avant. Une nouveauté **obligatoire**, ou un changement qui casse un adaptateur existant, demande l'accord de l'humain avant d'être écrit : le ticket s'arrête et pose la question (`forge-team ask`).
+- **Les capacités de l'hôte** : un champ, un verbe ou un comportement que le poste doit connaître avant d'agir s'annonce par une capacité nommée de `hello`, déclarée à côté du code qui la porte (`*.capabilities.ts`, règle dans `host/CLAUDE.md`). Pas de numéro de version tenu dans le dépôt, pas de contrôle de version minimale : une commande ne demande que la capacité dont elle a besoin. Le champ est optionnel pour un poste ancien ; un hôte sans capacités est traité comme n'en ayant aucune.
 - **La documentation, dans la même pull request que le changement** : `docs/connector.md` pour le connecteur (l'opération ou le champ, s'il est optionnel, et ce que forge fait sans lui) ; `docs/commands.md` pour une commande ajoutée, retirée ou changée, et `docs/reading.md` pour un verbe du protocole (la page qui tient ce rôle) ; `docs/console.md` pour un geste de la console.
 - **La ligne « Contracts »** : le bloc de la description de toute pull request (celui de « Tests », plus bas) la porte aussi, telle quelle :
 
