@@ -144,6 +144,10 @@ test("project-write never sets contributor; it keeps it for the same GitHub repo
   assert.equal(project().api.contributor, undefined);
   await write({ repo: "o/other", deployKey: false, base: null });
   assert.equal(project().web.contributor, undefined);
+  // Une autre base n'a pas été vue par « prêt ? » : le mode tombe aussi.
+  writeCfg({ web: { repo: "o/web", contributor: true } });
+  await write({ repo: "o/web", deployKey: false, base: "develop" });
+  assert.equal(project().web.contributor, undefined);
 });
 
 test("project-read says which repositories are in contributor mode, and forge team status names them", async () => {

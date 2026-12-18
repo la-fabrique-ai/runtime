@@ -171,7 +171,8 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
     const old = isObject(oldRepos[name]) ? oldRepos[name] as Raw : {};
     const entry: Raw = { ...old, repo: r.repo };
     // Un autre dépôt GitHub n'hérite pas du mode contributeur : « prêt ? » ne l'a pas vu.
-    if (old.repo !== r.repo) delete entry.contributor;
+    // Idem pour une autre base : « prêt ? » a lu la branche où le travail finissait, pas celle-là.
+    if (old.repo !== r.repo || (old.base ?? null) !== r.base) delete entry.contributor;
     if (r.base === null) delete entry.base; else entry.base = r.base;
     if (r.deployKey === false) delete entry.deployKey;
     else if (r.deployKey === true) {

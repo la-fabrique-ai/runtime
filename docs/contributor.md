@@ -153,7 +153,10 @@ across, in memory, without a file.
    the project (`forge project --json` and `forge team status` say which
    repositories have it; the console's **Dépôt** line says *mode contributeur*).
    Only this command sets it: the project guide (`forge project`) keeps it for
-   the same GitHub repository and never sets it. Nothing is published yet.
+   the same GitHub repository and base, drops it when either changes (the check read
+   that repository's branch), and never sets it. The guard on `pr-review` tickets is
+   advisory: it is read from the control container, and the check itself is what
+   forge relies on. Nothing is published yet.
 
    `forge project contributor <repository> off` puts the repository back to
    delivery by you. It leaves the key, which other repositories may use.
