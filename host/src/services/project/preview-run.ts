@@ -26,7 +26,7 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
 import { humanPause, humanResume, resumeOrphanedPauses } from "../../container-api/pause.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
-import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
+import { CONTROL, projectMembers, repoTeamMirror } from "./project.ts";
 import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, previewActivity, processIdentity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
