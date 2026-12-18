@@ -26,7 +26,7 @@ answer does not catch a squash merge whose lines changed afterwards
    (still open, `note("open")`, `:217`), sends `[A]`; B merges a second later;
    the next tick sees the base moved and B (alone in the stack, A being out of
    it by `stackOf(..., merged)`, `shared/src/ticket/model.ts:363`) is stale.
-   `replaceFrom` asks the host (`tick.ts:1895`); every commit of B is already in
+   `replaceFrom` asks the host (`tick.ts:1896`); every commit of B is already in
    the base, so the replay answers `no-object` (`host/src/services/git/replay.ts:212`).
    Because B has a pull request, the orchestrator does **not** close it: it
    writes "waits for forge sync to note the merge" and returns `failed`
@@ -83,7 +83,7 @@ answer does not catch a squash merge whose lines changed afterwards
   its base, `:134-138`), `replaced`, `no-object` (`:212`), `needs-agent`
   (conflict `:178`, empty-commit `:192,194`, odd commit...). Nothing to ask
   for: the orchestrator already calls it first for every stale branch
-  (`tick.ts:1895`).
+  (`tick.ts:1896`).
 - **The host refuses a replacement on a wrong base**: `refuseReplace`,
   `host/src/container-api/missions.ts:1869-1880` (a base other than the
   record's, or a branch an executor holds). So a mission cannot be
@@ -159,7 +159,7 @@ answer does not catch a squash merge whose lines changed afterwards
   `human-review`, the course, and T-50's three merged commits.
 - Sub-task 3: the human verb/command with named capability, the cancel
   refusal, and `forge ship` accepting a half-delivered ticket out of
-  `human-review` (the merged-skip logic is already in `ship.ts:118-135`).
+  `human-review` (the merged-skip logic is already in `ship.ts:123-131`).
 - Not asked: another replacement path, a change to `refuseReplace`, GitHub
   from the host.
 
