@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeArchive } from "../../shared/src/workstation-api/briefs-archive.ts";
@@ -208,4 +208,44 @@ test("a ticket's link says the version of the brief it took its hash from: a cha
   // The Pilot's write moves the link of the file it writes.
   writeBriefOnHost(store, "shop", "d/x.md", "pilot x");
   assert.equal(readLinks(store, "T-1")[0]!.version, 3);
+});
+
+// T-53 point 3 : la suppression d'un set entier attend le verrou de la poussée (règle 3).
+test("removing a whole set waits for the push lock, then removes it", async () => {
+  deposit(store, "shop", archive({ "a.md": "1" }));
+  const lock = join(store, ".forge", "briefs.lock");
+  mkdirSync(lock);
+  const code = `import { removeSet } from ${JSON.stringify(new URL("../src/commands/team/briefs-remove.ts", import.meta.url).href)};
+    removeSet(${JSON.stringify(store)}, "shop");`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
+  const done = new Promise<number | null>((r) => child.on("close", r));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(existsSync(join(store, "shop", "a.md")), "held lock: the set is still there");
+  rmSync(lock, { recursive: true });
+  assert.equal(await done, 0);
+  assert.ok(!existsSync(join(store, "shop")));
+});
+
+// T-53 point 4 : le dossier mis de côté d'un échange interrompu ne reste pas sur l'hôte (règle 3).
+test("a push after an interrupted swap puts the brief back and removes the aside folder", () => {
+  deposit(store, "shop", archive({ "d/a.md": "a", "e.md": "e" }));
+  const aside = join(store, ".old-shop.crashed");
+  mkdirSync(aside);
+  renameSync(join(store, "shop", "d"), join(aside, "d"));
+  deposit(store, "shop", archive({ "e.md": "e2" }));
+  assert.equal(text("d/a.md"), "a");
+  assert.ok(!existsSync(aside));
+  assert.deepEqual(readdirSync(store).filter((n) => n.startsWith(".old-")), []);
+});
+
+// T-53 point 5 : un brief supprimé sur l'hôte revient par un dépôt ordinaire, et la réponse le dit (règle 3).
+test("a push that brings back a brief removed on the host says so; a plain change does not", () => {
+  deposit(store, "shop", archive({ "a.md": "1", "b.md": "b" }));
+  rmSync(join(store, "shop", "a.md"));
+  const back = pushEntries(store, "shop", archive({ "a.md": "1" }), { "a.md": 1 });
+  assert.deepEqual(back.recreated, ["a.md"]);
+  assert.equal(back.entries["a.md"]!.version, 2);
+  const plain = pushEntries(store, "shop", archive({ "b.md": "b2" }), { "b.md": 1 });
+  assert.equal(plain.recreated, undefined);
+  assert.equal(deposit(store, "shop", archive({ "c.md": "new" })).recreated, undefined);
 });
