@@ -1319,6 +1319,7 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.equal(parse({ followUp: null })().followUp, null);
   assert.equal("followUp" in parse({})(), false);
   assert.throws(parse({ followUp: { ...followUp, title: "###" } }), /followUp\.title must not start with #/);
+  for (const bad of ["--", "…", " . ", "\u200b-\u200b"]) assert.throws(parse({ followUp: { ...followUp, title: bad } }), /followUp\.title says nothing/);
   assert.throws(parse({ followUp: { ...followUp, title: "## Needs your attention" } }), /must not start with #/);
   assert.throws(parse({ followUp: { ...followUp, title: "uses tok-123" } }), /followUp\.title.*secret/);
   // La borne du canal (200 octets) : au-dessus, refusé ici avec la raison ; à la borne, accepté.
@@ -1381,6 +1382,7 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
   // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
   assert.throws(ok([text({ title: "# feat: x" })]), /qa\.prs\[0\]\.title must be the title itself.*starts with #/);
+  for (const bad of ["--", "...", "\u200b"]) assert.throws(ok([text({ title: bad })]), /qa\.prs\[0\]\.title says nothing/);
   assert.throws(ok([text({ title: "Title: feat: x" })]), /qa\.prs\[0\]\.title must be the title itself/);
   assert.throws(ok([text({ extra: 1 })]), /unknown field: "extra"/);
   assert.throws(ok(Array.from({ length: 51 }, (_, i) => text({ subtask: `T-1.${i + 1}` }))), /at most 50 texts/);

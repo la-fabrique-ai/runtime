@@ -3,6 +3,7 @@
 // cleaned, bounded and checked here, and forge ship shows it to the human before
 // anything is published (commands/git/ship-texts.ts). A text that fails a check
 // is refused, never repaired: the human edits it, or takes the mechanical text.
+import { isEmptyTitle } from "../../../../shared/src/safe-text/title.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 
 export type PrText = { title: string; body: string };
@@ -89,7 +90,7 @@ const SECRETS: [string, RegExp][] = [
 // checked first: the other checks are not run on a text out of bounds.
 export function prTextProblems(t: PrText, ownerRepo: string): string[] {
   const out: string[] = [];
-  if (t.title === "") out.push("the title is empty");
+  if (isEmptyTitle(t.title)) out.push("the title is empty");
   if ([...t.title].length > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
   if (t.title.includes("\n")) out.push("the title is on more than one line");
   if (t.body.length > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);

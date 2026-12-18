@@ -44,6 +44,7 @@ import { printable, printableText } from "../../../shared/src/safe-text/printabl
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
+import { isEmptyTitle } from "../../../shared/src/safe-text/title.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
 import { isGitRef, isSubtaskId, isTicketId, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
@@ -628,6 +629,7 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
     }
     // Un titre qui commence par un dièse se lirait comme un titre markdown dans le ticket (et un titre de dièses seuls n'est rien).
     if ((f.title as string).trimStart().startsWith("#")) throw new ForgeError("done: qa.followUp.title must not start with #");
+    if (isEmptyTitle(f.title as string)) throw new ForgeError("done: qa.followUp.title says nothing: once cleaned it is empty or only punctuation; write the title itself");
     // Le titre devient celui d'un ticket : le canal le refuse au-delà de TICKET_TITLE_MAX octets, l'hôte aussi.
     if (Buffer.byteLength(f.title as string, "utf8") > TICKET_TITLE_MAX) throw new ForgeError(`done: qa.followUp.title is longer than ${TICKET_TITLE_MAX} bytes: the ticket channel refuses a longer title`);
     const prio = f.priority ?? null;
@@ -699,6 +701,7 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title)) throw new ForgeError(`done: ${where}.title must be one non-empty line`);
     // `parseProposal` retire un dièse ou un `title:` en tête : un tel titre serait lu autrement qu'écrit, ou vide.
     if (/^\s*(#|title:)/i.test(title)) throw new ForgeError(`done: ${where}.title must be the title itself: it starts with # or "title:", which forge would strip; write the plain title`);
+    if (isEmptyTitle(title)) throw new ForgeError(`done: ${where}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
     if ([...title].length > PR_TITLE_MAX) throw new ForgeError(`done: ${where}.title is longer than ${PR_TITLE_MAX} characters`);
     checkText(title, PR_TITLE_MAX * 4, `${where}.title`, secrets);
     if (typeof body !== "string" || body.trim() === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
