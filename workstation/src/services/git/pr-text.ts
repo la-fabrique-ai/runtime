@@ -171,15 +171,15 @@ export function neutralizePrText(t: PrText): Neutralized {
     const where = `body line ${k + 1}:`;
     if (fence) {
       out.push(line);
-      const close = new RegExp(`^[ \\t>]*${fence.ch === "`" ? "`" : "~"}{${fence.len},}[ \\t]*$`);
+      const close = new RegExp(`^ {0,3}${fence.ch === "`" ? "`" : "~"}{${fence.len},}[ \\t]*$`);
       if (close.test(line)) fence = null;
       continue;
     }
     const m = OPEN_FENCE.exec(line);
-    // A backtick fence whose info string holds a backtick is an inline span, not a fence; four spaces without a container is indented code.
-    if (m && !(m[2][0] === "`" && m[3].includes("`")) && !(!/[>\-*+\d]/.test(m[1]) && /^(?: {4}|\t)/.test(m[1]))) {
-      // GitHub ends a fence in a quote at the first line without `>`, and a marker followed by five spaces opens indented code: forge does not follow either.
-      if (m[1].includes(">") || /(?:[-*+]|\d{1,9}[.)]) {5,}/.test(m[1])) return { text: t, count: 0, refusal: `${where} a code block in a quote or deep in a list, forge cannot tell where it ends «${fragment(line, 0)}»` };
+    // A backtick fence whose info string holds a backtick is an inline span, not a fence.
+    if (m && !(m[2][0] === "`" && m[3].includes("`"))) {
+      // Only a fence at column 0 to 3 is read: in a quote, a list or indented, GitHub may end the block (or never open it) where forge would not.
+      if (!/^ {0,3}$/.test(m[1])) return { text: t, count: 0, refusal: `${where} a code block in a quote, a list or indented, forge cannot tell where it begins and ends «${fragment(line, 0)}»` };
       if (/[\\&<]/.test(m[3])) return { text: t, count: 0, refusal: `${where} the info string of a code block holds a character GitHub may decode «${fragment(line, 0)}»` };
       fence = { ch: m[2][0], len: m[2].length, at: k };
       out.push(line);
@@ -206,7 +206,7 @@ const NAMED: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", commat: "@", sol: "/", bsol: "\\", period: ".", num: "#",
   lpar: "(", rpar: ")", lsqb: "[", rsqb: "]", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}", ast: "*", lowbar: "_",
   colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
-  grave: "`", vert: "|", verbar: "|", Hat: "^",
+  grave: "`", vert: "|", verbar: "|", Hat: "^", UnderBar: "_", lowline: "_", midast: "*", lbrack: "[", rbrack: "]", Tab: "\t", NewLine: "\n", hyphen: "-", dash: "-",
 };
 function decodeOne(m: string): string {
   if (m.startsWith("\\")) return m.slice(1);
