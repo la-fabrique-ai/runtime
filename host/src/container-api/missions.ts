@@ -2205,7 +2205,9 @@ export async function arrivedSince(
   if (tip === req.since) return { ...none, advanced: true };
   // Un point que le miroir n'a plus, ou qui n'est pas un ancêtre : la base a été réécrite, pas seulement avancée.
   const ancestor = await git("merge-base --is-ancestor", "merge-base", "--is-ancestor", req.since, tip);
-  if (ancestor.code !== 0) return none;
+  // 1 : pas un ancêtre (ou un objet que le miroir n'a plus) ; toute autre sortie est une panne, pas un verdict.
+  if (ancestor.code === 1 || ancestor.code === 128) return none;
+  if (ancestor.code !== 0) throw new ForgeError(`cannot read what arrived: git merge-base exited with code ${ancestor.code}`);
   const commits = Number.parseInt((await git("rev-list", "rev-list", "--count", `${req.since}..${tip}`)).stdout.trim(), 10);
   const common = await git("merge-base", "merge-base", req.since, top);
   if (common.code !== 0 || !SHA.test(common.stdout.trim())) return { ...none, advanced: true, commits: Number.isInteger(commits) ? commits : 0 };
