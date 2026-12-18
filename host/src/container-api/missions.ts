@@ -899,6 +899,7 @@ export async function humanRelease(ctx: Context, p: ProjectConfig, journal: Jour
 // dans le clone et en aiuser, la branche ; puis la fiche de la branche, la clé,
 // et une session neuve dans le clone.
 export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, to: string, m: MissionSpec, vmStartMs = VM_START_MS, hostMemory?: number): Promise<string[]> {
+  forgetCloneStates(to);
   const instances = await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS });
   const target = instances.find((i) => i.name === to);
   if (target === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
@@ -1200,13 +1201,52 @@ const changeCount = (stdout: string) => stdout.split("\n").filter((l) => l.trim(
 // L'état de chaque clone d'un exécuteur, un `git status` par clone, en
 // parallèle, chacun avec son délai : ce que `status` (l'API) et `forge team
 // status` lisent d'un exécuteur libre.
+//
+// Un clone lu propre il y a moins de CLONE_STATE_TTL_MS resert, avec son âge (`ageMs`,
+// absent d'une lecture fraîche), à tous les appelants de l'hôte : le tour de l'orchestrateur,
+// ses gestes d'événements et `forge team status` ne lancent qu'un `git status` par clone et
+// par fenêtre. Seul « propre » se garde (un clone sale ou illisible se relit), et une
+// lecture déjà en cours se partage (son appelant attend donc au plus ce que la lecture
+// attend : tous lisent avec STATUS_MS, le délai du poste). `fresh` lit toujours l'état réel : un rendu
+// (`done`, `ask`) ne s'appuie jamais sur une valeur gardée ; la préparation et la libération
+// ne passent pas par ici et lisent le clone elles-mêmes. Une mission qui commence ou finit
+// sur l'exécuteur (`forgetCloneStates`) vide ce qui est gardé.
+export const CLONE_STATE_TTL_MS = 5_000;
+type CloneRead = { repository: string; state: CloneState; ageMs?: number };
+const cloneCache = new Map<string, { at: number; state: CloneState }>();
+const cloneReads = new Map<string, Promise<CloneState>>();
+const cloneKey = (container: string, repository: string) => `${container}\0${repository}`;
+export function forgetCloneStates(container: string): void {
+  for (const k of [...cloneCache.keys(), ...cloneReads.keys()]) if (k.startsWith(`${container}\0`)) { cloneCache.delete(k); cloneReads.delete(k); }
+}
 export async function cloneStates(
-  ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS,
-): Promise<{ repository: string; state: CloneState }[]> {
-  return Promise.all(Object.keys(p.repositories).map(async (repository) => {
-    const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS]), { timeoutMs });
-    if (r.timedOut || r.code !== 0) return { repository, state: "unreadable" };
-    return { repository, state: changeCount(r.stdout) > 0 ? "dirty" : "clean" };
+  ctx: Context, container: string, p: ProjectConfig, timeoutMs = STATUS_MS, opts: { fresh?: boolean } = {},
+): Promise<CloneRead[]> {
+  return Promise.all(Object.keys(p.repositories).map(async (repository): Promise<CloneRead> => {
+    const key = cloneKey(container, repository);
+    if (!opts.fresh) {
+      const kept = cloneCache.get(key);
+      const age = kept === undefined ? Infinity : Date.now() - kept.at;
+      if (kept !== undefined && age >= 0 && age < CLONE_STATE_TTL_MS) return { repository, state: kept.state, ageMs: age };
+      const running = cloneReads.get(key);
+      if (running !== undefined) return { repository, state: await running };
+    }
+    const read = (async (): Promise<CloneState> => {
+      const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...TRACKED_STATUS]), { timeoutMs });
+      if (r.timedOut || r.code !== 0) return "unreadable";
+      return changeCount(r.stdout) > 0 ? "dirty" : "clean";
+    })();
+    if (!opts.fresh) cloneReads.set(key, read);
+    try {
+      const state = await read;
+      // Une lecture lancée avant un `forgetCloneStates` ne regarde plus l'exécuteur tel qu'il est : rien n'est gardé.
+      if (opts.fresh || cloneReads.get(key) === read) {
+        if (state === "clean") cloneCache.set(key, { at: Date.now(), state }); else cloneCache.delete(key);
+      }
+      return { repository, state };
+    } finally {
+      if (cloneReads.get(key) === read) cloneReads.delete(key);
+    }
   }));
 }
 
@@ -1525,6 +1565,7 @@ function configuredModels(): Set<string> {
 // Libérer un exécuteur libre ne change rien et n'est pas un refus. Un échec de
 // l'arrêt de la session ne défait pas la libération.
 async function release(ctx: Context, to: string): Promise<void> {
+  forgetCloneStates(to);
   if ((await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await mustSucceed("clear the mission",
       inTime(`clearing the mission of ${to}`, INCUS_MS, configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS })));
@@ -1823,7 +1864,7 @@ async function handBack(
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }
-  for (const c of await cloneStates(ctx, caller.name, requireProject(d))) {
+  for (const c of await cloneStates(ctx, caller.name, requireProject(d), STATUS_MS, { fresh: true })) {
     if (c.state === "dirty") {
       // Une QA ne commite rien : elle ne peut que les défaire.
       const fix = m.kind === "qa" ? "discard them" : "commit or discard them";
