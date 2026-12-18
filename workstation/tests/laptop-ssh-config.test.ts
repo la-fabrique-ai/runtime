@@ -64,6 +64,7 @@ Host forge-acme
   HostName 203.0.113.10
   Port 22
   User forge
+  StrictHostKeyChecking yes
   UserKnownHostsFile /state/known_hosts
   IdentityFile /state/forge-acme/forge-key.pub
   IdentitiesOnly yes
@@ -282,7 +283,7 @@ test("overriddenSettings is empty when forge's values are in effect", () => with
   assert.deepEqual(await overriddenSettings(ctx, withAgent, o), []);
   // A host name compares without case.
   const upper = fakeContext({ rules: [{ match: "ssh -G forge-acme", stdout: "hostname host.example\nport 22\nuser forge\n" +
-    "userknownhostsfile /state/known_hosts\nidentityfile /state/forge-acme/forge-key.pub\nidentitiesonly yes\nforwardagent no\n" +
+    "stricthostkeychecking yes\nuserknownhostsfile /state/known_hosts\nidentityfile /state/forge-acme/forge-key.pub\nidentitiesonly yes\nforwardagent no\n" +
     `controlmaster auto\ncontrolpath ${dir}/forge-cm/${hash}\ncontrolpersist 28800\nserveraliveinterval 5\nserveralivecountmax 3\n` }] });
   assert.deepEqual(await overriddenSettings(upper, { ...remote, address: "Host.Example", identityAgent: undefined }, o), []);
 }));

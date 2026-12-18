@@ -50,12 +50,15 @@ import {
 import { hasProject } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
+import { certifyingKey } from "../../services/install/host-key.ts";
 
 // `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
 // cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
 export type InstallOptions = {
   remote?: string; host?: string; cloud?: boolean; checkout?: string; lima?: LimaOptions; sshPersist?: string;
   sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
+  // Install over a host that is already a forge (T-40.2), after a yes.
+  reinstall?: boolean;
 };
 
 type Outcome = "done" | "already there" | "declined";
@@ -134,6 +137,12 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   }
   // 1-3. Which host, the laptop's tools, the key GitHub accepts.
   const target = await whichHost(ctx, opts);
+  // Before any question or change: a host that is already a forge is attached, not installed again.
+  if (target.listed?.attached) {
+    throw new ForgeError(`${target.listed.name} was attached to this machine, not installed from it: the machine that installed it updates it. ` +
+      `forge detach ${target.listed.name} takes it off this machine.`);
+  }
+  if (target.kind === "remote" && target.listed === undefined) await refuseExistingForge(ctx, target.address, opts.reinstall === true);
   await checkPrerequisites(ctx, target.kind);
   // A remote only. A cloud host is never forgotten (its directory holds the
   // OpenTofu state): its VM step simply runs again.
@@ -278,6 +287,25 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   }
   printNextSteps(ctx, [await nextAction(ctx, host)]);
   return 0;
+}
+
+// A host whose SSH key one of this machine's agent keys has certified is a forge this human installed (T-40.1):
+// forge install stops, before any question, and points to forge attach. Asked of OpenSSH on a scratch known_hosts,
+// with no key offered, so that nothing is written and nothing on the host runs. --reinstall goes on after a yes.
+async function refuseExistingForge(ctx: Context, address: string, reinstall: boolean): Promise<void> {
+  const probe = { name: "forge-probe", address, port: 22, user: userInfo().username } as LaptopHost;
+  let keys: string[] = [];
+  try { keys = await listAgentKeys(ctx, await githubAgent(ctx)); } catch { /* no agent: the install says so later */ }
+  const certified = await certifyingKey(ctx, probe, keys);
+  if (certified === null) return;
+  const how = `${address} is already a forge host: its SSH key is certified by your key ${keyLabel(certified.key)}` +
+    `${certified.state === "expired" ? " (the certificate has expired: forge update renews it)" : ""}. ` +
+    `forge attach ${address} attaches this machine to it, without installing anything. ` +
+    `forge install --remote ${address} --reinstall installs over it.`;
+  if (!reinstall) throw new ForgeError(how);
+  const yes = await ctx.prompt.confirm(`${address} is already a forge host. Install over it, and run its playbook again?`);
+  if (yes === null) throw new ForgeError(`nothing was changed: forge asks before it installs over a forge host, and got no answer.\n${how}`);
+  if (!yes) throw new ForgeError(`${address} is left as it is.`);
 }
 
 const QUESTION_LABELS: [Question, string][] = [
@@ -456,7 +484,7 @@ async function askVmSupport(ctx: Context): Promise<boolean> {
 }
 
 // A new host's name, forge-<name>: free, and no Host block of the developer's.
-async function askHostName(ctx: Context): Promise<string> {
+export async function askHostName(ctx: Context): Promise<string> {
   const answer = (await ctx.prompt.ask("Host name: forge-<name>"))?.trim();
   if (!answer) throw new ForgeError("a remote host needs a name: forge-<name>, as forge-acme");
   const name = answer.startsWith("forge-") ? answer : `forge-${answer}`;
@@ -778,7 +806,7 @@ async function writeRelayLink(ctx: Context, host: LaptopHost, checkout: string):
 // at its top, after a confirmation. The old config.d/agent-forge goes only
 // once ssh is known to read the new file: until then it keeps the alias
 // working.
-async function sshConfig(ctx: Context, host: LaptopHost): Promise<Outcome> {
+export async function sshConfig(ctx: Context, host: LaptopHost): Promise<Outcome> {
   // Checked again: a block may have been written by hand since the install began.
   await refuseHandDefined(ctx, host.name);
   writeSshFile();

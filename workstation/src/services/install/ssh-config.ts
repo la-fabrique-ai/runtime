@@ -63,7 +63,9 @@ function settings(h: LaptopHost, o: SshPaths): [string, string][] {
   const s: [string, string][] = [["HostName", h.address], ["Port", String(h.port)], ["User", h.user]];
   // Lima's port and host key change when the VM is recreated: pin the key
   // under a stable alias and accept the first one.
+  // Anything else is "yes": nothing falls back to ssh's question, nor to an accept-new of the human's config.
   if (h.kind === "lima") s.push(["HostKeyAlias", h.name], ["StrictHostKeyChecking", "accept-new"]);
+  else s.push(["StrictHostKeyChecking", "yes"]);
   s.push(["UserKnownHostsFile", o.knownHosts], ["IdentityFile", o.keyPath(h.name)], ["IdentitiesOnly", "yes"]);
   if (h.identityAgent) s.push(["IdentityAgent", h.identityAgent]);
   // No host receives the SSH agent through the alias: the shared connection is opened

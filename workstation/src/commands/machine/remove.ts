@@ -123,15 +123,7 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
     const r = await ctx.exec(["limactl", "delete", "--force", host.name]);
     if (r.code !== 0) throw new ForgeError(`limactl delete ${host.name} failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
   }
-  for (const m of machines) await removeMachine(ctx, m);
-  // La connexion partagée (ControlMaster) vivrait jusqu'à son ControlPersist :
-  // fermée tant que l'alias la nomme. Aucune ouverte n'est pas une erreur.
-  if (existsSync(forgeSshConfigPath())) await ctx.exec(["ssh", "-F", forgeSshConfigPath(), "-O", "exit", host.name]);
-  await forgetHostKeys(ctx, keys);
-  distrustAuthority(host.name);
-  rmSync(hostDir(host.name), { recursive: true, force: true });
-  forgetHost(host.name);
-  if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();
+  await forgetOnThisMachine(ctx, host, machines, keys);
   ctx.out(`${host.name} is removed from this machine.`);
   // 4. Une machine distante reste telle quelle.
   // Un playbook qui n'a jamais tourné n'a rien installé (recette #236).
@@ -143,8 +135,23 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
   return "removed";
 }
 
+// Ce que forge a écrit sur cette machine pour un hôte, et rien sur l'hôte : ses machines Herdr App, sa connexion
+// partagée, ses clés et sa ligne d'autorité dans le known_hosts de forge, son dossier, son enregistrement, son
+// bloc SSH. Partagé par remove et detach.
+export async function forgetOnThisMachine(ctx: Context, host: LaptopHost, machines: string[], keys: string[]): Promise<void> {
+  for (const m of machines) await removeMachine(ctx, m);
+  // La connexion partagée (ControlMaster) vivrait jusqu'à son ControlPersist :
+  // fermée tant que l'alias la nomme. Aucune ouverte n'est pas une erreur.
+  if (existsSync(forgeSshConfigPath())) await ctx.exec(["ssh", "-F", forgeSshConfigPath(), "-O", "exit", host.name]);
+  await forgetHostKeys(ctx, keys);
+  distrustAuthority(host.name);
+  rmSync(hostDir(host.name), { recursive: true, force: true });
+  forgetHost(host.name);
+  if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();
+}
+
 // Les noms sous lesquels ssh a pu garder les clés de l'hôte dans le known_hosts de forge.
-function knownHostKeys(host: LaptopHost): string[] {
+export function knownHostKeys(host: LaptopHost): string[] {
   const keys = [host.name, host.port === 22 ? host.address : `[${host.address}]:${host.port}`];
   if (host.kind === "lima") keys.push(HOST_KEY_ALIAS);
   if (host.relayAddress) keys.push(host.relayAddress);

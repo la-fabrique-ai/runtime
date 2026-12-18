@@ -45,11 +45,12 @@ Start
                                     briefs pulled here), start the Pilot, open the console on it
                                     (--fresh: the Pilot in a new session even if one runs; asks first when it works, --yes says yes)
   console                           Open the console that forge init set up (macOS); not set up, says how
-  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again]
+  install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again] [--reinstall]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
                                     the shared SSH connection lasts 8h after its last use, or --ssh-persist
-                                    (30m, 2d); --ask-again asks the questions answered no before
+                                    (30m, 2d); --ask-again asks the questions answered no before; a host that is
+                                    already a forge stops it (forge attach), --reinstall installs over it
   update [--host <name>]            Deploy this checkout's forge on an installed host, run forge setup, then
                                     what team up does (forge install also updates the system)
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
@@ -147,6 +148,11 @@ Ship
 Machines
   hosts [--json]                    The forge hosts of this computer and their project, without connecting
   --version [--host <name>]         The commit and date of this computer's forge and of each host's
+  attach [<user>@]<address>         Attach this computer to a host another computer installed: its key checked
+                                    (a certificate, else a fingerprint you confirm), the project, your clones and
+                                    briefs; it only reads the host
+  detach <name>                     Take a host off this computer (asks first); the host is not touched
+  hosts --fingerprint <name>        The key fingerprint this computer pinned for a host, to compare when attaching
   remove [--host <name>] [--force]  Uninstall a machine from this computer (asks first; refused while work was
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what
