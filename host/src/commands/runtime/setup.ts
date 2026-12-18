@@ -141,8 +141,15 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     report("network acl", names.relayAcl, (await converge(ctx, "network acl", names.relayAcl, desiredRelayAcl(plan))).outcome);
     const relayProfile = desiredRelayProfile(config, names, { lowLevel });
     report("profile", RELAY_PROFILE, (await converge(ctx, "profile", RELAY_PROFILE, relayProfile)).outcome);
-    const relay = await convergeRelay(ctx, { plan, nic: relayProfile.devices.eth0 });
-    report("instance", relayInstance(), relay.outcome);
+    // A relay that cannot be made must not stop a host that never uses contributor mode: said, and
+    // contributor mode refuses until it exists (requireRelay).
+    try {
+      const relay = await convergeRelay(ctx, { plan, nic: relayProfile.devices.eth0 });
+      report("instance", relayInstance(), relay.outcome);
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+    }
 
     if (proxy.previousAddress !== null) {
       const strict = instances

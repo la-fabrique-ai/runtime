@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { proxyPlan } from "../../shared/src/system/ipv4.ts";
-import { desiredRelayAcl, desiredRelayProfile, desiredStrictAcl } from "../src/services/incus/objects.ts";
+import { desiredAcl, desiredRelayAcl, desiredRelayProfile, desiredStrictAcl, desiredVmAcl } from "../src/services/incus/objects.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { RELAY_KEY, RELAY_RECIPE, checkKey, convergeRelay, installKey, keyPresent } from "../src/services/relay/relay.ts";
+import { addressIn, parseAddress } from "../../shared/src/system/ipv4.ts";
 import { relayKeyCommand } from "../src/commands/team/relay-key.ts";
 
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "forge-relay-"));
@@ -124,4 +125,29 @@ test("a recipe bump recreates the relay and carries the key across without a fil
   assert.ok(del >= 0 && launch > del && write > launch);
   assert.equal(c.execOptions[write]?.input, rsa);
   assert.ok(!c.err_lines.join("").includes("PRIVATE") && !c.out_lines.join("").includes("PRIVATE"));
+});
+
+// Another container never reaches the relay's port: each sender's ACL closes proxy:3129 (rule 1).
+test("the open and VM executors' ACLs reject the proxy's relay port, and the strict one does not allow it", () => {
+  const inRange = (acl: { egress: Record<string, string>[] }) => acl.egress.filter((r) => r.action === "reject" && !r.protocol);
+    const proxy = parseAddress(plan.proxyAddress)!;
+  for (const acl of [desiredAcl(), desiredVmAcl("10.77.0.1")]) {
+    const covered = inRange(acl).some((r) => r.destination.split(",").some((range) => range.includes("/") && addressIn(proxy, range)));
+    assert.ok(covered, JSON.stringify(acl.egress));
+  }
+  assert.ok(desiredStrictAcl(plan).egress.every((r) => r.destination_port !== "3129"));
+});
+
+test("a key that exists but cannot be read is never thrown away by a recreation", async () => {
+  const fake = setup();
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  inst(fake).config["user.forge.relay_recipe"] = "0";
+  const c = fakeContext({ incus: fake });
+  await assert.rejects(convergeRelay(c, { plan, nic }), /could not be read/);
+  assert.ok(!joined(c).some((x) => x.includes("delete forge-relay")));
+});
+
+test("a PEM with anything around its block is refused", () => {
+  assert.throws(() => checkKey(rsa + "trailing"), /PEM/);
+  assert.doesNotThrow(() => checkKey(rsa));
 });

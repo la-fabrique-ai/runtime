@@ -1,8 +1,8 @@
 // The relay container (contributor mode, design 4.2 as amended by the maintainer): a container of its
 // own, without an agent, a Claude token or any agent tool, the only place that holds the GitHub App's
-// key. forge creates and converges it (`forge setup`); Ansible never touches it. Its network is the
+// key. forge creates and converges it (`forge setup`, which warns and goes on if it cannot); Ansible never touches it. Its network is the
 // relay ACL alone: the proxy's relay port, where a fixed rule lets GitHub through and nothing else
-// (services/egress/proxy.ts). Every failure here stops `forge setup`: a broken relay only refuses.
+// (services/egress/proxy.ts). A broken relay only refuses: contributor mode stays unavailable.
 //
 // What it protects, and what it does not: the forge user of the host can read inside any container
 // (incus), so this container is not a boundary against that user. It keeps the key out of reach of a
@@ -83,6 +83,11 @@ export async function convergeRelay(
     if (inst) {
       if (inst.status !== "Running") await mustSucceed(`start ${name}`, startInstance(ctx, name));
       key = await pullText(ctx, name, RELAY_KEY);
+      // A key that is there but could not be read is never thrown away: the human re-sends it
+      // knowingly, forge does not lose it on a failed read.
+      if (key === null && (await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) {
+        throw new ForgeError(`${name} holds a key that could not be read: it is not replaced. Run forge setup again; if it persists, inspect it with incus.`);
+      }
       await mustSucceed(`delete ${name}`, deleteInstance(ctx, name));
     }
     await create(ctx, plan, key);
@@ -134,6 +139,10 @@ export async function requireRelay(ctx: Context): Promise<string> {
 // what is wrong, not what was read.
 export function checkKey(pem: string): void {
   if (Buffer.byteLength(pem) > KEY_MAX_BYTES) throw new ForgeError("this is not a GitHub App key: it is far too large for one");
+  // One PEM block and nothing around it.
+  if (!/^-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]*-----END [A-Z ]*PRIVATE KEY-----\s*$/.test(pem)) {
+    throw new ForgeError("this is not a private key in PEM form: send the .pem file GitHub downloaded when the key was generated");
+  }
   let type: string | undefined;
   try {
     type = createPrivateKey(pem).asymmetricKeyType;
