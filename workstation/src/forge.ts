@@ -289,7 +289,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
-  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh))) throw new ForgeError("--yes only goes with preview, pilot --fresh and start --fresh: forge preview <ticket> --yes, forge pilot --fresh --yes");
+  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview, pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
