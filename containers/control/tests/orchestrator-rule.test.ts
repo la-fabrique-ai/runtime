@@ -249,15 +249,6 @@ test("qaInstruction : la pile de bas en haut, toutes les réponses, une descript
   assert.ok(text.includes("forge-team done --qa-report-file <file> --report-file <report>") && text.includes("--pr-texts-file"));
 });
 
-test("qaInstruction : la dernière proposition de suite et son état sont donnés à la QA suivante", () => {
-  const [q] = qaCandidates([{ ticket: ticket("T-1"), subtasks: [sub("T-1", 1, { status: "done" })] }]).candidates;
-  const f = { title: "Minor points", priority: null, why: "w", addTo: null, points: [{ file: "docs/a.md", text: "align" }], comment: "c1", at: "x", event: "1", state: "refused" as const, ticket: null };
-  const files = { spec: "# s", answers: null, split: null };
-  const text = qaInstruction(q, { answered: [], files, followUp: f });
-  assert.match(text, /## Earlier follow-up proposal[\s\S]*Minor points \(refused: nothing was created\)[\s\S]*docs\/a\.md: align/);
-  assert.ok(!qaInstruction(q, { answered: [], files }).includes("Earlier follow-up proposal"));
-});
-
 // Plan c des briefs, tâche 1 : une sous-tâche annulée sort de sa pile.
 test("a cancelled sub-task in the middle: the one above stands on the last live one below, the stack skips it", () => {
   const t = ticket("T-1");

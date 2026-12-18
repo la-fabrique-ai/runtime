@@ -109,6 +109,9 @@ test("the repository's kits: the control and the executor, every skill and sub-a
   assert.ok(referenceKit("executor").agents.includes("spec-reader"));
   // Partie 3 : l'exécuteur mène aussi la QA d'un ticket.
   assert.ok(referenceKit("executor").skills.includes("qa"));
+  // T-52 : la QA relit la pile avec ce sous-agent ; sans lui dans le kit de l'exécuteur, la consigne est vaine.
+  assert.ok(referenceKit("executor").agents.includes("stack-reviewer"));
+  assert.ok(existsSync(join(referenceDir(), "agents", "stack-reviewer.md")));
   assert.ok(readFileSync(join(referenceDir(), "skills", "qa", "SKILL.md"), "utf8").startsWith("---\nname: qa\n"));
   assert.throws(() => referenceKit("pilot"), /no reference kit for role pilot/);
   for (const kit of Object.values(roles)) {
