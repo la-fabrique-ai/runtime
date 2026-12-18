@@ -1,5 +1,5 @@
 // Une fusion apprise remet le ticket d'aplomb (T-72), d'où que la fusion vienne : le passage du poste
-// (`pr-states`, vérifié par le canal) ou l'orchestrateur lui-même (une branche qui a une pull request
+// (`pr-states`, le canal réservé à l'humain : la parole de son poste, comme avant T-72, que le geste vérifié de la sous-tâche 3 complète) ou l'orchestrateur lui-même (une branche qui a une pull request
 // et que le dépôt de l'hôte dit déjà dans son socle). Les deux écrivent la même note `[forge pr] merged:`
 // puis appellent `retireMerged` : la sous-tâche fusionnée est marquée `done` (elle sort de la pile par la
 // note), son passage ouvert est clos, et l'exécuteur qui la tient (un replacement en cours sur du code déjà

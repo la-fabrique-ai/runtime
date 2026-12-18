@@ -235,6 +235,7 @@ async function run(
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
       }
+      // `done` is the host's answer to the last send: merged ids accumulate there, so the last one says whether the ticket is done.
       if (fresh !== null) done = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
     }
     tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
