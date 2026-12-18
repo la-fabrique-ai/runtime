@@ -19,7 +19,6 @@ import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts"
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
 import { acceptedText, followUpLines, followUpOf, refusedText, withdrawnText } from "../../../shared/src/ticket/follow-up.ts";
-import { reviewOf } from "../../../shared/src/ticket/review.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
