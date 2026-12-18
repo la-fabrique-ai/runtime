@@ -7,7 +7,7 @@
 //   res-<id>.json     the engine's answer:  { v, id, reply }  (`reply`: what `engine.sh <action>` prints)
 //   beat-<view>       a screen copy's heartbeat, rewritten every BEAT_MS: while one is fresh the console is open
 //   engine.pid        { pid, token, at }: the engine that holds the folder (created whole, never replaced)
-//   engine.alive      { token, at }: the engine's own heartbeat, rewritten every ALIVE_MS
+//   engine.alive      { token, at, code?, now? }: the engine's own heartbeat, rewritten every ALIVE_MS (`code`, `now`: code-stamp.ts)
 //
 // The screen cannot import this file (a mod is one copy of screen/main.ts): it writes the same names and shapes,
 // and tests/console-engine-link.test.ts runs both sides over one folder. Change one, change the other.
@@ -28,6 +28,10 @@ export const STARTUP_GRACE_MS = 8_000;
 /** Answers nobody took and beats of closed consoles are cleaned after this (a mod cannot delete a file). */
 export const KEEP_MS = 120_000;
 
+/** How often an engine looks at the clone's code; one that finds its own older retires after RETIRE_AFTER_MS, once it has no request left. */
+export const CODE_CHECK_MS = 10_000;
+export const RETIRE_AFTER_MS = 6_000;
+
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const isId = (id: unknown): id is string => typeof id === "string" && ID.test(id);
 export const reqFile = (id: string) => `req-${id}.json`;
@@ -38,7 +42,8 @@ export const REQ_NAME = /^req-([A-Za-z0-9_-]{1,64})\.json$/;
 export type Request = { v: 1; id: string; engine: string; action: string; payload: unknown };
 export type Response = { v: 1; id: string; reply: unknown };
 export type PidFile = { pid: number; token: string; at: number };
-export type Alive = { token: string; at: number };
+/** `code`: the stamp of the code the engine started with; `now`: the clone's stamp as the engine last looked (code-stamp.ts). */
+export type Alive = { token: string; at: number; code?: string; now?: string };
 
 const record = (text: string): Record<string, unknown> | null => {
   try {
@@ -64,7 +69,8 @@ export function parsePid(text: string): PidFile | null {
 
 export function parseAlive(text: string): Alive | null {
   const r = record(text);
-  return r === null || typeof r.token !== "string" || typeof r.at !== "number" ? null : { token: r.token, at: r.at };
+  if (r === null || typeof r.token !== "string" || typeof r.at !== "number") return null;
+  return { token: r.token, at: r.at, ...(typeof r.code === "string" ? { code: r.code } : {}), ...(typeof r.now === "string" ? { now: r.now } : {}) };
 }
 
 /** The answer of an engine that is up, seen from the screen: its token, or null when it is silent or absent. */

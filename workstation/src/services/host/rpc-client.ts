@@ -7,7 +7,7 @@ import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/wo
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
-import { sessionExec } from "./rpc-session.ts";
+import { closeSession, sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
 import { askHello, lacking, ownStamp, stampText } from "./capability.ts";
 
@@ -24,13 +24,14 @@ export const SSH_MARGIN_MS = 15_000;
 const RPC = ["forge-host", "rpc"];
 
 export async function callHost<V extends VerbName>(
-  ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string } = {},
+  ctx: Context, host: LaptopHost, verb: V, params: Params<V>, opts: { by?: string; fresh?: boolean } = {},
 ): Promise<Called<V>> {
   const spec = VERBS[verb];
   const request = { v: PROTOCOL, verb, params, ...(opts.by === undefined ? {} : { by: opts.by }) };
   const input = JSON.stringify(request);
   const timeoutMs = spec.budgetMs + SSH_MARGIN_MS;
   let r;
+  let viaSession = false;
   // The late repositories this machine could not push, said in the answer's warnings.
   const late: { code: string; message: string }[] = [];
   if ("forwardAgent" in spec && spec.forwardAgent) {
@@ -49,12 +50,21 @@ export async function callHost<V extends VerbName>(
       : await remoteExec(ctx, host, RPC, input, timeoutMs);
   } else {
     // A read goes over the host's session when there is one (rpc-session.ts), else as a request of its own.
-    r = (spec.kind === "read" ? await sessionExec(ctx, host, request, timeoutMs) : null) ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
+    const served = spec.kind === "read" && opts.fresh !== true ? await sessionExec(ctx, host, request, timeoutMs) : null;
+    r = served ?? await remoteExec(ctx, host, RPC, input, timeoutMs);
+    viaSession = served !== null;
   }
   const line = r.stdout.trimEnd().split("\n").at(-1) ?? "";
   const a = r.timedOut ? null : parseAnswer(line);
   if (a !== null) {
     // A verb this host's forge does not know: an older forge, which the human updates.
+    // An answer of a session that was open before `forge update --host` is the old forge's: the session is closed and the read
+    // goes again on a request of its own, which runs the host's new program. Only that one's word counts.
+    const old = viaSession && (a.ok ? !spec.result.safeParse(a.data).success : a.error.code === "unknown-verb" || a.error.code === "version");
+    if (old) {
+      closeSession(host.name);
+      return callHost(ctx, host, verb, params, { ...opts, fresh: true });
+    }
     if (!a.ok && a.error.code === "unknown-verb") {
       return { ok: false, error: { code: "host-outdated", message: await unknownVerbMessage(ctx, host, verb) } };
     }
