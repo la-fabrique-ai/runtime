@@ -1665,7 +1665,7 @@ test("pr-states from dev: the sub-task sent to rebase is marked done, its execut
   await tickets.setSubtaskStatus({ id: s2.id, status: "in-dev", reason: "rebase" });
   const released: string[] = [];
   const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: s2.id } }];
-  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); executors.pop(); } } as unknown as HostApi;
+  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); executors.pop(); }, inBase: async () => ({ kind: "no-object" }) } as unknown as HostApi;
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1", s2.id] }), { ok: true, done: true });
   assert.deepEqual(released, ["a"]);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === s2.id)!.status, "done");
@@ -1693,7 +1693,7 @@ test("pr-states from dev: a host that does not release leaves the sub-task as it
   await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev", reason: "rebase" });
   let fail = true;
   const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1" } }];
-  d.host = { status: async () => executors, release: async () => { if (fail) throw new HostError("down"); executors.pop(); } } as unknown as HostApi;
+  d.host = { status: async () => executors, release: async () => { if (fail) throw new HostError("down"); executors.pop(); }, inBase: async () => ({ kind: "no-object" }) } as unknown as HostApi;
   const first = await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] });
   assert.equal(first.ok, false);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
@@ -1701,6 +1701,20 @@ test("pr-states from dev: a host that does not release leaves the sub-task as it
   fail = false;
   assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: true });
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "done");
+});
+
+// T-72 sécurité, règle 1 : hors `pr-review`, la parole du poste ne finit rien sans le dépôt de l'hôte.
+test("pr-states from dev: a merge the host does not find in its base changes nothing", async () => {
+  const { d, tickets } = await setup();
+  await tickets.setSubtaskLinks({ id: "T-1.1", branch: "agent/T-1.1", pr: "https://github.com/o/web/pull/1" });
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev", reason: "rebase" });
+  const released: string[] = [];
+  const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1" } }];
+  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); }, inBase: async () => ({ kind: "replaced", onto: "a", oldTip: "b", tip: "c", commits: 1 }) } as unknown as HostApi;
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  assert.deepEqual(released, []);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
+  assert.notEqual((await tickets.getTicket({ id: "T-1" })).status, "done");
 });
 
 // T-72.3, règle 4 et 3 : « ce ticket est fusionné », dans tout état. Il lit d'abord (ce qu'il défait), un non ne fait
