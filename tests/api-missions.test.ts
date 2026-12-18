@@ -1772,7 +1772,16 @@ function realMirrors() {
     g(work, "push", "-q", origin, "main:main");
     return g(work, "rev-parse", "HEAD");
   };
-  return { base, branch, moveBase };
+  // A branch with no history in common with the base: `git merge-base` finds nothing and exits 1.
+  const orphan = (name: string) => {
+    g(work, "checkout", "-q", "--orphan", name);
+    g(work, "rm", "-rfq", ".");
+    writeFileSync(join(work, "z.txt"), "z\n");
+    g(work, "add", "-A");
+    g(work, "commit", "-q", "-m", name);
+    g(work, "push", "-q", team, `+${name}:refs/heads/${name}`);
+  };
+  return { base, branch, moveBase, orphan };
 }
 const counting = () => {
   const ctx = createContext();
@@ -1879,6 +1888,14 @@ test("arrived: files that came since the verified point against the files of the
   assert.deepEqual(await ask("0".repeat(40)), { tip: t2, advanced: false, commits: 0, files: 0, sharedCount: 0, shared: [] });
   // A base that is not in the mirror is an error, not a verdict.
   await assert.rejects(ask(m.base, "origin/gone"), /origin\/gone is not in the origin mirror/);
+});
+
+test("arrived: a merge-base of the point and the top that fails is an error, never 'nothing arrived'", async () => {
+  const m = realMirrors();
+  m.orphan("agent/T-9.1");
+  m.moveBase("b.txt", "b moved\n");
+  const ctx = createContext();
+  await assert.rejects(arrivedSince(ctx, { repository: "web", base: "origin/main", top: "agent/T-9.1", since: m.base }), /cannot read what arrived/);
 });
 
 test("arrived: a control verb only, read-only (no journal line), with its fields checked", async () => {

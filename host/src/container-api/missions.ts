@@ -2109,7 +2109,9 @@ export async function arrivedSince(
   if (ancestor.code !== 0) throw new ForgeError(`cannot read what arrived: git merge-base exited with code ${ancestor.code}`);
   const commits = Number.parseInt((await git("rev-list", "rev-list", "--count", `${req.since}..${tip}`)).stdout.trim(), 10);
   const common = await git("merge-base", "merge-base", req.since, top);
-  if (common.code !== 0 || !SHA.test(common.stdout.trim())) return { ...none, advanced: true, commits: Number.isInteger(commits) ? commits : 0 };
+  // Sans ancêtre commun lisible, on ne sait pas ce que la pile change : une erreur, jamais « rien en commun »
+  // (le ticket resterait noté vérifié sur une panne).
+  if (common.code !== 0 || !SHA.test(common.stdout.trim())) throw new ForgeError(`cannot read what arrived: git merge-base exited with code ${common.code} for ${req.since} and ${req.top}`);
   const names = async (a: string, b: string): Promise<Set<string>> => {
     const r = await git("diff", "diff", "--name-only", "--no-renames", "-z", a, b);
     if (r.code !== 0) throw new ForgeError(`cannot read what arrived: git diff exited with code ${r.code}`);
