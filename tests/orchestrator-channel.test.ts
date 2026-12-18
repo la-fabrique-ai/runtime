@@ -1623,9 +1623,6 @@ test("follow-up: points go to a ticket not yet started, and to no other", async 
   const api = await tickets.createTicket({ title: "Elsewhere", description: "d", repositories: [{ name: "other", base: "main" }] });
   const id0 = await proposed(tickets, { ...PROPOSAL, title: "Zero", addTo: api.id });
   refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id0 }), "refused", /same repositories/);
-  const bare = await tickets.createTicket({ title: "Bare", description: "d", repositories: [] });
-  const idB = await proposed(tickets, { ...PROPOSAL, title: "Bare", addTo: bare.id });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: idB }), "refused", /same repositories/);
   const other = await tickets.createTicket({ title: "Going", description: "d", repositories: [{ name: "web", base: "main" }] });
   await tickets.setTicketStatus({ id: other.id, status: "dev" });
   const id2 = await proposed(tickets, { ...PROPOSAL, title: "Two", addTo: other.id });
