@@ -1030,6 +1030,9 @@ per request with the same `id`, in the order they finish. What a session never c
 A client whose session fails (an older host, SSH refused, the session cut with a read pending) sends the read again
 as a request of its own and does not try a session on that host for a minute: it costs nothing but the time. A
 session counts as one channel of the shared connection (`MaxSessions`), where six reads at once counted six.
+A session kept open across `forge update --host` still runs the old program: an answer of it that says `unknown-verb` or
+`version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
+and sends the read again as a request of its own, which starts the new program. Only that answer counts.
 
 **To measure it** (what this page's author could not do on a real host): on your machine, with the alias of your
 host, time each step apart. `time ssh <host> true` (the connection already shared: the SSH channel and shell),

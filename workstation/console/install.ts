@@ -6,6 +6,7 @@ import { copyFileSync, cpSync, lstatSync, mkdirSync, readFileSync, writeFileSync
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cloneRoot, codeStamp } from "./engine/code-stamp.ts";
 
 export const MARKER = ".mission-control";
 export const LAYOUT = "console";
@@ -26,6 +27,8 @@ export function installScreens(home: string): void {
   mkdirSync(join(home, "layouts"), { recursive: true }); // before the first copy: an install is whole or says why
   writeFileSync(join(mod, "main.js"), stripTypeScriptTypes(readFileSync(join(source, "main.ts"), "utf8")));
   copyFileSync(join(source, "mod.json"), join(mod, "mod.json"));
+  // The code these screens were made from: the screen compares it with the clone's, which the engine reads (code-stamp.ts).
+  writeFileSync(join(mod, "code.json"), JSON.stringify({ stamp: codeStamp(cloneRoot(join(import.meta.dirname, "engine"))) }) + "\n");
   cpSync(join(source, "icons"), join(mod, "icons"), { recursive: true }); // the side menu's pictos
   // The bar of the window in which the console shows a terminal (Pilot's, the one that delivers).
   const bar = join(home, "mods", "console-bar");

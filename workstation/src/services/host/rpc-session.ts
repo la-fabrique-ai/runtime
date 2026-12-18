@@ -22,6 +22,15 @@ const sessions = new Map<string, Session>();
 const notBefore = new Map<string, number>();
 let counter = 0;
 
+// La session d'un hôte que `forge update --host` vient de remplacer parle encore l'ancien forge : on la ferme, la suite ouvre
+// une session neuve (le nouveau programme).
+export function closeSession(name: string): void {
+  const s = sessions.get(name);
+  if (s === undefined) return;
+  sessions.delete(name);
+  if (s.waiting.size === 0) endSession(s);
+}
+
 // Pour les tests : tout fermer, tout oublier.
 export function resetSessions(): void {
   for (const s of sessions.values()) endSession(s);

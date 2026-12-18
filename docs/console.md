@@ -143,6 +143,17 @@ read again. A write that the dead engine had taken is not sent again: it shows a
 that timed out); one it never took goes to the next engine. If no engine can be started, the console reads one program per
 action as before, says so once, and tries again a little later.
 
+**When the code changes.** The console runs the code of the clone as it was when it opened: the screens are copied by
+`launch.sh` (with a stamp of the files they came from, `mods/console/code.json`), and the engine started with the code it
+found. Every 10 seconds the engine looks at the clone's stamp (`workstation/console/engine/code-stamp.ts`: names, sizes
+and times of the console's files) and says it in its heartbeat. Older **engine**: the console says so once, and the engine
+leaves by itself a few seconds later, as soon as it has no request in flight; the next request starts one with the new code,
+and no "engine relaunched" notice is added. Older **screen**: the console says so once, with the command to run, the
+`launch.sh` of your clone: it installs the screens again and the app reloads them, without quitting. After
+`forge update --host`, the session a console kept open to that host still speaks the old program; the first read it
+answers as an older forge (unknown verb, or an answer of another shape) closes it, and is read again on a new connection,
+which runs the new program: no error is shown unless that one answers the same.
+
 A ticket already opened shows its last reading at once, with a line saying how old
 it is and that the console is reading it again; a ticket never read shows its title,
 from the list, while it is read. While that line is there, Close, the priority and what the

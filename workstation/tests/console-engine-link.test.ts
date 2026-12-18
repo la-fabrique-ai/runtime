@@ -23,7 +23,7 @@ registerHooks({
   },
 });
 const { EngineLink, RELAUNCHED } = await import(new URL("../console/screen/main.ts", import.meta.url).href) as unknown as {
-  EngineLink: new (io: any, dir: string, engine: string, view: string, say?: (text: string) => void) => any;
+  EngineLink: new (io: any, dir: string, engine: string, view: string, say?: (text: string) => void, code?: { stampFile: string; launch: string } | null) => any;
   RELAUNCHED: string;
 };
 
@@ -309,4 +309,56 @@ test("`engine.sh serve` starts a detached engine that answers the screen's link 
   const held = JSON.parse(readFileSync(join(dir, FILES.pid), "utf8"));
   assert.equal(link.token, held.token);
   mkdirSync(dir, { recursive: true });
+});
+
+// ---------------------------------------------------------------- the code that changed (T-54.3)
+
+test("an engine older than the clone retires once idle, and not while a request is in flight; a current one stays", async (t) => {
+  const dir = folder(t), w = world();
+  w.running.set(100, OURS);
+  let clone = "v1";
+  let release: () => void = () => {};
+  const slow = () => new Promise<unknown>((r) => { release = () => r({ ok: true }); });
+  const daemon = new Daemon(dir, slow, { ...host(w, 100, "a"), stamp: () => clone });
+  await daemon.claim();
+  daemon.tick();
+  w.now += 10_000; daemon.tick(); // looks at the clone: the same
+  assert.equal(JSON.parse(readFileSync(join(dir, FILES.alive), "utf8")).code, "v1");
+  clone = "v2";
+  w.now += 10_000; daemon.lastTalk = w.now;
+  assert.equal(daemon.tick(), "running"); // found older: says so in its heartbeat, does not leave yet
+  const alive = JSON.parse(readFileSync(join(dir, FILES.alive), "utf8"));
+  assert.deepEqual([alive.code, alive.now], ["v1", "v2"]);
+  writeFileSync(join(dir, "req-r1.json"), JSON.stringify({ v: 1, id: "r1", engine: "a", action: "x", payload: {} }));
+  daemon.scan();
+  w.now += 7_000; daemon.lastTalk = w.now;
+  assert.equal(daemon.tick(), "running"); // a request in flight keeps it
+  release();
+  await new Promise((r) => setImmediate(r));
+  w.now += 2_000;
+  assert.equal(daemon.tick(), "stopped");
+  assert.equal(existsSync(join(dir, FILES.pid)), false);
+});
+
+test("the screen says once what is older than the clone, and an engine that retires for it is not said as a surprise", async () => {
+  const w = world(), files = new Map<string, string>();
+  const said: string[] = [];
+  const io = { exec: async () => {}, read: async (p: string) => files.get(p) ?? null, write: async (p: string, text: string) => { files.set(p, text); }, now: () => w.now, sleep: async () => {} };
+  const alive = (token: string, code: string, now: string) => files.set("/d/engine.alive", JSON.stringify({ token, at: w.now, code, now }));
+  files.set("/s/code.json", JSON.stringify({ stamp: "v1" }));
+  const link = new EngineLink(io, "/d", "/x/engine.sh", "v", (m: string) => said.push(m), { stampFile: "/s/code.json", launch: "/x/launch.sh" });
+  alive("a", "v1", "v1");
+  assert.equal(await link.ensure(), true);
+  assert.equal(said.length, 0);
+  alive("a", "v1", "v2"); // the clone moved: the screen and the engine are both older
+  await link.ensure(); await link.ensure();
+  assert.equal(said.length, 1);
+  assert.ok(said[0]!.includes("/x/launch.sh"));
+  alive("b", "v2", "v2"); // the engine retired and a new one runs the new code: no "relaunched"
+  await link.ensure();
+  assert.equal(said.length, 1);
+  // A screen with no stamp, or an engine that does not say its code, never claims a change.
+  const bare = new EngineLink(io, "/d", "/x/engine.sh", "w", (m: string) => said.push(m));
+  await bare.ensure();
+  assert.equal(said.length, 1);
 });

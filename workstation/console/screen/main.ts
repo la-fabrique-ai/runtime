@@ -3211,6 +3211,21 @@ export const ENGINE_LOST = "Le moteur s’est arrêté pendant l’envoi : le r�
 export const ENGINE_LOST_READ = "Le moteur s’est arrêté avant de répondre. Réessayez.";
 export const ONE_BY_ONE = "Le moteur de la console n’a pas pu rester ouvert : chaque lecture lance un programme, et sera plus lente.";
 
+export const CODE_SCREEN = (launch: string) => `Le code de la console est plus ancien que celui du clone. Relancez ${launch} : elle recharge ses écrans, sans tout quitter, et le moteur repart avec elle.`;
+export const CODE_ENGINE = "Le moteur de la console est plus ancien que le clone : il se relance seul dès qu’il n’a plus de demande en cours.";
+
+/**
+ * Which of the console's two codes is older than the clone's. The engine says the stamp it started with (`code`) and the clone's
+ * as it last looked (`now`); the screen knows the stamp it was installed with. A side that cannot say (an older engine, a screen
+ * installed before stamps) is taken as current: the console never claims a change it cannot show.
+ */
+export function codeVerdict(screen: string | null, alive: { code?: unknown; now?: unknown } | null): "current" | "screen" | "engine" | "both" {
+  if (alive === null || typeof alive.now !== "string") return "current";
+  const screenOld = screen !== null && screen !== alive.now;
+  const engineOld = typeof alive.code === "string" && alive.code !== alive.now;
+  return screenOld && engineOld ? "both" : screenOld ? "screen" : engineOld ? "engine" : "current";
+}
+
 const jsonOf = (text: string | null): Record<string, unknown> | null => {
   try {
     const v: unknown = text === null ? null : JSON.parse(text);
@@ -3230,14 +3245,22 @@ export class EngineLink {
   private failedAt = -Infinity;
   private counter = 0;
   private beaten: string | null = null;
+  /** This screen's installed stamp (undefined: not read yet; null: none). */
+  private stamp: string | null | undefined = undefined;
+  private toldScreen: string | null = null;
+  private toldEngine: string | null = null;
+  /** The engine known is leaving because its code is older: its successor is not a surprise. */
+  private retiring = false;
 
+  private readonly code: { stampFile: string; launch: string } | null;
   private readonly io: LinkIO;
   private readonly dir: string;
   private readonly engine: string;
   readonly view: string;
   private readonly say: (text: string) => void;
 
-  constructor(io: LinkIO, dir: string, engine: string, view: string, say: (text: string) => void = () => {}) {
+  constructor(io: LinkIO, dir: string, engine: string, view: string, say: (text: string) => void = () => {}, code: { stampFile: string; launch: string } | null = null) {
+    this.code = code;
     this.io = io;
     this.dir = dir;
     this.engine = engine;
@@ -3256,10 +3279,26 @@ export class EngineLink {
       return null;
     }
     const token = alive.token as string;
-    if (this.token !== null && this.token !== token) this.say(RELAUNCHED);
+    if (this.token !== null && this.token !== token) {
+      if (!this.retiring) this.say(RELAUNCHED);
+      this.retiring = false;
+    }
     this.token = token;
+    await this.checkCode(alive, token);
     this.state = "open";
     return token;
+  }
+
+  /** Says once what is older than the clone: the screens once per clone's stamp, an engine once. */
+  private async checkCode(alive: Record<string, unknown>, token: string): Promise<void> {
+    if (this.code === null) return;
+    if (this.stamp === undefined) this.stamp = (jsonOf(await this.io.read(this.code.stampFile).catch(() => null))?.stamp as string | undefined) ?? null;
+    const verdict = codeVerdict(this.stamp, alive);
+    if ((verdict === "screen" || verdict === "both") && this.toldScreen !== alive.now) {
+      this.toldScreen = alive.now as string;
+      this.say(CODE_SCREEN(this.code.launch));
+    } else if (verdict === "engine" && this.toldEngine !== token) this.say(CODE_ENGINE);
+    if (verdict === "engine" || verdict === "both") { this.toldEngine = token; this.retiring = true; }
   }
 
   /** The engine is up (started if it was not): false when it could not be, and is not tried again for a while. */
@@ -3355,7 +3394,8 @@ function engineLink(): EngineLink {
     const say = (props() as { part?: string }).part === undefined || (props() as { part?: string }).part === "page"
       ? (text: string) => { notify({ title: "Console", body: text, level: "warning" }); } : () => {};
     const { engine } = props() as { engine: string };
-    link = new EngineLink(io, `${appHome()}/engine`, engine, Math.random().toString(36).slice(2, 10), say);
+    link = new EngineLink(io, `${appHome()}/engine`, engine, Math.random().toString(36).slice(2, 10), say,
+      { stampFile: `${appHome()}/mods/console/code.json`, launch: `${engine.replace(/[^/]*$/, "")}launch.sh` });
   }
   return link;
 }

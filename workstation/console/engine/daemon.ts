@@ -5,14 +5,17 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cloneRoot, codeStamp } from "./code-stamp.ts";
 import {
-  ALIVE_MS, FILES, IDLE_MS, KEEP_MS, REQ_NAME, V, judge, parseAlive, parsePid, parseRequest, reqFile, resFile, runFile,
+  ALIVE_MS, CODE_CHECK_MS, FILES, IDLE_MS, KEEP_MS, RETIRE_AFTER_MS, REQ_NAME, V, judge, parseAlive, parsePid, parseRequest, reqFile, resFile, runFile,
   type PidFile, type Probe, type Request,
 } from "./spool.ts";
 
 export type Handler = (action: string, json: string) => Promise<unknown>;
 export type Host = Probe & {
   now(): number; sleep(ms: number): Promise<void>; pid: number; token: string; kill(pid: number): void;
+  /** The stamp of the clone's code (code-stamp.ts); absent: the engine does not watch its code. */
+  stamp?(): string;
 };
 
 const UNREADABLE = { error: { code: "failed", message: "Le moteur n’a pas pu lire la demande." } };
@@ -25,6 +28,12 @@ export class Daemon {
   lastTalk: number;
   private lastTick: number;
   private stopped = false;
+  private inflight = 0;
+  private readonly codeAtStart: string | null;
+  private codeNow: string | null;
+  private lastCodeCheck: number;
+  /** When this engine found its code older than the clone's; it retires RETIRE_AFTER_MS later, once idle. */
+  private staleSince: number | null = null;
   private readonly taken = new Set<string>();
 
   readonly dir: string;
@@ -35,7 +44,8 @@ export class Daemon {
     this.dir = dir;
     this.handle = handle;
     this.host = host;
-    this.lastTalk = this.lastTick = host.now();
+    this.lastTalk = this.lastTick = this.lastCodeCheck = host.now();
+    this.codeAtStart = this.codeNow = host.stamp?.() ?? null;
   }
 
   private path = (name: string) => join(this.dir, name);
@@ -96,9 +106,12 @@ export class Daemon {
 
   private async run({ id, action, payload }: Request): Promise<void> {
     let reply: unknown;
+    this.inflight += 1;
     try { reply = await this.handle(action, JSON.stringify(payload)); } catch {
       reply = { error: { code: "failed", message: "Le moteur a rencontré une erreur." } };
     }
+    this.inflight -= 1;
+    this.lastTalk = this.host.now();
     this.answer(id, reply);
   }
 
@@ -131,7 +144,15 @@ export class Daemon {
       if (now - at > KEEP_MS) { try { unlinkSync(this.path(name)); } catch { /* gone already */ } }
     }
     if (now - this.lastTalk > IDLE_MS) { this.stop(); return "stopped"; }
-    this.write(FILES.alive, { token: this.host.token, at: now });
+    if (this.host.stamp !== undefined && now - this.lastCodeCheck >= CODE_CHECK_MS) {
+      this.lastCodeCheck = now;
+      this.codeNow = this.host.stamp();
+      this.staleSince = this.codeNow === this.codeAtStart ? null : this.staleSince ?? now;
+    }
+    // Older than the clone: the screens were told through the heartbeat; with nothing in flight, the engine leaves its place and
+    // the next request starts one that runs the new code (a request that finds none waiting is sent again by the screen).
+    if (this.staleSince !== null && now - this.staleSince >= RETIRE_AFTER_MS && this.inflight === 0) { this.stop(); return "stopped"; }
+    this.write(FILES.alive, { token: this.host.token, at: now, ...(this.codeAtStart === null ? {} : { code: this.codeAtStart, now: this.codeNow }) });
     return "running";
   }
 
@@ -164,7 +185,7 @@ export function privateFolder(dir: string): void {
 export async function serve(dir: string, handle: Handler): Promise<void> {
   privateFolder(dir);
   const token = `${process.pid}-${Date.now().toString(36)}`;
-  const daemon = new Daemon(dir, handle, { ...systemProbe, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pid: process.pid, token });
+  const daemon = new Daemon(dir, handle, { ...systemProbe, now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pid: process.pid, token, stamp: () => codeStamp(cloneRoot(import.meta.dirname)) });
   if (await daemon.claim() === "reused") return;
   console.log(`${new Date().toISOString()} engine ${token} up`);
   const watcher = existsSync(dir) ? watch(dir, () => daemon.scan()) : null;
