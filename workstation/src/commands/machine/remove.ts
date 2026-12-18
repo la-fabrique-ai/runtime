@@ -14,6 +14,7 @@ import { readTickets, Unreachable } from "../../services/host/reading.ts";
 import { forgeSshConfigPath, rewriteForgeSshConfig } from "../../services/install/ssh-config.ts";
 import { forgetHost, hostDir, knownHostsPath, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { distrustAuthority } from "../../services/install/host-cert.ts";
 
 export const REMOVE_USAGE = "Usage: forge remove [--host <name>] [--force]";
 
@@ -127,6 +128,7 @@ export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: 
   // fermée tant que l'alias la nomme. Aucune ouverte n'est pas une erreur.
   if (existsSync(forgeSshConfigPath())) await ctx.exec(["ssh", "-F", forgeSshConfigPath(), "-O", "exit", host.name]);
   await forgetHostKeys(ctx, keys);
+  distrustAuthority(host.name);
   rmSync(hostDir(host.name), { recursive: true, force: true });
   forgetHost(host.name);
   if (existsSync(forgeSshConfigPath())) rewriteForgeSshConfig();

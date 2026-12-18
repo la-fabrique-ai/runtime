@@ -8,6 +8,8 @@
 - **Critical files to review:**
   - `src/services/git/` — the human's clone and GitHub.
   - `src/services/install/ssh-config.ts` — forge's block in `~/.ssh/config.d/`.
+  - `src/services/install/host-cert.ts` — signs the host key with the human's key through the agent, and writes the
+    `@cert-authority` line of forge's `known_hosts` (the keys forge pins).
 
 A change to a critical file is said in the report and needs a human review.
 

@@ -24,3 +24,9 @@
     daemon_reload: true
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ forge_users_account.uid }}"
+
+# Reloaded, not restarted: the open sessions (this one, forge's shared connection) stay.
+- name: Reload sshd for the host certificate
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded

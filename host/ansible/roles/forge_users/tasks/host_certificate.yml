@@ -1,0 +1,82 @@
+---
+# The host's SSH certificate (T-40): the human's key signed the host key on the
+# workstation (the signing key never reaches this host), and forge hands the
+# public result over as forge_host_certificate. sshd then offers it with the key,
+# so that a workstation that holds only the human's public key as authority
+# trusts this host without asking about a fingerprint. Nothing here is secret.
+# Absent (a host installed before, a Lima VM, a signing that failed): sshd is
+# left as it was, and the plain host key still works.
+- name: Check the host certificate
+  ansible.builtin.assert:
+    that:
+      # One line: type, base64, comment. Anything else would be written into sshd's files.
+      - forge_host_certificate is match('^ssh-(ed25519|rsa)-cert-v01@openssh\.com [A-Za-z0-9+/=]+( [A-Za-z0-9._@:-]+)?$')
+    fail_msg: forge_host_certificate must be one SSH certificate line.
+    quiet: true
+  when: forge_host_certificate is defined
+
+# Written aside first, and checked against the key sshd serves: a certificate of another key (a
+# host key that was rotated since the workstation pinned it) would make sshd refuse to start.
+# The file written aside is removed on every pass, a failed check included.
+- name: Install the host certificate, checked first
+  when: forge_host_certificate is defined
+  block:
+    - name: Write the host certificate aside
+      ansible.builtin.copy:
+        content: "{{ forge_host_certificate }}\n"
+        dest: "{{ forge_users_host_key }}-cert.pub.new"
+        owner: root
+        group: root
+        mode: "0644"
+      # A scratch file, rewritten and removed on every pass: only the install below reports a change.
+      changed_when: false
+
+    - name: Read the certificate's key
+      ansible.builtin.command:
+        argv: [ssh-keygen, -L, -f, "{{ forge_users_host_key }}-cert.pub.new"]
+      register: forge_users_cert_info
+      changed_when: false
+
+    - name: Read the host key's fingerprint
+      ansible.builtin.command:
+        argv: [ssh-keygen, -l, -f, "{{ forge_users_host_key }}.pub"]
+      register: forge_users_host_fingerprint
+      changed_when: false
+
+    - name: Check that the certificate is for this host's key
+      ansible.builtin.assert:
+        that:
+          - forge_users_host_fingerprint.stdout.split()[1] in forge_users_cert_info.stdout
+        fail_msg: >-
+          The certificate is for another key than the one this host serves: its host key
+          changed since this workstation pinned it. Forget the old key, pin the new one, and run forge update again.
+        quiet: true
+
+    - name: Install the host certificate beside the host key
+      ansible.builtin.copy:
+        src: "{{ forge_users_host_key }}-cert.pub.new"
+        remote_src: true
+        dest: "{{ forge_users_host_key }}-cert.pub"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd for the host certificate
+  always:
+    - name: Remove the file written aside
+      ansible.builtin.file:
+        path: "{{ forge_users_host_key }}-cert.pub.new"
+        state: absent
+      changed_when: false
+
+# A global option: before any Match block, so first in the file. devsec's own
+# template carries the line on a full run (the hardening role's
+# sshd_custom_options); this keeps a forge update, which does not run it, in step.
+- name: Offer the host certificate in sshd_config
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^HostCertificate\s'
+    line: "HostCertificate {{ forge_users_host_key }}-cert.pub"
+    insertbefore: BOF
+    validate: /usr/sbin/sshd -t -f %s
+  when: forge_host_certificate is defined
+  notify: Reload sshd for the host certificate
