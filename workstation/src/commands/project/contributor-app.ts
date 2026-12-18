@@ -7,13 +7,14 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { appCreationLink, appName, isOrganisation } from "../../../../shared/src/contributor/app-link.ts";
+import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { hostLine } from "../../services/host/host-line.ts";
 import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { selectHost } from "../../services/host/state.ts";
 
-export type AppOptions = { host?: string; json?: boolean };
+export type AppOptions = { host?: string; json?: boolean; appId?: string; branch?: string };
 
-const USAGE = "forge project app-link <organisation> | forge project app-key <key-file>   [--host <name>]";
+const USAGE = "forge project app-link <organisation> | forge project app-key <key-file> | forge project app-check <owner>/<name> [--branch <name>] [--app-id <number>]   [--host <name>]";
 // Plus grand que n'importe quelle clé d'App : refusé avant de lire plus.
 const KEY_FILE_MAX = 16 * 1024;
 
@@ -61,7 +62,41 @@ export async function appKey(ctx: Context, file: string | undefined, opts: AppOp
   return 0;
 }
 
+// forge project app-check <owner>/<name> : « ce dépôt est-il prêt ? ». L'hôte demande au service du
+// conteneur relais, qui lit GitHub avec le jeton de l'App (il n'en sort pas) ; ici on lit seulement les
+// refus, chacun avec sa cause et son remède. Code de sortie 0 : prêt ; 1 : au moins un refus.
+const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+
+export async function appCheck(ctx: Context, repository: string | undefined, opts: AppOptions): Promise<number> {
+  if (repository === undefined || !REPOSITORY.test(repository)) {
+    throw new ForgeError(`forge project app-check takes the repository as <owner>/<name>.\n${USAGE}`);
+  }
+  const host = await selectHost(ctx, opts.host);
+  requireCapability(await readCapabilities(ctx, host), "contributor.relay-ready", "the contributor mode's readiness check");
+  const request = JSON.stringify({ repository, ...(opts.branch === undefined ? {} : { branch: opts.branch }), ...(opts.appId === undefined ? {} : { appId: opts.appId }) });
+  const { raw, value } = await hostLine(ctx, host, ["relay-ready"], request);
+  const refusals = Array.isArray(value.refusals) ? value.refusals : [];
+  const ready = value.ready === true && refusals.length === 0;
+  if (opts.json) {
+    ctx.out(raw);
+    return ready ? 0 : 1;
+  }
+  const branch = typeof value.branch === "string" ? ` (branch ${printableText(value.branch)})` : "";
+  if (ready) {
+    ctx.out(`${repository}${branch} is ready: the App is installed with the closed list of permissions, and the branch requires a pull request with an approval that the App cannot bypass.`);
+    return 0;
+  }
+  ctx.out(`${repository}${branch} is not ready:`);
+  for (const r of refusals) {
+    const o = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : {};
+    ctx.out(`- ${printableText(String(o.cause ?? "unknown"))}`);
+    ctx.out(`  To fix: ${printableText(String(o.remedy ?? "run the check again"))}`);
+  }
+  return 1;
+}
+
 export async function cmdContributorApp(ctx: Context, sub: string, rest: string[], opts: AppOptions): Promise<number> {
   if (rest.length > 1) throw new ForgeError(USAGE);
-  return sub === "app-link" ? appLink(ctx, rest[0], opts) : appKey(ctx, rest[0], opts);
+  if (sub === "app-link") return appLink(ctx, rest[0], opts);
+  return sub === "app-check" ? appCheck(ctx, rest[0], opts) : appKey(ctx, rest[0], opts);
 }

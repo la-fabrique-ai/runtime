@@ -8,7 +8,7 @@
   `src/forge-host.ts` loads `contributor/src/commands/relay.ts` when `forge relay` is typed
   (`tests/import-rule.test.ts`).
 - **Critical files to review:**
-  - `src/services/relay/`, `src/commands/team/relay-key.ts` — the relay container and the GitHub App's key (contributor mode).
+  - `src/services/relay/`, `src/commands/team/relay-key.ts`, `src/commands/team/relay-ready.ts` — the relay container, the GitHub App's key and the readiness service pushed into it (contributor mode).
   - `src/container-api/` — the whole folder.
   - `src/services/egress/` — the whole folder (strict mode).
   - `src/services/incus/objects.ts` — the objects setup owns: project, bridge, ACLs, profile, idmap.

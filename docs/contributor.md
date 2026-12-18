@@ -6,9 +6,9 @@ GitHub App that belongs to your organisation. The design is
 
 **What this page covers today: the App, its key on the host, and the relay
 container that holds it.** Nothing is published on GitHub yet: no branch, no
-commit, no pull request. Setting a repository to contributor mode, checking that
-it is ready, and removing the key come with the next parts; the commands below
-are the steps they chain.
+commit, no pull request. Checking that a repository is ready is here too (step 7).
+Setting a repository to contributor mode and removing the key come with the next
+part; the commands below are the steps it chains.
 
 The word *relay* here is the **relay container**, a container of the host. It
 is not `forge-relay`, the second VM of the former contributor model, which goes
@@ -101,8 +101,42 @@ across, in memory, without a file.
    holds a key (yes or no, never the key). An older host answers that it lacks
    the capability `contributor.relay-key`: `forge update`.
 
+7. **Check that the repository is ready**, whenever you like:
+
+   ```
+   forge project app-check <owner>/<name> [--branch <name>] [--app-id <number>]
+   ```
+
+   The first time, give the App's id (the number on the App's page): the relay
+   container keeps it beside the key (it is not a secret). `--branch` names the
+   branch where the work ends; without it, the repository's default branch. The
+   command exits 0 when ready, 1 when not, and says each refusal with its cause
+   and its remedy (`--json` prints the host's line). It reads GitHub and writes
+   nothing. A host without the capability `contributor.relay-ready` says
+   `forge update`.
+
+   | Refusal | What it means |
+   |---|---|
+   | no key, key cannot sign, no App id, App rejected | the key is not in the relay container, is not usable, or does not go with that App id |
+   | App not installed | install it on this repository |
+   | permissions beyond or short of the closed list | the installation has a permission or a level more (administration, workflows, a write where read is listed), or less; fix it on the App and accept the change on the installation |
+   | no ruleset | no *ruleset* requires a pull request on that branch |
+   | classic protection | the branch is protected the classic way, which the App cannot read: create a ruleset |
+   | fewer than one approval | the ruleset requires a pull request without an approval |
+   | the App can bypass | the App is in the ruleset's bypass list (`current_user_can_bypass`): remove it |
+   | bypass unknown | GitHub does not say (an organisation's ruleset is not readable by the App): use a ruleset of the repository |
+   | GitHub unreachable, rules unreadable | run the check again |
+
+   Where the check runs: **inside the relay container**. The host pushes there
+   its own Node and three small files of `shared/src/contributor/` (the
+   container installs nothing: its network reaches GitHub only), and runs them
+   with the request on standard input. The service makes the App's token (`node:crypto`,
+   no dependency), reads GitHub, and answers one line made of codes: the token
+   never leaves the container. The host checks that line against a closed form
+   and writes the cause and the remedy itself, so nothing a container wrote is
+   shown as a message.
+
 ## What comes next
 
-Checking that a repository is ready (the App installed, its permissions, the
-ruleset), setting the mode per repository, removing the key and turning the mode
-off, and then publishing, follow in the next parts of the design.
+Setting the mode per repository, removing the key and turning the mode off, and
+then publishing, follow in the next parts of the design.

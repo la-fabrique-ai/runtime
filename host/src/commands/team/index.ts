@@ -41,6 +41,7 @@ import { projectWriteCommand } from "./project-write.ts";
 import { projectWaitsCommand } from "./project-waits.ts";
 import { studioWriteCommand } from "./studio-write.ts";
 import { relayKeyCommand } from "./relay-key.ts";
+import { relayReadyCommand } from "./relay-ready.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
 import { mergedCommand } from "./merged.ts";
@@ -50,7 +51,7 @@ import { receiveCommand } from "./receive.ts";
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "peer-comments", "pr-states",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key",
+  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -73,6 +74,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   if (sub === "studio-write") return studioWriteCommand(ctx, opts);
   // forge project (mode contributeur) : la clé de l'App arrive sur stdin, jamais en argument.
   if (sub === "relay-key") return relayKeyCommand(ctx, args.slice(1), opts);
+  if (sub === "relay-ready") return relayReadyCommand(ctx, args.slice(1), opts);
   // Plusieurs dépôts en un appel : une seule connexion transmise (relecture de la #234).
   if (sub === "repo-check") return repoCheckCommand(ctx, args.slice(1));
   const cfg = loadConfig(configPath());
