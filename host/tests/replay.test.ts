@@ -373,3 +373,15 @@ test("la fusion part avec une source d'attributs vide, que rien n'efface (git qu
   assert.equal(seen[0]!.source, bare(repoTeamMirror(REPO), "hash-object", "-t", "tree", "/dev/null"));
   assert.equal(seen[0]!.unset, false);
 });
+
+test("le fetch de la base est borné (30 s) et l'échec le dit, sans toucher la branche", async () => {
+  const s = scenario("slowfetch", { file: "w.txt", text: "w\n" }, [{ file: "v.txt", text: "v\n", msg: "feat: v" }]);
+  setBuilt(s.branch, main1);
+  const waits: number[] = [];
+  await assert.rejects(replayBranch({ ...ctx, exec: async (argv, opts) => {
+    if (argv.includes("fetch")) { waits.push(opts?.timeoutMs ?? 0); return { code: 124, stdout: "", stderr: "", timedOut: true }; }
+    return ctx.exec(argv, opts);
+  } }, REPO, s.branch, "origin/main"), /fetching the base \(at most 30 s\) timed out/);
+  assert.deepEqual(waits, [30_000]);
+  assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
+});

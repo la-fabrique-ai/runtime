@@ -2043,6 +2043,53 @@ test("an unanswered replace changes nothing; a refusal of the host sends the bra
   assert.ok(note!.text.includes("the program could not replace it on origin/main"), note!.text);
 });
 
+test("a replace whose answer is lost leaves its mark; the next turn, with the stack current, asks the host and writes the missing note once", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await turn({ tickets, host, cursor });
+  assert.equal((await replayNotes(tickets)).length, 1);
+  // The host did replace after all: the stack now reads current, and no replay note says so.
+  host.failReplace = null;
+  host.stackStates.clear();
+  host.replies.set("agent/T-2.1", { kind: "current", onto: "a".repeat(40) });
+  await turn({ tickets, host, cursor });
+  const notes = await replayNotes(tickets);
+  assert.deepEqual(notes.map((c) => c.subtask), ["T-2.1", "T-2.1"]);
+  assert.ok(notes[1]!.text.startsWith("[forge replay] agent/T-2.1 already stands on origin/main"), notes[1]!.text);
+  // Settled: the following turn asks nothing more.
+  const asked = host.calls.filter((c) => c.startsWith("replace ")).length;
+  await turn({ tickets, host, cursor });
+  assert.equal(host.calls.filter((c) => c.startsWith("replace ")).length, asked);
+  assert.equal((await replayNotes(tickets)).length, 2);
+});
+
+test("a second lost replacement on the same branch and base leaves a new mark, and the next turn writes its note too", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  const lost = () => host.calls.filter((c) => c.startsWith("replace ")).length;
+  // An earlier attempt on the same branch and base: its mark and its settled note are already in the ticket.
+  const old = (text: string) => tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: "T-2.1", text: `${text}\n` });
+  await old("[forge replay] agent/T-2.1: the host did not answer the replacement on origin/main in time; the next turn finds out whether it was done.");
+  await old("[forge replay] agent/T-2.1 already stands on origin/main (aaaaaaaaaaaa): nothing to replay, its record is updated, then QA again.");
+  // The base moves, the branch is stale again, and the second replacement is lost too.
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await turn({ tickets, host, cursor });
+  assert.equal((await replayNotes(tickets)).length, 3);
+  // The host did replace: the resume writes the missing note, once.
+  host.failReplace = null;
+  host.stackStates.clear();
+  host.replies.set("agent/T-2.1", { kind: "current", onto: "b".repeat(40) });
+  await turn({ tickets, host, cursor });
+  const notes = await replayNotes(tickets);
+  assert.equal(notes.length, 4);
+  assert.ok(notes[3]!.text.startsWith("[forge replay] agent/T-2.1 already stands on origin/main (bbbbbbbbbbbb)"), notes[3]!.text);
+  const asked = lost();
+  await turn({ tickets, host, cursor });
+  assert.equal(lost(), asked);
+  assert.equal((await replayNotes(tickets)).length, 4);
+});
+
 test("a branch already on its base is current: one note each, no mission, and the QA starts", async () => {
   const { tickets, host, cursor } = await finished("qa");
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });

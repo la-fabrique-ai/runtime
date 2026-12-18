@@ -24,7 +24,13 @@ import { HOST_GIT_CWD } from "./mirror.ts";
 import { repoOriginMirror, repoTeamMirror } from "../project/project.ts";
 
 const GIT_MS = 20_000;
-const FETCH_MS = 120_000;
+// Le fetch de la base tourne dans la section exclusive de l'hôte (missions.ts), où
+// `assign` et `done` attendent : il y tient 30 s au plus. Avec le budget du rejeu
+// (60 s) et les git courts (GIT_MS chacun), la section dure en pratique moins que
+// le délai du client de l'orchestrateur (120 s) ; ce n'est pas une garantie
+// stricte (le budget du rejeu ne se lit qu'entre deux commits). Sortir le fetch de la section l'aurait fait lire une base qui
+// peut bouger avant le rejeu ; un fetch trop lent échoue, et le tour suivant réessaie.
+const FETCH_MS = 30_000;
 // Une branche plus longue, ou un rejeu plus long, va à un agent.
 export const REPLAY_MAX_COMMITS = 100;
 const REPLAY_BUDGET_MS = 60_000;
@@ -117,7 +123,7 @@ export async function replayBranch(
     // Les objets de la base entrent dans le miroir des agents (les commits
     // rejoués y auraient sinon un parent absent) : par un fetch local, qui
     // vérifie chaque objet reçu et ne prend que cette branche.
-    await must("fetching the base", git(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head",
+    await must(`fetching the base (at most ${FETCH_MS / 1000} s)`, git(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head",
       "--no-recurse-submodules", "--no-auto-gc", origin, ref]));
   } else {
     onto = (await must("rev-parse of the base", git(GIT_MS, ["rev-parse", "--verify", `refs/heads/${base}^{commit}`]))).trim();

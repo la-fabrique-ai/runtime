@@ -12,7 +12,7 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome } from "../../../../shared/src/container-api/missions.ts";
+import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
 import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
@@ -965,6 +965,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       continue;
     }
     const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
+    if (stale < 0) await settleLostReplays(tickets, host, q, report, held);
     if (stale >= 0) {
       touched.add(q.ticket.id);
       // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
@@ -1897,7 +1898,13 @@ async function replaceFrom(
       if (!(e instanceof HostError)) throw e;
       say(report, "host-error", `${q.ticket.id}: replace ${b.branch}: ${e.message}`);
       // Une réponse perdue : l'hôte a pu replacer ; le tour suivant relit la pile.
-      if (e instanceof HostTimeout) return "failed";
+      // La pile relue sera à jour, sans rien qui dise qu'un replacement a eu lieu :
+      // la marque ci-dessous (écrite dans le ticket, qui survit à un arrêt du
+      // contrôle) fait écrire la note à la reprise (`settleLostReplays`).
+      if (e instanceof HostTimeout) {
+        await markLostReplay(tickets, q, i, report, b);
+        return "failed";
+      }
       await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
       return "agent";
     }
@@ -1941,6 +1948,56 @@ async function replaceFrom(
     }
   }
   return "all";
+}
+
+const lostReplayNote = (b: StackBranch) =>
+  `[forge replay] ${b.branch}: the host did not answer the replacement on ${b.base} in time; the next turn finds out whether it was done.`;
+
+const firstLines = (comments: { author: string; subtask?: string | null; text: string }[], subtask: string) =>
+  comments.filter((c) => c.author === "orchestrator" && c.subtask === subtask).map((c) => c.text.split("\n", 1)[0]!);
+
+// La dernière marque de la branche est ouverte quand aucune note de résultat ne la suit.
+// Une marque d'une tentative passée, réglée, n'ouvre rien : la tentative suivante écrit la sienne.
+function lostReplayOpen(mine: string[], b: StackBranch): boolean {
+  const mark = mine.lastIndexOf(lostReplayNote(b));
+  if (mark < 0) return false;
+  return !mine.slice(mark + 1).some((l) =>
+    l.startsWith(`[forge replay] ${b.branch} replayed by the program on ${b.base} `) || l.startsWith(`[forge replay] ${b.branch} already stands on ${b.base} `));
+}
+
+// Écrit la marque d'une réponse perdue, une fois par tentative : pas de nouvelle marque tant que
+// la dernière est ouverte, mais une marque déjà réglée (même branche, même base) ne compte plus.
+async function markLostReplay(tickets: Connector, q: QaCandidate, i: number, report: TickReport, b: StackBranch): Promise<void> {
+  try {
+    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+    if (lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b)) return;
+    await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${lostReplayNote(b)}\n` });
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: note on ${q.subtasks[i]!.id}: ${message(e)}`);
+  }
+}
+
+// La reprise d'un replacement dont la réponse s'est perdue (délai, arrêt du
+// contrôle après l'écriture de l'hôte) : pour chaque branche qui porte la marque
+// de `replaceFrom` sans note de résultat écrite après elle, l'hôte est redemandé.
+// Il répond `current` (posée, fiche à jour) ou refait le rejeu : `replaceFrom`
+// écrit alors la note qui manquait. Rien ne change quand tout est noté.
+async function settleLostReplays(tickets: Connector, host: HostApi, q: QaCandidate, report: TickReport, held: Set<string>): Promise<void> {
+  let comments;
+  try {
+    ({ comments } = await tickets.listComments({ ticket: q.ticket.id }));
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: notes: ${message(e)}`);
+    return;
+  }
+  for (let i = 0; i < q.stack.length; i++) {
+    const b = q.stack[i]!;
+    if (!lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b) || held.has(q.subtasks[i]!.id)) continue;
+    // `replaceFrom` s'arrête à une branche qui va à un agent ou dont la réponse se perd encore.
+    if ((await replaceFrom(tickets, host, { ...q, stack: q.stack.slice(0, i + 1) }, i, report, held)) !== "all") return;
+  }
 }
 
 // Un commentaire de l'orchestrateur sur la sous-tâche `i` de la pile, écrit une
