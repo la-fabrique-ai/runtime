@@ -217,8 +217,8 @@ export async function cmdShip(
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
     } catch (e) {
       if (!(e instanceof ForgeError)) throw e;
-      const without = steps.filter((s) => !s.merged && !withPr.includes(`agent/${s.plan.task}`)).map((s) => `agent/${s.plan.task}`);
-      throw new ForgeError(`${e.message}. Every branch is on GitHub${sentOut.length > 0 ? ` (${sentOut.length} pushed by this run)` : ""}; ` +
+      const without = steps.filter((s) => !s.merged && (tips.has(`agent/${s.plan.task}`) || s.plan.shipped) && !withPr.includes(`agent/${s.plan.task}`)).map((s) => `agent/${s.plan.task}`);
+      throw new ForgeError(`${e.message}. Every branch is on GitHub; ` +
         `pull requests: ${withPr.length > 0 ? withPr.join(", ") : "none yet"}${without.length > 0 ? `, still to open: ${without.join(", ")}` : ""}. ` +
         `forge ship ${t.id} again resumes there: nothing is signed or pushed again`);
     }
