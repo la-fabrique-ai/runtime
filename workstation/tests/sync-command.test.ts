@@ -257,7 +257,7 @@ const CLONE_OF = (url: string): ExecRule[] => [
   { match: "rev-parse --show-toplevel", stdout: "/clones/web\n" }, { match: "config --get remote.origin.url", stdout: `${url}\n` },
 ];
 const LEVEL2: ExecRule[] = [
-  hostSays("receive", line({ repository: "web", mirror: "kept" })), { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+  hostSays("receive", line({ repository: "web", mirror: "kept" })), { match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" }, { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
 ];
 const withClone = () => saveHost({ ...host, clones: { web: "/clones/web" } });
 
@@ -334,18 +334,18 @@ async function level2Fails(rules: ExecRule[]): Promise<string> {
 }
 
 test("gh logged in without access to the repository: the cause, gh auth login, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
   assert.ok(error.includes("gh auth login") && error.includes("forge team sync web"), error);
 });
 
 test("a git configuration rewriting https to ssh: the cause, the rule to remove, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "git@github.com:o/web.git\n" },
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "git@github.com:o/web.git\n" },
     { match: " fetch ", code: 128, stderr: "fatal: transport 'ssh' not allowed" }]);
   assert.ok(error.includes("insteadOf") && error.includes("forge team sync web"), error);
 });
 
 test("a shallow clone: the cause, git fetch --unshallow, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" },
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "https://github.com/o/web.git\n" },
     { match: "push", code: 1, stderr: "! [remote rejected] (shallow update not allowed)" },
     { match: "--is-shallow-repository", stdout: "true\n" }]);
   assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);

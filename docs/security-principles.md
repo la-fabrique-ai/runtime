@@ -34,9 +34,13 @@ one of those places, it is said in the report and a human reviews it.
    *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
 
 4. **No credential goes where an agent is.** No GitHub credential, no
-   signing key, no forwarded SSH agent in a container. The host clones;
-   the human's machine signs and pushes. The Claude token is the one
-   exception, and is treated as the agent's own.
+   signing key, no forwarded SSH agent in a container. The host clones
+   with a read-only deploy key when the repository has one; otherwise the
+   human's machine reads GitHub with `gh`, its own credential, and hands
+   the host only git objects (level 2, `forge team receive`), or the
+   human brings the repository on demand (level 3). The human's machine
+   signs and pushes to GitHub. The Claude token is the one exception, and
+   is treated as the agent's own.
    *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
 
 5. **Text from an agent, or from a stranger, is data.** It is bounded,
@@ -76,7 +80,33 @@ one of those places, it is said in the report and a human reviews it.
 
 10. **The human publishes, and sees what is published.** A branch leaves
     the host only when the human fetches it, and reaches GitHub only when
-    the human ships it, signed with their key. Nothing written in a
+    the human ships it, signed with their key. The background pass
+    (`forge sync --watch`, `forge pilot`, `forge team up`) only reads
+    GitHub, with the human's `gh` credential, on their machine, and pushes
+    what it read to the host's mirror: it never writes to GitHub, it sends
+    the host no credential, it leaves out the `agent` branches, and it
+    runs git in the human's clone without its hooks, within a time bound.
+    What those git commands do and do not neutralize of the clone's own
+    configuration (the human's file, not text from a repository or an
+    agent):
+    - hooks (`core.hooksPath`) and the file-system monitor
+      (`core.fsmonitor`): neutralized;
+    - `core.askPass` and `GIT_ASKPASS`: neutralized (emptied), no program
+      is run to ask for a password;
+    - `http.extraHeader`: neutralized for the read, so no header of the
+      clone goes to GitHub with `gh`'s token; the URL-scoped
+      `http.<url>.extraHeader` is accepted, as the proxy below;
+    - `url.<base>.insteadOf` on the push address: neutralized, the push
+      refuses when git resolves the host's address to another one; on the
+      read address the rule is reported (the read is HTTPS only), and
+      a `pushInsteadOf` rule covering the host's address
+      is refused the same way;
+    - `http.proxy` and the `http.<url>.*` settings: accepted, because
+      people reach GitHub through a proxy set in that very file, and
+      emptying it would break them; writing the clone's configuration is
+      already the human's own power over their credential, which a
+      checkout or an agent cannot reach.
+    Nothing written in a
     container is posted under the human's name without the human having
     seen it.
     *Held by:* `workstation/src/services/git/`.

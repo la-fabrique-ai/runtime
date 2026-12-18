@@ -127,6 +127,7 @@ test("a repository added without a deploy key, with gh connected, is pushed from
     rules: [
       { match: "'forge-host' 'team' 'repositories'", stdout: line({ repositories: [{ name: "web", repo: "o/web", deployKey: false }] }) },
       { match: "'team' 'receive'", stdout: line({ repository: "web" }) },
+      { match: "--get-url ssh://", stdout: "ssh://forge-test/web\n" },
       { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
       { match: "gh --version", stdout: "gh 2\n" },
       ...rules, ...IN_CLONE(), ...GH_READY,

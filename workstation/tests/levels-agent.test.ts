@@ -37,7 +37,7 @@ const CLONE: ExecRule[] = [
   { match: "rev-parse --show-toplevel", stdout: "/clones/web\n" }, { match: "config --get remote.origin.url", stdout: "git@github.com:o/web.git\n" },
 ];
 const PUSH: ExecRule[] = [
-  { match: "'team' 'receive'", stdout: line({ repository: "web" }) }, { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+  { match: "'team' 'receive'", stdout: line({ repository: "web" }) }, { match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" }, { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
 ];
 const RPC: ExecRule = { match: "'forge-host' 'rpc'", stdout: '{"v":1,"ok":true,"data":{}}\n' };
 const joined = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" "));
