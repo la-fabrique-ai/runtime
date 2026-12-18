@@ -65,14 +65,24 @@ export function withinBudget(ctx: Context, budgetMs: number): Context {
   return bounded;
 }
 
-// All the commands of one repository's push (the host's and the git ones) share this time: a push that hangs
-// (a stalled connection, a host that does not answer) ends as a failure that says so, instead of holding the
-// pass (`forge sync --watch`, `forge pilot`, `forge team up`) for ever.
-export const PUSH_BUDGET_MS = 5 * 60_000;
+// Each command of a repository's push is cut after this time: a command that hangs (a stalled connection,
+// a host that does not answer) ends as a failure that says so, instead of holding the pass (`forge sync
+// --watch`, `forge pilot`, `forge team up`) for ever.
+export const COMMAND_TIMEOUT_MS = 5 * 60_000;
+// The push itself has longer: a first push of a big repository over a slow link, cut at 5 minutes, would start
+// again from zero on each pass and never end.
+export const PUSH_TIMEOUT_MS = 30 * 60_000;
+
+// The same context, whose every command is cut after `limitMs` (a shorter limit of the caller stays).
+export function eachWithin(ctx: Context, limitMs: number): Context {
+  const bounded = Object.create(ctx) as Context;
+  bounded.exec = (argv, opts = {}) => ctx.exec(argv, { ...opts, timeoutMs: Math.min(opts.timeoutMs ?? limitMs, limitMs) });
+  return bounded;
+}
 
 // Why a command failed: the time when it was cut, else the last line of its error.
 const why = (r: { stderr: string; code: number; timedOut?: boolean }) =>
-  r.timedOut === true ? `timed out (${r.stderr.trim() ? said(r.stderr, r.code) : `the ${PUSH_BUDGET_MS / 1000} s given to push a repository are spent`})` : said(r.stderr, r.code);
+  r.timedOut === true ? `timed out (${r.stderr.trim() ? said(r.stderr, r.code) : "the time given to the command is spent"})` : said(r.stderr, r.code);
 
 // A git run in the human's clone never runs a hook of that clone (a hook, a reference-transaction one
 // included, is code the clone's owner or a checkout could have planted) nor its file-system monitor.
@@ -124,7 +134,8 @@ async function defaultBranch(ctx: Context, clone: string, url: string): Promise<
 
 // Rafraîchit le miroir de l'hôte d'un dépôt de niveau 2 ; null quand c'est fait, sinon pourquoi pas.
 export async function pushRepository(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
-  const ctx = withinBudget(outer, PUSH_BUDGET_MS);
+  const ctx = eachWithin(outer, COMMAND_TIMEOUT_MS);
+  const pushCtx = eachWithin(outer, PUSH_TIMEOUT_MS);
   const url = urlOf(r.repo);
   // Le miroir vide et la note de l'hôte (une fois : « kept » ensuite).
   const init = await remoteExec(ctx, host, ["forge-host", "team", "receive", "init", r.name]);
@@ -147,7 +158,7 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
 
   // La poussée : par l'alias de l'hôte, donc sa connexion partagée, sans agent ; `--receive-pack` lance la
   // commande de l'hôte (git y ajoute un chemin, qu'elle ignore). Forcée : le miroir suit GitHub.
-  const pushed = await ctx.exec([...safe("push"), "--quiet", "--prune", "--force", "--no-verify",
+  const pushed = await pushCtx.exec([...safe("push"), "--quiet", "--prune", "--force", "--no-verify", "--no-recurse-submodules",
     `--receive-pack=${remoteCommand(["forge-host", "team", "receive", "pack", r.name])}`, `ssh://${host.name}/${r.name}`,
     `${NS}/heads/*:refs/heads/*`, `${NS}/tags/*:refs/tags/*`],
   { cwd: clone, env: { GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o ForwardAgent=no", GIT_TERMINAL_PROMPT: "0" } });
@@ -170,6 +181,6 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
 // Un dépôt que l'hôte note poussé par cette machine, et qui n'a plus de voie 2 (`gh` déconnecté, clone perdu) :
 // la note tombe, l'hôte le relit lui-même (clé de déploiement) ou à la demande.
 export async function endPushed(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
-  const r = await remoteExec(withinBudget(ctx, PUSH_BUDGET_MS), host, ["forge-host", "team", "receive", "end", name]);
+  const r = await remoteExec(eachWithin(ctx, COMMAND_TIMEOUT_MS), host, ["forge-host", "team", "receive", "end", name]);
   return r.code === 0 ? null : why(r);
 }
