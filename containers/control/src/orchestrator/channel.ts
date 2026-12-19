@@ -31,8 +31,8 @@ import type {
 import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
-import { applyReview, resolveFixed } from "./fixes.ts";
-import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
+import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
+import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, weakenedChecks } from "../../../../shared/src/ticket/required-checks.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -161,8 +161,9 @@ const VERBS: VerbSet = {
   "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
-  // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain.
-  "discard-fixes": { need: ["id", "review"] },
+  // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain ; T-63 : `reason` dit pourquoi,
+  // et l'humain lit ce qui a été retiré dans le ticket et dans le compte rendu de relecture.
+  "discard-fixes": { need: ["id", "review", "reason"] },
   "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
   priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
@@ -868,7 +869,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       if (typeof req.review !== "string" || !/^[^\s:]{1,64}$/.test(req.review)) throw new ChannelError("discard-fixes: review must be a review id");
       const standing = refusedReviews((await tickets.listComments({ ticket: id })).comments).find((r) => r.id === req.review);
       if (standing === undefined) throw new ChannelError(`discard-fixes: ${id} has no refused review ${req.review} to discard`, "refused");
-      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: discardedText(standing.id) });
+      const why = line(req.reason, "discard-fixes: reason");
+      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: discardedText(standing.id, why) });
+      // Un compte rendu déjà rangé (human-review, pr-review) est réécrit avec ce qui a été retiré, comme pour une spec affaiblie.
+      if (["human-review", "pr-review"].includes((await tickets.getTicket({ id })).status)) {
+        const comments = (await tickets.listComments({ ticket: id })).comments;
+        const stored = reviewOf(comments);
+        const gone = discardedReviews(comments).find((r) => r.id === standing.id);
+        if (stored !== null && gone !== undefined) {
+          const next = withAttention(stored.text, discardedLine(gone));
+          if (next !== stored.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: next });
+        }
+      }
       d.log(`discard-fixes ${id}: review ${standing.id}`);
       return { ok: true };
     }
@@ -1638,6 +1650,8 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
   // et le commentaire écrit (son en-tête compris).
   const tooBig = reviewBoundsError(items);
   if (tooBig !== null) throw new ChannelError(`create-fixes: ${tooBig}`);
+  // Une marque de refus manquée d'un dépôt précédent se rejoue avant d'en lire l'état.
+  await replayMarks(tickets, id);
   const known = reviewsOf((await tickets.listComments({ ticket: id })).comments);
   let review = known.find((r) => r.created === null && !r.refused && JSON.stringify(r.fixes) === body);
   if (review === undefined) {
@@ -1649,7 +1663,15 @@ async function createFixes(d: ChannelDeps, id: string, raw: unknown): Promise<Ch
     if (back === undefined || JSON.stringify(back.fixes) !== body) {
       // La note altérée reste dans le ticket : elle est marquée refusée, le tour ne la crée pas. Si la
       // marque échoue, l'échec remonte (la note reste en attente, rien n'est créé par ce canal).
-      await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, "the ticket base did not keep the review comment as written") });
+      // Deux pannes de suite (la base n'a pas gardé la note, puis refuse la marque) : la note reste
+      // en attente ; elle est retenue pour que la reprise rejoue la marque (T-63), et l'échec est dit.
+      const why = "the ticket base did not keep the review comment as written";
+      try {
+        await tickets.addComment({ ticket: id, author: REVIEW_AUTHOR, kind: "note", text: refusedText(c.id, why) });
+      } catch (e) {
+        noteUnmarked(id, c.id, why);
+        throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, and the refusal mark of ${c.id} could not be written (${e instanceof Error ? e.message : String(e)}): it is retried at the next create-fixes or turn; nothing was created`);
+      }
       throw new ChannelError(`create-fixes: the ticket base did not keep the review comment as written, so the review is not deposited; nothing was created`);
     }
     review = { id: c.id, fixes: items, created: null };

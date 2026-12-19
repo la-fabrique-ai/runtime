@@ -870,7 +870,7 @@ export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =
 
 export const fixesRefusedNotice = (ticket: string): string =>
   `[forge] review ${ticket}: forge refused a review of the human that was deposited but altered in the ticket base: nothing was created from it. ` +
-  "Read it with forge-team ticket, tell the human why it was refused, then deposit it again (forge-team create-fixes) or discard it (forge-team discard-fixes).";
+  "Read it with forge-team ticket, tell the human why it was refused, then deposit it again (forge-team create-fixes) or discard it (forge-team discard-fixes, the reason on stdin).";
 
 export const returnedNotice = (ticket: string): string =>
   `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
