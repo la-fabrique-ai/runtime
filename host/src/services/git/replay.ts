@@ -147,9 +147,15 @@ export async function replayBranch(
     return { kind: "current", onto };
   }
   // Une fusion se reconnaît par l'ascendance : la pointe de la branche est dans sa base, il n'y a rien à
-  // replacer ni à rendre à un agent, quelle que soit la fiche (une fusion par écrasement, qui n'a pas ce lien,
-  // passe par le rejeu ci-dessous, où chaque commit devenu vide tombe). `commits: 0` : rien n'a été compté.
-  if ((await git(GIT_MS, ["merge-base", "--is-ancestor", oldTip, onto])).code === 0) return { kind: "no-object", onto, commits: 0 };
+  // replacer ni à rendre à un agent (une fusion par écrasement, qui n'a pas ce lien, passe par le rejeu
+  // ci-dessous, où chaque commit devenu vide tombe). `commits: 0` : rien n'a été compté.
+  // Une branche sans commit propre (une sous-tâche qui vient d'être donnée : sa pointe est l'ancienne pointe
+  // de la base) est dans le socle sans y avoir été fusionnée : la preuve demande au moins un commit au-delà de
+  // `builtOn`. Sans fiche, ou sans `builtOn`, rien ne le prouve : la suite décide.
+  if (record !== null && record.builtOn !== null && (await git(GIT_MS, ["merge-base", "--is-ancestor", oldTip, onto])).code === 0) {
+    const own = (await must("rev-list", git(GIT_MS, ["rev-list", "--count", oldTip, "--not", record.builtOn]))).trim();
+    if (own !== "0") return { kind: "no-object", onto, commits: 0 };
+  }
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un
