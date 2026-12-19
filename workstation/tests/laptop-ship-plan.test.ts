@@ -430,3 +430,31 @@ test("a first live branch above a branch merged by a merge commit, not replaced,
   const p = await plan("b", onLow, underMerged);
   assert.deepEqual([p.rewrite, p.commits], [false, []]);
 });
+
+// Règle 4 : le refus indécis. planTask lève avant d'avoir un plan ; ship appelle planTask avant toute
+// signature ou envoi (commands/git/ship.ts), donc rien n'en sort. GitHub a la branche du haut sur un commit de fusion de la branche du bas, mais la
+// branche du bas de l'équipe n'a plus de point commun avec elle : forge ne peut dire ni « replacée » ni
+// « pas replacée ».
+test("a first live branch above a branch merged by a merge commit, whose team base shares no history with it, is refused as undecided", async () => {
+  // GitHub merged the signed tip of l (a single-parent commit, on the merge's second parent); b was shipped on it.
+  layout.commit(layout.container, "agent/l", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/l");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  git(layout.container, "checkout", "-q", "-b", "signed", "main");
+  git(layout.container, "-c", "user.name=Maintainer", "-c", "user.email=m@example.com", "cherry-pick", "agent/l");
+  const signedL = git(layout.container, "rev-parse", "signed");
+  git(layout.container, "-c", "user.name=Maintainer", "-c", "user.email=m@example.com", "cherry-pick", "agent/b");
+  const signedB = git(layout.container, "rev-parse", "signed");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "merge l", signedL);
+  git(layout.container, "push", "-q", layout.github, "main");
+  git(layout.container, "push", "-q", layout.github, "signed:refs/heads/agent/b");
+  sync();
+  git(layout.clone, "update-ref", "refs/forge/shipped/agent/b", signedB);
+  git(layout.container, "checkout", "-q", "--orphan", "unrelated");
+  git(layout.container, "commit", "-q", "--allow-empty", "-m", "unrelated base");
+  git(layout.container, "branch", "-f", "agent/l", "unrelated");
+  git(layout.container, "checkout", "-q", "main");
+  await assert.rejects(plan("b", onLow, underMerged), (e: unknown) =>
+    e instanceof ForgeError && e.message.includes("cannot tell whether the team replaced it"));
+});

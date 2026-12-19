@@ -425,8 +425,10 @@ async function specThere(ctx: Context, root: string, plan: TaskPlan | undefined,
 }
 
 // A rewrite without a lease (another clone shipped it, or someone pushed on
-// GitHub): a commit that is not the team's is never replaced, whatever the
-// answer would be (decision of the human). Nothing is signed or pushed: the
+// GitHub): a commit GitHub's branch holds that this clone did not push is never
+// replaced, whatever the answer would be (decision of the human). It may be the
+// team's own, shipped by another clone: with no record of the last ship, forge
+// cannot tell, so it refuses and names it. Nothing is signed or pushed: the
 // commits are named and what to do is said. No such commit: the lease is
 // what GitHub has now.
 async function confirmRewrites(ctx: Context, root: string, plans: TaskPlan[]): Promise<void> {
