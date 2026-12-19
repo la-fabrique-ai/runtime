@@ -53,7 +53,7 @@ const FAILED = /^(?:ko|fail(?:ed|ure)?|echec|échec)$/i;
 // d'un blanc, d'une ponctuation ou d'une parenthèse (« not run (no KVM) », « skipped, no KVM »), pas d'un autre mot (« not run.sh ») : l'agent
 // dit qu'il n'a pas pu lancer la vérification. Ce n'est pas une faute de forme (rien ne revient à l'auteur) : la
 // ligne ne compte pas, et `notRunIn` en donne la raison. Le champ entier, jamais un mot libre du résultat (« 12 skipped »).
-const NOT_RUN = /^(?:not\s+run|skipped|n\/a|non\s+lancee|pas\s+lancee|non\s+faite|pas\s+faite|not\s+done)(?=$|[\s,;:!(\[—–-]|\.(?:\s|$))/;
+const NOT_RUN = /^(?:not\s+run|skipped|n\/a|non\s+lancee|pas\s+lancee|non\s+faite|pas\s+faite|not\s+done)(?=$|[\s,;:!(\[—–]|\.(?:\s|$))/;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
