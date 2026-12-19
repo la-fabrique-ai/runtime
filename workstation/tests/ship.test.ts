@@ -26,6 +26,7 @@ const plainContext = (opts: NonNullable<Parameters<typeof hybridContext>[0]> = {
   return ctx;
 };
 import { hookScript } from "../../tests/lib/hostile-repo.ts";
+import { rpcAnswers } from "../../tests/lib/fake-rpc.ts";
 
 const T = "web";
 // The clone's remote for the team.
@@ -1028,4 +1029,37 @@ test("a stop knows which branches of the run left and which did not", () => {
   assert.deepEqual(leftOver(steps, 0, []), { pushed: [], notPushed: ["agent/T-1.1", "agent/T-1.2"] });
   assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1"]), { pushed: ["agent/T-1.1"], notPushed: ["agent/T-1.2"] });
   assert.deepEqual(leftOver(steps, 1, ["agent/T-1.1", "agent/T-1.2"]), { pushed: ["agent/T-1.1", "agent/T-1.2"], notPushed: [] });
+});
+
+// T-74.3 (point 1): the one-for-one list goes to the host with the delivery, when the host can check it.
+const HELLO_ALIGN = rpcAnswers("hello", { protocol: 1, commit: null, verbs: [], capabilities: ["git.align"] });
+async function shipOtherDate(ctx: FakeContext) {
+  // Another committer date: the shipped commits are not the team's, as a signature makes them.
+  process.env.GIT_COMMITTER_DATE = "2031-01-01T00:00:00Z";
+  try { return await ship(ctx); } finally { delete process.env.GIT_COMMITTER_DATE; }
+}
+const rulesFor = (...more: ExecRule[]) => [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2)), ...more];
+
+test("a host that can align gets, per branch, the team's commits and the signed ones in order; the count is shown", async () => {
+  chain(["T-1.1", "a.txt", "c.txt"], ["T-1.2", "b.txt"]);
+  const ctx = plainContext({ rules: rulesFor(HELLO_ALIGN), answers: [1] });
+  assert.equal(await shipOtherDate(ctx), 0);
+  const sent = JSON.parse(shippedSent(ctx)!) as { prs: unknown[]; alignments: { repository: string; branch: string; pairs: [string, string][] }[] };
+  assert.equal(sent.prs.length, 2);
+  assert.deepEqual(sent.alignments.map((a) => [a.repository, a.branch, a.pairs.length]), [[T, "agent/T-1.1", 2], [T, "agent/T-1.2", 1]]);
+  for (const a of sent.alignments) {
+    const team = git(layout.container, "rev-list", "--reverse", `${a.branch === "agent/T-1.1" ? "main" : "agent/T-1.1"}..${a.branch}`).split("\n");
+    const signed = git(layout.github, "rev-list", "--reverse", `${a.branch === "agent/T-1.1" ? "main" : "agent/T-1.1"}..${a.branch}`).split("\n");
+    assert.deepEqual(a.pairs, team.map((t, i) => [t, signed[i]]));
+    assert.notEqual(a.pairs[0]![0], a.pairs[0]![1]);
+  }
+  assert.ok(ctx.out_lines.includes("agent/T-1.1: 2 commits, 2 signed, the team takes them back"), ctx.out_lines.join("\n"));
+});
+
+test("a host without the capability gets the pull requests alone, and the delivery says the team keeps its commits", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const ctx = plainContext({ rules: rulesFor(), answers: [1] });
+  assert.equal(await shipOtherDate(ctx), 0);
+  assert.ok(Array.isArray(JSON.parse(shippedSent(ctx)!)));
+  assert.ok(ctx.out_lines.some((l) => l.includes("the team keeps its own commits")), ctx.out_lines.join("\n"));
 });

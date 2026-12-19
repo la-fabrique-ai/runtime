@@ -20,6 +20,9 @@ import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
 import { readTicket, type TicketStack } from "../../services/host/stack.ts";
+import { pairsOf } from "../../services/git/pairs.ts";
+import { hostHas, readCapabilities } from "../../services/host/capability.ts";
+import { alignCount } from "../../../../shared/src/ticket/aligned.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
 import { isSubtaskId, isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -235,9 +238,11 @@ export async function cmdShip(
       : `the pull requests are not linked as a stack: ${why}`);
   }
 
-  // 7. The host marks the ticket shipped, with every pull request.
+  // 7. The host marks the ticket shipped, with every pull request and, for each branch, which signed commit replaces
+  // which commit of the team (the team then takes the signed commits back, once the host has checked every pair).
   const prs = t.subtasks.filter((s) => urls.has(s.id)).map((s) => ({ subtask: s.id, url: urls.get(s.id)! }));
-  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(prs));
+  const alignments = await alignmentsOf(ctx, root, host, team, steps.filter((s) => !s.merged).map((s) => s.plan));
+  const told = await remoteExec(ctx, host, ["forge-host", "team", "shipped", t.id], JSON.stringify(alignments.length > 0 ? { prs, alignments } : prs));
   if (told.code !== 0) {
     for (const p of prs) ctx.out(`  ${p.subtask}  ${p.url}`);
     ctx.err(`${t.id} was not marked shipped: ${printable(told.stderr.trim()) || `exit code ${told.code}`}.`);
@@ -249,6 +254,33 @@ export async function cmdShip(
   }
   ctx.out(`${t.id}: shipped, in pr-review. ${prs.length} pull request${prs.length === 1 ? "" : "s"}.`);
   return 0;
+}
+
+// The one-for-one list of each branch on GitHub, shown (how many commits, how many signed) and sent to the host
+// only when it can check it (the capability `git.align`). A branch whose commits do not pair, or already are the
+// team's, sends nothing: the team keeps its own commits and the comparison of changes stays the fallback.
+async function alignmentsOf(
+  ctx: Context, root: string, host: Parameters<typeof readCapabilities>[1], repository: string, plans: TaskPlan[],
+): Promise<{ repository: string; branch: string; pairs: [string, string][] }[]> {
+  const out: { repository: string; branch: string; pairs: [string, string][] }[] = [];
+  for (const plan of plans) {
+    const found = await pairsOf(ctx, root, plan);
+    if (found.kind === "unmatched") ctx.out(`${found.branch}: its commits do not pair one for one with GitHub's (${printable(found.why)}): the team keeps its own`);
+    else if (found.kind === "pairs") out.push({ repository, branch: found.branch, pairs: found.pairs });
+  }
+  if (out.length === 0) return out;
+  let can = false;
+  try {
+    can = hostHas(await readCapabilities(ctx, host), "git.align");
+  } catch {
+    // An host that does not answer hello is treated as one without the capability: the delivery is not held for it.
+  }
+  for (const a of out) ctx.out(`${a.branch}: ${alignCount(a)}${can ? ", the team takes them back" : ""}`);
+  if (!can) {
+    ctx.out("the host cannot take the signed commits back yet (forge update): the team keeps its own commits");
+    return [];
+  }
+  return out;
 }
 
 // What to say after a stop, from leftOver: what left, what did not (nothing

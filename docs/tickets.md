@@ -733,6 +733,39 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   the time `forge tickets --json` gives as `waitingSince` while it waits for
   the merge.
 
+### The team takes the signed commits back
+
+`forge ship` re-signs the team's commits: the same trees, other ids. So that
+the team's branch and GitHub's are the same afterwards, `forge ship` pairs, for
+each branch, in order, each commit of the team with the signed commit that
+replaces it, shows `N commits, N signed`, and sends the list to the host with the
+ticket marked shipped (only to a host with the capability `git.align`; the list is
+rebuilt from the trees on every delivery, never remembered). The orchestrator keeps
+each list in the ticket (`[forge align] list: …`) and presents the lists of a
+repository to the host at its next pass, after the origin mirror has the signed
+branch: until then the ticket says once `[forge align] waiting: …` and nothing moves.
+
+The host does not believe a list; it checks it, and the signature is not what it
+checks (it holds no key and is given none): it compares trees. Every commit of
+the list is in the origin mirror, the last one is on the delivered branch, each
+pair has the same tree, the team's commits above the base of the branch are the
+listed ones in the listed order and number, no signed commit stands between two
+listed ones, the base of the signed commits has the tree of the team's base, a
+branch above another of the list stands on its signed commit, and no executor
+holds the branch. All or nothing for a repository: if one pair does not hold,
+no branch moves and the ticket gets `[forge align] refused: <repository>
+<branch> <signed tip> <reason>: <which pair>`; shipping again gives a new list. When
+everything holds, each team branch becomes the signed branch (one transaction of
+`update-ref`, each reference with its old value) and the record of each branch
+follows its new base. A commit that GitHub has after the paired ones (forge's
+spec, someone else's) is never taken.
+
+An executor that takes up an aligned branch loses nothing: a fix after review
+starts from the signed commit, and a clone that still carries the old unsigned
+branch and has nothing more than it (its tip has the tree of the signed one)
+restarts from the aligned branch; a clone with a commit of its own beyond is
+refused as before, with the commands that say what to do.
+
 A second ship after fixes pushes what grew, and **rewrites** a branch the
 cascade rebased: every commit of its own, onto the branch below, pushed with
 a lease on the exact commit your last ship pushed (recorded in your clone). A
