@@ -593,7 +593,7 @@ test("a message sent from here stays pending until a reading holds it, by tail m
   const now = Date.parse("2026-12-02T10:30:00Z");
   const first = { who: "pilot", at: "2026-12-02T08:00:00Z", text: "Je suis le Pilote." };
   // Nicolas's screenshot: Pilot, then "Bonjour le pilot", then Pilot's answer, with that message still pending.
-  const sent = { text: "Bonjour le pilot", marker: first, sentAt: now - 20_000 };
+  const sent = { text: "Bonjour le pilot", marker: first, sentAt: now - 20_000, onWay: true as const };
   const read = [first, { who: "human", at: "2026-12-02T08:01:00Z", text: "Bonjour le pilot" }, { who: "pilot", at: "2026-12-02T08:01:30Z", text: "Bonjour !" }];
   const resolved = resolvePending(read, [sent], now);
   assert.equal(resolved.shown.filter((one) => one.text.trim() === "Bonjour le pilot").length, 1);
@@ -608,7 +608,7 @@ test("a message sent from here stays pending until a reading holds it, by tail m
   assert.equal(resolvePending([older, first], [sent], now).pending.length, 1);
   // A full window: the marker has left it, the count no longer grows; the text after sending still resolves it.
   const window = Array.from({ length: 100 }, (_v, index) => ({ who: index % 2 ? "human" : "pilot", at: `t${index}`, text: `m${index}` }));
-  const full = { text: "Encore une chose", marker: window[99]!, sentAt: now - 5_000 };
+  const full = { text: "Encore une chose", marker: window[99]!, sentAt: now - 5_000, onWay: true as const };
   const shifted = [...window.slice(2), { who: "human", at: "t100", text: "Encore une chose" }, { who: "pilot", at: "t101", text: "Oui ?" }];
   const afterFull = resolvePending(shifted, [full], now);
   assert.equal(afterFull.shown.filter((one) => one.text === "Encore une chose").length, 1);
@@ -616,6 +616,10 @@ test("a message sent from here stays pending until a reading holds it, by tail m
   // Pilot answered after it without the text coming back, or too long: dropped, said unconfirmed.
   assert.deepEqual(resolvePending([first, { who: "pilot", at: "x", text: "?" }], [sent], now).unconfirmed, ["Bonjour le pilot"]);
   assert.deepEqual(resolvePending([first], [{ ...sent, sentAt: now - 10 * 60_000 }], now).unconfirmed, ["Bonjour le pilot"]);
+  // Shown at once, before forge was asked (no `onWay`): a reading says nothing of it yet, never « unconfirmed ».
+  const notYet = { text: "Bonjour le pilot", marker: first, sentAt: now - 20_000 };
+  assert.deepEqual(resolvePending([first, { who: "pilot", at: "x", text: "?" }], [notYet], now).unconfirmed, []);
+  assert.equal(resolvePending([first], [notYet], now).shown.filter((one) => one.pending).length, 1);
 });
 
 test("Chat falls back to the terminal with the prompt when the conversation cannot be read; the page is never empty", () => {
@@ -952,7 +956,7 @@ function field(value = "") {
 }
 
 /** What the view drew: an element's id, its texts, its children, and the click handler the rendering built. */
-interface Drawn { id?: string; bg?: string; scroll?: unknown; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
+interface Drawn { id?: string; bg?: string; scroll?: unknown; opacity?: number; texts: string[]; kids: Drawn[]; click?: (event: unknown, cx: unknown) => unknown }
 
 /** A stand-in for gpui's elements: every style call is accepted, ids, texts, children and clicks are kept. */
 function element(text?: string): any {
@@ -967,6 +971,7 @@ function element(text?: string): any {
       if (typeof prop === "symbol" || prop === "then") return undefined;
       if (prop === "id") return (id: string) => { node.id = id; return proxy; };
       if (prop === "bg") return (color: string) => { node.bg = color; return proxy; }; // what is lit
+      if (prop === "opacity") return (value: number) => { node.opacity = value; return proxy; }; // what fades in
       if (prop === "child") return (child: unknown) => { add(child); return proxy; };
       if (prop === "children") return (children: unknown[]) => { for (const child of children ?? []) add(child); return proxy; };
       if (prop === "when") return (condition: unknown, then: (el: unknown) => unknown) => (condition ? then(proxy) : proxy);
@@ -3360,6 +3365,94 @@ test("Enter in Pilot's field sends as the arrow does, and nothing while the arro
   h.act(chat, () => (chat.inputs.pilot as any).enter(h.cx));
   await flush();
   assert.deepEqual(h.writes().map((call) => call.payload.text), ["Bonjour"]);
+});
+
+test("Enter right after a keystroke, before any drawing, sends as the arrow does", async () => {
+  const h = harness();
+  h.state.engine = (action) => action === "pilot.messages" ? conversation("a", []) : { data: null };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.type(chat, "pilot", "Bonjour"); // no drawing between the keystroke and Enter
+  h.act(chat, () => (chat.inputs.pilot as any).enter(h.cx));
+  await flush();
+  assert.deepEqual(h.writes().map((call) => call.payload.text), ["Bonjour"]);
+});
+
+test("the send shows at once: the bubble is pending at the gesture, before any answer of the engine", async () => {
+  const h = harness();
+  let reads = 0;
+  h.state.engine = (action) => {
+    if (action === "pilot.messages") { reads++; return reads === 1 ? conversation("a", []) : new Promise(() => {}); } // the reading at the click never answers
+    return { data: null };
+  };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.type(chat, "pilot", "Bonjour");
+  await h.click(chat, "pilot-send"); // the reading before the send waits forever
+  const tree = h.draw(chat);
+  assert.match(textIn(tree), /Bonjour/);
+  assert.match(textIn(tree), /envoyé · en attente de Pilote/);
+  assert.equal(h.writes().length, 0); // pilot.send not called yet: the reading comes first
+});
+
+test("a send the reading at the click refuses takes its bubble back down; the text stays in the field", async () => {
+  const h = harness();
+  let reads = 0;
+  h.state.engine = (action) => {
+    if (action === "pilot.messages") { reads++; return reads === 1 ? conversation("a", []) : conversation("a", [], { accepts: false }); }
+    return { data: null };
+  };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.type(chat, "pilot", "Bonjour");
+  await h.click(chat, "pilot-send");
+  await flush();
+  assert.doesNotMatch(textIn(h.draw(chat)), /en attente de Pilote/);
+  assert.equal(chat.inputs.pilot.value(), "Bonjour");
+  assert.equal(h.writes().length, 0);
+});
+
+test("a bubble drawn for the first time fades in: opacity 0 at its first drawing, its own once woken", async () => {
+  const h = harness();
+  h.state.engine = (action) => action === "pilot.messages" ? conversation("a", []) : { data: null };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.type(chat, "pilot", "Bonjour");
+  await h.click(chat, "pilot-send"); // acknowledged: shown at once as a pending bubble
+  const key = messageKey({ at: "", text: "Bonjour" });
+  const first = h.draw(chat);
+  assert.equal(find(first, `pilot-msg-${key}`)?.opacity, 0); // drawn once at 0…
+  chat.chatArriving.clear(); // …then woken by the timer
+  const second = h.draw(chat);
+  assert.equal(find(second, `pilot-msg-${key}`)?.opacity, 0.75); // pending: its own opacity, the transition moves it
+});
+
+test("while a message waits for Pilot's answer, a live loader says so under the thread", async () => {
+  const h = harness();
+  h.state.engine = (action) => action === "pilot.messages" ? conversation("a", []) : { data: null };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  h.type(chat, "pilot", "Bonjour");
+  await h.click(chat, "pilot-send"); // sent, not read back yet
+  const tree = h.draw(chat);
+  assert.ok(find(tree, "pilot-spin"), "le loader est dessiné");
+  assert.match(textIn(tree), /Pilote répond…/);
+});
+
+test("while Pilot's session works, the line under the thread carries the live loader", async () => {
+  const h = harness();
+  h.state.engine = (action) => action === "pilot.messages" ? conversation("a", [said("human", "t1", "Bonjour")], { session: "working" }) : { data: null };
+  const chat = h.view({ part: "pilot-chat", host: "a" });
+  h.act(chat, () => chat.readPilot(h.cx));
+  await flush();
+  const tree = h.draw(chat);
+  assert.ok(find(tree, "pilot-spin"), "le loader est dessiné");
+  assert.match(textIn(tree), /Pilote réfléchit…/);
 });
 
 test("relecture 13 (10): a bubble « envoyé · en attente » of T-1 never shows in T-2's conversation", async () => {
