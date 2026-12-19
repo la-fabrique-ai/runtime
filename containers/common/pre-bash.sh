@@ -295,42 +295,63 @@ while IFS= read -r SEGMENT; do
   RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
   NORM="${SEGMENT//[\\\'\"]/}"
   RM_TRIGGER=0
+  # Le mot de commande : le premier qui n'est ni une affectation, ni un mot qui en lance un
+  # autre, ni une accolade ou parenthèse de groupe. Un segment sans mot de commande
+  # (`X=/tmp/dépôt`) ne lance rien. Une parenthèse collée (`(grep`) ouvre un sous-shell.
+  FIRST=""
+  set -f
+  for w in $SEGMENT; do
+    case "$w" in
+      time | nice | env | exec | command | nohup | then | do | else | if | '!' | '{' | '}' | '(' | ')') continue ;;
+    esac
+    [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._/+@:,-]*$ ]] && continue
+    while [ "${w:0:1}" = "(" ]; do w="${w:1}"; done
+    [ -n "$w" ] || continue
+    FIRST="$w"
+    break
+  done
+  set +f
+  # Un mot de commande n'est « illisible » que s'il peut se développer en autre chose
+  # (variable, substitution, accolades, motif, ~) : une parenthèse ou un guillemet resté
+  # d'un motif coupé par un séparateur échappé (grep "a\|b(" -r) ne lance rien. Une
+  # affectation `x=$(cmd …)` a pour mot de commande celui de la substitution.
+  FNORM="${FIRST//[\\\'\"]/}"
+  FNORM="${FNORM#[A-Za-z_]*=\$(}"
+  # Lisible : un mot simple (éventuellement suivi de parenthèses, reste d'un motif coupé),
+  # ou le test `[` / `[[`. Tout le reste (redirection, `x=$(` sans mot collé, développement)
+  # est illisible.
+  RM_READABLE=0
+  if [[ "$FNORM" =~ ^[A-Za-z0-9._/+@:,=-]+[\(\)]*$ || "$FNORM" =~ ^\[\[?$ ]]; then RM_READABLE=1; fi
+  # Seuls des programmes qui ne lancent pas d'autre commande, et dont un -r ou un rm cité
+  # n'est pas une suppression, relâchent le doute sur la présence du mot rm : grep et ses
+  # cousins, echo, printf, et git pour ses sous-commandes de lecture ou de message.
+  RM_INERT=0
+  case "$FNORM" in
+    grep | egrep | fgrep | rg | ag | echo | printf) RM_INERT=1 ;;
+    git)
+      GSUB=""
+      set -f
+      for w in ${SEGMENT#*git}; do case "$w" in -*) ;; *) GSUB="$w"; break ;; esac; done
+      set +f
+      case "$GSUB" in commit | log | show | diff | grep | tag | notes | add | status | branch) RM_INERT=1 ;; esac
+      ;;
+  esac
   if printf '%s\n' "$NORM" | grep -qE "$RM_LEGACY_RE"; then
     RM_TRIGGER=1
-  elif printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' \
+  elif [ "$RM_INERT" = 0 ] && printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' \
        && { printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" || printf '%s\n' "$NORM" | grep -qE '[][${}()`]'; }; then
     # rm récursif (avec ou sans -f : sans question de Claude Code, c'est la même suppression),
     # ou rm dont un argument se développe après coup (accolades, variable, $'…', substitution,
     # crochets) : ses drapeaux ne se lisent pas, donc le doute joue.
     RM_TRIGGER=1
-  else
+  elif [ -n "$FIRST" ]; then
     # Aucun `rm` lisible. Le nom de la commande peut pourtant s'écrire autrement
-    # (variable, substitution, $'\x72m', accolades…) : si le premier mot du segment
-    # ne se lit pas tel quel, ou si le segment porte un échappement $'…' / $"…", et
-    # qu'un drapeau récursif y paraît (collé ou non à ${IFS}), le hook le vérifie
-    # comme un rm, et le refuse puisqu'il ne commence pas par `rm`.
-    # Le mot de commande : le premier qui n'est ni une affectation ni un mot qui en lance un autre.
-    FIRST=""
-    set -f
-    for w in $SEGMENT; do
-      case "$w" in
-        time | nice | env | exec | command | nohup | then | do | else | if | '!') continue ;;
-      esac
-      [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._/+@:,-]*$ ]] && continue
-      FIRST="$w"
-      break
-    done
-    set +f
-    # Un mot de commande n'est « illisible » que s'il peut se développer en autre chose
-    # (variable, substitution, accolades, motif, ~) : une parenthèse ou un guillemet resté
-    # d'un motif coupé par un séparateur échappé (grep "a\|b(" -r) ne lance rien. Une
-    # affectation `x=$(cmd …)` a pour mot de commande celui de la substitution.
-    FNORM="${FIRST//[\\\'\"]/}"
-    FNORM="${FNORM#[A-Za-z_]*=\$(}"
-    # Lisible : un mot simple (éventuellement suivi de parenthèses, reste d'un motif coupé).
-    # Tout le reste (redirection, `(` seul, `x=$(` sans mot collé, développement) est illisible.
+    # (variable, substitution, $'\x72m', accolades…) : si le mot de commande ne se lit
+    # pas tel quel, ou si le segment porte un échappement $'…' / $"…", et qu'un drapeau
+    # récursif y paraît (collé ou non à ${IFS}), le hook le vérifie comme un rm, et le
+    # refuse puisqu'il ne commence pas par `rm`.
     if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
-       && { ! [[ "$FNORM" =~ ^[A-Za-z0-9._/+@:,=-]+[\(\)]*$ ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
+       && { [ "$RM_READABLE" = 0 ] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
       RM_TRIGGER=1
     fi
   fi

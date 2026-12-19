@@ -405,6 +405,23 @@ rf $RM_SANDBOX/outside"
   expect_block_in "$C" "x=rm; time \$x -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "x=rm; env \$x -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "x=rm; A=1 \${x} -rf $RM_SANDBOX/outside"
+  # T-77.9 : seul un segment dont le mot de commande est rm (ou un mot qui peut en lancer un)
+  # est jugé comme une suppression : test, sous-shell, groupe, affectation, grep, message de commit.
+  expect_allow_in "$C" 'if [ -r file ]; then echo hi; fi'
+  expect_allow_in "$C" '[ -r /etc/passwd ] && echo ok'
+  expect_allow_in "$C" '(grep -rn foo src)'
+  expect_allow_in "$C" '{ grep -r x .; }'
+  expect_allow_in "$C" 'X=/tmp/my-repo'
+  expect_allow_in "$C" 'git commit -m "fix: rm the stale file (T-77)"'
+  expect_allow_in "$C" 'git commit -m "fix: rm the $x file [T-77]"'
+  expect_allow_in "$C" 'grep -rn "rm " src'
+  # ... et ce qui lance vraiment une suppression reste refusé.
+  expect_block_in "$C" "(rm -rf $RM_SANDBOX/outside)"
+  expect_block_in "$C" "{ rm -rf $RM_SANDBOX/outside; }"
+  expect_block_in "$C" "[ -r f ] && rm -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "X=1 rm -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "git rm -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "bash -c 'rm -rf \$HOME'"
   expect_allow_in "$C" "FOO=1 ls -r src"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"
