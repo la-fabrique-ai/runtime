@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
-  ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -17,6 +17,8 @@ import type {
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
+//   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
+//                                                    -> {"ok":true,"kind":"aligned"|"current"|"refused",…} (AlignOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
 //   tout refus                                       -> {"ok":false,"error":"…"}
 //
@@ -56,6 +58,10 @@ export interface HostApi {
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
+  // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
+  // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
+  // répond par une erreur (HostError) : rien n'a bougé.
+  align(repository: string, branches: { branch: string; pairs: [string, string][] }[]): Promise<AlignOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -286,6 +292,20 @@ function parseReplaced(r: Obj): ReplaceOutcome {
   throw new Error("réponse replace invalide");
 }
 
+const REFUSALS = ["held", "unknown-branch", "no-record", "stale", "unpaired", "order", "not-in-mirror", "not-on-branch", "tree-differs", "extra-signed", "base", "unlisted-above", "malformed"];
+function parseAligned(r: Obj): AlignOutcome {
+  const { ok: _ok, ...o } = r;
+  if (o.kind === "current" && exact(o, ["kind"])) return { kind: "current" };
+  if (o.kind === "aligned" && exact(o, ["kind", "branches"]) && Array.isArray(o.branches) &&
+    o.branches.every((b: unknown) => exact(b, ["branch", "oldTip", "tip"]) && isStr((b as Obj).branch) && isStr((b as Obj).oldTip) && isStr((b as Obj).tip))) {
+    return { kind: "aligned", branches: o.branches as { branch: string; oldTip: string; tip: string }[] };
+  }
+  if (o.kind === "refused" && exact(o, ["kind", "reason", "branch", "detail"]) && isStr(o.reason) && REFUSALS.includes(o.reason) && isStr(o.branch) && isStr(o.detail)) {
+    return { kind: "refused", reason: o.reason as AlignOutcome extends { reason: infer R } ? R : never, branch: o.branch, detail: o.detail };
+  }
+  throw new Error("réponse align invalide");
+}
+
 function parseWritten(r: Obj): { tickets: string[] } {
   if (!exact(r, ["ok", "tickets", "bytes"]) || !Array.isArray(r.tickets) || !r.tickets.every(isStr)) throw new Error("réponse brief-write invalide");
   return { tickets: r.tickets as string[] };
@@ -383,7 +403,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
   // `replace` attend comme `assign` : le rejeu de l'hôte a un budget de 60 s (replay.ts), plus que `timeoutMs`.
   // Valide la réponse ; toute erreur de forme devient une HostError nommant l'op.
   const run = async <T>(request: Obj, pick: (r: Obj) => T): Promise<T> => {
-    const reply = await call(path, request.op === "assign" || request.op === "replace" ? assignTimeoutMs : timeoutMs, request);
+    const reply = await call(path, request.op === "assign" || request.op === "replace" || request.op === "align" ? assignTimeoutMs : timeoutMs, request);
     try {
       return pick(reply);
     } catch (e) {
@@ -403,6 +423,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
+    align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
       const ask = async (withContains: boolean, ids = contains) => run({

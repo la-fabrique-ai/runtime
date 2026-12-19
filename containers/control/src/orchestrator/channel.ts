@@ -24,7 +24,7 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -44,6 +44,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
+import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
 import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText as followUpRefusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
@@ -102,7 +103,8 @@ type VerbSet = Record<string, { need: string[]; may?: string[] }>;
 
 // Les gestes de l'humain, depuis sa machine par l'hôte.
 const HUMAN_VERBS: VerbSet = {
-  shipped: { need: ["id", "prs"] },
+  // `alignments` (T-74.3, facultatif) : la correspondance (commit de l'équipe, commit signé) de chaque branche livrée, gardée dans le ticket.
+  shipped: { need: ["id", "prs"], may: ["alignments"] },
   merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
@@ -922,7 +924,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return { ok: true };
     }
     case "shipped":
-      return shipped(d, ticketId(req.id), req.prs);
+      return shipped(d, ticketId(req.id), req.prs, req.alignments);
     case "previewed": {
       const id = ticketId(req.id);
       if (typeof req.commit !== "string" || !COMMIT.test(req.commit)) throw new ChannelError("previewed: commit must be a full commit id");
@@ -1372,7 +1374,7 @@ async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<C
 // `shipped` : les liens des pull requests d'un ticket relu, puis le ticket en
 // `pr-review`. Tout est vérifié avant la première écriture ; renvoyé, il ne
 // change rien.
-async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
+async function shipped(d: ChannelDeps, id: string, raw: unknown, rawAlignments?: unknown): Promise<ChannelReply> {
   const { tickets } = d;
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 100) {
     throw new ChannelError("shipped: prs must be a list of 1 to 100 {subtask, url}");
@@ -1399,9 +1401,21 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
     }
     return { subtask: s.id, url };
   });
+  // Les listes de la correspondance : validées avant la première écriture, comme les liens.
+  const lists = rawAlignments === undefined ? [] : alignmentsOf(rawAlignments, id, subtasks, (await tickets.getTicket({ id })).repositories.map((r) => r.name));
   for (const p of prs) {
     const s = subtasks.find((x) => x.id === p.subtask)!;
     if (s.pr !== p.url) await tickets.setSubtaskLinks({ id: p.subtask, pr: p.url });
+  }
+  if (lists.length > 0) {
+    // Une liste identique à la dernière donnée pour la branche n'est pas répétée (la livraison renvoyée).
+    const seen = alignListsOf((await tickets.listComments({ ticket: id })).comments);
+    for (const l of lists) {
+      const last = seen.find((x) => x.repository === l.repository && x.branch === l.branch);
+      if (last && last.pairs.length === l.pairs.length && last.pairs.every((p, i) => p[0] === l.pairs[i]![0] && p[1] === l.pairs[i]![1])) continue;
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: alignListText(l) });
+    }
+    d.log(`shipped ${id}: ${lists.length} alignment list${lists.length === 1 ? "" : "s"}`);
   }
   if (t.status !== "pr-review") {
     // Le moment de la livraison, que waitingSince lit (#240, lot 3) : une fois,
@@ -1413,6 +1427,20 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown): Promise<Channe
     d.log(`shipped ${id}: ${prs.length} pull request${prs.length === 1 ? "" : "s"}`);
   }
   return { ok: true };
+}
+
+// Les listes de correspondance d'un `shipped` : chacune d'une sous-tâche faite du ticket, dans un dépôt qu'il déclare.
+function alignmentsOf(raw: unknown, id: string, subtasks: Subtask[], repositories: string[]): AlignList[] {
+  if (!Array.isArray(raw) || raw.length > ALIGN_LISTS_MAX) throw new ChannelError(`shipped: alignments must be a list of at most ${ALIGN_LISTS_MAX}`);
+  return raw.map((item, i) => {
+    const l = parseAlignList(item);
+    if (typeof l === "string") throw new ChannelError(`shipped: alignment ${i + 1}: ${l}`);
+    const s = subtasks.find((x) => `agent/${x.id}` === l.branch);
+    if (!s || s.kind !== "implementation" || s.status !== "done" || s.repository !== l.repository || !repositories.includes(l.repository)) {
+      throw new ChannelError(`shipped: alignment ${i + 1} names ${l.branch} of ${l.repository}, which is not a done implementation sub-task of ${id} in that repository`);
+    }
+    return l;
+  });
 }
 
 // La pile d'un ticket en `spec`, dans l'ordre de la liste (le rang) ; la

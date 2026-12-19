@@ -12,11 +12,12 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostLost, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
+import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type AlignOutcome, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
 import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import { alignSettledText, pendingAlignments, signedTipOf } from "../../../../shared/src/ticket/aligned.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
 import { inTurn, settleAcceptance } from "./channel.ts";
@@ -954,6 +955,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
+  // Avant lui (T-74.3) : une pile livrée dont les commits ont été re-signés reprend d'abord les commits signés ;
+  // le contrôle d'ancienneté lit alors des branches alignées, et ne replace pas ce qui n'a qu'un autre identifiant.
+  await alignShipped(tickets, host, report);
   await watchStacks(tickets, host, report, touched, held, settled);
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
@@ -2154,6 +2158,62 @@ async function sendBack(tickets: Connector, q: QaCandidate, stale: number, repor
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
+  }
+}
+
+// La correspondance (commit de l'équipe, commit signé) que `forge ship` a donnée avec `shipped` et que le ticket
+// garde : présentée à l'hôte, qui la vérifie entière et aligne les branches de l'équipe d'un dépôt, tout ou rien.
+// Une liste dont le commit signé n'est pas encore dans le miroir d'origine attend le prochain tour (un seul mot
+// dans le ticket) ; une liste que l'hôte refuse est réglée avec sa raison : la livraison suivante en donne une autre.
+// Une branche qu'un exécuteur tient attend de même. Un hôte sans la capacité répond par une erreur : rien n'a bougé.
+async function alignShipped(tickets: Connector, host: HostApi, report: TickReport): Promise<void> {
+  let listed;
+  try {
+    listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `alignments: ${message(e)}`);
+    return;
+  }
+  for (const ticket of listed.tickets) {
+    let comments;
+    try {
+      comments = (await tickets.listComments({ ticket: ticket.id })).comments;
+    } catch (e) {
+      if (!local(e)) throw e;
+      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
+      continue;
+    }
+    for (const [repository, lists] of pendingAlignments(comments)) {
+      let out: AlignOutcome;
+      try {
+        out = await host.align(repository, lists.map(({ branch, pairs }) => ({ branch, pairs })));
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        say(report, "host-error", `${ticket.id}: align ${repository}: ${e.message}`);
+        continue;
+      }
+      const waiting = out.kind === "refused" && (out.reason === "not-in-mirror" || out.reason === "held");
+      try {
+        if (waiting) {
+          const line = `[forge align] waiting: ${repository} ${out.kind === "refused" ? out.detail.replace(/\s+/g, " ").slice(0, 300) : ""}`;
+          if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
+            await tickets.addComment({ ticket: ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${line}\n` });
+          }
+          continue;
+        }
+        for (const l of lists) {
+          const why = out.kind === "refused" ? `${out.reason}: ${out.detail}` : undefined;
+          await tickets.addComment({
+            ticket: ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
+            text: alignSettledText(out.kind === "refused" ? "refused" : "done", repository, l.branch, signedTipOf(l), why),
+          });
+        }
+      } catch (e) {
+        if (!local(e)) throw e;
+        say(report, codeOf(e), `${ticket.id}: align note: ${message(e)}`);
+      }
+    }
   }
 }
 

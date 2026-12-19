@@ -25,20 +25,13 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { branchRecord, readBranchRecords, setBuiltOn } from "./branch-records.ts";
 import { gitIn, isSha } from "./replay.ts";
+import type { AlignOutcome, AlignRefusal } from "../../../../shared/src/container-api/missions.ts";
 import { repoOriginMirror, repoTeamMirror } from "../project/project.ts";
 
 const GIT_MS = 20_000;
 const FETCH_MS = 30_000;
 
-export type AlignRefusal =
-  | "held" | "unknown-branch" | "no-record" | "stale" | "unpaired" | "order" | "not-in-mirror" | "not-on-branch"
-  | "tree-differs" | "extra-signed" | "base" | "unlisted-above" | "malformed";
-
-export type AlignOutcome =
-  | { kind: "aligned"; branches: { branch: string; oldTip: string; tip: string }[] }
-  // Toutes les branches de la liste sont déjà sur leur commit signé.
-  | { kind: "current" }
-  | { kind: "refused"; reason: AlignRefusal; branch: string; detail: string };
+export type { AlignOutcome, AlignRefusal };
 
 export type AlignInput = { branch: string; pairs: [string, string][] };
 

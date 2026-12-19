@@ -119,6 +119,17 @@ export type ReplaceOutcome =
   // livrer ; l'orchestrateur close la sous-tâche sans objet, sans mission.
   | { kind: "no-object"; onto: string; commits: number };
 
+// Ce que rend le verbe `align` (T-74) : les branches de l'équipe alignées sur les commits signés, déjà
+// alignées (`current`), ou le refus de la première branche qui ne tient pas, rien n'ayant bougé.
+// `not-in-mirror` : le miroir d'origine n'a pas encore le commit signé, à retenter.
+export type AlignRefusal =
+  | "held" | "unknown-branch" | "no-record" | "stale" | "unpaired" | "order" | "not-in-mirror" | "not-on-branch"
+  | "tree-differs" | "extra-signed" | "base" | "unlisted-above" | "malformed";
+export type AlignOutcome =
+  | { kind: "aligned"; branches: { branch: string; oldTip: string; tip: string }[] }
+  | { kind: "current" }
+  | { kind: "refused"; reason: AlignRefusal; branch: string; detail: string };
+
 // Ce qu'a consommé une session Claude Code, par modèle, le plus sollicité d'abord (verbe `usage`,
 // lu par l'hôte dans la transcription : host/src/services/sessions/agent-usage.ts, la même forme).
 export type ModelUsage = {

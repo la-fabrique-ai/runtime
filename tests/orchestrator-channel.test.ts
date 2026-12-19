@@ -443,6 +443,26 @@ test("shipped on a ticket in dev, or with a sub-task of another ticket: refused,
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "human-review");
 });
 
+test("shipped with alignments: the lists are kept in the ticket once; one that names another sub-task or repository is refused before any write", async () => {
+  const { alignListsOf } = await import("../shared/src/ticket/aligned.ts");
+  const { d, tickets } = await reviewed();
+  const o = (c: string) => c.repeat(40);
+  const list = { repository: "web", branch: "agent/T-1.1", pairs: [[o("a"), o("b")]] };
+  const bad = [
+    { ...list, branch: "agent/T-2.1" }, { ...list, repository: "api" }, { ...list, pairs: [[o("a"), "not-an-oid"]] }, { ...list, extra: 1 },
+  ];
+  for (const b of bad) {
+    const r = await human(d, { op: "shipped", id: "T-1", prs: PRS, alignments: [list, b] });
+    assert.equal(r.ok, false, JSON.stringify(b));
+  }
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.pr), [null, null]);
+  assert.deepEqual(alignListsOf((await tickets.listComments({ ticket: "T-1" })).comments), []);
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS, alignments: [list] }), { ok: true });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS, alignments: [list] }), { ok: true });
+  assert.deepEqual(alignListsOf((await tickets.listComments({ ticket: "T-1" })).comments), [list]);
+  assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge align] list:")).length, 1);
+});
+
 test("merged: a ticket in pr-review is done; one in human-review is refused", async () => {
   const { d, tickets } = await reviewed();
   refusal(await human(d, { op: "merged", id: "T-1" }), "refused", /only a ticket in pr-review/);
