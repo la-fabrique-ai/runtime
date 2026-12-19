@@ -237,3 +237,14 @@ test("la lecture tolère la forme, reste exigeante sur le fond, et rend l'illisi
   // ce qui ne commence pas par V<n>: n'est pas un problème de forme
   assert.deepEqual(doneLineIssues("V1 est faite par la QA.\nUn texte libre\n- V2 [QA] texte"), []);
 });
+
+test("une longue ligne d'espaces ne bloque pas la lecture (l'orchestrateur relit chaque compte rendu)", () => {
+  for (const line of ["V1:" + " ".repeat(60000) + "x", "- V1: faite |" + " ".repeat(60000) + "x", "V1:" + "\t ".repeat(30000)]) {
+    const t0 = Date.now();
+    assert.deepEqual(doneLineIssues(line).map((i) => i.id), ["V1"]);
+    assert.deepEqual([...doneIn(line)], []);
+    assert.ok(Date.now() - t0 < 500);
+  }
+  // les lignes courtes se lisent comme avant, avec des espaces autour des champs
+  assert.deepEqual([...doneIn("-  V1:   faite |   cmd  |  ok  |  abc1234  ")], ["V1"]);
+});
