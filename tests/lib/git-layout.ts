@@ -97,7 +97,12 @@ export function createLayout(team: string, ownerRepo = "acme/widgets"): Layout {
       for (const f of files) {
         fs.writeFileSync(path.join(repo, f), `${f} ${++n}\n`);
         git(repo, "add", f);
-        git(repo, "commit", "-q", "-m", `add ${f}`);
+        // A fixed past date, one second apart: a commit that forge replays (signs) is made now, so it never
+        // has the id of the team's commit it comes from. Without it, the two were the same commit whenever
+        // both were made in the same second (same parents, tree, author and date), and a ship saw a branch
+        // "already on GitHub" that it had only just replayed.
+        const when = `${1_700_000_000 + n} +0000`;
+        execFileSync("git", ["-C", repo, "commit", "-q", "-m", `add ${f}`], { env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
       }
       const sha = git(repo, "rev-parse", "HEAD");
       git(repo, "checkout", "-q", "main");
