@@ -391,6 +391,9 @@ rf $RM_SANDBOX/outside"
   expect_allow_in "$C" 'x=$(grep -r foo .)'
   expect_allow_in "$C" 'FOO=1'
   expect_block_in "$C" "x=rm; y=\$(\$x -rf $RM_SANDBOX/outside)"
+  expect_block_in "$C" "x=rm; >/tmp/o \$x -rf $RM_SANDBOX/outside"
+  expect_block_in "$C" "x=rm; ( \$x -rf $RM_SANDBOX/outside )"
+  expect_block_in "$C" "x=rm; y=\$( \$x -rf $RM_SANDBOX/outside)"
   # Séparateur échappé, mot de commande derrière time/env/affectation (revue de sécurité).
   expect_block_in "$C" "rm a\\;b -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "rm a\\|b -rf $RM_SANDBOX/outside"

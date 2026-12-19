@@ -322,8 +322,10 @@ while IFS= read -r SEGMENT; do
     # affectation `x=$(cmd …)` a pour mot de commande celui de la substitution.
     FNORM="${FIRST//[\\\'\"]/}"
     FNORM="${FNORM#[A-Za-z_]*=\$(}"
+    # Lisible : un mot simple (éventuellement suivi de parenthèses, reste d'un motif coupé).
+    # Tout le reste (redirection, `(` seul, `x=$(` sans mot collé, développement) est illisible.
     if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
-       && { [[ "$FNORM" == *['$`{}*?[]~']* ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
+       && { ! [[ "$FNORM" =~ ^[A-Za-z0-9._/+@:,=-]+[\(\)]*$ ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
       RM_TRIGGER=1
     fi
   fi
