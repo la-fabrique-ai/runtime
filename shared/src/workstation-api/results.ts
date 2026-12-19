@@ -190,6 +190,13 @@ export type ProjectStatus = { members: ProjectMemberStatus[]; problems: string[]
 
 // Ce que rendent launch.read et launch.write : la liste de lancement d'un dépôt, null quand il n'en a pas.
 export const launchResult = z.looseObject({ repository: repositoryName, launch: launchSchema.nullable() });
+// Les dépôts dont l'hôte garde des variables alors que le projet ne les déclare plus : combien de fichiers et de variables
+// (des comptes, jamais un nom de variable ni une valeur ; une entrée illisible compte 0 et 0).
+export const previewEnvOrphansResult = z.looseObject({
+  orphans: z.array(z.looseObject({ repository: repositoryName, files: z.number().int().min(0), vars: z.number().int().min(0) })),
+});
+// Ce que `forget` a retiré : les comptes de ce qui était gardé.
+export const previewEnvForgetResult = z.looseObject({ repository: repositoryName, files: z.number().int().min(0), vars: z.number().int().min(0) });
 // Les variables d'un dépôt pour la prévisualisation (null : aucune) et, par emplacement, ce que le dernier lancement a
 // vu de git : true ignoré, false non ignoré (un avertissement), absent jamais vérifié.
 export const previewEnvResult = z.looseObject({

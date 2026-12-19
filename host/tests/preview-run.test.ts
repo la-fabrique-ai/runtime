@@ -15,7 +15,7 @@ import { boundedLines, pauseOrder, type Streamed, type Streamer } from "../src/s
 import { previewLockHolder, readPreviewState, takePreviewLock, writePreviewState } from "../src/services/project/preview-state.ts";
 import { clonePreview } from "../src/services/project/provision.ts";
 import { PassThrough } from "node:stream";
-import { hasLaunch, migrateLaunch, readLaunch } from "../src/services/project/launch.ts";
+import { hasLaunch, migrateLaunch, readLaunch, writeLaunch } from "../src/services/project/launch.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
 import { previewRepository } from "../../shared/src/ticket/previewed.ts";
@@ -565,4 +565,19 @@ test("a lock whose pid another process holds after a reboot is taken over; a liv
   assert.equal(previewLockHolder(path, () => true, () => B), null);
   takePreviewLock(4343, path, () => true, (pid) => (pid === 4242 ? B : A));
   assert.equal(previewLockHolder(path, () => true, () => A)?.pid, 4343);
+});
+
+// Raison 3 (T-66.2) : une liste mal formée ne refuse que le dépôt qui la porte ; l'autre se lit, se modifie, se garde.
+test("a malformed launch list refuses its own repository only: the other is read, written and kept", () => {
+  const bad = { setup: [{ name: "x" }], services: "nope" };
+  previewProject({ web: LAUNCH, api: bad }, ["api", "web"]);
+  const p = loadConfig(configPath()).project!;
+  assert.throws(() => readLaunch(p, "api"), /api:/);
+  assert.deepEqual(readLaunch(p, "web"), LAUNCH);
+  const other = { setup: [], services: [{ name: "Web", run: "pnpm dev", url: "http://localhost:3000" }] };
+  writeLaunch(p, "web", other);
+  assert.deepEqual(readLaunch(p, "web"), other);
+  // L'entrée mal formée n'est ni réparée ni effacée par l'écriture d'un autre dépôt.
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "agent-forge", "launch.json"), "utf8")).api, bad);
+  assert.equal(hasLaunch(p, "web"), true);
 });

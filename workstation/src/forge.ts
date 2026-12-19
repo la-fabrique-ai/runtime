@@ -17,6 +17,7 @@ import { cmdDestroy } from "./commands/machine/destroy.ts";
 import { isTicketId } from "../../shared/src/ticket/model.ts";
 import { cmdFetch } from "./commands/git/fetch.ts";
 import { cmdPreview } from "./commands/git/preview.ts";
+import { cmdPreviewForget } from "./commands/git/preview-forget.ts";
 import { cmdComments } from "./commands/git/comments.ts";
 import { cmdBriefs } from "./commands/briefs/index.ts";
 import { cmdProject } from "./commands/project/project.ts";
@@ -123,7 +124,9 @@ async function dispatch(
       if (a === "setup" && b === undefined) return cmdReviewSetup(ctx);
       if (a === undefined || !isTicketId(a) || b !== undefined) throw new UsageError(`forge review takes a ticket id, such as T-3, or setup: forge review <ticket>, forge review setup\n${usage()}`);
       return cmdReview(ctx, a, { host: laptop.host });
-    case "preview": return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
+    case "preview":
+      if (a === "forget") return cmdPreviewForget(ctx, b, { host: laptop.host, yes: laptop.yes });
+      return cmdPreview(ctx, a, { host: laptop.host, yes: laptop.yes });
     case "comments": return cmdComments(ctx, a, { host: laptop.host });
     case "project":
       if (a === "app-link" || a === "app-key" || a === "app-check" || a === "contributor" || a === "app-remove") {
@@ -292,7 +295,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
   if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
-  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview, pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
+  if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview (and preview forget), pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
   if (values.watch && !["sync", "tickets", "team"].includes(cmd)) throw new ForgeError("--watch only goes with sync, tickets and team status: forge sync --watch 10, forge tickets --watch, forge team status --watch");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");

@@ -153,6 +153,12 @@ export const VERBS = {
   "contributor.check": read(150_000, c.checkParams, c.checkResult, [...BASE, "refused"]),
   "contributor.set": write(180_000, c.setParams, c.setResult, [...BASE, "refused", "not-found"]),
   "contributor.remove": write(60_000, c.removeParams, c.removeResult, [...BASE, "refused"]),
+  // Les variables gardées pour un dépôt que le projet ne déclare plus (T-66) : `orphans` les nomme (comptes, jamais une
+  // valeur), `forget` retire celles d'un dépôt qui n'est plus dans le projet, et lui seul : un dépôt déclaré est `refused`
+  // (ses variables s'effacent par preview-env.write, null), un dépôt sans variables gardées `not-found`.
+  "preview-env.orphans": read(30_000, z.strictObject({}), r.previewEnvOrphansResult, BASE),
+  "preview-env.forget": write(30_000, z.strictObject({ repository: repositoryName }), r.previewEnvForgetResult,
+    [...BASE, "not-found", "refused"]),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;

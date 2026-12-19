@@ -53,6 +53,19 @@ export function writePreviewEnv(repository: string, env: PreviewEnv | null, path
   writeJson(path, all);
 }
 
+/**
+ * The repositories the file keeps variables for, with how many files and variables each holds. Counts only: an entry
+ * that cannot be read still counts as 0 and 0, so it can be listed, and forgotten, like any other.
+ */
+export function storedPreviewEnvs(path = previewEnvPath()): { repository: string; files: number; vars: number }[] {
+  return Object.entries(readJson(path)).map(([repository, raw]) => {
+    const e = (typeof raw === "object" && raw !== null ? raw : {}) as { files?: unknown; vars?: unknown };
+    const files = Array.isArray(e.files) ? e.files.length : 0;
+    const vars = (Array.isArray(e.vars) ? e.vars.length : 0) + (Array.isArray(e.files) ? e.files.reduce((n: number, f: { vars?: unknown }) => n + (Array.isArray(f?.vars) ? f.vars.length : 0), 0) : 0);
+    return { repository, files, vars };
+  });
+}
+
 export function readEnvChecks(path = previewEnvChecksPath()): EnvChecks {
   const raw = (() => { try { return readJson(path); } catch { return {}; } })();
   const out: EnvChecks = {};
