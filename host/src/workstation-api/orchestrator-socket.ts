@@ -52,12 +52,12 @@ export function askSocket(path: string, line: string, opts: AskOptions): Promise
     socket = connect(path);
     socket.on("connect", () => socket!.write(`${line}\n`));
     socket.on("data", (chunk: Buffer) => {
+      if (size + chunk.length > max) return finish({ err: new SocketError("too-large", `the answer is longer than ${max} bytes`) });
+      // Le saut de ligne se cherche dans le morceau reçu seul : jamais de recopie de ce qui est déjà lu.
+      const nl = chunk.indexOf(10);
+      if (nl >= 0) return finish({ ok: Buffer.concat([...chunks, chunk.subarray(0, nl)]).toString("utf8") });
       chunks.push(chunk);
       size += chunk.length;
-      const all = size > max ? null : Buffer.concat(chunks);
-      if (all === null) return finish({ err: new SocketError("too-large", `the answer is longer than ${max} bytes`) });
-      const nl = all.indexOf(10);
-      if (nl >= 0) finish({ ok: all.subarray(0, nl).toString("utf8") });
     });
     socket.on("error", (e: NodeJS.ErrnoException) => {
       finish({ err: new SocketError(e.code === "ENOENT" ? "absent" : "refused", e.code ?? e.message) });
