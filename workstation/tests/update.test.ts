@@ -128,15 +128,6 @@ test("a host that does not answer the playbook exits 2", async () => {
   assert.ok(!attached(ctx).some((c) => c.endsWith("'forge-host' 'setup'")));
 });
 
-test("a cloud host is deployed and nothing more", async () => {
-  host({ name: "forge-dev", kind: "cloud", done: ["vm", "inventory", "playbook", "ssh", "claude", "relay"] });
-  const ctx = fakeContext({ rules: rules() });
-  assert.equal(await run(ctx, { host: "forge-dev" }), 0);
-  const a = attached(ctx);
-  assert.ok(a.some((c) => c.startsWith("ansible-playbook") && c.includes("--tags forge-deploy")), a.join("\n"));
-  assert.ok(!a.some((c) => c.includes("'forge-host' 'setup'") || c.includes("converge")), a.join("\n"));
-});
-
 test("a host running a commit this checkout does not know is refused, after a fetch", async () => {
   host({ deployed: OLD });
   const ctx = fakeContext({ rules: [
@@ -186,7 +177,7 @@ test("a release that changes a role outside forge-deploy ends on forge install; 
   host();
   const outside = fakeContext({ rules: [diff(["cli/lib/x.ts", "ansible/roles/firewall/tasks/main.yml"]), ...rules()] });
   assert.equal(await run(outside), 0);
-  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible contributor/infra infra`)), outside.calls.map((c) => c.join(" ")).join("\n"));
+  assert.ok(outside.calls.some((c) => c.join(" ").includes(`diff --name-status -M ${OLD} ${NEW} -- host/ansible ansible`)), outside.calls.map((c) => c.join(" ")).join("\n"));
   assert.match(outside.out_lines.join("\n"), /ansible\/roles\/firewall[^]*\n    forge install --host forge-local$/);
 
   host();
@@ -269,11 +260,13 @@ test("forge update skips a file moved unchanged, and names a moved and changed o
     "R100\tansible/roles/forge_users/tasks/forge.yml\thost/ansible/roles/forge_users/tasks/forge.yml",
     "M\thost/ansible/roles/forge_users/tasks/forge.yml",
   ].join("\n") + "\n";
-  assert.deepEqual(outsideAreas(nameStatus, false, ["host/ansible", "ansible"], ["contributor/infra", "infra"]),
+  assert.deepEqual(outsideAreas(nameStatus, ["host/ansible", "ansible"]),
     ["host/ansible/roles/forge_memory_watchdog"]);
   // Today's roots: a change under ansible/ keeps today's line.
-  assert.deepEqual(outsideAreas("M\tansible/roles/firewall/tasks/main.yml\nM\tansible/roles/forge_users/tasks/forge.yml\n", false),
+  assert.deepEqual(outsideAreas("M\tansible/roles/firewall/tasks/main.yml\nM\tansible/roles/forge_users/tasks/forge.yml\n"),
     ["ansible/roles/firewall"]);
+  // What the retired contributor model took out of Ansible was never deployed to a host: its removal is no news.
+  assert.deepEqual(outsideAreas("D\thost/ansible/relay.yml\nD\thost/ansible/roles/forge_relay/tasks/main.yml\nD\thost/ansible/contributor.yml\n"), []);
 });
 
 

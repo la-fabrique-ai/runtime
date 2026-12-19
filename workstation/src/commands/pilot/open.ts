@@ -57,8 +57,6 @@ export async function cmdPilotLaptop(ctx: Context, args: string[], opts: PilotOp
     ? await pickTicketOr2(ctx, host, { statuses: ["todo", "spec", "human-review"], verb: "open with the Pilot", usage: USAGE })
     : ticketArg(args);
   if (id === null) return 2;
-  // A cloud host never gets the agent, and the Pilot does not open there (out of the ticket's scope).
-  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so the Pilot does not open on it.`);
   // The bounded clock probe comes first: an unreachable host exits there, before any other SSH command
   // (the mirror preparation reads the declared repositories). The deadline is sampled again after the pushes,
   // which may take a while and must not eat the budget the host sees.

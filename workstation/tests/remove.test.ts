@@ -142,26 +142,6 @@ test("without a terminal nothing is removed", async () => {
   assert.ok(existsSync(hostDir("forge-local")));
 });
 
-// #232 : un hôte cloud dont l'état OpenTofu garde des ressources est refusé,
-// avec la commande qui les détruit ; détruites, forge remove l'oublie.
-const CLOUD: LaptopHost = {
-  name: "forge-dev", kind: "cloud", address: "203.0.113.20", relayAddress: "203.0.113.21", port: 22, user: "alice", admin: "ubuntu",
-  adminKey: "/keys/dev", exposure: "public", done: ["vm", "inventory", "playbook", "ssh", "claude", "relay"],
-};
-test("a cloud host with AWS resources is refused; once they are destroyed it is removed", async () => {
-  installed(CLOUD);
-  const state = join(hostDir("forge-dev"), "terraform.tfstate");
-  writeFileSync(state, JSON.stringify({ version: 4, resources: [{ type: "aws_instance", name: "dev" }] }));
-  const refused = fakeContext({ rules: [MACHINES("forge-dev")], answers: [true] });
-  assert.equal(await cmdRemove(refused, { host: "forge-dev" }), 1);
-  assert.ok(loadHosts().some((h) => h.name === "forge-dev"));
-
-  writeFileSync(state, JSON.stringify({ version: 4, resources: [] }));
-  const ctx = fakeContext({ rules: [MACHINES("forge-dev")], answers: [true] });
-  assert.equal(await cmdRemove(ctx, { host: "forge-dev" }), 0);
-  assert.deepEqual(loadHosts(), []);
-});
-
 test("the shared SSH connection is closed before the alias is forgotten", async () => {
   installed(ACME);
   const ctx = fakeContext({ rules: [NOTHING, MACHINES("forge-acme")], answers: [true] });

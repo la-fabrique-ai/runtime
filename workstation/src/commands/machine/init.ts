@@ -27,7 +27,7 @@ import { allPrerequisites, type HostKind, type Prerequisite } from "../../servic
 import { answered, HostUnreachable, remoteExec } from "../../services/host/remote.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { cmdBriefs } from "../briefs/index.ts";
-import { cmdInstall, stepsFor, type InstallOptions } from "./install.ts";
+import { cmdInstall, INSTALL_STEPS, type InstallOptions } from "./install.ts";
 import { pilotStartupCommand } from "../pilot/open.ts";
 import { askBeforeCut } from "../pilot/cut.ts";
 import { PILOT_RUNNING } from "../../../../shared/src/workstation-api/pilot-diagnostics.ts";
@@ -197,7 +197,7 @@ const sizeDone = (vm: { memoryBytes: number } | null, project: boolean) => vm !=
 
 async function knownHost(ctx: Context, wanted: string | undefined): Promise<LaptopHost | null> {
   if (wanted !== undefined) return selectHost(ctx, wanted);
-  const hosts = loadHosts().filter((h) => h.kind !== "cloud");
+  const hosts = loadHosts();
   if (hosts.length === 0) return null;
   return hosts.find((h) => h.name === LIMA_NAME) ?? (hosts.length === 1 ? hosts[0] : selectHost(ctx));
 }
@@ -226,7 +226,7 @@ async function resolveAgent(ctx: Context, opts: InitOptions, tty: boolean): Prom
 
 // Ce que chaque étape trouve, sans rien demander ni lancer.
 async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform: NodeJS.Platform, agent: AgentKind): Promise<Step[]> {
-  const host = opts.host !== undefined ? await selectHost(ctx, opts.host) : loadHosts().find((h) => h.kind !== "cloud") ?? null;
+  const host = opts.host !== undefined ? await selectHost(ctx, opts.host) : loadHosts()[0] ?? null;
   const tools = forKind(await deps.prerequisites(ctx, host?.kind ?? "lima", platform, agent), host !== null);
   const missing = lacking(tools);
   const node = await deps.embeddedNode(ctx);
@@ -235,7 +235,7 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   steps.push({ id: "tools", label: "Tools", done: missing.length === 0,
     detail: missing.length ? `missing: ${missing.map((p) => p.label).join(", ")}` : `${tools.filter((p) => p.state === "present").length} present` });
   steps.push({ id: "machine", label: "Machine", done: host !== null, detail: host ? `${host.name} (${host.kind === "lima" ? "a VM on this machine" : host.address})` : "none yet" });
-  const installed = host !== null && stepsFor(host.kind).every((s) => host.done.includes(s));
+  const installed = host !== null && INSTALL_STEPS.every((s) => host.done.includes(s));
   const vm = host?.kind === "lima" ? await deps.limaVm(ctx) : null;
   const project = installed ? await deps.hasProject(ctx, host!) : false;
   steps.push(host?.kind === "remote"
@@ -340,7 +340,7 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     const machine = { ...m, local: true };
     const vm = await deps.limaVm(ctx);
     const lines = sizeLines(machine, VM_SYSTEM);
-    const installed = host !== null && stepsFor(host.kind).every((s) => host!.done.includes(s));
+    const installed = host !== null && INSTALL_STEPS.every((s) => host!.done.includes(s));
     if (vm !== null && sizeDone(vm, installed && await deps.hasProject(ctx, host!))) already("Size", `${LIMA_NAME}: ${gib(vm.memoryBytes)}, ${vm.cpus} CPUs`);
     else {
       if (lines.length === 0) {
@@ -366,14 +366,14 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     }
   } else {
     // Un hôte distant qui a déjà un projet : sa taille est faite (#235).
-    const installed = host !== null && stepsFor(host.kind).every((s) => host!.done.includes(s));
+    const installed = host !== null && INSTALL_STEPS.every((s) => host!.done.includes(s));
     const size = installed ? await deps.projectSize(ctx, host!) : null;
     if (size !== null) already("Size", size);
     else ctx.out("Size: chosen with the project, from the host's memory");
   }
 
   // 4. L'installation, comme forge install la fait.
-  if (host && stepsFor(host.kind).every((s) => host!.done.includes(s))) already("Install", `${host.name} installed`);
+  if (host && INSTALL_STEPS.every((s) => host!.done.includes(s))) already("Install", `${host.name} installed`);
   else {
     const size = chosen?.vmBytes ? { memoryGiB: chosen.vmBytes / 2 ** 30, cpus: chosen.vmCpus! } : undefined;
     await deps.install(ctx, {

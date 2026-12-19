@@ -164,7 +164,13 @@ test("validHostName", () => {
   assert.ok(!validHostName("forge-Acme"));
 });
 
-test("a cloud host is accepted", () => {
-  writeState(JSON.stringify([host("forge-dev", { kind: "cloud" })]));
-  assert.equal(loadHosts()[0].kind, "cloud");
+// forge cloud is gone: a host it created is an ordinary remote host, without the relay it had (hosts.json is
+// read by every command, so the record is converted when it is read).
+test("a host that forge cloud created is read as a remote host without its relay", () => {
+  const legacy = { ...host("forge-dev", { done: ["vm", "inventory", "playbook", "ssh", "claude"] }), kind: "cloud", relayAddress: "203.0.113.21" };
+  writeState(JSON.stringify([{ ...legacy, done: [...legacy.done, "relay"] }]));
+  const [h] = loadHosts();
+  assert.equal(h.kind, "remote");
+  assert.equal("relayAddress" in h, false);
+  assert.deepEqual(h.done, ["vm", "inventory", "playbook", "ssh", "claude"]);
 });

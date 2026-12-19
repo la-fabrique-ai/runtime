@@ -176,8 +176,7 @@ async function run(
     const error = await refreshWithAgent(ctx, host, r.name);
     repositories.push({ name: r.name, refreshed: error === null, by: "agent", error });
     say(error === null ? `${r.name}: refreshed${heldNote(r.name, "it starts at the orchestrator's next turn")}` : `${r.name}: not refreshed: ${error}${heldNote(r.name, "it stays until the repository is refreshed")}`);
-    // A cloud host never gets the agent: running forge sync again cannot fix it (its line says: a deploy key).
-    if (error !== null && host.kind !== "cloud") todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
+    if (error !== null) todo.push({ todo: "refresh the repository again", command: `forge sync --host ${host.name}`, why: [`${r.name} was not refreshed`], canWait: true });
   }
   const tickets: TicketPass[] = [];
   if (gh !== null) {
@@ -261,9 +260,8 @@ async function heldBack(ctx: Context, host: LaptopHost): Promise<Map<string, str
   return out;
 }
 
-// null when refreshed; the reason otherwise. A cloud host never gets the agent.
+// null when refreshed; the reason otherwise.
 async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): Promise<string | null> {
-  if (host.kind === "cloud") return "a cloud host never gets your SSH agent: give the repository a deploy key";
   const r = await remoteExecForwarding(ctx, host, ["forge-host", "team", "sync", name]);
   return r.code === 0 ? null : said(r.stderr, r.code);
 }

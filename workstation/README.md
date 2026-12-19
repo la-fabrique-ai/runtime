@@ -22,7 +22,7 @@ A change to a critical file is said in the report and needs a human review.
 
 - `src/forge.ts`: the program, run through `forge` → `../shared/launcher.sh` (`cli/forge` at the
   root is a link to it). It installs and updates a host (`forge init`, `install`, `update`, `remove`,
-  `destroy`, `cloud`), writes the project's configuration on the host (`forge project`,
+  `destroy`), writes the project's configuration on the host (`forge project`,
   `connect studio`, `add`, `agents`), and works on tickets from the human's side: `forge` alone, the loop of menus (what waits
   for the human, then the gestures the host offers for a ticket, the Pilot, briefs, a new
   ticket), reading (`tickets`, `ticket`), briefs (`briefs push`, `pull`), the Pilot (`pilot`),
@@ -48,7 +48,7 @@ leave this machine.
 - To GitHub, from the human's clones: `forge ship` pushes and opens pull requests, `forge comments`
   reads them. Nothing from GitHub goes to the host, except the comments the human imports into a
   ticket.
-- On the machine itself: Lima, OpenTofu and Ansible for an install; Herdr App's machines
+- On the machine itself: Lima and Ansible for an install; Herdr App's machines
   (`forge hc-via`); forge's SSH configuration block.
 - The console's engine reaches a host only through the protocol, like `forge call`, except
   `briefs.push`, which still runs `forge briefs push`.

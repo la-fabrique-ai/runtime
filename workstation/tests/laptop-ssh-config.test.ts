@@ -337,9 +337,8 @@ test("hostDefinedElsewhere compares the resolved hostname", async () => {
 
 // Rule 1: no alias hands the agent over; the shared connection is opened without it.
 test("no host's alias forwards the agent, whatever its kind", () => {
-  const cloud: LaptopHost = { ...remote, name: "forge-dev", kind: "cloud" };
-  const text = renderForgeSshConfig([cloud, remote, lima], o);
-  assert.equal(text.match(/ForwardAgent no/g)?.length, 3);
+  const text = renderForgeSshConfig([remote, lima], o);
+  assert.equal(text.match(/ForwardAgent no/g)?.length, 2);
   assert.doesNotMatch(text, /ForwardAgent yes/);
-  assert.doesNotMatch(renderForgeSshConfig([cloud], o), /HostKeyAlias/);
+  assert.doesNotMatch(renderForgeSshConfig([remote], o), /HostKeyAlias/);
 });

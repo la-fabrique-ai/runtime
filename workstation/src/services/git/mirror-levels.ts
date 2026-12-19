@@ -69,7 +69,7 @@ export async function planLevels(
     // A transient gh failure does not move a repository the host already notes as pushed by this machine.
     const usable = gh === null || (r.pushed === true && ghUnreachable(gh));
     const clone = r.deployKey || !usable ? null : await knownClone(ctx, host, r);
-    levels.set(r.name, chooseLevel(r, { ghReady: usable, clone: clone !== null, cloud: host.kind === "cloud" }));
+    levels.set(r.name, chooseLevel(r, { ghReady: usable, clone: clone !== null }));
     clones.set(r.name, clone);
   }
   return { levels, clones };

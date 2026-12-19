@@ -1,11 +1,8 @@
 // forge install (spec "Sub-project 3: guided install"): installs or updates a
-// forge host from the laptop, the Lima VM forge-local, a remote VM
-// forge-<name>, or a cloud host forge-<name> (the contributor's dev VM and its
-// relay, which OpenTofu creates: `forge cloud create`). Each step is recorded
-// in hosts.json when it succeeds and skipped on a re-run, so that a re-run
-// picks up after a failure; a re-run of a finished host is an update
-// (playbook, setup and image again; a cloud host's are OpenTofu, the
-// playbooks and the relay's setup).
+// forge host from the laptop, the Lima VM forge-local or a remote VM
+// forge-<name>. Each step is recorded in hosts.json when it succeeds and
+// skipped on a re-run, so that a re-run picks up after a failure; a re-run of
+// a finished host is an update (playbook, setup and image again).
 import {
   chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync,
   statSync, symlinkSync, writeFileSync,
@@ -19,14 +16,10 @@ import type { AgentsRead } from "../../../../shared/src/workstation-api/results.
 import { request } from "../../services/host/answered.ts";
 import { forgeHome, herdrAppDir, herdrAppModsDir, laptopDataDir, limaHome, repoRoot, sshDir } from "../../services/install/paths.ts";
 import {
-  applyInteractive, askCloudSettings, askRelaySettings, checkNestedVirt, currentPublicIp, infraFor, infraOutputs,
-  loadCloudSettings, saveCloudSettings,
-} from "../../services/install/cloud.ts";
-import {
-  ensureClaudeToken, ensureCodexAuth, ensureGitIdentity, ensureImage, ensureOpencodeAuth, ensureRelayCredentials, runSetup,
+  ensureClaudeToken, ensureCodexAuth, ensureGitIdentity, ensureImage, ensureOpencodeAuth, runSetup,
 } from "../../services/install/host-steps.ts";
 import { loadAgentChoice } from "../../services/config/agent-choice.ts";
-import { renderInventory, renderRelayInventory, writeInventoryOnce } from "../../services/install/inventory.ts";
+import { renderInventory, writeInventoryOnce } from "../../services/install/inventory.ts";
 import { chooseKey, githubAgent, keyLabel, listAgentKeys } from "../../services/install/keys.ts";
 import {
   ensureLimaVm, forgetHostKeys, HOST_KEY_ALIAS, LIMA_DEFAULT_PORT, LIMA_NAME, limaInstance, type LimaInstance,
@@ -34,7 +27,7 @@ import {
 } from "../../services/install/lima.ts";
 import { anchorForgeBar } from "../../services/herdr/bar.ts";
 import { checkPrerequisites } from "../../services/install/prereqs.ts";
-import { adminExec, adminSsh, HostUnreachable } from "../../services/host/remote.ts";
+import { adminExec, HostUnreachable } from "../../services/host/remote.ts";
 import { ansibleSshEnv, closeAdminConnections, ensureAdminConnection, keyOnCard } from "../../services/host/admin-connection.ts";
 import { ensureConnection } from "../../services/host/connection.ts";
 import { CONTROL, EXECUTOR_MIN, gib, HOST_RESERVE, sizeLines } from "../../services/install/sizing.ts";
@@ -43,20 +36,18 @@ import {
   overriddenSettings, removeOldForgeSshConfig, rewriteForgeSshConfig, writeKeepingMode,
 } from "../../services/install/ssh-config.ts";
 import {
-  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, relayClientKeyPath,
-  relayInventoryPath, PERSIST, relayLinkPath, saveDeclined, saveHost, selectHost, validHostName, type InstallStep,
-  type LaptopHost, type Question,
+  forgeKeyPath, forgetHost, hostDir, inventoryPath, knownHostsPath, loadDeclined, loadHosts, PERSIST,
+  saveDeclined, saveHost, selectHost, validHostName, type InstallStep, type LaptopHost, type Question,
 } from "../../services/host/state.ts";
 import { hasProject } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { ensureHostCertificate, takesCertificate, trustAuthority, writeCertificateVars } from "../../services/install/host-cert.ts";
 import { certifyingKey } from "../../services/install/host-key.ts";
 
-// `lima` lets the tests skip ensureLimaVm's waits, `sleep` the wait for a
-// cloud VM's sshd. `cloud` installs a new cloud host (forge cloud create).
+// `lima` lets the tests skip ensureLimaVm's waits.
 export type InstallOptions = {
-  remote?: string; host?: string; cloud?: boolean; checkout?: string; lima?: LimaOptions; sshPersist?: string;
-  sleep?: (ms: number) => Promise<void>; now?: () => Date; askAgain?: boolean;
+  remote?: string; host?: string; checkout?: string; lima?: LimaOptions; sshPersist?: string;
+  now?: () => Date; askAgain?: boolean;
   // Install over a host that is already a forge (T-40.2), after a yes.
   reinstall?: boolean;
 };
@@ -64,33 +55,16 @@ export type InstallOptions = {
 type Outcome = "done" | "already there" | "declined";
 type Target = { kind: LaptopHost["kind"]; listed?: LaptopHost; address: string };
 
-const STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
-// A cloud host gets neither this machine's git identity (the agent commits as
-// the bot, which the playbook sets) nor forge setup and the image: the
-// agent's tests run them on the VM (spec §5.3). Its last step is the relay's
-// credentials: a host installed before the relay existed lacks it, so start
-// and stop send it back to forge cloud create --host, which adds the relay.
-export const CLOUD_STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "claude", "relay"];
-export const stepsFor = (kind: LaptopHost["kind"]): InstallStep[] => (kind === "cloud" ? CLOUD_STEPS : STEPS);
-// What a re-run of a finished host runs again: re-running is updating. Only
-// a cloud host has the relay step: the bot's token has no expiry, but a
-// revoked one is replaced here, so its update asks to keep the stored token
-// or paste a new one, and runs the relay's setup again, which checks the
-// token, the fork, Actions and the two keys.
-const UPDATE: InstallStep[] = ["playbook", "setup", "image", "relay"];
+export const INSTALL_STEPS: InstallStep[] = ["vm", "inventory", "playbook", "ssh", "identity", "claude", "setup", "image"];
+// What a re-run of a finished host runs again: re-running is updating.
+const UPDATE: InstallStep[] = ["playbook", "setup", "image"];
 const LABELS: Record<InstallStep, string> = {
   vm: "VM", inventory: "inventory", playbook: "playbook", ssh: "SSH configuration", identity: "git identity",
-  claude: "Claude token", setup: "forge setup", image: "agent-base image", relay: "relay setup",
+  claude: "Claude token", setup: "forge setup", image: "agent-base image",
 };
 const USER_NAME = /^[a-z_][a-z0-9_-]*$/;
 // A host name or an IP address: never an ssh option, never user@host.
 const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9.:-]*$/;
-// The cloud VM's account, which OpenTofu gives the chosen key (Ubuntu's AMI).
-const CLOUD_ADMIN = "ubuntu";
-// A new cloud VM's sshd: probed every 5 s, for 3 minutes at most.
-const SSH_WAIT_MS = 5000;
-const SSH_TRIES = 36;
-
 // A remote's VM step is its first connection (it has no VM to create). The
 // credential step keeps its id "claude" in the done list (resume
 // compatibility); its label names the chosen agent (spec
@@ -103,9 +77,7 @@ const label = (step: InstallStep, kind: LaptopHost["kind"], agent: string, vmIma
 
 // The command that resumes a host's install.
 export const resumeCommand = (host: LaptopHost): string =>
-  host.kind === "remote" ? `forge install --host ${host.name}`
-    : host.kind === "cloud" ? `forge cloud create --host ${host.name}`
-    : "forge install";
+  host.kind === "remote" ? `forge install --host ${host.name}` : "forge install";
 
 // The agent a host already runs, read on the host (agents.read): every role
 // must name the same one, else null (a mixed host falls back to the laptop's
@@ -144,8 +116,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   }
   if (target.kind === "remote" && target.listed === undefined) await refuseExistingForge(ctx, target.address, opts.reinstall === true);
   await checkPrerequisites(ctx, target.kind);
-  // A remote only. A cloud host is never forgotten (its directory holds the
-  // OpenTofu state): its VM step simply runs again.
+  // A remote only: a Lima host's VM step simply runs again.
   if (target.kind === "remote" && target.listed && !target.listed.done.includes("vm")) {
     await retryOrForget(ctx, target.listed);
   }
@@ -158,7 +129,6 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   let host: LaptopHost;
   let vm: LimaInstance | null = null;
   if (target.kind === "lima") ({ host, vm } = await limaHost(ctx, target.listed, key, agent));
-  else if (target.kind === "cloud") host = target.listed ?? (await newCloudHost(ctx, key, agent));
   else host = target.listed ?? (await newRemoteHost(ctx, target.address, key, agent));
 
   // The agent this host already runs (agents.read on the host): forge install
@@ -173,19 +143,16 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
     saveHost(host);
   }
 
-  const steps = stepsFor(host.kind);
-  const finished = steps.every((s) => host.done.includes(s));
+  const finished = INSTALL_STEPS.every((s) => host.done.includes(s));
   const resume = resumeCommand(host);
   // A remote's first connection tests its answers: the next run offers to change them.
   const next = (s: InstallStep): string => s === "vm" && host.kind === "remote"
     ? `the next ${resume} offers to try again or to change these answers.`
     : `run ${resume} to resume there.`;
   const outcomes: [InstallStep, Outcome][] = [];
-  // Not a step of this host's kind: neither run nor shown. Skipped when
-  // recorded (unless `always`), recorded when it succeeds. A failure names the
-  // step and the command that resumes there.
+  // Skipped when recorded (unless `always`), recorded when it succeeds. A
+  // failure names the step and the command that resumes there.
   const step = async (s: InstallStep, run: () => Promise<Outcome>, always = false): Promise<void> => {
-    if (!steps.includes(s)) return;
     if (!always && host.done.includes(s)) { outcomes.push([s, "already there"]); return; }
     let outcome: Outcome;
     try {
@@ -195,32 +162,23 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
       const Failure = e instanceof HostUnreachable ? HostUnreachable : ForgeError;
       throw new Failure(`${e.message}\nThe ${label(s, host.kind, agentKind, host.vmSupport === true)} step failed: ${next(s)}`);
     }
-    host.done = steps.filter((x) => x === s || host.done.includes(x));
+    host.done = INSTALL_STEPS.filter((x) => x === s || host.done.includes(x));
     saveHost(host);
     outcomes.push([s, outcome]);
   };
 
   // 5-6. The machine: the Lima VM (started again when it is stopped, after a
-  // reboot), the cloud VM OpenTofu creates, or the remote's first connection.
-  // A cloud host's runs every time: OpenTofu applies what start and stop
-  // refuse (a changed contributor/infra/aws), and starts a VM the idle alarm stopped.
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const reached = host.done.includes("vm");
+  // reboot), or the remote's first connection.
   const machine = (): Promise<Outcome> => (host.kind === "lima" ? limaVm(ctx, host, checkout, opts.lima)
-    : host.kind === "cloud" ? cloudVm(ctx, host, checkout, sleep, reached)
     : firstConnection(ctx, host, host.address));
-  await step("vm", machine, host.kind === "cloud" || (vm !== null && vm.status !== "Running"));
+  await step("vm", machine, vm !== null && vm.status !== "Running");
   // 7. Every run, so that a deleted inventory comes back; an existing one is
-  // kept, with the developer's edits. A cloud host's also sets up the agent,
-  // and its relay has one of its own.
+  // kept, with the developer's edits.
   await step("inventory", async () => {
     const text = renderInventory(host, {
       forgeKey: key, adminKeyFile: host.adminKey, knownHosts: knownHostsPath(), vmSupport: host.vmSupport === true,
-      ...(host.kind === "cloud" ? { contributor: contributorVars(host.name) } : {}),
     });
-    const dev = writeInventoryOnce(inventoryPath(host.name), text);
-    const relay = host.kind === "cloud" ? await relayInventory(ctx, host, checkout) : "kept";
-    return dev === "written" || relay === "written" ? "done" : "already there";
+    return writeInventoryOnce(inventoryPath(host.name), text) === "written" ? "done" : "already there";
   }, true);
   // 8. On a finished host, on a checkout that moved since the playbook last
   // deployed it (a git pull after a failed step), or on inventories edited
@@ -230,8 +188,7 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   const inventories = inventoryFingerprint(host);
   if (finished || (host.done.includes("playbook")
     && (!head || head !== host.deployed || !inventories || inventories !== host.deployedInventory))) {
-    const update = UPDATE.filter((s) => steps.includes(s));
-    host.done = host.done.filter((s) => !update.includes(s));
+    host.done = host.done.filter((s) => !UPDATE.includes(s));
     saveHost(host);
   }
   await step("playbook", async () => {
@@ -261,8 +218,6 @@ async function install(ctx: Context, opts: InstallOptions): Promise<number> {
   }, true);
   await step("setup", async () => { await runSetup(ctx, host); return "done"; });
   await step("image", async () => ((await ensureImage(ctx, host, checkout)) === "built" ? "done" : "already there"));
-  // A cloud host's relay: the bot's token, then its setup, as the admin.
-  await step("relay", async () => ((await ensureRelayCredentials(ctx, host)) === "stored" ? "done" : "already there"));
   // 11. Not recorded steps: asked while the link, or Herdr App's telemetry
   // setting, are missing, unless the human answered no once (preferences.json;
   // --ask-again forgets those answers).
@@ -313,12 +268,8 @@ const QUESTION_LABELS: [Question, string][] = [
   ["layout", "the layout that shows the forge bar"],
 ];
 
-// What comes after an install: the team, once the host has a project. A cloud
-// host has none: its agent is reached in herdr, as forge cloud start does.
+// What comes after an install: the team, once the host has a project.
 async function nextAction(ctx: Context, host: LaptopHost): Promise<NextAction> {
-  if (host.kind === "cloud") {
-    return { todo: "open the host's agent in herdr", command: `herdr --remote ${host.name} --remote-keybindings server`, canWait: true };
-  }
   return (await hasProject(ctx, host))
     ? { todo: "start the team", command: `forge team up --host ${host.name}`, why: ["the host has a project that no team runs yet"], canWait: true }
     : { todo: "describe the project", command: `forge project --host ${host.name}`, why: ["the host has no project yet"], canWait: true };
@@ -327,7 +278,6 @@ async function nextAction(ctx: Context, host: LaptopHost): Promise<NextAction> {
 // No option: forge-local when it is listed or nothing is (a first install),
 // else a question: never a VM nobody asked for. --host: an installed host, of
 // any kind. --remote: the installed remote with that address, or a new one.
-// `cloud`: a new cloud host, whose address OpenTofu gives.
 async function whichHost(ctx: Context, opts: InstallOptions): Promise<Target> {
   if (opts.remote !== undefined && opts.host !== undefined) {
     throw new ForgeError("--remote and --host do not go together: --remote <address> for a new host, --host <name> for an installed one");
@@ -336,15 +286,9 @@ async function whichHost(ctx: Context, opts: InstallOptions): Promise<Target> {
     const listed = await selectHost(ctx, opts.host);
     return { kind: listed.kind, listed, address: listed.address };
   }
-  if (opts.cloud) return { kind: "cloud", address: "" };
   const hosts = loadHosts();
   if (opts.remote !== undefined) {
     if (!ADDRESS.test(opts.remote)) throw new ForgeError(`--remote takes a host name or an IP address, not ${opts.remote}`);
-    // A second, remote entry for a cloud VM would forward the SSH agent to it.
-    const cloud = hosts.find((h) => h.kind === "cloud" && h.address === opts.remote);
-    if (cloud) {
-      throw new ForgeError(`${opts.remote} is the cloud host ${cloud.name}: ${resumeCommand(cloud)} updates it`);
-    }
     return { kind: "remote", listed: hosts.find((h) => h.kind === "remote" && h.address === opts.remote), address: opts.remote };
   }
   const local = hosts.find((h) => h.name === LIMA_NAME);
@@ -356,15 +300,11 @@ async function whichHost(ctx: Context, opts: InstallOptions): Promise<Target> {
   return i <= hosts.length ? { kind: hosts[i - 1].kind, listed: hosts[i - 1], address: hosts[i - 1].address } : { kind: "lima", address: "127.0.0.1" };
 }
 
-// A fingerprint of the inventories the playbook runs with: the host's and, for
-// a cloud host, its relay's. "" when one cannot be read (a missing file).
+// A fingerprint of the inventory the playbook runs with: "" when it cannot be read (a missing file).
 function inventoryFingerprint(host: LaptopHost): string {
-  const paths = [inventoryPath(host.name), ...(host.kind === "cloud" ? [relayInventoryPath(host.name)] : [])];
-  const hash = createHash("sha256");
   try {
-    for (const p of paths) hash.update(readFileSync(p)).update("\0");
+    return createHash("sha256").update(readFileSync(inventoryPath(host.name))).update("\0").digest("hex");
   } catch { return ""; }
-  return hash.digest("hex");
 }
 
 // The commit the playbook deploys; "" when the checkout cannot tell (not a git checkout).
@@ -451,9 +391,7 @@ async function retryOrForget(ctx: Context, host: LaptopHost): Promise<void> {
 }
 
 // Its directory (inventory and key), its entry, and its block in forge's SSH
-// file when that file exists. Never for a cloud host: its directory holds the
-// OpenTofu state, without which its AWS resources could not be stopped or
-// destroyed.
+// file when that file exists.
 function forgetEntry(name: string): void {
   rmSync(hostDir(name), { recursive: true, force: true });
   forgetHost(name);
@@ -473,7 +411,7 @@ async function refuseHandDefined(ctx: Context, name: string): Promise<void> {
 }
 
 // Executors that are VMs (#347) need QEMU on the host: off unless asked, and no
-// answer (no terminal) is a no. Asked of a new remote or cloud host, never of the
+// answer (no terminal) is a no. Asked of a new remote host, never of the
 // local Lima VM: VM executors are for a machine dedicated to that work. An
 // installed host's inventory is kept as it is: incus_vm_support goes there by hand.
 async function askVmSupport(ctx: Context): Promise<boolean> {
@@ -512,7 +450,7 @@ async function newRemoteHost(ctx: Context, address: string, key: string, agent: 
   const name = await askHostName(ctx);
   const admin = (await ctx.prompt.ask("Admin account (default ubuntu)"))?.trim() || "ubuntu";
   if (!USER_NAME.test(admin)) throw new ForgeError(`${admin} is not a valid account name`);
-  const exposure = await ctx.prompt.pick("Exposure", ["public: a cloud VM with a public address", "lan: a machine on your network"]);
+  const exposure = await ctx.prompt.pick("Exposure", ["public: a machine with a public address", "lan: a machine on your network"]);
   if (exposure === null) throw new ForgeError("no exposure chosen: public or lan");
   const user = await askForgeUser(ctx, admin);
   const vmSupport = await askVmSupport(ctx);
@@ -522,46 +460,6 @@ async function newRemoteHost(ctx: Context, address: string, key: string, agent: 
   };
   saveNewHost(host, key);
   return host;
-}
-
-// A cloud host: its name, its forge user and its cloud settings, asked once
-// and saved before anything is created. The admin account accepts the GitHub
-// key (OpenTofu installs its public half); the address comes from OpenTofu.
-async function newCloudHost(ctx: Context, key: string, agent: string | undefined): Promise<LaptopHost> {
-  const name = await askHostName(ctx);
-  const user = await askForgeUser(ctx, CLOUD_ADMIN);
-  const vmSupport = await askVmSupport(ctx);
-  const settings = await askCloudSettings(ctx);
-  const host: LaptopHost = {
-    name, kind: "cloud", address: "", port: 22, user, admin: CLOUD_ADMIN, adminKey: forgeKeyPath(name),
-    exposure: "public", ...(agent ? { identityAgent: agent } : {}), ...(vmSupport ? { vmSupport } : {}), done: [],
-  };
-  saveCloudSettings(name, settings);
-  saveNewHost(host, key);
-  return host;
-}
-
-// The agent's repositories and the bot's git identity, from the cloud settings.
-function contributorVars(name: string): { upstream: string; fork: string; gitName: string; gitEmail: string } {
-  const s = loadCloudSettings(name);
-  return { upstream: s.upstream, fork: s.fork, gitName: s.botName, gitEmail: s.botEmail };
-}
-
-// The relay's inventory, written once. Its trusted logins are asked the first
-// time, and saved with the cloud settings (a host created before the relay
-// existed has none); the dev VM's subnet comes from OpenTofu.
-async function relayInventory(ctx: Context, host: LaptopHost, checkout: string): Promise<"written" | "kept"> {
-  const path = relayInventoryPath(host.name);
-  if (existsSync(path)) return "kept";
-  let settings = loadCloudSettings(host.name);
-  if (!settings.trustedLogins) {
-    settings = { ...settings, ...(await askRelaySettings(ctx)) };
-    saveCloudSettings(host.name, settings);
-  }
-  const { subnetCidr } = await infraOutputs(ctx, infraFor(host.name, checkout));
-  return writeInventoryOnce(path, renderRelayInventory(host, settings, {
-    adminKeyFile: host.adminKey, knownHosts: knownHostsPath(), subnetCidr,
-  }));
 }
 
 // The GitHub key (its public half, which IdentityFile names while the private
@@ -586,118 +484,6 @@ async function limaVm(ctx: Context, host: LaptopHost, checkout: string, lima?: L
   return "done";
 }
 
-// The cloud VMs, the dev VM and its relay: checked for nested
-// virtualization, then created (or updated, or found unchanged) by OpenTofu,
-// which shows its plan and asks (an empty plan asks nothing); SSH is opened
-// to this machine's current address only. Then, once each sshd answers, its
-// first connection, as for a remote, unless an earlier run made it. Run on
-// every install: OpenTofu's state knows what exists. An instance's metadata
-// service stays on until its first connection: cloud-init reads the admin
-// key from it on the first boot. The dev VM was reached once its VM step was
-// recorded (`reached`); the relay, once forge's known_hosts has its key,
-// which a host installed before the relay existed, or a rebuilt relay
-// (rebuild-relay forgets it), does not have.
-async function cloudVm(
-  ctx: Context, host: LaptopHost, checkout: string, sleep: (ms: number) => Promise<void>, reached: boolean,
-): Promise<Outcome> {
-  const settings = loadCloudSettings(host.name);
-  await checkNestedVirt(ctx, settings);
-  saveCloudSettings(host.name, { ...settings, sshCidr: `${await currentPublicIp(ctx)}/32` });
-  const infra = infraFor(host.name, checkout);
-  const before = host.relayAddress;
-  const known = await relayReached(ctx, host);
-  await applyInteractive(ctx, infra, { dev: !reached, relay: !known });
-  const outputs = await infraOutputs(ctx, infra);
-  host.address = outputs.address;
-  host.relayAddress = outputs.relayAddress;
-  await waitForSsh(ctx, host, host.address, sleep, reached);
-  if (!reached) await firstConnection(ctx, host, host.address);
-  // An Elastic IP keeps its address; a new one has no key in known_hosts yet.
-  const relayKnown = known && host.relayAddress === before;
-  try {
-    await waitForSsh(ctx, host, host.relayAddress, sleep, relayKnown);
-    if (!relayKnown) await firstConnection(ctx, host, host.relayAddress);
-  } catch (e) {
-    // A key forge holds for a relay that no longer has it (replaced by hand,
-    // or rebuild-relay interrupted before it forgot the old key) refuses
-    // every connection: forge's own way out is a new relay.
-    if (!(e instanceof ForgeError) || (await hostKeys(ctx, host.relayAddress)).length === 0) throw e;
-    throw new ForgeError(
-      `${e.message}\n${knownHostsPath()} holds a key for ${host.name}'s relay (${host.relayAddress}): if the relay ` +
-      `was replaced or its key changed, forge cloud rebuild-relay --host ${host.name} replaces it and forgets that key`,
-    );
-  }
-  return "done";
-}
-
-// Whether the relay was reached: its recorded address has a key in forge's
-// known_hosts. A host installed before the relay existed has no address, and
-// rebuild-relay forgets the key: their relay's metadata service is on until
-// its first connection, as a new instance's (cloud-init reads the admin key
-// from it), whatever the command that applies OpenTofu.
-export async function relayReached(ctx: Context, host: LaptopHost): Promise<boolean> {
-  return host.relayAddress !== undefined && (await hostKeys(ctx, host.relayAddress)).length > 0;
-}
-
-// The keys forge's known_hosts holds for `address`, as `<type> <base64>`.
-// `ssh-keygen -F` prints a comment, then each matching line (its host field
-// hashed or not); a marked line (@revoked, @cert-authority) is no host's key.
-async function hostKeys(ctx: Context, address: string): Promise<string[]> {
-  if (!existsSync(knownHostsPath())) return [];
-  const r = await ctx.exec(["ssh-keygen", "-F", address, "-f", knownHostsPath()]);
-  if (r.code !== 0) return [];
-  return r.stdout.split("\n").flatMap((l) => {
-    const [hostField, type, key] = l.trim().split(/\s+/);
-    return hostField && !hostField.startsWith("#") && !hostField.startsWith("@") && type && key ? [`${type} ${key}`] : [];
-  });
-}
-
-// The relay's host key for the dev VM, which trusts it by this key alone (no
-// first use there): the one ssh recorded at the relay's first connection,
-// `ssh-ed25519 <base64>` and nothing else.
-async function relayHostKey(ctx: Context, host: LaptopHost): Promise<string> {
-  const address = host.relayAddress ?? "no address yet";
-  const keys = host.relayAddress ? await hostKeys(ctx, host.relayAddress) : [];
-  const key = keys.find((k) => /^ssh-ed25519 [A-Za-z0-9+/=]+$/.test(k));
-  if (key) return key;
-  // Another type only: ssh asks no question about a known host, so a re-run
-  // would never record the ed25519 key.
-  if (keys.length > 0) {
-    throw new ForgeError(
-      `${knownHostsPath()} holds keys for ${host.name}'s relay (${address}), but no ssh-ed25519 one, which the dev VM ` +
-      `pins: remove them (ssh-keygen -R ${address} -f ${knownHostsPath()}), then run forge cloud create --host ${host.name} ` +
-      "again, which connects to the relay and records its key",
-    );
-  }
-  throw new ForgeError(
-    `${knownHostsPath()} holds no key for ${host.name}'s relay (${address}): ` +
-    `run forge cloud create --host ${host.name} again, which connects to the relay and records it`,
-  );
-}
-
-// A new instance boots for a minute or two before sshd answers. The keys
-// ssh-keyscan prints only say it does: the first connection asks about them.
-// Once the machine was reached, the probe is the admin's login instead: on a
-// public host, fail2ban's aggressive mode counts ssh-keyscan's connections,
-// closed before authentication, and bans this machine after three of them.
-async function waitForSsh(
-  ctx: Context, host: LaptopHost, address: string, sleep: (ms: number) => Promise<void>, reached: boolean,
-): Promise<void> {
-  for (let i = 0; i < SSH_TRIES; i++) {
-    if (i > 0) await sleep(SSH_WAIT_MS);
-    if (reached) {
-      if ((await ctx.exec(adminSsh(host, address, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]))).code === 0) return;
-    } else {
-      const r = await ctx.exec(["ssh-keyscan", "-T", "5", address]);
-      if (r.stdout.split("\n").some((l) => l.trim() !== "" && !l.startsWith("#"))) return;
-    }
-  }
-  throw new ForgeError(
-    `${address} did not answer on SSH within ${(SSH_TRIES * SSH_WAIT_MS) / 60000} minutes: ` +
-    "check the instance in the AWS console, and that this machine's public address has not changed",
-  );
-}
-
 // In the terminal, so that OpenSSH asks about the new machine's key once, in
 // the open; exactly one key is offered (sshd allows two attempts, fail2ban bans).
 async function firstConnection(ctx: Context, host: LaptopHost, address: string): Promise<Outcome> {
@@ -711,7 +497,7 @@ async function firstConnection(ctx: Context, host: LaptopHost, address: string):
 // Un hôte qui ne tient pas le contrôle et un exécuteur au minimum est dit dès
 // sa première connexion, avant le playbook (spec first-install, §6.3, étape 3).
 // Une mémoire illisible ne bloque rien : le projet la relira. Un hôte distant
-// seulement : un hôte cloud a la taille qu'OpenTofu lui donne.
+// seulement : un hôte Lima a la taille de sa VM.
 async function requireRoom(ctx: Context, host: LaptopHost, address: string): Promise<void> {
   if (host.kind !== "remote") return;
   const mem = await adminExec(ctx, host, address, ["cat", "/proc/meminfo"]);
@@ -727,10 +513,8 @@ async function requireRoom(ctx: Context, host: LaptopHost, address: string): Pro
 
 // From the checkout, whose HEAD the playbook deploys (its directory too: an
 // ansible.cfg wherever forge was run from is never read); the collections
-// live in forge's data directory. A cloud host's playbook is site.yml plus the
-// agent's role, then its relay's.
-// With `tags` (forge update), site.yml alone, on any host: its tagged tasks
-// deploy forge, the contributor's role and the relay are left as they are.
+// live in forge's data directory. The playbook is site.yml.
+// With `tags` (forge update), only its tagged tasks run: they deploy forge.
 // --skip-tags always: devsec's roles tag tasks `always`, which --tags alone runs.
 export async function playbook(
   ctx: Context, host: LaptopHost, checkout: string, popts: { tags?: string[]; now?: Date } = {},
@@ -769,35 +553,8 @@ export async function playbook(
     await run(inventoryPath(host.name), "site.yml", host.address, "--tags", popts.tags.join(","), "--skip-tags", "always", ...(await certificate()));
     return trust();
   }
-  if (host.kind !== "cloud") {
-    await run(inventoryPath(host.name), "site.yml", host.address, ...(await certificate()));
-    return trust();
-  }
-  // contributor.yml makes the dev VM's relay client key and fetches its public
-  // half to this machine; relay.yml lets that key in. The key file goes as
-  // JSON: Ansible's key=value form would cut a path at a space.
-  await run(inventoryPath(host.name), "contributor.yml", host.address, "-e", `@${await writeRelayLink(ctx, host, checkout)}`, ...(await certificate()));
+  await run(inventoryPath(host.name), "site.yml", host.address, ...(await certificate()));
   trust();
-  if (!host.relayAddress) throw new ForgeError(`${host.name} has no relay address yet: run forge cloud create --host ${host.name}`);
-  await run(relayInventoryPath(host.name), "relay.yml", host.relayAddress,
-    "-e", JSON.stringify({ forge_relay_client_key_file: relayClientKeyPath(host.name) }));
-}
-
-// What contributor.yml needs about the relay, all of it public: its private
-// address (the dev VM's way to it), its host key, and where to put the dev
-// VM's client key on this machine. Written on each run, from OpenTofu and
-// known_hosts; returns its path.
-async function writeRelayLink(ctx: Context, host: LaptopHost, checkout: string): Promise<string> {
-  const { relayPrivateIp } = await infraOutputs(ctx, infraFor(host.name, checkout));
-  const link = {
-    forge_contributor_relay_address: relayPrivateIp,
-    forge_contributor_relay_host_key: await relayHostKey(ctx, host),
-    forge_contributor_relay_client_pub_dest: relayClientKeyPath(host.name),
-  };
-  const path = relayLinkPath(host.name);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(link, null, 2) + "\n", { mode: 0o600 });
-  return path;
 }
 
 // forge's own file is rewritten freely. ~/.ssh/config is left alone when an

@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { cmdTeamLaptop } from "../src/commands/team/index.ts";
-import { remoteAttachForwarding } from "../src/services/host/remote.ts";
 import { viaCommand } from "../src/services/herdr/machines.ts";
 import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { HC_MIN_VERSION } from "../src/services/herdr/hc.ts";
@@ -78,10 +77,6 @@ test("a Mac whose hc is not the pinned version converges nothing", async () => {
   const ctx = fakeContext({ rules: [{ match: "hc --version", stdout: "hc 0.1.20\n" }] });
   await assert.rejects(() => cmdTeamLaptop(ctx, ["up"]), /hc 0\.1\.21/);
   assert.deepEqual(ctx.attachCalls, []);
-});
-
-test("a cloud host never gets the forwarded agent", () => {
-  assert.throws(() => remoteAttachForwarding(fakeContext(), host("forge-dev", "cloud"), ["forge", "team", "sync", "web"]), /cloud host/);
 });
 
 // Le même `forge team status --json`, avant puis après la convergence de l'hôte.
