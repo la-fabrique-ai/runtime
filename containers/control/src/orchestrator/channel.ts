@@ -1796,6 +1796,7 @@ async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string
 // du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
 // ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
 // la note `accepted` vient en dernier.
+const TARGET_LANE_WAIT_MS = 10_000;
 async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const by = label(req.by, "follow-up-accept");
@@ -1818,7 +1819,19 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
     const to = f.addTo;
     // La vérification de la cible et l'écriture de la note dans la file de la cible (le couloir du canal) : entre les
     // deux, la cible ne peut ni être annulée, ni prise par une préparation, ni recevoir un autre geste.
-    const t = await inTurn(to, async () => {
+    // Cette file est tenue en attendant celle de la cible : deux tickets dont les propositions se nomment l'un l'autre
+    // s'attendraient sans fin. L'attente est bornée ; passé le délai, la cible n'est pas touchée (`abandoned`).
+    let state: "waiting" | "running" | "abandoned" = "waiting";
+    let timer: NodeJS.Timeout | undefined;
+    const busy = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (state === "waiting") { state = "abandoned"; reject(new ChannelError(`${to} is busy with another gesture: try again`, "refused")); }
+      }, TARGET_LANE_WAIT_MS);
+    });
+    const t = await Promise.race([inTurn(to, async () => {
+      if (state === "abandoned") throw new ChannelError(`${to} is busy with another gesture: try again`, "refused");
+      state = "running";
+      clearTimeout(timer);
       const t = await tickets.getTicket({ id: to });
       if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
         throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
@@ -1835,7 +1848,7 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
         await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
       }
       return t;
-    });
+    }), busy]).finally(() => clearTimeout(timer));
     target = t.id;
   } else {
     const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
