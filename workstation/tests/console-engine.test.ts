@@ -845,3 +845,8 @@ test("a ticket replaced on its base: the page's model says what each sub-task wa
   const plain = (await r.action("missions.show")).data;
   assert.equal(plain.replacement, undefined);
 });
+
+test("the engine strips invisible and control characters from a ticket's title before the screen sees it (the screen cleans nothing)", async () => {
+  const { issueOf } = await import("../console/engine/from-runtime.ts");
+  assert.equal(issueOf({ id: "T-1", title: "Un​ ti‮tre\u0007", status: "in-dev", problems: [] } as any).title, "Un titre");
+});
