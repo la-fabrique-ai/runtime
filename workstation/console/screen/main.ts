@@ -3,6 +3,7 @@
 // docs/mockups/prepare-flow (states 01, 02, 08 to 13, 23 and 24), then after the
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
+import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
@@ -1025,7 +1026,9 @@ export function shortSince(at: string, now: number): string {
  * while the work goes on (orange), or nobody yet (grey). Always words with the colour; read from what forge says
  * (awaits, problems, working, the Pilot's preparation, the status), never guessed.
  */
-export type Situation = { tone: "human" | "working" | "problem" | "queued"; text: string; since?: string };
+export type Situation = { tone: "human" | "working" | "problem" | "queued"; text: string; since?: string;
+  /** A ticket held back: the tickets that hold it, each with its subject (its number alone when the list lacks it); the gesture goes to the first. */
+  blockedBy?: { key: string; title?: string }[] };
 
 const ASKED: Record<string, string> = {
   held: "test retenu", answer: "répondre", question: "questions du Pilote", "spec-request": "demander la spec",
@@ -1109,7 +1112,22 @@ export function agentName(container: string): string {
   return executor ? `exec-${executor[1]}` : container;
 }
 
-export function situationOf(t: { waits?: string; waitingSince?: string; proofsLeft?: number; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string } }): Situation {
+/**
+ * What holds a ticket back (T-76), from what the list already says (`dependsOn`, `retained`): the tickets it waits for that
+ * are not satisfied, each with its subject taken from the tickets of the list (cleaned: another ticket wrote it), or by its
+ * number when the list lacks it (finished, cancelled). Empty when nothing holds it: it only waits for an executor.
+ */
+export function blockersOf(t: { host?: string; phase?: string; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues: readonly { key: string; host?: string; title: string }[] = []): { key: string; title?: string }[] {
+  if (t.phase !== undefined && t.phase !== "dev") return [];
+  const open = (t.dependsOn ?? []).filter((wait) => !wait.satisfied);
+  if (t.retained !== true && open.length === 0) return [];
+  return open.map((wait) => {
+    const title = stripHidden(issues.find((one) => one.key === wait.key && one.host === t.host)?.title ?? "").trim();
+    return title ? { key: wait.key, title } : { key: wait.key };
+  });
+}
+
+export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; proofsLeft?: number; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
   if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}${t.proofsLeft ? ` · ${t.proofsLeft} ${t.proofsLeft === 1 ? "preuve" : "preuves"} pour toi` : ""}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
   const work = t.working?.[0];
@@ -1119,6 +1137,8 @@ export function situationOf(t: { waits?: string; waitingSince?: string; proofsLe
     return { tone: "working", text: `${work.executor ? agentName(work.executor) : "Un exécuteur"} ${verb} ${work.subtask}${more}` };
   }
   if (t.pilot) return { tone: "working", text: t.pilot.state === "working" ? "Le Pilote prépare" : "Le Pilote attend", since: t.pilot.since };
+  const blockedBy = blockersOf(t, issues);
+  if (blockedBy.length) return { tone: "queued", blockedBy, text: `Bloqué par ${blockedBy.map((one) => one.title ? `${one.key} · ${one.title.length > 40 ? `${one.title.slice(0, 39)}…` : one.title}` : one.key).join(", ")}` };
   return { tone: "queued", text: (t.phase && PHASE[t.phase]) || "En attente" };
 }
 
@@ -7101,10 +7121,14 @@ export default class Console extends View {
   }
 
   /** Who has a ticket in hand, as a small label: red the human, yellow an agent at work, orange a problem, grey nobody yet. */
-  situationPill(situation: Situation): NativeElement {
+  situationPill(situation: Situation, host?: string): NativeElement {
     const [ink, back] = situation.tone === "human" ? ["#FF9B94", "#3A1B1D"] as const : situation.tone === "working" ? ["#F2D06B", "#3A321A"] as const
       : situation.tone === "problem" ? ["#FFB27A", "#3D2717"] as const : ["#AEB5BF", "#22262D"] as const;
-    return div().flex_none().h(20).px(7).rounded(10).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(situation.text);
+    const go = situation.blockedBy?.[0]?.key;
+    const pill = div().flex_none().h(20).px(7).rounded(10).bg(back).text_color(ink).text_size(11.5).font_semibold().whitespace_nowrap().child(situation.text);
+    // A held-back ticket: the pill goes to the ticket that holds it.
+    return go === undefined ? pill : pill.id(`blocked-by-${go}`).cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_click((_event, cx) => { cx.stop_propagation(); this.open(go, cx, host); });
   }
 
   /**
@@ -7204,7 +7228,7 @@ export default class Console extends View {
 
   /** A ticket's line on its project's page: key, title, who has it in hand; under them, since when and its sub-tasks. */
   ticketRow(issue: IssueSummary, first: boolean): NativeElement {
-    const situation = situationOf(issue);
+    const situation = situationOf(issue, this.issues ?? []);
     const human = situation.tone === "human";
     const meta = [
       ...(this.everyProject() ? [this.projectName(issue.host)] : []),
@@ -7220,7 +7244,7 @@ export default class Console extends View {
       .child(v_flex().flex_1().min_w_0().gap(3)
         .child(div().truncate().text_size(14).text_color("#EAEDF1").child(issue.title))
         .when(meta.length > 0, (el) => el.child(div().truncate().text_size(12).text_color("#9AA2AD").child(meta.join(" · ")))))
-      .child(this.situationPill(situation));
+      .child(this.situationPill(situation, issue.host));
   }
 
   /**
@@ -10308,7 +10332,10 @@ export default class Console extends View {
     // A reading older than the page's opening is shown as such, and no gesture starts from it (Close, priority, what it waits for).
     const live = this.provisionalAt === null ? issue : null;
     const header = title ? this.header("issues", title, this.stages(key, stage ?? "prepare", created ? tab : undefined),
-      h_flex().flex_none().items_center().gap(10).when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
+      h_flex().flex_none().items_center().gap(10)
+      // T-76: a ticket held back says by what, as the list does, and the pill goes to the ticket that holds it.
+      .when(live !== null && live.key === key && blockersOf(live, this.issues ?? []).length > 0, (el) => el.child(this.situationPill(situationOf(live!, this.issues ?? []), live!.host)))
+      .when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
       .when(this.cancelSubtaskControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.cancelSubtaskControl(key, this.requestedHost, live)!))
       .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
       .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
