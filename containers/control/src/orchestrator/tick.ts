@@ -2498,7 +2498,7 @@ async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, buil
     await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
     await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
     q.ticket.status = "qa";
-    await replaceFrom(tickets, host, q, 0, report, j.held);
+    await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
   } catch (e) {
     if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: replace after arrived: ${e.message}`);
     if (!local(e)) throw e;
