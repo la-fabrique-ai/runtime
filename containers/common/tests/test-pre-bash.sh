@@ -310,6 +310,12 @@ if realpath -m / > /dev/null 2>&1 || grealpath -m / > /dev/null 2>&1; then
   expect_allow_in "$C" "rm -rf $C/src/*"
   expect_allow_in "$C" "rm -rf src"
   expect_allow_in "$C" "cd $T && rm -rf $T/forge-x"
+  # Un lien créé dans la même commande : la cible se résout à l'exécution, pas à la lecture.
+  expect_block_in "$C" "ln -s / $T/l && rm -rf $T/l/etc"
+  expect_block_in "$C" "rm -rf $T/x; ln -s / $T/l; rm -rf $T/l/etc"
+  expect_block_in "$C" "mv $RM_SANDBOX/outside $T/d && rm -rf $T/d/x"
+  expect_block_in "$C" "git status && rm -rf $T/forge-x"
+  expect_allow_in "$C" "echo a && rm -rf $T/forge-x && ls $T"
   # Refusé : hors de ces endroits, la racine, /tmp et le clone eux-mêmes.
   for form in '-rf' '-fr' '-r -f' '--recursive --force'; do
     expect_block_in "$C" "rm $form $RM_SANDBOX/outside"

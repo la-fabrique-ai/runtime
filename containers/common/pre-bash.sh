@@ -276,6 +276,8 @@ RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--f[a-z]*)([[:space:]]|$)'
 RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
 RM_SEG_INDEX=0
 RM_INITED=0
+RM_ACCEPTED=0
+RM_OTHERS=()
 # Un séparateur échappé (rm a\;b -rf x) coupe le segment sans couper la commande : la
 # vieille règle, sur la commande entière, reste le filet. Elle ne s'apaise que si chaque segment passe.
 RM_JOINED="${COMMAND//\\$'\n'/}"
@@ -326,8 +328,25 @@ while IFS= read -r SEGMENT; do
     if ! rm_segment_ok "$SEGMENT" "$REL"; then
       block "rm -rf non autorisé hors de /tmp et du clone (cible invérifiable, ou hors de ces endroits)."
     fi
+    RM_ACCEPTED=1
+  else
+    RM_OTHERS+=("$SEGMENT")
   fi
 done <<< "$(printf '%s\n' "$RM_JOINED" | tr ';&|' '\n\n\n')"
+# Les cibles sont résolues à la lecture de la commande, avant son exécution : un autre
+# segment (ln -s / /tmp/l && rm ... /tmp/l/etc) peut changer ce qu'elles désignent.
+# Dans une commande qui porte un rm accepté, tout autre segment doit donc être un mot
+# connu pour ne rien créer ni déplacer (liste fermée, caractères simples) ; le doute refuse.
+if [ "$RM_ACCEPTED" = 1 ]; then
+  for SEGMENT in "${RM_OTHERS[@]}"; do
+    case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
+    read -r W _ <<< "$SEGMENT"
+    if ! [[ "$SEGMENT" =~ ^[A-Za-z0-9._/+@:,*?[:space:]-]+$ ]] \
+       || ! [[ "$W" =~ ^(cd|echo|true|false|ls|pwd|cat|sleep|test)$ ]]; then
+      block "rm -rf non autorisé : un autre segment de la commande peut changer ce que la cible désigne (lien, déplacement)."
+    fi
+  done
+fi
 # Un séparateur échappé dans une commande qui porte rm : trop ambigu pour le découpage, refusé.
 if [ "$RM_WHOLE_SUSPECT" = 1 ] && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; then
   block "rm -rf non autorisé : séparateur échappé dans une commande qui porte rm."
