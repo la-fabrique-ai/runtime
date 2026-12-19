@@ -13,6 +13,8 @@
     `@cert-authority` line of forge's `known_hosts` (the keys forge pins).
   - `src/services/install/host-key.ts`, `src/commands/machine/attach.ts` — decide which host key forge trusts or pins
     when a computer is attached, and what it writes before that is settled.
+  - `src/services/install/embedded-node.ts`, `src/services/install/embedded-node.yml` — download, verify (sha256
+    pinned in the repo) and pose the embedded Node (`node/bin/node`) that the launcher runs before the PATH's node.
 
 A change to a critical file is said in the report and needs a human review.
 

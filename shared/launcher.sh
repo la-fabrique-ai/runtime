@@ -6,6 +6,10 @@
 # traité. Il n'existe qu'à partir de Node 24 : sans ce garde-fou, l'opérateur sur une version plus
 # ancienne reçoit une SyntaxError brute sur les annotations de type, au lieu d'un message qui dit quoi
 # faire.
+#
+# Le Node exécuté : celui embarqué à la racine (node/bin/node, posé par forge init dans un
+# checkout), qui prime sur celui du PATH ; s'il y est mais n'est pas exécutable ou ne tourne pas,
+# on refuse, sans repli sur le PATH. Sinon, celui du PATH.
 set -e
 
 # Un NODE_COMPILE_CACHE de l'environnement n'est jamais repris : il serait un dossier que le contrôle plus bas
@@ -33,8 +37,30 @@ while :; do
 done
 name="$(basename "$link")"
 dir="$(cd "$(dirname "$link")" && pwd)"
+root="$(cd "$(dirname "$next")/.." && pwd)"
 
-version="$(node -v 2>/dev/null)" || { echo "$name requires Node 24+ (node not found)" >&2; exit 1; }
+# Le Node embarqué à la racine (node/bin/node) prime sur celui du PATH. S'il y est mais n'est pas
+# exécutable, ou ne tourne pas, refus : jamais de repli silencieux sur le PATH, et le message dit de
+# retirer le dossier node/ (forge init le repose).
+if [ -e "$root/node/bin/node" ]; then
+  node_bin="$root/node/bin/node"
+  embedded=1
+  if [ ! -x "$node_bin" ]; then
+    echo "$name: the embedded node $node_bin is not executable: remove the node/ folder (forge init poses it again)" >&2
+    exit 1
+  fi
+else
+  node_bin="$(command -v node 2>/dev/null)" || { echo "$name requires Node 24+ (node not found)" >&2; exit 1; }
+  embedded=0
+fi
+version="$("$node_bin" -v 2>/dev/null)" || {
+  if [ "$embedded" = 1 ]; then
+    echo "$name: the embedded node $node_bin does not run: remove the node/ folder (forge init poses it again)" >&2
+  else
+    echo "$name requires Node 24+ ($node_bin does not run)" >&2
+  fi
+  exit 1
+}
 major="${version#v}"
 major="${major%%.*}"
 if ! [ "$major" -ge 24 ] 2>/dev/null; then
@@ -48,14 +74,13 @@ fi
 # (node-linker=hoisted). forge-host exécute shared, qui déclare zod ; forge exécute aussi
 # workstation, qui déclare @clack/prompts (ses questions) ; forge-relay n'exécute que contributor,
 # qui ne déclare rien (plan des sous-projets, étape 5 ; plan de la petite CLI, tâche 1).
-root="$(cd "$(dirname "$next")/.." && pwd)"
 case "$name" in
   forge-relay) projects="" ;;
   forge) projects="shared workstation" ;;
   *) projects="shared" ;;
 esac
 # shellcheck disable=SC2086 # la liste des projets, un mot chacun
-if [ -n "$projects" ] && ! node -e '
+if [ -n "$projects" ] && ! "$node_bin" -e '
   const { createRequire } = require("node:module");
   const { readFileSync } = require("node:fs");
   const [root, ...projects] = process.argv.slice(1);
@@ -113,4 +138,4 @@ if [ "$name" = "forge-host" ]; then
     esac
   fi
 fi
-exec node "$dir/src/$name.ts" "$@"
+exec "$node_bin" "$dir/src/$name.ts" "$@"

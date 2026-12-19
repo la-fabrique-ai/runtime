@@ -910,10 +910,10 @@ The protocol and its client are critical files: a change to either is read by a 
 ### `forge init --json`
 
 ```json
-{"version": 1, "steps": [{"id": "tools", "done": true, "detail": "12 present"}, {"id": "machine", "done": false, "detail": "none yet"}]}
+{"version": 1, "steps": [{"id": "node", "done": true, "detail": "embedded v24.24.0 in node/bin/node"}, {"id": "tools", "done": true, "detail": "12 present"}, {"id": "machine", "done": false, "detail": "none yet"}]}
 ```
 
-The steps in order, `tools`, `machine`, `size`, `install`, `project`,
+The steps in order, `node`, `tools`, `machine`, `size`, `install`, `project`,
 `team`, `console` (on macOS only), `brief`, each with whether it is done and
 what was found. Nothing is
 asked and nothing is run; without a terminal, `forge init` prints the same
