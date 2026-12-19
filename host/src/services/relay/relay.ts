@@ -129,8 +129,11 @@ export async function convergeRelay(
     try {
       await create(ctx, plan, carried, false);
     } catch (e) {
-      // The new one failed: it goes, the old one (and its key) comes back as it was.
-      await mustSucceed(`delete the incomplete ${name}`, deleteInstance(ctx, name));
+      // The new one failed: it goes (if the launch itself failed, there is none to delete), the old one
+      // (and its key) comes back as it was.
+      if ((await listInstances(ctx)).some((i) => i.name === name)) {
+        await mustSucceed(`delete the incomplete ${name}`, deleteInstance(ctx, name));
+      }
       await mustSucceed(`put ${aside} back as ${name}`, ctx.exec(incus("rename", aside, name)));
       await mustSucceed(`start ${name}`, startInstance(ctx, name));
       if (!(e instanceof ForgeError)) throw e;

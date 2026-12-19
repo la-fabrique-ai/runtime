@@ -152,6 +152,18 @@ test("a creation that fails leaves the old relay running with its key and App id
   assert.ok(!c.err_lines.join("").includes("PRIVATE"));
 });
 
+test("a launch that fails (no new instance exists) still brings the old relay back, running, with its key", async () => {
+  const fake = setup();
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  fake.files.set(`agent-forge/forge-relay${RELAY_KEY}`, { content: rsa } as never);
+  inst(fake).config["user.forge.relay_recipe"] = "0";
+  const c = fakeContext({ incus: fake, rules: [{ match: "launch", code: 1, stderr: "Error: image not found" }] });
+  await assert.rejects(convergeRelay(c, { plan, nic }), /back in place/);
+  assert.deepEqual([...fake.instances.get("agent-forge")!.keys()].filter((n) => n.startsWith("forge-relay")), ["forge-relay"]);
+  assert.equal(inst(fake).status, "Running");
+  assert.equal(fake.files.get(`agent-forge/forge-relay${RELAY_KEY}`)?.content, rsa);
+});
+
 test("a replacement that a crash cut short is settled by the next run: the old relay back, or gone once the new one is finished", async () => {
   const fake = setup();
   await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
