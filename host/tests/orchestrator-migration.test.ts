@@ -2,6 +2,7 @@
 // et un geste qui ne doit rien perdre : chaque étape qui échoue remet l'hôte dans son état d'avant (le contrôle et ses
 // montages, l'ancien service relancé, aucun conteneur ni fichier de socket de l'hôte), la base des tickets intacte.
 import { test, beforeEach, afterEach } from "node:test";
+import { createServer, type Server } from "node:net";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,11 +11,33 @@ import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig, type ForgeConfig } from "../src/services/config/config.ts";
 import { CONTROL, ORCHESTRATOR } from "../src/services/project/project.ts";
-import { convergeOrchestrator, dropLegacyOrchestrator, MIGRATION_KEY, migrateOrchestrator, TICKETS_MOUNT } from "../src/services/project/provision.ts";
+import { convergeOrchestrator, dropLegacyOrchestrator, MIGRATION_KEY, migrateOrchestrator, probeTiming, TICKETS_MOUNT } from "../src/services/project/provision.ts";
+
+import { ensureSocketDir, pilotSocketPath } from "../src/container-api/orchestrator-access.ts";
 
 const REPO = join(import.meta.dirname, "..", "..");
 let home: string;
+const servers: Server[] = [];
+const timers: NodeJS.Timeout[] = [];
+// The new orchestrator answering on the host's pilot socket (what the proxy device would carry). The host removes
+// the socket files when it undoes a migration, as the proxy device's removal does: the stand-in binds again when the
+// file is gone, as the proxy does at the next attempt.
+function answerOnPilotSocket(reply: string | null): void {
+  ensureSocketDir();
+  const bind = () => {
+    const sv = createServer((c) => {
+      c.on("error", () => {});
+      c.on("data", () => { if (reply === null) c.destroy(); else c.end(`${reply}\n`); });
+    });
+    servers.push(sv);
+    sv.on("error", () => {});
+    sv.listen(pilotSocketPath());
+  };
+  bind();
+  timers.push(setInterval(() => { if (!existsSync(pilotSocketPath())) bind(); }, 2));
+}
 beforeEach(() => {
+  Object.assign(probeTiming, { attempts: 3, delayMs: 20, askMs: 300 });
   home = realpathSync(mkdtempSync(join(tmpdir(), "forge-migration-")));
   mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-test\n");
@@ -27,6 +50,8 @@ beforeEach(() => {
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";
 });
 afterEach(() => {
+  for (const t of timers.splice(0)) clearInterval(t);
+  for (const sv of servers.splice(0)) sv.close();
   rmSync(home, { recursive: true, force: true });
   for (const k of ["FORGE_HOME", "FORGE_REPO_DIR", "FORGE_WORKSPACES", "FORGE_MIRRORS", "FORGE_API_RUNTIME"]) delete process.env[k];
 });
@@ -56,7 +81,8 @@ const QUIET: ExecRule[] = [
   ACTIVE(ON_CONTROL), ACTIVE(ON_ORCH), { match: "test -d /var/lib/forge-orch/adapter", code: 1 },
 ];
 
-function legacyHost(rules: ExecRule[] = [], devices = LEGACY_DEVICES()) {
+function legacyHost(rules: ExecRule[] = [], devices = LEGACY_DEVICES(), answer: string | null = '{"ok":true,"tickets":[],"problems":[]}') {
+  answerOnPilotSocket(answer);
   const fake = FakeIncus.withRuntime({ commit: "IMGSHA" });
   fake.addInstance("agent-forge", CONTROL, {
     status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" }, devices,
@@ -108,6 +134,19 @@ for (const { step, rule, stopped } of FAILING) {
     assert.equal((result as { step: string }).step, step);
     assertBack(fake, ctx, before, stopped);
     assert.ok(ctx.err_lines.some((l) => l.includes("was undone")), ctx.err_lines.join("\n"));
+  });
+}
+
+// The point of no return: the service is active but its socket does not answer a real read (it died after start,
+// or cannot read the base under the new idmap). The migration is undone: the old service runs, the base is intact.
+for (const [what, answer] of [["closes the connection", null], ["answers a refusal", '{"ok":false,"error":"base unreadable"}']] as const) {
+  test(`migration: an active service whose socket ${what} is not sealed: the host goes back, the old service runs`, async () => {
+    const { fake, ctx } = legacyHost([], LEGACY_DEVICES(), answer);
+    const before = { devices: structuredClone(instance(fake, CONTROL)!.devices), base: baseState() };
+    const result = await migrateOrchestrator(ctx, cfg());
+    assert.equal(result.status, "rolled-back");
+    assert.equal((result as { step: string }).step, "start-new");
+    assertBack(fake, ctx, before, true);
   });
 }
 

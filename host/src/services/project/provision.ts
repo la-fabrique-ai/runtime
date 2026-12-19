@@ -38,6 +38,8 @@ import { cloneDir, type ProjectConfig } from "../../../../shared/src/config/proj
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
+import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
+import { pilotSocketPath } from "../../container-api/orchestrator-access.ts";
 import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, orchestratorSocketDir, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
@@ -1433,7 +1435,7 @@ async function sealOrchestrator(ctx: Context, name: string): Promise<void> {
 //   2. l'ancien service est arrêté : plus aucun écrivain sur la base ;
 //   3. les montages (la base, l'état, les briefs) quittent le contrôle et sont posés dans le conteneur ;
 //      la base est lue avant et après (noms, tailles, dates) : un ticket perdu ou réécrit refuse la migration ;
-//   4. le nouveau service démarre, ses deux sockets sont posées, il répond : le marqueur de provisionnement
+//   4. le nouveau service démarre, ses deux sockets sont posées, une vraie lecture y passe : le marqueur de provisionnement
 //      est retiré en dernier, c'est le point de non-retour ;
 //   5. le contrôle est nettoyé (l'ancienne unité, le code copié, la maison de forge-orch, le compte, le canal
 //      d'API), et le canal du Pilote lui vient du converge, comme sur une installation neuve.
@@ -1507,6 +1509,27 @@ async function rollbackMigration(ctx: Context, snapshot: Snapshot): Promise<void
   }
 }
 
+// Réglages de la sonde (le service peut redémarrer : Restart=always, RestartSec=5) ; les tests les raccourcissent.
+export const probeTiming = { attempts: 8, delayMs: 2_000, askMs: 5_000 };
+
+// Une vraie lecture (la liste des tickets) par la socket du Pilote de l'hôte : le service doit répondre `ok` avec
+// ses tickets. Réessayée un temps borné ; sans réponse valable, lève (la migration est défaite).
+async function probeOrchestratorSocket(): Promise<void> {
+  let last = "no answer";
+  for (let i = 0; i < probeTiming.attempts; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, probeTiming.delayMs));
+    try {
+      const reply: unknown = JSON.parse(await askSocket(pilotSocketPath(), JSON.stringify({ op: "tickets" }), { timeoutMs: probeTiming.askMs }));
+      if (typeof reply === "object" && reply !== null && (reply as { ok?: unknown }).ok === true &&
+          Array.isArray((reply as { tickets?: unknown }).tickets)) return;
+      last = "its answer to a tickets read is not a ticket list";
+    } catch (e) {
+      last = e instanceof SocketError ? `${e.why}: ${e.message}` : "its answer is not JSON";
+    }
+  }
+  throw new ForgeError(`${ORCH_SERVICE} runs in ${ORCHESTRATOR} but its socket does not answer a tickets read (${last})`);
+}
+
 // Le travail des étapes, après les vérifications. Lève à la première qui échoue, en disant laquelle.
 async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, snapshot: Snapshot, studioToken: string | null,
   setStep: (s: MigrationStep) => void): Promise<void> {
@@ -1529,6 +1552,8 @@ async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, 
   setStep("start-new");
   await startOrchestrator(ctx, cfg, name);
   if ((await orchestratorState(ctx, name)) !== "active") throw new ForgeError(`${ORCH_SERVICE} does not run in ${name}`);
+  // « active » ne prouve pas que le service lit sa base : une vraie lecture passe par la socket avant le sceau.
+  await probeOrchestratorSocket();
   // Le point de non-retour : le marqueur de provisionnement part en dernier.
   await sealOrchestrator(ctx, name);
   // Le point de non-retour est passé : la trace du retour en arrière part après lui, et son échec n'annule rien
