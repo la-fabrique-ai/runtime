@@ -106,8 +106,17 @@ export async function planTask(
   const shipped = await exists(own);
   const upstream = shipped ? own : limit;
 
+  // The task below is merged: `limit` is its old team branch, from before the merge, and the task may have been
+  // rebased on the PR's base since. What that base holds is never the task's own: it is left out of everything
+  // computed from `limit` (the merges looked for, the commits replayed, the rewrite list). Only a PR base that
+  // refExists has seen is used.
+  const mainRef = base.kind === "task" && below?.merged ? githubRef(below.prBase) : null;
+  const main = mainRef !== null && await exists(mainRef) ? mainRef : null;
+  const notMain = main === null ? [] : [`^${main}`];
+  const inMain = async (c: string) => main !== null && await isAncestorOf(ctx, root, c, main);
+
   // git cherry skips merge commits, so they are looked for on their own.
-  const merges = await git("rev-list", "--merges", tip, `^${upstream}`, `^${limit}`);
+  const merges = await git("rev-list", "--merges", tip, `^${upstream}`, `^${limit}`, ...notMain);
   if (merges) throw new ForgeError(`agent/${task} has a merge commit (${merges.split("\n")[0].slice(0, 12)}): rebase it, forge ship replays commits one by one`);
 
   const prBase = prBaseFor(base, below);
@@ -132,10 +141,10 @@ export async function planTask(
   // replaced since its delivery, a team that was not aligned). A branch below that changes this ship still
   // makes this one a rewrite.
   const grew = shipped && !below?.changes && await isAncestor(own, tip);
-  if (shipped && !grew && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase)) {
+  if (shipped && !grew && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase, inMain)) {
     // Every own commit of the task, onto the branch below as this ship leaves
     // it (the bottom: onto the merge base of its base and its tip).
-    const list = await git("rev-list", "--reverse", tip, `^${limit}`);
+    const list = await git("rev-list", "--reverse", tip, `^${limit}`, ...notMain);
     const commits = list === "" ? [] : list.split("\n");
     const onto = base.kind === "task" ? githubRef(prBase) : await git("merge-base", limit, tip);
     const ontoCommit = /^[0-9a-f]{40,64}$/.test(onto) ? onto : await resolveRef(ctx, root, onto);
@@ -155,8 +164,10 @@ export async function planTask(
   }
 
   // "+" lines: the commits that have no equivalent patch upstream yet.
-  const cherry = await git("cherry", upstream, tip, limit);
-  const commits = cherry.split("\n").filter((l) => l.startsWith("+ ")).map((l) => l.slice(2));
+  // The base's own commits are left out, "+" and "-" lines alike.
+  const cherryLines: string[] = [];
+  for (const l of (await git("cherry", upstream, tip, limit)).split("\n")) if (l !== "" && !(await inMain(l.slice(2)))) cherryLines.push(l);
+  const commits = cherryLines.filter((l) => l.startsWith("+ ")).map((l) => l.slice(2));
 
   let onto: string;
   if (base.kind === "task") {
@@ -166,7 +177,7 @@ export async function planTask(
     // merge base, unless cherry dropped a commit whose patch is already
     // upstream: replaying the others without it could conflict for no reason,
     // so they go onto the branch itself.
-    const dropped = cherry.split("\n").some((l) => l.startsWith("- "));
+    const dropped = cherryLines.some((l) => l.startsWith("- "));
     onto = shipped ? own : dropped ? limit : await git("merge-base", limit, tip);
   }
   return { task, tip, limit, commits, onto, prBase, shipped, rewrite: false, lease: null, foreign: [] };
@@ -190,6 +201,7 @@ async function needsRewrite(
   isAncestor: (a: string, b: string) => Promise<boolean>,
   forgeOwn: (c: string) => Promise<boolean>,
   mergeBase: (a: string, b: string) => Promise<string | null>,
+  inMain: (c: string) => Promise<boolean>,
 ): Promise<boolean> {
   if (p.base.kind === "task" && p.below && !p.below.merged) {
     if (p.below.changes) return true;
@@ -239,7 +251,7 @@ async function needsRewrite(
   }
   const cherry = await git("cherry", p.tip, p.own, p.limit);
   const missing: string[] = [];
-  for (const l of cherry.split("\n")) if (l.startsWith("+ ") && !(await forgeOwn(l.slice(2)))) missing.push(l.slice(2));
+  for (const l of cherry.split("\n")) if (l.startsWith("+ ") && !(await inMain(l.slice(2))) && !(await forgeOwn(l.slice(2)))) missing.push(l.slice(2));
   if (missing.length === 0) return false;
   if (p.last === null) return true;
   for (const c of missing) if (await isAncestor(c, p.last)) return true;
@@ -273,7 +285,18 @@ export async function notShipped(
   if ((await refExists(ctx, root, prBase)) &&
     (await ctx.exec(["git", "merge-base", "--is-ancestor", tip, prBase], { cwd: root })).code === 0) return 0;
   const r = await ctx.exec(["git", "cherry", upstream, tip, limit], { cwd: root });
-  return r.code === 0 ? r.stdout.split("\n").filter((l) => l.startsWith("+ ")).length : null;
+  if (r.code !== 0) return null;
+  // A task rebased on the PR's base after the one below merged: that base's commits are not the task's.
+  const main = base.kind === "task" && below?.merged && (await refExists(ctx, root, prBase)) ? prBase : null;
+  let n = 0;
+  for (const l of r.stdout.split("\n")) {
+    if (l.startsWith("+ ") && !(main !== null && await isAncestorOf(ctx, root, l.slice(2), main))) n++;
+  }
+  return n;
+}
+
+async function isAncestorOf(ctx: Context, root: string, a: string, b: string): Promise<boolean> {
+  return (await ctx.exec(["git", "merge-base", "--is-ancestor", a, b], { cwd: root })).code === 0;
 }
 
 // show-ref --verify takes the exact ref only: rev-parse --verify would, for a
