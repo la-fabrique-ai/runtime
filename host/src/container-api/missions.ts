@@ -44,6 +44,7 @@ import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/projec
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
 import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { queueNotice } from "../services/sessions/pilot-queue.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { cleanPrText, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
@@ -846,10 +847,11 @@ let pilotNotices: Promise<unknown> = Promise.resolve();
 // Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
 type PilotOutcome = { told: true } | { told: false; why: string };
 // L'attente d'un `tell` vers le Pilote (file des lignes comprise) : sous les 30 s de l'orchestrateur, qui sinon
-// reçoit une erreur de l'hôte. Passé ce délai la ligne n'est pas tapée par cet appel (la file la saute, l'envoi
-// en cours est borné par le même instant) : réponse claire « gardée », l'orchestrateur la rejoue au tick suivant.
+// reçoit une erreur de l'hôte. Passé ce délai : réponse claire `told: false` (l'orchestrateur ne rejoue pas ces
+// réveils : ils sont au mieux). Une ligne encore dans la file est gardée (pilot-queue : tapée une fois à la
+// prochaine session trouvée) ; un envoi déjà parti est borné par le même instant, sans confirmation de frappe.
 export const TELL_PILOT_MS = 20_000;
-export const TELL_KEPT = "the Pilot did not finish in time: the line is kept, not typed by this call; the orchestrator replays it";
+export const TELL_KEPT = "the Pilot did not finish in time: the line is not confirmed typed by this call (one still queued is kept and typed later, once)";
 type TellPilot = (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string>;
 function notifyPilot(ctx: Context, line: string, opts: { budgetMs?: number; tell?: TellPilot } = {}): Promise<PilotOutcome> {
   const budgetMs = opts.budgetMs ?? PILOT_OPERATION_MS;
@@ -857,7 +859,10 @@ function notifyPilot(ctx: Context, line: string, opts: { budgetMs?: number; tell
   const deadline = hostUptimeMs() + budgetMs;
   const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
     // Arrivée trop tard dans la file : rien n'est tapé, l'appelant a déjà reçu « gardée ».
-    if (hostUptimeMs() >= deadline) return { told: false, why: TELL_KEPT };
+    if (hostUptimeMs() >= deadline) {
+      queueNotice(line);
+      return { told: false, why: TELL_KEPT };
+    }
     try {
       const r = await tell(ctx, line, undefined, deadline);
       return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };

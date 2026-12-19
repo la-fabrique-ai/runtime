@@ -32,7 +32,7 @@ test("the host's wait for the Pilot is under the orchestrator's 30 s", () => {
   assert.ok(TELL_PILOT_MS < 30_000);
 });
 
-test("a Pilot that never finishes typing: the answer comes at the bound, ok and not told (kept, to replay)", async () => {
+test("a Pilot that never finishes typing: the answer comes at the bound, ok and not told", async () => {
   const { reply, ms, entries } = await ask(() => new Promise((_, no) => setTimeout(() => no(new PilotRefusal("pilot_send_timeout")), 300)), 80);
   assert.equal((reply as unknown as { ok: boolean }).ok, true);
   assert.equal((reply as unknown as { told: boolean }).told, false);
