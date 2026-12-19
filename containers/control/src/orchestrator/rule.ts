@@ -1,5 +1,6 @@
 // La règle de l'orchestrateur : quelle sous-tâche lancer, sur quelle base.
 // Fonctions pures, sans entrée-sortie.
+import { urgency, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { live, stackOf, type Request, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
 import { isBriefChange } from "./brief-change.ts";
 import type { StackBranch } from "../../../../shared/src/container-api/missions.ts";
@@ -168,12 +169,16 @@ export function stacksToWatch(
   return qaCandidates(tickets);
 }
 
-// L'ordre de distribution : la priorité 1 à 4, puis 0 (aucune) ; à priorité
+// L'ordre de distribution : la priorité (effective) 1 à 4, puis 0 (aucune) ; à priorité
 // égale, un ticket renvoyé de la revue (`reviewed`) avant un jamais revu ; puis
 // l'ordre d'entrée, celui du numéro. Le tri est stable. La règle « finir avant
 // de commencer » n'est pas ici : la QA est distribuée avant les sous-tâches.
-export function byPriority<T extends { ticket: Ticket }>(items: T[], reviewed: Set<string>): T[] {
-  const key = (t: Ticket): number => (t.priority === 0 ? 5 : t.priority);
+// `effective` (T-79) : la priorité effective de chaque ticket (shared/src/ticket/effective-priority.ts),
+// celle qu'un ticket attendu tient de ceux qui l'attendent ; sans elle, la priorité propre.
+export function byPriority<T extends { ticket: Ticket }>(
+  items: T[], reviewed: Set<string>, effective: Map<string, EffectivePriority> = new Map(),
+): T[] {
+  const key = (t: Ticket): number => urgency(effective.get(t.id)?.priority ?? t.priority);
   return [...items].sort((a, b) =>
     key(a.ticket) - key(b.ticket) || Number(reviewed.has(b.ticket.id)) - Number(reviewed.has(a.ticket.id)));
 }

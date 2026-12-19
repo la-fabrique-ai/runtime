@@ -4171,3 +4171,61 @@ test("T-55.2: a ticket base error after the release is no failed release, and ne
   assert.ok(r.problems.some((p) => p.code === "base-error"), JSON.stringify(r.problems));
   assert.ok(!r.problems.some((p) => p.text.includes("copy of its commits")));
 });
+
+// T-79 : la priorité effective ordonne la distribution (règle 3, les transitions).
+// T-1 et T-2 : même priorité propre (4), T-1 d'abord par l'ordre d'entrée ; T-3 (priorité 1) attend T-2.
+let effectiveDir = "";
+async function effectiveBase(): Promise<Connector> {
+  effectiveDir = mkdtempSync(join(tmpdir(), "forge-tick-"));
+  const tickets = openMarkdownBase(effectiveDir);
+  for (const priority of [4, 4, 1] as const) {
+    const t = await tickets.createTicket({ title: `p${priority}`, description: "d", priority, repositories: [{ name: "web", base: "main" }] });
+    await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+    if (t.id !== "T-3") await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  }
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: ["T-2"] });
+  return tickets;
+}
+const firstOf = async (tickets: Connector, extra: object = {}) => {
+  const r = await turn({ tickets, host: new FakeHost(["a"]), cursor: memCursor(), ...extra });
+  return { assigned: assignedTo(r), texts: texts(r) };
+};
+
+test("a ticket waited for by a more urgent ticket goes before one of the same own priority", async () => {
+  const tickets = await effectiveBase();
+  assert.deepEqual((await firstOf(tickets)).assigned, ["T-2.1"]);
+});
+
+test("the effective priority falls when the wait is lifted", async () => {
+  const tickets = await effectiveBase();
+  await tickets.setTicketDependsOn!({ id: "T-3", dependsOn: [] });
+  assert.deepEqual((await firstOf(tickets)).assigned, ["T-1.1"]);
+});
+
+test("the effective priority falls when the waiter is done", async () => {
+  const tickets = await effectiveBase();
+  await tickets.setTicketStatus({ id: "T-3", status: "done" });
+  assert.deepEqual((await firstOf(tickets)).assigned, ["T-1.1"]);
+});
+
+test("a chain of two waits carries the priority down to the last ticket waited for", async () => {
+  const tickets = await effectiveBase();
+  // T-4 (priorité 4) attend T-1 ; T-2 attend T-4 : T-3 → T-2 → T-4 → T-1 ; T-1 tient P1 par la chaîne.
+  const t = await tickets.createTicket({ title: "chain", description: "d", priority: 4, repositories: [{ name: "web", base: "main" }] });
+  await tickets.setTicketStatus({ id: t.id, status: "dev" });
+  await tickets.setTicketDependsOn!({ id: "T-2", dependsOn: [t.id] });
+  await tickets.setTicketDependsOn!({ id: t.id, dependsOn: ["T-1"] });
+  await tickets.createSubtask({ ticket: t.id, repository: "web", position: 1, rank: 1, kind: "implementation", title: "A sub-task", text: "s" });
+  // T-1 passe avant T-2 (retenu) et T-4 (retenu) : c'est lui qui part.
+  assert.deepEqual((await firstOf(tickets)).assigned, ["T-1.1"]);
+});
+
+test("a loop of waits does not block the turn and is said as a problem", async () => {
+  const tickets = await effectiveBase();
+  // Écrit à la main (le canal le refuse) : T-2 attend T-3, qui attend T-2.
+  const file = join(effectiveDir, "T-2", "ticket.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^(priority:.*)$/m, "$1\ndepends-on: T-3"));
+  const r = await firstOf(tickets);
+  assert.equal(r.assigned.length, 1);
+  assert.ok(r.texts.some((x) => x.includes("loop") && x.includes("T-2") && x.includes("T-3")));
+});
