@@ -458,3 +458,62 @@ test("a first live branch above a branch merged by a merge commit, whose team ba
   await assert.rejects(plan("b", onLow, underMerged), (e: unknown) =>
     e instanceof ForgeError && e.message.includes("cannot tell whether the team replaced it"));
 });
+
+// T-104 (règles 4 et 6) : le bas de la pile est fusionné dans main (commit de fusion), d'autres fusions
+// arrivent ensuite sur main, et le reste de la pile est replacé sur cette main. Les commits et les fusions de
+// main ne sont pas ceux de la sous-tâche : seuls ses commits propres sont rejoués, sans refus.
+function mainMergesMore() {
+  for (const n of ["x", "y"]) {
+    git(layout.container, "checkout", "-q", "-b", `side-${n}`, "main");
+    layout.commit(layout.container, `side-${n}`, `${n}.txt`);
+    git(layout.container, "checkout", "-q", "main");
+    git(layout.container, "merge", "-q", "--no-ff", "-m", `merge ${n}`, `side-${n}`);
+  }
+  git(layout.container, "push", "-q", layout.github, "main");
+}
+function rebaseOnMain(branch: string, oldBelow: string) {
+  git(layout.container, "rebase", "-q", "--onto", "main", oldBelow, branch);
+  git(layout.container, "checkout", "-q", "main");
+}
+
+test("above a merged bottom, replaced on a main that merged more, only the task's own commits are replayed", async () => {
+  layout.commit(layout.container, "agent/l", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/l");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  const oldL = git(layout.container, "rev-parse", "agent/l");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "merge l", "agent/l");
+  mainMergesMore();
+  rebaseOnMain("agent/b", oldL);
+  const p = await plan("b", onLow, underMerged);
+  assert.deepEqual([p.shipped, p.rewrite, subjects(p.commits)], [false, false, ["add b.txt"]]);
+  assert.equal(p.onto, "refs/remotes/origin/main");
+});
+
+test("the same, delivered before (re-ship): only the task's own commits, no refusal", async () => {
+  liveAboveMergeCommit();
+  const oldL = git(layout.container, "rev-parse", "agent/l");
+  mainMergesMore();
+  rebaseOnMain("agent/b", oldL);
+  const p = await plan("b", onLow, underMerged);
+  assert.equal(p.shipped, true);
+  assert.deepEqual(subjects(p.commits), ["add b.txt"]);
+  assert.equal(p.commits.length, 1);
+});
+
+test("above a merged bottom on a moved main, a merge commit of the task itself is still refused", async () => {
+  layout.commit(layout.container, "agent/l", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/l");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  const oldL = git(layout.container, "rev-parse", "agent/l");
+  git(layout.container, "checkout", "-q", "main");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "merge l", "agent/l");
+  mainMergesMore();
+  rebaseOnMain("agent/b", oldL);
+  git(layout.container, "checkout", "-q", "-b", "own-side", "agent/b");
+  layout.commit(layout.container, "own-side", "o.txt");
+  git(layout.container, "checkout", "-q", "agent/b");
+  git(layout.container, "merge", "-q", "--no-ff", "-m", "own merge", "own-side");
+  git(layout.container, "checkout", "-q", "main");
+  await assert.rejects(plan("b", onLow, underMerged), (e: unknown) => e instanceof ForgeError && /merge commit/.test(e.message));
+});
