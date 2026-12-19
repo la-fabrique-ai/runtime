@@ -1,8 +1,8 @@
 # containers/control
 
 - **What it does:** the control role: the orchestrator, the ticket base, the Pilot's prompt, and
-  the two clients the host runs in the control.
-- **Where it runs:** in `agent-control`. The host copies the code under `/opt/forge`, at the
+  the clients the host runs for it.
+- **Where it runs:** in `agent-orchestrator` (the control, `agent-control`, keeps the Pilot only). The host copies the code under `/opt/forge`, at the
   repository's paths, without `node_modules` (`CONTROL_SOURCES` in
   `host/src/services/project/provision.ts`); the image's Node runs it.
 - **What it may import:** `node:*`, `shared/src/studio-http.ts`, `shared/src/container-api/` and

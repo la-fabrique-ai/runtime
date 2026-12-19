@@ -165,7 +165,9 @@ one of those places, it is said in the report and a human reviews it.
     side, in a folder only the forge user opens and that no device mounts, so
     the container can neither replace nor move them: `human.sock` (the human's
     gestures; no other container has it) and `pilot.sock` (relayed by the host
-    into the control container, where the Pilot's `forge-team` speaks to it).
+    into the control container, where the Pilot's `forge-team` speaks to it; the host's
+    own reads go through it too, with the verbs of the Pilot's channel, so a read never
+    opens a gesture).
     What comes back from the container is text: bounded (8 MiB), read as JSON,
     checked against the shape the read expects, each request on its own
     connection with its own delay, so an orchestrator that does not answer holds

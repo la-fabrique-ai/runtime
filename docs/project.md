@@ -142,8 +142,10 @@ put two clients' repositories in the same project. Give the executors a
 `memory`, and the control container one (`control.memory`): without them, each
 container gets the profile's 75% of the host's memory, and a few of those add
 up to more than the host has. These 2 × 2 GiB, plus the control container's
-2 GiB and the orchestrator's container's 1 GiB (fixed), are what `forge team converge` adds up, and it warns when they exceed
-the host's memory minus what the host keeps for itself (640 MiB by default).
+2 GiB, are what `forge team converge` adds up, and it warns when they exceed
+the host's memory minus what the host keeps for itself (640 MiB by default). The
+orchestrator's container has a fixed limit of 1 GiB, outside that sum: it counts as any other running
+container of the host (it weighs about 70 MiB at rest).
 
 A project also has a preview container, `agent-preview`, built at the first
 preview: the launch list runs there instead of on your machine
@@ -316,7 +318,7 @@ organisation: the command refuses one of another organisation, since the
 tasks already imported are out of its reach. To move the project to another
 organisation, disconnect first, then connect again.
 
-When `project.tickets.studio` names an organisation, the control checks the
+When `project.tickets.studio` names an organisation, the orchestrator checks the
 token against it (`GET /api/v1/me`) before the bridge sends anything with it.
 A token of another organisation sends nothing: `forge tickets` reports that it
 belongs to another organisation, and you reconnect with a token of the right
@@ -325,7 +327,7 @@ a token for which the Studio names no organisation sends nothing either, and
 `forge tickets` reports it. A bridge without `organisation` (connected to a
 Studio from before organisations, or by an older forge) is not checked; run
 `forge connect studio` again to record it. To disable the bridge, run it again and choose
-disconnect: this removes the `studio` member, the token file and the control
+disconnect: this removes the `studio` member, the token file and the orchestrator's
 container's credential.
 
 #### Set it up by hand
