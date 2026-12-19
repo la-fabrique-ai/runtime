@@ -21,6 +21,7 @@ const previewEnv = () => import("./preview-env.ts");
 const launch = () => import("./launch.ts");
 const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
+const contributor = () => import("./contributor.ts");
 const expiresAt = async (deadline: number) =>
   (await import("../services/sessions/pilot-deadline.ts")).hostUptimeMs() + (deadline - Date.now()) - 5_000;
 
@@ -72,4 +73,11 @@ export const HANDLERS: Handlers = {
   // Les variables d'environnement de la prévisualisation d'un dépôt (des valeurs de test, chez l'hôte).
   "preview-env.read": async (_ctx, p, params) => (await previewEnv()).readPreviewEnvVerb(p, params),
   "preview-env.write": async (_ctx, p, params) => (await previewEnv()).writePreviewEnvVerb(p, params),
+  // Le parcours du mode contributeur : où il en est, le lien, la clé, « prêt ? », le réglage d'un dépôt, le retrait.
+  "contributor.state": async (ctx, p) => (await contributor()).contributorState(ctx, p),
+  "contributor.link": async (_ctx, _p, params) => (await contributor()).contributorLink(params),
+  "contributor.key": async (ctx, _p, params) => (await contributor()).contributorKey(ctx, params),
+  "contributor.check": async (ctx, _p, params) => (await contributor()).contributorCheck(ctx, params),
+  "contributor.set": async (ctx, p, params) => (await contributor()).contributorSet(ctx, p, params),
+  "contributor.remove": async (ctx) => (await contributor()).contributorRemove(ctx),
 };
