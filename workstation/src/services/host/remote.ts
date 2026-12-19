@@ -156,12 +156,12 @@ export const TEAM_USAGE = `Usage: forge team up [--host <name>]
        forge team resume <executor> [--host <name>]   (starts it again, its agent back in its conversation)
        forge team abandon <executor> <branch> [--repository <name>] [--host <name>]   (drop a clone's branch the team mirror does not have; says what, asks first)
        forge team remove <executor> [--host <name>]   (an executor left after their number went down; asks first)
-       forge team status [--json] [--host <name>]
+       forge team status [--json | --watch] [--host <name>]
        forge team sync <repository> [--host <name>]
        forge team summary --json   (every installed host's executors, one line of JSON: read by the Herdr App bar)`;
 
 export type TeamLaptopOptions = {
-  host?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>;
+  host?: string; json?: boolean; quick?: boolean; watch?: boolean; stop?: AbortSignal; tty?: boolean; repository?: string; base?: string; stdin?: () => Promise<string>;
 };
 
 // The host command's own output and status, as they are.
