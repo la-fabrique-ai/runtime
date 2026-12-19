@@ -886,7 +886,7 @@ request is still validated and authorised as before.
 
 ```json
 {"protocol": 1, "commit": "1a2b3c4d5e6f", "verbs": ["hello", "status", "tickets.list"],
- "capabilities": ["studio.write"], "commitDate": "2026-12-17T09:30:00+01:00"}
+ "capabilities": ["orchestrator.socket", "studio.write"], "commitDate": "2026-12-17T09:30:00+01:00"}
 ```
 
 - `capabilities`: short, stable names (`domain.subject`, lower case), one for
@@ -1004,8 +1004,9 @@ should not ask more often than every few seconds.
 
 A call costs the same few steps each time: the SSH channel on the alias's shared connection, the shell of the host,
 the launcher (`shared/launcher.sh`: the Node check, the dependencies check), Node running `forge-host`, loading
-its modules, and, for a verb that asks the orchestrator, `incus exec` into the control container, then the
-reserved channel's client. One thing shortens it on the host, not visible to a client:
+its modules, and, for a verb that asks the orchestrator, either a connection to its socket (a host with the
+orchestrator's container, [below](#the-orchestrators-socket-orchestratorsocket)) or, on a host not yet migrated,
+`incus exec` into the control container, then the reserved channel's client. One thing shortens it on the host, not visible to a client:
 
 - the launcher keeps Node's compile cache for `forge-host` (`$XDG_CACHE_HOME/agent-forge/node-compile`, or
   `~/.cache/agent-forge/node-compile`, mode 0700, the user's own; a directory it cannot make costs only the cache),
@@ -1042,6 +1043,27 @@ session counts as one channel of the shared connection (`MaxSessions`), where si
 A session kept open across `forge update --host` still runs the old program: an answer of it that says `unknown-verb` or
 `version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
 and sends the read again as a request of its own, which starts the new program. Only that answer counts.
+
+### The orchestrator's socket (`orchestrator.socket`)
+
+On a host that has the orchestrator's container (`agent-orchestrator`), `forge-host` reads the tickets and sends
+the human's gestures straight to the orchestrator's sockets, which the host holds in a folder only the forge user
+opens (`human.sock` for the gestures, `pilot.sock` for the reads): no `incus list`, no `incus exec`, no `forge-team`,
+no Node per read. What the container answers stays a text:
+
+- one connection and one line per request; the answer is bounded (8 MiB, longer is refused as `control-unreachable`),
+  read as JSON and checked against the shape the read expects (a ticket without its `subtasks`, a list without its
+  `problems`, is refused the same way); nothing else of the answer leaves the host;
+- each request has its own delay (15 s): an orchestrator that does not answer fails that request with
+  `control-unreachable` and holds neither the host nor the other requests (each is its own connection). A connection
+  closed without a line says so and does not retry: the request may have been carried out;
+- a refusal keeps its `code` and its `current`, as before.
+
+A host without the container (installed before it, not yet updated by `forge team up`) has no socket file: it reads the
+control by `forge-team` as it always did. The protocol does not change, so a new console works with an old host and an old
+console with a new host; the host says `orchestrator.socket` in `hello`, a capability that describes this path and
+authorizes nothing. `forge update` closes the console's open sessions (a session keeps the code it started with) and
+the console opens a new one by itself.
 
 ## The reading budget
 

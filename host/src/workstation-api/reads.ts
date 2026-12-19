@@ -177,7 +177,7 @@ export async function readStatus(ctx: Context, p: ProjectConfig): Promise<Result
 export async function readTickets(ctx: Context, p: ProjectConfig, params: Params<"tickets.list">): Promise<Result<"tickets.list">> {
   const raw = params.statuses ?? [];
   const statuses = raw.length > 0 ? raw : TICKET_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
-  const r = await readControl(ctx, ["forge-team", "tickets", ...statuses, "--json", "--full"]);
+  const r = await readControl(ctx, { op: "tickets", ...(statuses.length > 0 ? { status: statuses } : {}) });
   const { tickets, problems } = r as { tickets: Record<string, unknown>[]; problems: string[] };
   // Une seule commande git par miroir répond pour tous les tickets, au lieu d'un `git rev-parse` par ticket.
   const wanted = tickets.map(({ stack, rebasing }) => baseWanted(p, stack, rebasing === true));
@@ -263,8 +263,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const id = params.id;
   // Les deux lectures du contrôle ne s'ordonnent pas : elles partent ensemble.
   const [t, m] = await Promise.all([
-    readControl(ctx, ["forge-team", "ticket", id, "--json"]),
-    readControl(ctx, ["forge-team", "mission", id, "--json"]),
+    readControl(ctx, { op: "ticket", id }),
+    readControl(ctx, { op: "mission", id }),
   ]);
   const reply = t as {
     ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null; version?: number }[];
@@ -348,7 +348,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
 // Le titre d'un ticket, ou null s'il ne se lit pas (supprimé, contrôle injoignable) : un titre manquant ne fait pas échouer la lecture.
 async function titleOf(ctx: Context, id: string): Promise<string | null> {
   try {
-    const t = (await readControl(ctx, ["forge-team", "ticket", id, "--json"])) as { ticket?: { title?: unknown } };
+    const t = (await readControl(ctx, { op: "ticket", id })) as { ticket?: { title?: unknown } };
     return typeof t.ticket?.title === "string" ? t.ticket.title : null;
   } catch {
     return null;
@@ -358,7 +358,7 @@ async function titleOf(ctx: Context, id: string): Promise<string | null> {
 // `ticket.revision` : une version entière (lot 4, §7).
 export async function readRevision(ctx: Context, params: Params<"ticket.revision">): Promise<Result<"ticket.revision">> {
   const { id, file, revision } = params;
-  const t = await readControl(ctx, ["forge-team", "ticket", id, "--json"]);
+  const t = await readControl(ctx, { op: "ticket", id });
   const v = ((t as { revisions?: Revision[] }).revisions ?? []).find((r) => r.file === file && r.revision === revision);
   if (v === undefined) throw new RpcError("not-found", `${id} has no ${file} revision ${revision}`);
   return v as Result<"ticket.revision">;
