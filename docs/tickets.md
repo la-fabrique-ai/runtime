@@ -658,9 +658,14 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   with your own git signing configuration, in a temporary worktree (your
   checkout is never touched, and no git hook runs there: the tree is the
   agent's); each branch is replayed on the signed tip of the one below. Only
-  then does it push each `agent/<sub-task>`. A signing failure leaves nothing
-  pushed, and the message says so; a push that stops says which branches left
-  and which did not, and running the command again resumes there;
+  then does it push every `agent/<sub-task>`, and only after the last push does
+  it open or update the pull requests and link them: signed, pushed, pull
+  requests, in that order. A signing failure leaves nothing pushed, and the
+  message says so; a push that stops says which branches left and which did
+  not, opens no pull request, and running the command again pushes only the
+  rest; a stop while opening the pull requests says which have one, and running
+  again signs and pushes nothing. A branch already on GitHub as the team's is
+  not touched, and the command says so;
 - shows the text of each pull request before anything is signed. When the team
   proposed a title and body for a pull request (`forge ticket` shows them), you
   choose to publish that text, **edit it** (in `$VISUAL` or `$EDITOR`, the
