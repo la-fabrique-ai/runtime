@@ -96,9 +96,14 @@ const BLOCKED = "Ask the spec-reader sub-agent one precise question first: it re
   "then run: forge-team ask (the question on stdin; --recommended-file <file> for the answer you would give). " +
   "Your work goes back, this container is released, and the sub-task resumes later with the human's answer.";
 
+// La ligne d'une mission reprise ; `error` : la session s'était arrêtée sur une erreur de l'agent (T-78).
+const resumeLine = (resumed: true | "error"): string => resumed === "error"
+  ? "This mission resumes after an error: your session stopped on an error (connection lost, overload or rate limit), not because you finished. Your branch already holds the earlier work: read git log, then continue."
+  : "This mission resumes: your branch already holds the earlier work.";
+
 export function devInstruction(
   c: Candidate,
-  resumed: boolean,
+  resumed: boolean | "error",
   extra: { answered: Request[]; files: MissionFiles; briefs?: string[] },
 ): string {
   const { ticket, subtask } = c;
@@ -109,7 +114,7 @@ export function devInstruction(
   const render = ({ title, description, text }: Parts): string =>
     [
       `[forge] mission dev ${subtask.id} (ticket ${ticket.id})`,
-      ...(resumed ? ["This mission resumes: your branch already holds the earlier work."] : []),
+      ...(resumed ? [resumeLine(resumed)] : []),
       "",
       "## Ticket",
       title,
@@ -150,7 +155,7 @@ export function devInstruction(
 // `resumed` : une mission de rebase perdue en route, relancée ; `answered` : les
 // réponses déjà données à la sous-tâche (celle d'un rebase arrêté par une
 // question comprise).
-export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean, answered: Request[] = [], briefs: string[] = []): string {
+export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean | "error", answered: Request[] = [], briefs: string[] = []): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(answered);
@@ -162,7 +167,7 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
   const render = ({ text }: Parts): string =>
     [
       `[forge] mission rebase ${subtask.id} (ticket ${ticket.id})`,
-      ...(resumed ? ["This mission resumes: your branch already holds the earlier work."] : []),
+      ...(resumed ? [resumeLine(resumed)] : []),
       "The branch below yours changed. Replay your sub-task's own commits onto it, and change nothing else.",
       "",
       "## Sub-task",

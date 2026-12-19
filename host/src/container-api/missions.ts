@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBuiltOn, setClean } from "../services/git/branch-records.ts";
-import { clearMessages, hcArgv, sessionState, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
+import { clearMessages, hcArgv, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
@@ -1844,7 +1844,10 @@ function agentListed(stdout: string): boolean | null {
 
 async function executorSession(ctx: Context, p: ProjectConfig, name: string, running: boolean, holds: boolean): Promise<SessionState> {
   if (!running) return "unknown";
-  let state = await sessionState(ctx, name, { timeoutMs: STATUS_MS });
+  const info = await sessionInfo(ctx, name, STATUS_MS);
+  let state = info.state;
+  // Une session arrêtée sur une erreur de l'agent (T-78) : l'orchestrateur la relance, puis la libère.
+  if (info.errored && holds) return "error";
   if (state === "none") {
     const ls = await ctx.exec(hcArgv(name, ["ls"]), { timeoutMs: STATUS_MS, maxOutputBytes: INSTANCE_OUTPUT_MAX });
     if (ls.timedOut || ls.code !== 0) return "unknown";

@@ -309,9 +309,15 @@ async function releaseRun(tickets: Connector, host: HostApi, report: TickReport,
 // d'attentes oubliées.
 export function clearWaits(
   refusals: Map<string, number>, why: Map<string, Problem>, ticket: string, restarts: Map<string, number> = new Map(),
-  unreturned: Map<string, Unreturned> = new Map(),
+  unreturned: Map<string, Unreturned> = new Map(), errors: Map<string, ErrorRun> = new Map(),
 ): number {
   let n = 0;
+  for (const key of [...errors.keys()]) {
+    if (key === `${ticket} qa` || key.startsWith(`${ticket}.`)) {
+      errors.delete(key);
+      n += 1;
+    }
+  }
   for (const key of [...unreturned.keys()]) {
     if (key === `${ticket} qa` || key.startsWith(`${ticket}.`)) {
       unreturned.delete(key);
@@ -379,12 +385,25 @@ export type Unreturned = { since: number | null; nudgedAt: number | null; handov
 // son délai) avant que forge cesse de les retenter et le dise (T-55) : `release publish` copie les commits.
 export const MAX_RELEASE_FAILURES = 3;
 
+// Une session arrêtée sur une erreur de l'agent (T-78) : état `error` de hc (structuré, jamais un texte
+// de l'écran ; la cause n'est pas lue, c'est la borne qui rend la relance sûre). Une mission de
+// développement ou de replacement est relancée sur le même exécuteur, par la reprise de `recover`, avec
+// une ligne qui dit la reprise après une erreur : au plus MAX_ERROR_RETRIES fois, la n-ième après
+// ERROR_RETRY_DELAYS_MS[n-1] d'erreur (espacées et croissantes : jamais une relance qui aggrave une
+// surcharge). Une erreur de plus, ou une QA (aucun travail à reprendre) après le premier délai, libère
+// la mission par le chemin de `agent-silent`. Jamais pour un exécuteur en pause (sa session est `paused`).
+// En mémoire, comme `restarts` : un redémarrage de l'orchestrateur l'oublie ; le compte vit tant que
+// l'exécuteur tient la mission.
+export const ERROR_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 10 * 60_000];
+export const MAX_ERROR_RETRIES = ERROR_RETRY_DELAYS_MS.length;
+export type ErrorRun = { since: number | null; retries: number };
+
 // `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
 // mission n'en porte.
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>;
+  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
   prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
@@ -580,6 +599,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const restarts = d.restarts ?? new Map<string, number>();
   const working = d.working ?? new Map<string, number>();
   const unreturned = d.unreturned ?? new Map<string, Unreturned>();
+  const errors = d.errors ?? new Map<string, ErrorRun>();
   const qaStopping = d.qaStopping ?? new Map<string, number>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
   const now = d.now ?? Date.now;
@@ -769,8 +789,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
   const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
+  for (const key of [...errors.keys()]) if (!executors.some((e) => e.mission && (e.mission.kind === "qa" ? `${e.mission.ticket} qa` : e.mission.subtask) === key)) errors.delete(key);
+  await retryErrored(tickets, host, executors, picture, waiting, unreadable, failed, report, d.briefs ?? null, errors, now());
   watchSessions(executors, silent, working, now(), report);
-  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, now(), report);
+  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, errors, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -1112,13 +1134,56 @@ function watchSessions(
   for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
 }
 
+// Les missions dont la session s'est arrêtée sur une erreur (état `error`, T-78) : relancées sur le
+// même exécuteur, par la reprise de `recover`, avec la ligne « reprise après une erreur ». Voir
+// ERROR_RETRY_DELAYS_MS. Une session qui n'est plus en erreur efface l'instant de départ (le compte
+// des relances reste tant que la mission est tenue). Une relance faite, ou une erreur de trop, se
+// dit par un problème `agent-silent` ; la libération, après la dernière relance, est celle de
+// `watchUnreturned`. Une session en pause (`paused`) n'est jamais `error` : rien ici ne la touche.
+async function retryErrored(
+  tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
+  unreadable: Set<string>, failed: Failed, report: TickReport, store: string | null, errors: Map<string, ErrorRun>, t: number,
+): Promise<void> {
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m) continue;
+    const qa = m.kind === "qa";
+    const key = qa ? `${m.ticket} qa` : m.subtask;
+    if (ex.session !== "error") {
+      const run = errors.get(key);
+      if (run) run.since = null;
+      continue;
+    }
+    // Un ticket qui attend l'humain garde sa mission tenue : rien ne se relance sous une question.
+    if (waiting.has(m.ticket)) continue;
+    const run = errors.get(key) ?? { since: null, retries: 0 };
+    errors.set(key, run);
+    run.since ??= t;
+    // Une QA n'a rien à reprendre : `watchUnreturned` la libère après le premier délai, le ticket la relance.
+    if (qa || run.retries >= MAX_ERROR_RETRIES) continue;
+    const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
+    const wait = ERROR_RETRY_DELAYS_MS[run.retries]!;
+    if (t - run.since < wait) {
+      report.problems.push(errorProblem(m.ticket, m.subtask, `${where}: the agent's session stopped on an error since ${new Date(run.since).toISOString()}; ` +
+        `${run.retries} of ${MAX_ERROR_RETRIES} relaunches made, the next after ${wait / 60_000} minutes of error`));
+      continue;
+    }
+    if (await recover(tickets, host, ex, m, picture, unreadable, failed, report, store, new Map(), true)) {
+      run.retries += 1;
+      run.since = null;
+    }
+  }
+}
+
+const errorProblem = (ticket: string, subtask: string | null, text: string): Problem => ({ ticket, subtask, code: "agent-silent", retryAt: null, text });
+
 // Les missions dont le tour est fini sans qu'elles soient rendues (T-48), de développement, de
 // replacement ou de QA (T-55). Voir UNRETURNED_GRACE_MS. Une session qui a quitté (`exited`,
 // `lost`) n'est pas ici : `recover` la reprend, au plus MAX_RESTARTS fois, puis `agent-crashing`
 // la dit. Le compte d'une QA est celui de son ticket (`<ticket> qa`, la clé de `refusals`).
 async function watchUnreturned(
   tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
-  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, t: number, report: TickReport,
+  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, errors: Map<string, ErrorRun>, t: number, report: TickReport,
 ): Promise<void> {
   const holding = new Set<string>();
   for (const ex of executors) {
@@ -1138,15 +1203,20 @@ async function watchUnreturned(
     holding.add(key);
     const u = unreturned.get(key) ?? { since: null, nudgedAt: null, handovers: 0, failures: 0 };
     unreturned.set(key, u);
-    if (ex.session !== "done" && ex.session !== "idle") {
+    // Une session en erreur (T-78) : relancée par `retryErrored` ; ici seulement quand les relances sont
+    // faites (ou, pour une QA, après le premier délai), par le même retrait que le tour fini sans rendre.
+    const run = errors.get(key);
+    const errored = ex.session === "error" && run?.since != null &&
+      (qa ? t - run.since >= ERROR_RETRY_DELAYS_MS[0]! : run.retries >= MAX_ERROR_RETRIES);
+    if (!errored && ex.session !== "done" && ex.session !== "idle") {
       u.since = null;
       u.failures = 0;
       continue;
     }
-    u.since ??= t;
+    if (!errored) u.since ??= t;
     const where = `${m.ticket}: ${label} on ${ex.name}`;
-    if (u.nudgedAt === null) {
-      if (t - u.since < UNRETURNED_GRACE_MS) continue;
+    if (!errored && u.nudgedAt === null) {
+      if (t - u.since! < UNRETURNED_GRACE_MS) continue;
       try {
         // Une ligne non tapée n'est pas une relance : on réessaie au tour suivant, et la mission
         // n'est jamais retirée « sans réponse » sans qu'une relance ait été faite.
@@ -1160,6 +1230,7 @@ async function watchUnreturned(
       if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
+    const sinceMs = errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
     // Le retrait refusé ou resté sans réponse MAX_RELEASE_FAILURES fois de suite : la mission reste tenue,
     // forge ne le retente plus (la copie du travail n'aboutit pas : une main doit le lire), et le dit.
     if (u.failures >= MAX_RELEASE_FAILURES) {
@@ -1170,14 +1241,16 @@ async function watchUnreturned(
       });
       continue;
     }
-    if (t - Math.max(u.nudgedAt, u.since) < UNRETURNED_AFTER_MS) {
+    if (!errored && t - Math.max(u.nudgedAt!, u.since!) < UNRETURNED_AFTER_MS) {
       report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
     // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
-    const since = new Date(Math.min(u.since, u.nudgedAt)).toISOString();
+    const since = new Date(sinceMs).toISOString();
     const first = u.handovers === 0;
-    const facts = `the agent's turn on ${ex.name} ended without handing in ${label} (since ${since}) and forge's one reminder got no answer`;
+    const facts = errored
+      ? `the agent's session on ${ex.name} stopped on an error (since ${since}) and ${qa ? "a QA is not relaunched" : `${run!.retries} of ${MAX_ERROR_RETRIES} relaunches did not bring it back`}`
+      : `the agent's turn on ${ex.name} ended without handing in ${label} (since ${since}) and forge's one reminder got no answer`;
     try {
       // La libération d'abord : refusée (la copie du travail commité a échoué), la mission reste tenue
       // et aucune note « released » n'est écrite à chaque tour. Une QA ne commite rien : rien à copier.
@@ -1201,6 +1274,7 @@ async function watchUnreturned(
       say(report, codeOf(e), `${where}: the mission is released, but the note could not be written: ${message(e)}`);
     }
     ex.mission = null;
+    errors.delete(key);
     u.handovers += 1;
     u.failures = 0;
     u.since = null;
@@ -1716,9 +1790,10 @@ async function recover(
   report: TickReport,
   store: string | null,
   restarts: Map<string, number>,
-): Promise<void> {
+  afterError = false,
+): Promise<boolean> {
   // Ticket illisible : déjà signalé, on ne touche à rien.
-  if (unreadable.has(held.ticket)) return;
+  if (unreadable.has(held.ticket)) return false;
   const entry = picture.find((p) => p.ticket.id === held.ticket);
   if (held.kind === "qa") {
     // Une QA perdue est libérée ; tant que son ticket est en `qa`, l'étape de
@@ -1727,14 +1802,14 @@ async function recover(
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     if (entry?.ticket.status !== "qa") say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
-    return;
+    return false;
   }
   const s = entry?.subtasks.find((x) => x.id === held.subtask);
   if (!entry || !s || s.status === "done") {
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     say(report, "notice", `${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
-    return;
+    return false;
   }
   let base: string;
   let branch: string;
@@ -1744,15 +1819,16 @@ async function recover(
   } catch (e) {
     if (!(e instanceof RuleError)) throw e;
     say(report, "ticket-invalid", `${held.ticket}: ${e.message}`);
-    return;
+    return false;
   }
   const count = restarts.get(s.id) ?? 0;
-  if (count >= MAX_RESTARTS) {
+  // Une relance après une erreur a sa borne (ErrorRun), pas celle des sessions qui quittent.
+  if (!afterError && count >= MAX_RESTARTS) {
     report.problems.push({
       ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
       text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then open ${held.ticket} in forge and choose Retry what is stuck`,
     });
-    return;
+    return false;
   }
   const kind = held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev";
   const same = held.kind === kind && held.repository === s.repository && held.base === base && held.branch === branch;
@@ -1765,11 +1841,13 @@ async function recover(
   // lancement, la mission reste tenue et sa sous-tâche `in-dev` ; une session
   // qui ne démarre pas fait retirer la clé par l'hôte : l'exécuteur ne tient
   // plus rien, et le tour suivant remet la sous-tâche `ready`.
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, true, failed, report, store, same)) {
-    restarts.set(s.id, count + 1);
+  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, afterError ? "error" : true, failed, report, store, same)) {
+    if (!afterError) restarts.set(s.id, count + 1);
     ex.mission = { ...held, kind, base, branch };
     report.recovered.push(s.id);
+    return true;
   }
+  return false;
 }
 
 // Met la sous-tâche `in-dev` puis l'assigne ; si l'hôte refuse, elle revient
@@ -1783,7 +1861,7 @@ async function launch(
   host: HostApi,
   to: string,
   c: Candidate,
-  resumed: boolean,
+  resumed: boolean | "error",
   failed: Failed,
   report: TickReport,
   store: string | null,
@@ -1806,7 +1884,7 @@ async function launch(
     // branche porte le travail d'avant, la mission dev reprend. Un rebase
     // arrêté par une question a été abandonné : il repart de zéro.
     // Une demande de brief changé n'a rendu aucun travail : elle ne fait pas une reprise.
-    if (requests.some((r) => !isBriefChange(r)) && c.kind === "dev") resumed = true;
+    if (requests.some((r) => !isBriefChange(r)) && c.kind === "dev") resumed = resumed || true;
     let instruction: string;
     if (c.kind === "rebase") {
       // Le commit sur lequel la branche était posée, que l'hôte a retenu.

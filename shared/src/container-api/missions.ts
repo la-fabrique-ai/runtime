@@ -31,9 +31,11 @@ export type MissionFiles = { spec: string | null; answers: string | null; split:
 export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
+// `error` : la session d'un agent qui tient une mission est arrêtée sur une erreur (statut `error` de hc) ;
+// l'orchestrateur la relance un nombre borné de fois, puis libère la mission (T-78).
 // `paused` : un exécuteur que l'humain a mis en pause (forge team pause), son
 // container arrêté et sa mission gardée ; seul forge team resume le reprend.
-export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown" | "paused";
+export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "exited" | "lost" | "unknown" | "paused" | "error";
 
 export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState };
 

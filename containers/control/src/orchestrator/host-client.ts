@@ -128,7 +128,7 @@ export class HostError extends Error {}
 export class HostTimeout extends HostError {}
 
 // `paused` : un exécuteur que l'humain a mis en pause (forge team pause) ; il garde sa mission.
-const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused"];
+const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused", "error"];
 const MAX_REPLY = 4 * 1024 * 1024;
 
 type Obj = Record<string, unknown>;

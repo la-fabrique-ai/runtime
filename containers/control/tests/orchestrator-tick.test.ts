@@ -13,7 +13,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, fileCursor, MAX_RELEASE_FAILURES, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
@@ -3473,6 +3473,118 @@ test("T-48: a turn ended without handing in is nudged once, then the mission is 
   assert.ok(clearWaits(refusals, why, "T-2", new Map(), unreturned) >= 1);
   await go();
   assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 3);
+});
+
+// T-78 : une session arrêtée sur une erreur (18 décembre : « Connection lost mid-response », dix heures
+// d'exécuteur pris) est relancée trois fois, espacées, sur la même mission ; passé ce nombre elle est
+// libérée par le chemin de l'agent silencieux.
+test("T-78: a session stopped on an error is relaunched on the same mission after growing delays, then released like a silent agent", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const errors = new Map<string, ErrorRun>();
+  const unreturned = new Map<string, Unreturned>();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, errors, unreturned, refusals, why, now: () => t });
+  await go();
+  const assigns = () => host.assigned.filter((x) => x.mission.subtask === "T-2.1").length;
+  assert.equal(assigns(), 1);
+  for (let n = 0; n < MAX_ERROR_RETRIES; n++) {
+    host.executors[0].session = "error";
+    t += 1_000;
+    const first = await go();
+    // L'état se lit au problème : depuis quand, et le nombre de relances faites.
+    const shown = first.problems.find((p) => p.code === "agent-silent");
+    assert.deepEqual([shown?.ticket, shown?.subtask], ["T-2", "T-2.1"], JSON.stringify(first.problems));
+    assert.ok(shown?.text.includes(`${n} of ${MAX_ERROR_RETRIES}`), shown?.text);
+    t += ERROR_RETRY_DELAYS_MS[n]! - 1;
+    await go();
+    assert.equal(assigns(), 1 + n, "not before the delay");
+    t += 1;
+    await go();
+    assert.equal(assigns(), 2 + n, "relaunched once the delay is over");
+    assert.equal(host.executors[0].mission?.subtask, "T-2.1", "the same mission");
+    assert.equal(host.executors[0].session, "working");
+    assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), [], "a relaunch frees nothing");
+  }
+  // Une erreur de plus : la mission revient, l'exécuteur est libéré, le travail copié, une note au ticket.
+  host.executors[0].session = "error";
+  t += 1_000;
+  const r = await go();
+  assert.equal(host.calls.filter((c) => c === "release a publish").length, 1);
+  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("stopped on an error"));
+  assert.equal(notes.length, 1);
+  assert.ok(r.problems.some((p) => p.code === "agent-silent" && p.subtask === "T-2.1"), JSON.stringify(r.problems));
+  // La sous-tâche est redonnée une fois ; une seconde série d'erreurs la met de côté, comme l'agent silencieux.
+  assert.equal(assigns(), 2 + MAX_ERROR_RETRIES);
+  assert.equal(errors.size, 0, "the count goes with the mission");
+});
+
+test("T-78: a session that is back before the delay is not relaunched, and a paused executor is never relaunched", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const errors = new Map<string, ErrorRun>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, errors, now: () => t });
+  await go();
+  host.executors[0].session = "error";
+  await go();
+  t += ERROR_RETRY_DELAYS_MS[0]! - 1;
+  host.executors[0].session = "working"; // l'erreur était passagère
+  await go();
+  t += ERROR_RETRY_DELAYS_MS[0]! * 10;
+  await go();
+  assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 1);
+  // En pause : sa session n'est pas `error` ; ni relance ni libération, quel que soit le temps passé.
+  host.executors[0].session = "error";
+  await go();
+  host.executors[0].session = "paused";
+  for (let i = 0; i < 4; i++) {
+    t += ERROR_RETRY_DELAYS_MS[2]!;
+    await go();
+  }
+  assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 1);
+  assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), []);
+  assert.equal(host.executors[0].mission?.subtask, "T-2.1");
+});
+
+test("T-78: a refused relaunch is not counted, and Retry what is stuck forgets the count", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b"]);
+  const cursor = memCursor();
+  const errors = new Map<string, ErrorRun>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, errors, now: () => t });
+  await go();
+  host.executors[0].session = "error";
+  await go();
+  t += ERROR_RETRY_DELAYS_MS[0]!;
+  host.failAssign = () => new HostError("refused");
+  await go();
+  assert.equal(errors.get("T-2.1")?.retries, 0, "a refusal is not a relaunch");
+  host.failAssign = null;
+  await go();
+  assert.equal(errors.get("T-2.1")?.retries, 1);
+  assert.ok(clearWaits(new Map(), new Map(), "T-2", new Map(), new Map(), errors) >= 1);
+  assert.equal(errors.size, 0);
+});
+
+// T-78, un QA n'a rien à reprendre : après le premier délai d'erreur, sa mission est libérée (le ticket la relance).
+test("T-78: a QA whose session stopped on an error is released after the first delay, never relaunched in place", async () => {
+  const { tickets, host, cursor } = await inQa();
+  const e = host.executors[0];
+  e.session = "error";
+  let t = 0;
+  const errors = new Map<string, ErrorRun>();
+  const go = () => turn({ tickets, host, cursor, errors, now: () => t });
+  await go();
+  assert.deepEqual(host.calls.filter((x) => x.startsWith("release")), []);
+  t += ERROR_RETRY_DELAYS_MS[0]!;
+  await go();
+  assert.equal(host.calls.filter((x) => x.startsWith("release")).length, 1);
 });
 
 test("T-48: a line that was not typed is no nudge: tried again next turn, the mission is never released without one", async () => {
