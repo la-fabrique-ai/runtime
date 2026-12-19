@@ -8,6 +8,7 @@ import * as r from "./results.ts";
 import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 import { TICKET_TITLE_MAX } from "../ticket/model.ts";
+import * as c from "./contributor.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
 // (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
@@ -142,6 +143,16 @@ export const VERBS = {
   "preview-env.read": read(30_000, z.strictObject({ repository: repositoryName }), r.previewEnvResult, [...BASE, "not-found"]),
   "preview-env.write": write(30_000, z.strictObject({ repository: repositoryName, env: previewEnvSchema.nullable() }), r.previewEnvResult,
     [...BASE, "not-found"]),
+  // Le parcours du mode contributeur (T-81), une capacité par verbe (host/src/services/relay/relay.capabilities.ts) : où il en
+  // est, le lien de création de l'App, la clé (seul verbe qui la porte, dans ses paramètres, jamais dans une réponse), « prêt ? »,
+  // le réglage d'un dépôt et le retrait (qui efface la clé : `confirm: true` ou rien). `refused` : le conteneur relais manque ou
+  // est incomplet (le message dit quoi faire) ; `not-found` : un dépôt que le projet ne déclare pas.
+  "contributor.state": read(60_000, z.strictObject({}), c.stateResult, [...BASE, "refused"]),
+  "contributor.link": read(5_000, c.linkParams, c.linkResult, BASE),
+  "contributor.key": write(60_000, c.keyParams, c.keyResult, [...BASE, "refused"]),
+  "contributor.check": read(150_000, c.checkParams, c.checkResult, [...BASE, "refused"]),
+  "contributor.set": write(180_000, c.setParams, c.setResult, [...BASE, "refused", "not-found"]),
+  "contributor.remove": write(60_000, c.removeParams, c.removeResult, [...BASE, "refused"]),
 } satisfies Record<string, VerbSpec>;
 
 export type VerbName = keyof typeof VERBS;
