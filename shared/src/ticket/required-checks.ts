@@ -7,7 +7,10 @@
 //   - V<n> [équipe|QA|humain] <la vérification>   (humain : ` — à essayer : <quoi>`)
 // Dans un compte rendu, une ligne par vérification dont le rédacteur a la charge :
 //   - V<n>: faite | <commande> | <résultat> | <commit>
-// Une ligne sans commande, résultat ou commit ne compte pas. Sans section dans
+// La lecture tolère la forme (puce `-`, `*` ou aucune, gras, accents graves, « faite » ou
+// « done » facultatif, texte après le commit) et reste exigeante sur le fond. Une ligne sans
+// commande, résultat ou commit (7 à 40 hexadécimaux) ne compte pas ; une ligne qui commence
+// par `V<n>:` sans se lire est un problème de forme (`doneLineIssues`), jamais un silence. Sans section dans
 // la spec, rien n'est exigé : un ticket d'avant passe comme avant.
 import type { Comment, Request, Run } from "./model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "./verdicts.ts";
@@ -34,7 +37,16 @@ const SPEC_LINE = /^(V[1-9][0-9]{0,3})\s*[.:)]?\s*[\[(]\s*([^\])\s]+)\s*[\])]\s*
 const WHO: Record<string, Who> = { equipe: "équipe", team: "équipe", qa: "QA", humain: "humain", human: "humain" };
 // Une ligne `V<n>` hors puce (sans tiret, cellule de tableau, prose) : un rôle qui ne se lit pas.
 const LOOSE_V = /^\|?\s*V[1-9][0-9]{0,3}\b/i;
-const DONE_LINE = /^[-*]\s+(V[1-9][0-9]{0,3}):\s*(?:faite|done)\s*\|([^|\n]+)\|([^|\n]+)\|\s*([0-9a-f]{7,40})\s*$/;
+// Une ligne de compte rendu : puce, `V<n>:`, « faite »/« done » facultatif, commande, résultat, commit, puis ce qu'on veut.
+const DONE_LINE = /^(?:[-*]\s+)?(V[1-9][0-9]{0,3})[ \t]*:[ \t]*((?:faite|done)[ \t]*\|[ \t]*)?((?:[^|\s][^|\n]*)?)\|([^|\n]*)\|\s*([0-9a-f]{7,40})(?![0-9a-z])/i;
+// Ce qui commence comme une ligne de compte rendu : `V<n>:` après la puce et le gras.
+const DONE_START = /^(?:[-*]\s+)?(V[1-9][0-9]{0,3})\s*:/i;
+// Une ligne plus longue n'est pas lue (l'orchestrateur relit tous les comptes rendus à chaque tick) : problème de forme.
+const DONE_LINE_MAX = 2000;
+// Un résultat qui dit l'échec (« 2 fail », « rouge », « KO ») ; « 0 fail », « no failure » n'en sont pas.
+const FAILURE = /\b(?:fail(?:ed|ing|ures?|s)?|errors?|ko|red|[ée]chou\w*|[ée]checs?|rouges?)\b/i;
+const NO_FAILURE = /\b(?:0|no|zero|sans|aucune?)\s+(?:fail(?:ed|ing|ures?|s)?|errors?|[ée]checs?|[ée]chou\w*|rouges?)\b/gi;
+const FILLER = /^(?:faite|done)$/i;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
@@ -100,12 +112,45 @@ export function requiredChecksIssues(spec: string | null): string[] {
   return out;
 }
 
+// Une ligne de compte rendu lue : l'identifiant, ou ce qui l'empêche de compter.
+type DoneRead = { id: string; ok: true } | { id: string; ok: false; reason: string };
+function readDone(raw: string): DoneRead | null {
+  const t = strip(raw);
+  const start = DONE_START.exec(t);
+  if (!start) return null;
+  const id = start[1]!.toUpperCase();
+  if (t.length > DONE_LINE_MAX) return { id, ok: false, reason: `the line is longer than ${DONE_LINE_MAX} characters: keep each check on one short line` };
+  const m = DONE_LINE.exec(t);
+  if (m) {
+    if (FILLER.test(m[3]!.trim()) || m[3]!.trim() === "") return { id, ok: false, reason: "no command" };
+    if (m[4]!.trim() === "") return { id, ok: false, reason: "no result" };
+    // Sans « faite » ni « done », un résultat qui dit l'échec ne vaut pas preuve : « faite » est ce qui affirme.
+    if (m[2] === undefined && FAILURE.test(m[4]!.replace(NO_FAILURE, " "))) return { id, ok: false, reason: "the result reports a failure: a failed check is not done, fix it or say so; write `faite` only for a check that passed" };
+    return { id, ok: true };
+  }
+  const fields = t.slice(start[0].length).split("|").map((f) => f.trim());
+  if (fields.length < 3) return { id, ok: false, reason: "fields are not separated by `|`: write `V<n>: faite | <command> | <result> | <commit>`" };
+  return { id, ok: false, reason: "no commit of 7 to 40 hexadecimal characters after the command and the result" };
+}
+
 // Les vérifications qu'un compte rendu dit faites, de la façon que le code lit.
 export function doneIn(report: string): Set<string> {
   const out = new Set<string>();
   for (const line of report.split(/\r?\n/)) {
-    const m = DONE_LINE.exec(line.trim());
-    if (m && m[2]!.trim() !== "" && m[3]!.trim() !== "") out.add(m[1]!);
+    const r = readDone(line.trim());
+    if (r?.ok) out.add(r.id);
+  }
+  return out;
+}
+
+// Les lignes qui commencent par `V<n>:` et ne se lisent pas : la ligne et la raison.
+// Un problème de forme revient à l'auteur du compte rendu, jamais à l'humain.
+export type DoneLineIssue = { id: string; line: string; reason: string };
+export function doneLineIssues(report: string): DoneLineIssue[] {
+  const out: DoneLineIssue[] = [];
+  for (const line of report.split(/\r?\n/)) {
+    const r = readDone(line.trim());
+    if (r && !r.ok) out.push({ id: r.id, line: line.trim(), reason: r.reason });
   }
   return out;
 }
