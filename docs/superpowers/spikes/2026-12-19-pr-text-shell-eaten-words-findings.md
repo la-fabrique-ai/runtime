@@ -43,5 +43,5 @@ Stays outside: `forge-team` (kit in the container, imports nothing, may be older
 
 ## 6. What this changes for T-85.2 and T-85.3
 
-- T-85.2: `closedIssues` as in §3 (no `readings`, no decoding); `decodeBasicEntities` goes with `ship-texts.ts:46` and the `ship.ts:300` comparison.
+- T-85.2: `closedIssues` as in §3 (no `readings`, no decoding); `decodeBasicEntities` goes (definition `workstation/src/services/git/pr-text.ts:20`, import `workstation/src/commands/git/ship.ts:14`, call `ship.ts:289`) with the `ship.ts:300` comparison.
 - T-85.3: the guard in `shared/src/safe-text/pr-text.ts`, called in `parsePrTexts` (critical file `host/src/container-api/missions.ts`); test with the T-78.2 body as published ("Critical files touched: , , ,") refused, and a correct body of the same stack accepted; the instruction line in `agent-instructions.md` and `qa/SKILL.md` step 7 (the QA's `python3 - <<EOF` is the case to name: a quoted heredoc, or the Write tool, with `$dir` passed as an argument, not expanded inside the text).
