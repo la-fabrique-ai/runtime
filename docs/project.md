@@ -759,6 +759,19 @@ the file you name, sent to the host in the verb's parameters, and never shown. E
 announced by a capability (`contributor.state`, `.link`, `.key`, `.check`, `.set`, `.remove`; see
 [reading](reading.md)), so the console can walk the same path; the scripted commands stay the non-interactive form.
 
+The relay container, where the key lives, is made only on a host that has a repository in contributor mode, or
+when you ask for it: `forge-host setup --relay` on the host, the first step of the path (the mode itself is set
+at its end, so the container has to exist before). Once made it stays: `forge setup` keeps converging it, and
+leaving contributor mode for the last repository does not remove it (that would lose the key unasked); erasing
+the key is the removal, which asks first. A recreation (a new recipe) starts the new container and prepares it
+before the old one goes, and carries the key and the App's id across in memory: a creation that fails brings
+the old container back as it was. The proxy's relay port (3129) is open to the relay's own fixed address and to
+no other container.
+
+Removing when the relay container is stopped: forge starts it, then every repository goes back to delivery by
+you first, and the key is erased last. If the erase then fails, the repositories are already back (a repository
+never stays in contributor mode without a key), and running the removal again erases the key.
+
 ### The working clone
 
 `forge ship`, `forge fetch <ticket>` and `forge comments` work in your clone of

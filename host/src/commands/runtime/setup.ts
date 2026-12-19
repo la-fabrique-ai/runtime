@@ -22,7 +22,7 @@ import {
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
-import { convergeRelay } from "../../services/relay/relay.ts";
+import { asideName, convergeRelay } from "../../services/relay/relay.ts";
 
 export type SetupOptions = {
   proc?: ProcPaths;
@@ -37,6 +37,9 @@ export type SetupOptions = {
   releaseRoot?: string;
   // The device vmSupport looks for (tests point it at a file of their own).
   kvm?: string;
+  // `forge-host setup --relay`: make the relay container although no repository is in contributor mode yet
+  // (the first step of the contributor journey needs it, and the mode is only set at its end).
+  withRelay?: boolean;
 };
 
 export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<number> {
@@ -141,14 +144,20 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     report("network acl", names.relayAcl, (await converge(ctx, "network acl", names.relayAcl, desiredRelayAcl(plan))).outcome);
     const relayProfile = desiredRelayProfile(config, names, { lowLevel });
     report("profile", RELAY_PROFILE, (await converge(ctx, "profile", RELAY_PROFILE, relayProfile)).outcome);
-    // A relay that cannot be made must not stop a host that never uses contributor mode: said, and
-    // contributor mode refuses until it exists (requireRelay).
-    try {
-      const relay = await convergeRelay(ctx, { plan, nic: relayProfile.devices.eth0 });
-      report("instance", relayInstance(), relay.outcome);
-    } catch (e) {
-      if (!(e instanceof ForgeError)) throw e;
-      ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+    // The instance only where it serves: a repository in contributor mode, a relay already there (it keeps
+    // converging: it holds a key), or the human asking for it. Never removed here: the key is not lost
+    // without being asked (the removal is the erase of the key). A relay that cannot be made must not stop a
+    // host that never uses contributor mode: said, and contributor mode refuses until it exists (requireRelay).
+    const wanted = opts.withRelay === true || Object.values(config.project?.repositories ?? {}).some((r) => r.contributor === true) ||
+      instances.some((i) => i.name === relayInstance() || i.name === asideName(relayInstance()));
+    if (wanted) {
+      try {
+        const relay = await convergeRelay(ctx, { plan, nic: { ...relayProfile.devices.eth0, "ipv4.address": plan.relayAddress } });
+        report("instance", relayInstance(), relay.outcome);
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        ctx.err(`WARNING: the relay container ${relayInstance()} is not ready, so contributor mode is unavailable: ${e.message}`);
+      }
     }
 
     if (proxy.previousAddress !== null) {

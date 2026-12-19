@@ -44,6 +44,8 @@ type LaptopOptions = {
   paramsFile?: string;
   // forge image build|commit --vm.
   vm?: boolean;
+  // forge setup --relay.
+  withRelay?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; ports?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -63,7 +65,7 @@ function dispatch(
 ): Promise<number> {
   const [cmd, a, b] = positionals;
   switch (cmd) {
-    case "setup": return cmdSetup(ctx);
+    case "setup": return cmdSetup(ctx, { withRelay: laptop.withRelay });
     case "stop": return cmdStop(ctx, a, force);
     case "delete": return cmdDelete(ctx, a, force);
     case "list": return cmdList(ctx);
@@ -182,7 +184,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
-      vm: { type: "boolean" }, session: { type: "boolean" },
+      vm: { type: "boolean" }, session: { type: "boolean" }, relay: { type: "boolean" },
       ports: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -221,6 +223,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   if (values.by !== undefined && cmd !== "call") throw new ForgeError("--by only goes with call: forge call <verb> --by <name>");
   if (values["params-file"] !== undefined && cmd !== "call") throw new ForgeError("--params-file only goes with call: forge call ticket.read --params-file <file|->");
+  if (values.relay && cmd !== "setup") throw new ForgeError("--relay only goes with setup: forge-host setup --relay");
   if (values.quick && cmd !== "team") throw new ForgeError("--quick only goes with team status: forge team status --quick");
   if ((values.repository !== undefined || values.base !== undefined) && cmd !== "team") {
     throw new ForgeError("--repository and --base only go with team assign: forge team assign <executor> <sub-task> --repository <name>");
@@ -248,7 +251,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
-    by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true,
+    by: values.by, paramsFile: values["params-file"], vm: values.vm === true, session: values.session === true, withRelay: values.relay === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, ports: values.ports },

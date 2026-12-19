@@ -1,6 +1,6 @@
 // The relay container (contributor mode, design 4.2 as amended by the maintainer): a container of its
 // own, without an agent, a Claude token or any agent tool, the only place that holds the GitHub App's
-// key. forge creates and converges it (`forge setup`, which warns and goes on if it cannot); Ansible never touches it. Its network is the
+// key. forge creates and converges it (`forge setup`, only on a host that has a repository in contributor mode, or that asks for it with `--relay`; it warns and goes on if it cannot); Ansible never touches it. Its network is the
 // relay ACL alone: the proxy's relay port, where a fixed rule lets GitHub through and nothing else
 // (services/egress/proxy.ts). A broken relay only refuses: contributor mode stays unavailable.
 //
@@ -12,7 +12,7 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { type Outcome } from "../incus/converge.ts";
 import {
-  configSet, configSetMany, deleteInstance, execArgv, incus, listInstances, pullText, startInstance, waitReady,
+  configSet, configSetMany, deleteInstance, execArgv, incus, listInstances, pullText, startInstance, stopInstance, waitReady,
 } from "../incus/incus.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import { RELAY_PORT, RELAY_PROFILE, proxyInstance, relayInstance } from "../incus/objects.ts";
@@ -40,26 +40,36 @@ const envConfig = (plan: ProxyPlan) => Object.fromEntries(Object.entries(relayEn
 // the path as its only argument. umask 077 and a rename: no moment where the file is readable.
 const WRITE_KEY = 'umask 077; cat > "$0.new" && mv "$0.new" "$0"';
 
-async function writeKey(ctx: Context, pem: string): Promise<void> {
+// The App's id is not a secret but belongs with the key: it is carried the same way.
+export const RELAY_APP_ID = `${RELAY_DIR}/app-id`;
+
+// What the old container held, kept in memory only while the new one is made.
+type Carried = { key: string | null; appId: string | null };
+
+async function writeFile(ctx: Context, path: string, text: string): Promise<void> {
   const name = relayInstance();
   await mustSucceed("create the relay's key folder", execArgv(ctx, name, ["install", "-d", "-m", "700", "-o", "root", "-g", "root", RELAY_DIR]));
   // mustSucceed prints stderr only: `cat` and `mv` never echo what they read.
-  await mustSucceed("write the key in the relay container", execArgv(ctx, name, ["sh", "-c", WRITE_KEY, RELAY_KEY], {}, { input: pem }));
+  await mustSucceed(`write ${path} in the relay container`, execArgv(ctx, name, ["sh", "-c", WRITE_KEY, path], {}, { input: text }));
 }
+const writeKey = (ctx: Context, pem: string) => writeFile(ctx, RELAY_KEY, pem);
 
-async function create(ctx: Context, plan: ProxyPlan, key: string | null): Promise<void> {
+// `leave`: the incomplete instance stays for debugging (a first creation); a replacement removes it itself.
+async function create(ctx: Context, plan: ProxyPlan, carried: Carried, leave: boolean): Promise<void> {
   const name = relayInstance();
   const env = Object.entries(envConfig(plan)).flatMap(([k, v]) => ["-c", `${k}=${v}`]);
-  await mustSucceed(`launch ${name}`, ctx.exec(incus("launch", RELAY_SOURCE_IMAGE, name, "--profile", RELAY_PROFILE, ...env)));
+  // The relay's address is fixed: the proxy's relay port is open to it alone.
+  await mustSucceed(`launch ${name}`, ctx.exec(incus("launch", RELAY_SOURCE_IMAGE, name, "--profile", RELAY_PROFILE, "-d", `eth0,ipv4.address=${plan.relayAddress}`, ...env)));
   try {
     await waitReady(ctx, name);
     await mustSucceed("create the relay's key folder", execArgv(ctx, name, ["install", "-d", "-m", "700", "-o", "root", "-g", "root", RELAY_DIR]));
-    if (key !== null) await writeKey(ctx, key);
+    if (carried.key !== null) await writeKey(ctx, carried.key);
+    if (carried.appId !== null) await writeFile(ctx, RELAY_APP_ID, carried.appId);
     // Last step: its absence marks an incomplete instance.
     await mustSucceed(`stamp ${name}`, configSet(ctx, name, RECIPE_KEY, String(RELAY_RECIPE)));
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;
-    throw new ForgeError(`${e.message}\nThe incomplete ${name} instance is left in place for debugging; the next forge setup replaces it.`);
+    throw new ForgeError(leave ? `${e.message}\nThe incomplete ${name} instance is left in place for debugging; the next forge setup replaces it.` : e.message);
   }
 }
 
@@ -68,30 +78,66 @@ const sameNic = (a: Record<string, string> = {}, b: Record<string, string>) => {
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 };
 
-// `nic` is the desired full eth0 (the profile's). A missing, incomplete, older or differently wired
-// relay is recreated; a key it held is read from the old one into memory and written into the new
-// one, never to a file of the host and never to a log.
+// Where the old relay waits while its replacement is made.
+export const asideName = (name: string) => `${name}-previous`;
+
+// A replacement that a crash cut short leaves the old relay aside: the new one, if it was finished, makes the
+// old one useless; if not, the old one comes back (it holds the key).
+async function recoverAside(ctx: Context): Promise<void> {
+  const name = relayInstance();
+  const aside = asideName(name);
+  const instances = await listInstances(ctx);
+  if (!instances.some((i) => i.name === aside)) return;
+  const current = instances.find((i) => i.name === name);
+  if (current?.config[RECIPE_KEY] !== undefined) {
+    await mustSucceed(`delete ${aside}`, deleteInstance(ctx, aside));
+    return;
+  }
+  if (current) await mustSucceed(`delete the incomplete ${name}`, deleteInstance(ctx, name));
+  await mustSucceed(`put ${aside} back as ${name}`, ctx.exec(incus("rename", aside, name)));
+}
+
+// `nic` is the desired full eth0 (the profile's and the relay's fixed address). A missing, incomplete,
+// older or differently wired relay is recreated. A key and an App id it held are read from the old one into
+// memory and written into the new one, never to a file of the host and never to a log. The old container
+// is only put aside, stopped, until the new one is ready: a creation that fails brings it back, key
+// included.
 export async function convergeRelay(
   ctx: Context, args: { plan: ProxyPlan; nic: Record<string, string> },
 ): Promise<{ outcome: Outcome }> {
   const { plan, nic } = args;
+  if (plan.relayAddress === "") throw new ForgeError("this host's proxy slot leaves no address for the relay container");
   const name = relayInstance();
+  await recoverAside(ctx);
   const inst = (await listInstances(ctx)).find((i) => i.name === name);
   const recipe = inst?.config[RECIPE_KEY];
   if (!inst || recipe !== String(RELAY_RECIPE) || !sameNic(inst.expandedDevices.eth0, nic)) {
-    let key: string | null = null;
-    if (inst) {
-      if (inst.status !== "Running") await mustSucceed(`start ${name}`, startInstance(ctx, name));
-      key = await pullText(ctx, name, RELAY_KEY);
-      // A key that is there but could not be read is never thrown away: the human re-sends it
-      // knowingly, forge does not lose it on a failed read.
-      if (key === null && (await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) {
-        throw new ForgeError(`${name} holds a key that could not be read: it is not replaced. Run forge setup again; if it persists, inspect it with incus.`);
-      }
-      await mustSucceed(`delete ${name}`, deleteInstance(ctx, name));
+    if (!inst) {
+      await create(ctx, plan, { key: null, appId: null }, true);
+      return { outcome: "created" };
     }
-    await create(ctx, plan, key);
-    return { outcome: inst && recipe !== undefined ? "updated" : "created" };
+    if (inst.status !== "Running") await mustSucceed(`start ${name}`, startInstance(ctx, name));
+    const carried: Carried = { key: await pullText(ctx, name, RELAY_KEY), appId: await pullText(ctx, name, RELAY_APP_ID) };
+    // A key that is there but could not be read is never thrown away: the human re-sends it
+    // knowingly, forge does not lose it on a failed read.
+    if (carried.key === null && (await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) {
+      throw new ForgeError(`${name} holds a key that could not be read: it is not replaced. Run forge setup again; if it persists, inspect it with incus.`);
+    }
+    const aside = asideName(name);
+    await mustSucceed(`stop ${name}`, stopInstance(ctx, name));
+    await mustSucceed(`put ${name} aside as ${aside}`, ctx.exec(incus("rename", name, aside)));
+    try {
+      await create(ctx, plan, carried, false);
+    } catch (e) {
+      // The new one failed: it goes, the old one (and its key) comes back as it was.
+      await deleteInstance(ctx, name);
+      await mustSucceed(`put ${aside} back as ${name}`, ctx.exec(incus("rename", aside, name)));
+      await mustSucceed(`start ${name}`, startInstance(ctx, name));
+      if (!(e instanceof ForgeError)) throw e;
+      throw new ForgeError(`${e.message}\nThe previous ${name}, with its key, is back in place.`);
+    }
+    await mustSucceed(`delete ${aside}`, deleteInstance(ctx, aside));
+    return { outcome: recipe !== undefined ? "updated" : "created" };
   }
   let changed = false;
   if (inst.status !== "Running") {
@@ -126,7 +172,7 @@ export async function requireRelay(ctx: Context): Promise<string> {
   const name = relayInstance();
   const relay = instances.find((i) => i.name === name);
   if (!relay || relay.config[RECIPE_KEY] !== String(RELAY_RECIPE)) {
-    throw new ForgeError(`the relay container ${name} does not exist or is incomplete: run forge setup.`);
+    throw new ForgeError(`the relay container ${name} does not exist or is incomplete: run forge-host setup --relay.`);
   }
   if (relay.status !== "Running") {
     await mustSucceed(`start ${name}`, startInstance(ctx, name));
@@ -164,7 +210,7 @@ export async function installKey(ctx: Context, pem: string): Promise<void> {
 // there goes, the folder stays; nothing is read or returned. Revoking the key on GitHub stays the human's.
 export async function removeKey(ctx: Context): Promise<void> {
   const name = await requireRelay(ctx);
-  await mustSucceed("erase the key from the relay container", execArgv(ctx, name, ["rm", "-f", RELAY_KEY, `${RELAY_KEY}.new`, `${RELAY_DIR}/app-id`, `${RELAY_DIR}/app-id.new`]));
+  await mustSucceed("erase the key from the relay container", execArgv(ctx, name, ["rm", "-f", RELAY_KEY, `${RELAY_KEY}.new`, RELAY_APP_ID, `${RELAY_APP_ID}.new`]));
   if ((await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) throw new ForgeError("the key is still in the relay container after the erase: inspect it with incus");
 }
 

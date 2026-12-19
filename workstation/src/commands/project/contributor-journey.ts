@@ -119,7 +119,7 @@ export async function contributorJourney(ctx: Context, host: LaptopHost): Promis
   for (const v of VERBS) requireCapability(caps, v, "the contributor mode's guided steps");
   for (;;) {
     const s = (await request(ctx, host, "contributor.state", {}))!;
-    if (!s.relay) { ctx.err(`${host.name} has no relay container yet${s.problem ? `: ${printableText(s.problem)}` : ""}.`); return 1; }
+    if (!s.relay) { ctx.err(`${host.name} has no relay container yet${s.problem ? `: ${printableText(s.problem)}` : ""}. On the host, run: forge-host setup --relay`); return 1; }
     const names = Object.keys(s.repositories);
     ctx.out(`Contributor mode on ${host.name}: key ${s.key ? "received" : "not received"}; ${names.map((n) => `${n} ${s.repositories[n].contributor ? "contributor" : "by you"}`).join(", ")}.`);
     const items = ["put a repository in contributor mode", "put a repository back to delivery by you", ...(s.key || names.some((n) => s.repositories[n].contributor) ? ["remove the mode (erase the App's key)"] : []), "nothing"];

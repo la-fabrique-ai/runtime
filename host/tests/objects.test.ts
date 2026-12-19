@@ -143,9 +143,12 @@ test("another project gets FORGE_PROXY_SLOT (default 1) and suffixed names", () 
 const plan = proxyPlan("10.77.0.1/24", 0);
 test("the bridge keeps the reserved block out of DHCP", () =>
   assert.equal(desiredBridge(DEFAULT_CONFIG).config["ipv4.dhcp.ranges"], "10.77.0.10-10.77.0.254"));
-test("the proxy ACL lets the bridge subnet in on TCP 3128 and the relay port 3129 only", () =>
+test("the proxy ACL lets the subnet in on TCP 3128 and only the relay's address on the relay port 3129", () => {
   assert.deepEqual([desiredProxyAcl(plan).ingress, desiredProxyAcl(plan).egress], [[
-    { action: "allow", state: "enabled", protocol: "tcp", source: "10.77.0.0/24", destination_port: "3128,3129" }], []]));
+    { action: "allow", state: "enabled", protocol: "tcp", source: "10.77.0.0/24", destination_port: "3128" },
+    { action: "allow", state: "enabled", protocol: "tcp", source: "10.77.0.9", destination_port: "3129" }], []]);
+  assert.deepEqual(desiredProxyAcl({ ...plan, relayAddress: "" }).ingress.map((r) => r.destination_port), ["3128"]);
+});
 test("the strict ACL allows the proxy and DHCP renewals, nothing else", () =>
   assert.deepEqual([desiredStrictAcl(plan).egress, desiredStrictAcl(plan).ingress], [[
     { action: "allow", state: "enabled", protocol: "tcp", destination: "10.77.0.2", destination_port: "3128" },

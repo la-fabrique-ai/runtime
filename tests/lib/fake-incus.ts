@@ -51,7 +51,7 @@ const DEFAULT_FEATURES: Config = {
 
 // The commands that act on project-scoped objects (spec "Testing").
 const NEEDS_PROJECT = new Set([
-  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "config", "exec", "file", "publish", "image", "profile", "snapshot",
+  "list", "info", "launch", "init", "start", "stop", "restart", "delete", "rename", "config", "exec", "file", "publish", "image", "profile", "snapshot",
 ]);
 
 const ok = (stdout = ""): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -198,6 +198,7 @@ export class FakeIncus {
       }
       case "stop": return this.setStatus(p, rest[0], "Stopped");
       case "delete": return this.deleteInstance(p, rest);
+      case "rename": return this.renameInstance(p, rest);
       case "config": return this.config(p, rest);
       case "exec": return this.exec(p, rest);
       case "file": return this.file(p, rest);
@@ -375,6 +376,22 @@ export class FakeIncus {
     const inst = this.instances.get(p)!.get(name);
     if (!inst) return fail("Instance not found");
     inst.status = status;
+    return ok();
+  }
+
+  // `rename <old> <new>`: a stopped instance only, its files go with it.
+  private renameInstance(p: string, rest: string[]): ExecResult {
+    const [from, to] = rest;
+    const all = this.instances.get(p)!;
+    const inst = all.get(from);
+    if (!inst) return fail("Instance not found");
+    if (inst.status !== "Stopped") return fail("Renaming of running instance not allowed");
+    if (all.has(to)) return fail(`Name "${to}" already in use`);
+    all.delete(from);
+    all.set(to, { ...inst, name: to });
+    for (const [key, v] of [...this.files]) {
+      if (key.startsWith(`${p}/${from}/`)) { this.files.delete(key); this.files.set(`${p}/${to}/${key.slice(`${p}/${from}/`.length)}`, v); }
+    }
     return ok();
   }
 

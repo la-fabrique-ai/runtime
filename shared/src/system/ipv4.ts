@@ -80,7 +80,9 @@ export function formatAddress(n: number): string {
   return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
 }
 
-export type ProxyPlan = { bridgeAddress: string; subnet: string; proxyAddress: string; dhcpRanges: string };
+// `relayAddress` is where the relay container sits (a fixed address, so the proxy's relay port can be
+// opened to it alone); "" when the block has none left for this slot (a test project of a high slot).
+export type ProxyPlan = { bridgeAddress: string; subnet: string; proxyAddress: string; relayAddress: string; dhcpRanges: string };
 
 // The proxy block: network+2 … network+9, eight addresses kept out of DHCP.
 const RESERVED_FIRST = 2;
@@ -110,10 +112,14 @@ export function proxyPlan(bridgeCidr: string, slot: number): ProxyPlan {
   if (!Number.isInteger(slot) || slot < 0 || proxy === undefined) {
     throw new Error(`proxy slot ${slot} is outside the reserved block`);
   }
+  // The relay takes the block from its other end: slot 0's relay is the last reserved address, slot 1's the one
+  // before. It never lands on a proxy of a slot in use below the middle of the block.
+  const relay = reserved[reserved.length - 1 - slot];
   return {
     bridgeAddress: formatAddress(c.address),
     subnet: `${formatAddress(first)}/${c.prefix}`,
     proxyAddress: formatAddress(proxy),
+    relayAddress: relay !== undefined && reserved.length - 1 - slot > slot ? formatAddress(relay) : "",
     dhcpRanges: dhcpRanges(bridgeCidr),
   };
 }

@@ -38,7 +38,7 @@ const project = () => JSON.parse(readFileSync(cfgFile, "utf8")).project.reposito
 
 async function relay() {
   const fake = FakeIncus.withRuntime();
-  const nic = desiredRelayProfile(loadConfig(join(home, "none.json")), names, { lowLevel: true }).devices.eth0;
+  const nic: Record<string, string> = { ...desiredRelayProfile(loadConfig(join(home, "none.json")), names, { lowLevel: true }).devices.eth0, "ipv4.address": plan.relayAddress };
   fake.addProfile("agent-forge", "forge-relay", { devices: { eth0: nic } });
   fake.addInstance("agent-forge", "forge-proxy", { status: "Running", config: { "user.forge.proxy_recipe": "1" } });
   await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
@@ -60,6 +60,21 @@ test("on: ready and no ticket in pr-review sets the flag, and asks the service a
   const i = c.calls.findIndex((x) => x.join(" ").includes("relay-ready-main.ts") && x.includes("exec"));
   assert.deepEqual(JSON.parse(c.execOptions[i]!.input!), { repository: "o/web", branch: "develop", appId: "42" });
 });
+
+// Règle 1 : le contrôle de « prêt ? » dure ; si le dépôt ou sa base change pendant ce temps, le drapeau n'est pas posé.
+for (const [what, change] of [
+  ["its base", { web: { repo: "o/web", base: "other" } }],
+  ["its repository", { web: { repo: "o/else", base: "develop" } }],
+  ["its presence", { api: { repo: "o/api" } }],
+] as const) {
+  test(`on: if ${what} changes while the check runs, the flag is not set`, async () => {
+    writeCfg({ web: { repo: "o/web", base: "develop" } });
+    const ready: ExecRule = { ...service({ ready: true, branch: "develop" }), respond: () => writeCfg(change) };
+    const c = fakeContext({ incus: await relay(), rules: [tickets([]), keyThere, ready] });
+    await assert.rejects(contributorCommand(c, [], request({ action: "on", repository: "web" })), /changed in the project/);
+    assert.ok(Object.values(project()).every((r) => (r as { contributor?: boolean }).contributor === undefined));
+  });
+}
 
 // Règle 1 : chaque refus de « prêt ? » laisse le dépôt en livraison par l'humain, avec sa cause et son remède.
 for (const code of REFUSAL_CODES) {

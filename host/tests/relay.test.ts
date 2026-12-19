@@ -17,7 +17,7 @@ process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "forge-relay-"));
 const plan = proxyPlan("10.77.0.1/24", 0);
 const names = { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict", relayAcl: "forge-relay" };
 const profile = desiredRelayProfile(loadConfig(join(process.env.XDG_CONFIG_HOME, "none.json")), names, { lowLevel: true });
-const nic = profile.devices.eth0;
+const nic: Record<string, string> = { ...profile.devices.eth0, "ipv4.address": plan.relayAddress };
 
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }) as string;
 const ed = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string;
@@ -111,20 +111,66 @@ test("a host without forge-proxy refuses: no open-egress fallback, and nothing i
   assert.ok(!c2.calls.some((x) => x.includes("exec")));
 });
 
-test("a recipe bump recreates the relay and carries the key across without a file of the host", async () => {
+test("a recipe bump makes the new relay before the old one goes, and carries the key and the App's id across without a file of the host", async () => {
   const fake = setup();
   await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
   fake.files.set(`agent-forge/forge-relay${RELAY_KEY}`, { content: rsa } as never);
+  fake.files.set("agent-forge/forge-relay/etc/forge-relay/app-id", { content: "4242" } as never);
   inst(fake).config["user.forge.relay_recipe"] = "0";
   const c = fakeContext({ incus: fake });
   assert.deepEqual(await convergeRelay(c, { plan, nic }), { outcome: "updated" });
   const calls = joined(c);
-  const del = calls.findIndex((x) => x.includes("delete forge-relay"));
+  const aside = calls.findIndex((x) => x.includes("rename forge-relay forge-relay-previous"));
   const launch = calls.findIndex((x) => x.includes(" launch "));
+  const del = calls.findIndex((x) => x.includes("delete forge-relay-previous"));
   const write = c.calls.findIndex((x) => x.includes(RELAY_KEY) && x.includes("sh"));
-  assert.ok(del >= 0 && launch > del && write > launch);
+  const writeId = c.calls.findIndex((x) => x.includes("/etc/forge-relay/app-id") && x.includes("sh"));
+  assert.ok(aside >= 0 && launch > aside && write > launch && del > write && del > writeId);
   assert.equal(c.execOptions[write]?.input, rsa);
+  assert.equal(c.execOptions[writeId]?.input, "4242");
+  assert.ok(calls[launch].includes("-d eth0,ipv4.address=10.77.0.9"));
+  assert.equal(fake.instances.get("agent-forge")!.has("forge-relay-previous"), false);
   assert.ok(!c.err_lines.join("").includes("PRIVATE") && !c.out_lines.join("").includes("PRIVATE"));
+});
+
+// A machine of states (rule 3), and the key (rule 1): a creation that fails loses nothing.
+test("a creation that fails leaves the old relay running with its key and App id, and nothing of the new one", async () => {
+  const fake = setup();
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  fake.files.set(`agent-forge/forge-relay${RELAY_KEY}`, { content: rsa } as never);
+  fake.files.set("agent-forge/forge-relay/etc/forge-relay/app-id", { content: "4242" } as never);
+  inst(fake).config["user.forge.relay_recipe"] = "0";
+  // The new one launches, then fails to become ready.
+  const c = fakeContext({ incus: fake, rules: [{ match: "systemctl is-system-running --wait", code: 1, stderr: "boom" }] });
+  await assert.rejects(convergeRelay(c, { plan, nic }), /back in place/);
+  const instances = fake.instances.get("agent-forge")!;
+  assert.deepEqual([...instances.keys()].filter((n) => n.startsWith("forge-relay")), ["forge-relay"]);
+  assert.equal(inst(fake).status, "Running");
+  assert.equal(inst(fake).config["user.forge.relay_recipe"], "0");
+  assert.equal(fake.files.get(`agent-forge/forge-relay${RELAY_KEY}`)?.content, rsa);
+  assert.equal(fake.files.get("agent-forge/forge-relay/etc/forge-relay/app-id")?.content, "4242");
+  assert.ok(!c.err_lines.join("").includes("PRIVATE"));
+});
+
+test("a replacement that a crash cut short is settled by the next run: the old relay back, or gone once the new one is finished", async () => {
+  const fake = setup();
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  fake.files.set(`agent-forge/forge-relay${RELAY_KEY}`, { content: rsa } as never);
+  // Cut after the old one was put aside and the new one half made (no stamp).
+  const all = fake.instances.get("agent-forge")!;
+  inst(fake).status = "Stopped";
+  all.set("forge-relay-previous", { ...inst(fake), name: "forge-relay-previous" });
+  fake.files.set(`agent-forge/forge-relay-previous${RELAY_KEY}`, { content: rsa } as never);
+  fake.files.delete(`agent-forge/forge-relay${RELAY_KEY}`);
+  inst(fake).config = {};
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  assert.equal(all.has("forge-relay-previous"), false);
+  assert.equal(fake.files.get(`agent-forge/forge-relay${RELAY_KEY}`)?.content, rsa);
+  // The new one was finished: the old one is only removed.
+  all.set("forge-relay-previous", { ...inst(fake), name: "forge-relay-previous" });
+  await convergeRelay(fakeContext({ incus: fake }), { plan, nic });
+  assert.equal(all.has("forge-relay-previous"), false);
+  assert.equal(inst(fake).config["user.forge.relay_recipe"], String(RELAY_RECIPE));
 });
 
 // Another container never reaches the relay's port: each sender's ACL closes proxy:3129 (rule 1).
