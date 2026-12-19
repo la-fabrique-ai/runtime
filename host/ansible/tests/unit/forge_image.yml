@@ -33,8 +33,7 @@
           - Check that apt updates without error or warning (provisioning runs it)
           - Read aiuser's UID and GID
           - Check aiuser's UID and GID
-          - Read the orchestrator's passwd entry, its UID and its groups
-          - Check the orchestrator's user (own UID, member of aiuser's group, no login) and setfacl
+          - Read the path of setfacl
           - List the accounts whose shell is a login shell
           - Check that only root and aiuser can log in
           - Read the rules in /etc/sudoers.d

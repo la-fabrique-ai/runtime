@@ -13,10 +13,10 @@ import { checkDeployKey } from "../../services/project/deploy-key.ts";
 import { hostPath } from "../../services/config/host-paths.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { markPilotInstructionsStale, restartPilotForUpdate } from "../../services/sessions/pilot.ts";
-import { CONTROL, ensureRepoMirrors, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
+import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { migrateLaunch } from "../../services/project/launch.ts";
-import { executorsEnvNotice, convergeControl, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
+import { executorsEnvNotice, convergeControl, ensureOrchestrator, holdsOrchestrator, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
@@ -64,6 +64,16 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   const plan = planMemory(entries, outsideBytes, ram, await hostReserveBytes(ctx));
   const waiting = new Set([...plan.decisions].filter(([, d]) => d.wait).map(([n]) => n));
   const byName = new Map(wanted.map((m) => [m.name, m]));
+
+  // L'orchestrateur, dans son conteneur (T-75), avant le contrôle : le Pilote y trouve son canal. Un contrôle
+  // d'avant, qui tient encore l'orchestrateur, le garde jusqu'à la migration (T-75.4) : aucun second écrivain
+  // sur la base des tickets. Il ne compte pas dans la règle de la mémoire comme membre : sa limite est posée.
+  const oldControl = existing.get(CONTROL);
+  if (oldControl !== undefined && !existing.has(ORCHESTRATOR) && await holdsOrchestrator(ctx, CONTROL)) {
+    ctx.out(`NOTE: ${CONTROL} still runs the orchestrator: ${ORCHESTRATOR} is created by the migration, not yet.`);
+  } else {
+    await ensureOrchestrator(ctx, cfg);
+  }
 
   // Le contrôle, prêt pour la session du Pilote ; ses instructions ont-elles changé ?
   let control: { changed: boolean } | null = null;

@@ -22,23 +22,28 @@ const API_SERVICE = "forge-api.service";
 
 // Le propriétaire de la socket dans le container : aiuser (1001) dans un
 // exécuteur, l'utilisateur de l'orchestrateur (forge-orch, 1002) dans le
-// container de contrôle.
+// conteneur de l'orchestrateur (T-75 ; le contrôle d'avant la migration).
 export type SocketOwner = { uid: number; gid: number };
 // Ce qu'une VM d'exécuteur reçoit à la place d'une socket : l'écoute TCP et son secret.
 export type VmAccess = { endpoint: { host: string; port: number }; secret: string };
 export const AIUSER_SOCKET: SocketOwner = { uid: 1001, gid: 1001 };
 export const ORCH_SOCKET: SocketOwner = { uid: 1002, gid: 1002 };
 
-export async function ensureApiAccess(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
+// Le device seul : `bind=instance`, la socket d'écoute est dans le container, la connexion part vers la
+// socket de l'hôte. uid, gid et mode : seul `owner` s'y connecte. Le conteneur de l'orchestrateur n'en
+// reçoit pas d'autre (ni forge-team : il n'est le client de personne).
+export async function ensureApiChannel(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
   const devices = await deviceNames(ctx, name);
   await mustSucceed(`create /var/lib/forge in ${name}`, instanceCall(ctx, name, ["exec", name, "--", "mkdir", "-p", "/var/lib/forge"]));
   if (!devices.includes(API_DEVICE)) {
-    // `bind=instance` : la socket d'écoute est dans le container, la connexion
-    // part vers la socket de l'hôte. uid, gid et mode : seul `owner` s'y connecte.
     await mustSucceed(`add the API channel to ${name}`, ctx.exec(incus("config", "device", "add", name, API_DEVICE, "proxy",
       "bind=instance", `listen=unix:${CONTAINER_SOCKET}`, `connect=unix:${hostSocketPath(name)}`,
       `uid=${owner.uid}`, `gid=${owner.gid}`, "mode=0600")));
   }
+}
+
+export async function ensureApiAccess(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
+  await ensureApiChannel(ctx, name, owner);
   await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
 }
 

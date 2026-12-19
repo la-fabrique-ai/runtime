@@ -16,7 +16,7 @@ import { formatAddress, parseCidr } from "../../../shared/src/system/ipv4.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import { apiRuntimeDir } from "../services/config/paths.ts";
 import { VM_API_PORT } from "../services/incus/objects.ts";
-import { projectMembers } from "../services/project/project.ts";
+import { ORCHESTRATOR, projectMembers } from "../services/project/project.ts";
 import { handleMission, type ApiDeps, type ApiReply } from "./missions.ts";
 import { REQUEST_MAX } from "./limits.ts";
 import { readSecret } from "./secrets.ts";
@@ -59,12 +59,18 @@ type Listener = { name: string; handle: (line: string) => Promise<ApiReply> };
 const vmProject = (cfg: ForgeConfig) => cfg.project?.executors.kind === "vm";
 
 // Les sockets à ouvrir : une par container du projet, aucune sans projet. Dans
-// un projet de VM, le contrôle seul en a une.
+// un projet de VM, le contrôle seul en a une. Le conteneur de l'orchestrateur (T-75) a la sienne, qui sert
+// ce que servait celle du contrôle : l'appelant y est l'orchestrateur, journalisé sous le nom du contrôle.
+// La socket du contrôle reste ouverte tant qu'un contrôle d'avant la migration tient encore l'orchestrateur (T-75.4).
 export function listeners(d: ApiDeps): Listener[] {
   if (d.cfg.project === null) return [];
   const vm = vmProject(d.cfg);
-  return projectMembers(d.cfg.project).filter((m) => !(vm && m.kind === "executor"))
+  const members = projectMembers(d.cfg.project);
+  const out = members.filter((m) => !(vm && m.kind === "executor"))
     .map((m) => ({ name: m.name, handle: (line: string) => handleMission(d, m, line) }));
+  const control = members.find((m) => m.kind === "control");
+  if (control !== undefined) out.push({ name: ORCHESTRATOR, handle: (line: string) => handleMission(d, control, line) });
+  return out;
 }
 
 // L'adresse de l'écoute des VM : celle du bridge, sur le port que l'ACL des VM

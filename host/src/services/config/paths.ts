@@ -72,6 +72,16 @@ export function orchestratorDataDir(): string {
   return join(dataDir(), "orchestrator");
 }
 
+// Les sockets du conteneur de l'orchestrateur côté hôte (T-75) : un dossier par projet
+// Incus, 0700 à l'utilisateur forge, que Incus remplit (device `proxy` en `bind=host`).
+// Un dossier à part : ni l'état (`orchestratorDataDir()/<projet>`) ni aucun autre ne
+// le contient, aucun device ne le monte, donc le conteneur ne peut ni remplacer ni
+// déplacer ce qui y est. Sur disque, pas sous /run : Incus démarre les conteneurs
+// avant tout service de l'utilisateur, et un dossier absent les empêche de démarrer.
+export function orchestratorSocketsRoot(): string {
+  return join(dataDir(), "orchestrator-run");
+}
+
 // L'aperçu qui tourne : son processus et les ports qu'il relaie, que lit forge-host team preview pipe.
 export function previewStatePath(): string {
   return join(dataDir(), "preview.json");

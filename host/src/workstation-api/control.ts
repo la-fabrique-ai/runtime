@@ -4,7 +4,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { execAsAgentArgv, incus, listInstances } from "../services/incus/incus.ts";
 import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../services/project/provision.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import { CONTROL, TEAM_USAGE } from "../services/project/project.ts";
+import { CONTROL, ORCHESTRATOR, TEAM_USAGE } from "../services/project/project.ts";
 import { ERROR_CODES, RpcError, type ErrorCode } from "../../../shared/src/workstation-api/envelope.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { isTicketId } from "../../../shared/src/ticket/model.ts";
@@ -52,10 +52,16 @@ export async function readControl(ctx: Context, argv: string[], timeoutMs: numbe
   }
 }
 
-async function readOrchIds(ctx: Context, timeoutMs: number): Promise<string[]> {
+// Où tourne l'orchestrateur : son conteneur (T-75), ou le contrôle d'avant la migration. Provisoire : la
+// session de l'hôte parlera à la socket (T-75.3) et ne lancera plus rien ici.
+async function orchestratorHolder(ctx: Context): Promise<string> {
+  return (await listInstances(ctx)).some((i) => i.name === ORCHESTRATOR) ? ORCHESTRATOR : CONTROL;
+}
+
+async function readOrchIds(ctx: Context, holder: string, timeoutMs: number): Promise<string[]> {
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
-    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
+    const r = await ctx.exec(incus("exec", holder, "--", "id", flag, ORCH_USER), { timeoutMs });
     const n = r.stdout.trim();
     if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
       throw new RpcError("control-unreachable", `cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
@@ -70,8 +76,9 @@ async function readOrchIds(ctx: Context, timeoutMs: number): Promise<string[]> {
 // control-unreachable (ids illisibles, pas de réponse, sortie 2, une réponse qui n'est
 // pas du JSON), ou le code de la réponse (refused sans code), avec `current` s'il y est.
 export async function humanCall(ctx: Context, req: Record<string, unknown>, timeoutMs: number = CONTROL_MS): Promise<Record<string, unknown>> {
-  const ids = await readOrchIds(ctx, timeoutMs);
-  const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
+  const holder = await orchestratorHolder(ctx);
+  const ids = await readOrchIds(ctx, holder, timeoutMs);
+  const r = await ctx.exec(incus("exec", holder, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
     "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
   if (r.timedOut) throw new RpcError("control-unreachable", `${CONTROL} did not answer in ${timeoutMs / 1000} s`);
   const said = printableText(r.stderr.trim() || `the reserved channel's client exited with code ${r.code}`);
@@ -112,9 +119,10 @@ export async function humanGesture(ctx: Context, raw: string | undefined, reques
 
 // Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
 export async function humanClient(ctx: Context, req: object, timeoutMs: number = TICKET_MS): Promise<{ code: number; reply: string }> {
+  const holder = await orchestratorHolder(ctx);
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
-    const r = await ctx.exec(incus("exec", CONTROL, "--", "id", flag, ORCH_USER), { timeoutMs });
+    const r = await ctx.exec(incus("exec", holder, "--", "id", flag, ORCH_USER), { timeoutMs });
     const n = r.stdout.trim();
     if (r.timedOut || r.code !== 0 || !/^[1-9][0-9]*$/.test(n)) {
       ctx.err(`cannot read ${ORCH_USER}'s ids in ${CONTROL}: is the control container running?`);
@@ -122,7 +130,7 @@ export async function humanClient(ctx: Context, req: object, timeoutMs: number =
     }
     ids.push(n);
   }
-  const r = await ctx.exec(incus("exec", CONTROL, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
+  const r = await ctx.exec(incus("exec", holder, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
     "/usr/bin/node", HUMAN_CLIENT), { input: JSON.stringify(req), timeoutMs });
   if (r.timedOut) {
     ctx.err(`${CONTROL} did not answer in ${timeoutMs / 1000} s`);

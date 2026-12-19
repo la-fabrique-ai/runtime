@@ -30,7 +30,12 @@ const fs = require("node:fs");
 const net = require("node:net");
 
 const API_SOCKET = process.env.FORGE_API_SOCKET || "/var/lib/forge/api.sock";
-const CHANNEL_SOCKET = process.env.FORGE_CHANNEL_SOCKET || "/run/forge-orch/channel.sock";
+// Le canal du Pilote : la socket que l'hôte relaie dans le contrôle depuis le conteneur de l'orchestrateur
+// (un dossier de root, persistant : le device y écoute dès le démarrage du contrôle, que l'orchestrateur
+// tourne ou non). Un contrôle d'avant, qui tient encore l'orchestrateur, a la sienne sous /run.
+const CHANNEL_SOCKETS = process.env.FORGE_CHANNEL_SOCKET ? [process.env.FORGE_CHANNEL_SOCKET]
+  : ["/var/lib/forge/orch.sock", "/run/forge-orch/channel.sock"];
+const CHANNEL_SOCKET = CHANNEL_SOCKETS.find((p) => fs.existsSync(p)) || CHANNEL_SOCKETS[0];
 // Le dossier des fichiers de mission, que l'hôte recrée à chaque assign : sa
 // date est le début de la mission en cours.
 const MISSION_DIR = process.env.FORGE_MISSION_DIR || "/etc/forge/mission";
@@ -511,8 +516,12 @@ function printControl(req, reply) {
   // Une connexion fermée sans réponse ne dit pas que la demande a échoué : elle a
   // pu aboutir. La refaire à l'aveugle donnerait un doublon.
   if (out === "") {
-    process.stderr.write("forge-team: no answer from the forge API: the request may have been carried out; " +
-      "check forge-team status before trying again\n");
+    // Dans le contrôle, la socket existe tant que le contrôle tourne : une connexion fermée d'emblée est
+    // un orchestrateur arrêté ou qui redémarre : ce n'est pas la preuve que la demande n'a rien fait.
+    process.stderr.write(CONTROL
+      ? "forge-team: the orchestrator does not answer (stopped or restarting?): check what the request changed before trying again\n"
+      : "forge-team: no answer from the forge API: the request may have been carried out; " +
+        "check forge-team status before trying again\n");
     process.exit(2);
   }
   let reply;
