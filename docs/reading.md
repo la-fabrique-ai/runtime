@@ -1042,7 +1042,10 @@ as a request of its own and does not try a session on that host for a minute: it
 session counts as one channel of the shared connection (`MaxSessions`), where six reads at once counted six.
 A session kept open across `forge update --host` still runs the old program: an answer of it that says `unknown-verb` or
 `version`, or whose data does not fit the verb's schema, is not shown as `host-outdated`: the client closes that session
-and sends the read again as a request of its own, which starts the new program. Only that answer counts.
+and sends the read again as a request of its own, which starts the new program. Only that answer counts. A session also notices the update itself: it reads the release's
+`COMMIT` on each request and, when it is not the one it started with, answers that request with `version` and closes, so the
+client opens a new session on the new program. A session already open on a host that runs a program from before this check
+keeps its old program until its own end (at most 10 minutes); the update that installs the check is the last one that leaves them.
 
 ### The orchestrator's socket (`orchestrator.socket`)
 
@@ -1062,7 +1065,7 @@ no Node per read. What the container answers stays a text:
 A host without the container (installed before it, not yet updated by `forge team up`) has no socket file: it reads the
 control by `forge-team` as it always did. The protocol does not change, so a new console works with an old host and an old
 console with a new host; the host says `orchestrator.socket` in `hello`, a capability that describes this path and
-authorizes nothing. `forge update` closes the console's open sessions (a session keeps the code it started with) and
+authorizes nothing. After `forge update`, each open session closes at its next request (see above, « A session kept open ») and
 the console opens a new one by itself.
 
 ## The reading budget

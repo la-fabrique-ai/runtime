@@ -108,3 +108,20 @@ test("more requests at once than the session allows are refused, not queued", as
   await done;
   assert.equal(byId(lines, "a").ok, true);
 });
+
+test("a session whose program was replaced answers its next request with `version` and closes", async () => {
+  let commit: string | null = "aaa";
+  const lines: Array<Record<string, any>> = [];
+  async function* chunks(): AsyncGenerator<Buffer> {
+    yield Buffer.from(`${req({ id: "a", verb: "status" })}\n`);
+    await new Promise((r) => setTimeout(r, 30));
+    commit = "bbb"; // forge update ran
+    yield Buffer.from(`${req({ id: "b", verb: "status" })}\n`);
+    await new Promise(() => {});
+  }
+  const d: RpcDeps = { ...deps(), commit: () => commit };
+  const closed = await serveSession(ctx, chunks(), (l) => lines.push(JSON.parse(l)), d, LIMITS);
+  assert.equal(closed, "updated");
+  assert.equal(byId(lines, "a").ok, true);
+  assert.equal(byId(lines, "b").error.code, "version");
+});

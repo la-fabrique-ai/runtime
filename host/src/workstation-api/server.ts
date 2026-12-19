@@ -172,12 +172,15 @@ function sessionRefusal(line: string): RpcError | null {
 
 // `input` : l'entrée de la session ; `write` : une ligne de réponse. Rend quand la session est fermée et ses
 // réponses écrites.
+export type SessionEnd = "eof" | "idle" | "duration" | "requests" | "line-too-long" | "updated";
 export async function serveSession(
   ctx: Context, input: AsyncIterable<Buffer | string>, write: (line: string) => void, deps: RpcDeps, limits: SessionLimits = SESSION_LIMITS,
-): Promise<"eof" | "idle" | "duration" | "requests" | "line-too-long"> {
+): Promise<SessionEnd> {
   let served = 0;
   let inFlight = 0;
-  let closed: "eof" | "idle" | "duration" | "requests" | "line-too-long" | null = null;
+  // The release this program started with: `forge update` replaces it on disk, and this process keeps the old code.
+  const started = deps.commit();
+  let closed: SessionEnd | null = null;
   const pending = new Set<Promise<void>>();
   let wake: (() => void) | undefined;
   const close = (why: NonNullable<typeof closed>) => {
@@ -195,6 +198,13 @@ export async function serveSession(
   };
   const handle = (line: string) => {
     served += 1;
+    if (deps.commit() !== started) {
+      // Updated under this session: the client closes it on "version" and asks again on a new one (the new program).
+      let id: string | undefined;
+      try { const r = JSON.parse(line) as unknown; if (isObject(r) && typeof r.id === "string" && r.id.length <= 64) id = r.id; } catch { /* no id */ }
+      respond(failLine(new RpcError("version", "forge was updated on this host: this session runs the old program, open another"), id), id);
+      return close("updated");
+    }
     if (served > limits.requests) {
       respond(failLine(new RpcError("refused", `a session serves ${limits.requests} requests: open another`)));
       return close("requests");
