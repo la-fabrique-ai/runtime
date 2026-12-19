@@ -109,8 +109,10 @@ Autres faits utiles pour tout ce qui suit :
      lui-même), mais un autre outil de la VM qui parlerait à l'hôte le serait.
   4. **L'installation des paquets du projet** (`executors.packages`, installés en
      root à la création de la VM) passerait par le proxy : les dépôts Ubuntu et
-     ce que les paquets tirent doivent être dans la liste, comme pour un
-     conteneur strict (`provision-parts.ts:204-211`).
+     ce que les paquets tirent doivent être dans la liste (l'effet est déjà
+     visible pour un conteneur strict : `apt update` y est limité à la source
+     d'Anthropic, `provision-parts.ts:204-211` ; pour les paquets du projet,
+     c'est une déduction, non essayée).
   5. **La construction de l'image VM** (`image-build.ts:92`) sort aussi
      directement.
 - **Non vérifié** : le passage réel d'une VM par un proxy. Raison : cet hôte
@@ -131,7 +133,11 @@ Autres faits utiles pour tout ce qui suit :
 ### Recommandation
 
 **A**, précédée d'une mesure sur une VM jetable d'un hôte à jour (le
-refus n'a jamais été fondé sur une impossibilité). Les raisons de sécurité du
+refus n'a jamais été fondé sur une impossibilité). Une VM fermée à tout sauf le proxy casse SSH, UDP et les autres ports : si
+le mainteneur retient D-A pour les conteneurs ouverts (voir « Décision à poser »),
+la VM en mode ouvert doit suivre D-A aussi (80/443 seulement fermés, le reste
+direct) et ne prendre l'ACL fermée que pour le mode strict ; l'option A vaut
+donc d'abord pour la VM stricte. Les raisons de sécurité du
 commentaire de `project-config.ts` sont à corriger dans le ticket de mise en
 œuvre (la vraie raison était l'absence de mesure).
 
@@ -206,7 +212,7 @@ Ce que cela dit :
 | | Option | Coûte | Casse |
 |---|---|---|---|
 | O1 | **Proxy explicite partout, tout le reste fermé** : en mode ouvert aussi, l'ACL du NIC n'ouvre que le proxy (et DHCP) ; le proxy autorise tout hôte public sur 80/443, et CONNECT vers tout port en ouvert ; forge pose `ProxyCommand` pour SSH | Le plus de code : règles de port côté squid, `~/.ssh/config` posé, `docker config.json` | SSH:22, UDP, un outil qui ignore le proxy, des ports : « un mode ouvert qui casse en silence un outil qui marchait » (le brief le refuse) : ici ce n'est pas silencieux (refus immédiat) mais c'est une régression de ce qui marchait |
-| O2 | **Explicite pour le HTTP(S), sortie directe gardée pour le reste** : l'ACL du NIC rejette le tcp 80/443 vers l'extérieur (hors proxy) et laisse sortir le reste (SSH, UDP, autres ports), comme aujourd'hui, avec `state: logged` pour que ce trafic laisse une trace (IP, port, heure) | Moyen : la règle d'ACL, les réglages par mode, le `config.json` de Docker | Un outil qui ignore `HTTPS_PROXY` sur 80/443 est refusé tout de suite (échec net, pas de blocage) au lieu de passer ; « tout » devient « tout le HTTP(S) » |
+| O2 | **Explicite pour le HTTP(S), sortie directe gardée pour le reste** : l'ACL du NIC rejette le tcp 80/443 vers l'extérieur (hors proxy) et laisse sortir le reste (SSH, UDP, autres ports), comme aujourd'hui, avec `state: logged` pour que ce trafic laisse une trace (IP, port, heure) | Moyen : la règle d'ACL, les réglages par mode, le `config.json` de Docker | **`forge-proxy` partage `forge-egress` (`objects.ts:316`) : le rejet de 80/443 doit en être séparé (une ACL propre au proxy), sinon il se coupe lui-même ; un rejet bat un allow, et son adresse est dans les plages privées**. Un outil qui ignore `HTTPS_PROXY` sur 80/443 est refusé tout de suite (échec net, pas de blocage) au lieu de passer ; « tout » devient « tout le HTTP(S) » |
 | O3 | **Interception transparente de 80/443** vers un squid `intercept` + `ssl_bump peek/splice` | Le plus lourd : règles nftables de l'hôte, `squid-openssl`, `ssl_bump`, ECH | Rien ne casse côté outil (le programme ne sait pas) ; le nom lu dans le SNI est moins fiable que CONNECT ; l'ACL du NIC et le DNAT doivent être sûrs ensemble (frontière de sécurité de plus) |
 | O4 | **Le proxy passerelle** (tout le trafic routé par `forge-proxy`) | Refonte du réseau (pont, NAT, routes) | Tout ; non |
 
@@ -455,7 +461,7 @@ Ce qui suivrait, en sous-tâches (à confirmer par le mainteneur) :
 
 | # | Sous-tâche | Taille | Contenu |
 |---|---|---|---|
-| 1 | Le proxy et ses ACL | M | port ouvert, règle d'ouverture, `logformat`, `strip_query_terms`, ACL de NIC pour le mode ouvert (selon D) ; `PROXY_RECIPE` change donc tous les proxys sont recréés (`proxy.ts:15-17`) |
+| 1 | Le proxy et ses ACL (dont une ACL propre au proxy, séparée de `forge-egress`) | M | port ouvert, règle d'ouverture, `logformat`, `strip_query_terms`, ACL de NIC pour le mode ouvert (selon D) ; `PROXY_RECIPE` change donc tous les proxys sont recréés (`proxy.ts:15-17`) |
 | 2 | Le conteneur : réglages et bascule | M | variables et réglages dans les deux modes, `clearStrictSettings` retiré, marqueur et migration par conteneur (M2), préconditions : `setup` échoue sur un Incus trop ancien, `hello` annonce la version (R2) |
 | 3 | Les exécuteurs en VM | M | ACL et profil stricts de la VM, `NO_PROXY`, refus de `project-config.ts` levé ; une **mesure** sur une VM jetable d'un hôte à jour |
 | 4 | Le journal et sa lecture | S | `logformat`, rotation, `egress log` par conteneur avant la coupe, `--since` |
