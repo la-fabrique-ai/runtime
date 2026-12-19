@@ -6,7 +6,7 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { parseProposal } from "../../../../shared/src/ticket/review.ts";
-import { cleanPrText, closedIssues, neutralizePrText, prTextProblems, type PrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, closedIssues, prTextProblems, withAuthorLine, type PrText } from "../../services/git/pr-text.ts";
 
 export type TextItem = {
   branch: string; n: number; total: number;
@@ -18,7 +18,7 @@ export type TextItem = {
   mechanical: () => Promise<PrText>;
 };
 
-// What to do with one pull request: the text to publish (the neutralized one, the mechanical text too: it is shown and checked),
+// What to do with one pull request: the text to publish, author line included (the mechanical text too: it is shown and checked),
 // or null to keep the text GitHub has (an open one).
 export type TextChoice = { text: PrText } | null;
 
@@ -40,22 +40,21 @@ function show(ctx: Context, heading: string, t: PrText, whole: boolean): boolean
 
 // One question per item that has a text to publish or replace. A "no" (stop, or
 // no terminal to ask) throws: nothing has been signed or pushed yet.
-export async function confirmTexts(ctx: Context, ownerRepo: string, items: TextItem[]): Promise<Map<string, TextChoice>> {
+export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map<string, TextChoice>> {
   const out = new Map<string, TextChoice>();
   for (const item of items) {
     let mechanical = item.proposal === undefined;
-    // `source` is the text as written (and as the editor gets it); `text` is what would be published: forge neutralizes what GitHub would decode.
+    // `source` is the text as written (and as the editor gets it); `text` is what is published: the same, with the author line.
     let source = cleanPrText(item.proposal ?? await item.mechanical());
     const label = `${item.branch} (pull request ${item.n} of ${item.total})`;
     let edited = false;
     for (;;) {
-      const n = neutralizePrText(source);
-      const text = n.text;
-      const problems = n.refusal ? [n.refusal] : prTextProblems(text, ownerRepo);
+      // The checks and the bound are on the agent's text; the line forge adds is shown with it.
+      const problems = prTextProblems(source);
+      const text = withAuthorLine(source);
       if (item.open) show(ctx, `${label}: the open pull request ${printable(item.open.url)} says:`, cleanPrText(item.open.text), false);
       // The text that can be published is shown whole, never cut: it is what goes out, and the human validates exactly it.
       const complete = show(ctx, `${label}: ${mechanical ? "the mechanical text (the commits' subjects):" : item.proposal ? "the team proposes:" : "your text:"}`, text, problems.length === 0);
-      if (n.count > 0 && !n.refusal) ctx.out(`  forge neutralized ${n.count} character${n.count === 1 ? "" : "s"} (a backslash before a punctuation mark doubled, an ampersand that opens a character reference written as &amp;): GitHub shows the text above exactly as written`);
       for (const p of problems) ctx.out(`  ${edited ? "your text is still refused" : "refused"}: ${p}`);
       // Not refused, but never silent: merging the pull request closes these issues (read on the text that is published).
       const closes = closedIssues(text);

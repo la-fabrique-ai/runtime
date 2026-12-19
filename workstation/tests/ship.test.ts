@@ -246,7 +246,7 @@ test("a first ship of a stack of two pushes A then B, opens B's PR against agent
   // The pull request of a branch with several commits is titled by its sub-task, and says its place.
   const create = ctx.calls.find((c) => c.includes("create") && c.includes("agent/T-1.2"))!;
   assert.equal(create[create.indexOf("--title") + 1], "The list");
-  assert.match(create[create.indexOf("--body") + 1], /\n\nTicket T-1, pull request 2 of 2, carrying 1 sub-task\.$/);
+  assert.match(create[create.indexOf("--body") + 1], /\n\nTicket T-1, pull request 2 of 2, carrying 1 sub-task\.\n\nWritten by the Runtime agent team\.$/);
 });
 
 test("run again with nothing new, it signs nothing, opens nothing, and marks the ticket shipped again", async () => {
@@ -589,6 +589,8 @@ test("a lower branch that moved since the preview asks, though the top is the co
 
 // The text of the pull requests (spec T-24, rules 1 and 4): shown, asked, and a no publishes nothing.
 const proposal = (subtask: string, title: string, body = "Why and what.") => ({ subtask, title, body });
+// A text from a container that forge still refuses (rule 1): it holds a secret.
+const SECRET = `token ghp_${"a".repeat(36)}`;
 const textQuestions = (ctx: FakeContext) => ctx.err_lines.filter((l) => l.startsWith("Text of "));
 const created = (ctx: FakeContext, branch: string) => ctx.calls.find((c) => c.includes("create") && c.includes(branch));
 
@@ -600,10 +602,10 @@ test("a proposed text is shown and, once accepted, is the pull request's title a
   assert.equal(textQuestions(ctx).length, 2);
   const c = created(ctx, "agent/T-1.2")!;
   assert.equal(c[c.indexOf("--title") + 1], "feat: list page");
-  assert.equal(c[c.indexOf("--body") + 1], "Why and what.");
+  assert.equal(c[c.indexOf("--body") + 1], "Why and what.\n\nWritten by the Runtime agent team.");
   // A sub-task without proposal gets the mechanical text, shown first, with a right label.
   const m = created(ctx, "agent/T-1.1")!;
-  assert.match(m[m.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 2, carrying 1 sub-task\.$/);
+  assert.match(m[m.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 2, carrying 1 sub-task\.\n\nWritten by the Runtime agent team\.$/);
 });
 
 test("a no to the text publishes and signs nothing", async () => {
@@ -621,19 +623,19 @@ test("no terminal to ask: the text is not published", async () => {
   assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null);
 });
 
-test("a proposal that mentions an account cannot be published as it is; the mechanical text can be taken", async () => {
+test("a proposal that holds a secret cannot be published as it is; the mechanical text can be taken", async () => {
   chain(["T-1.1", "a.txt"]);
   const ctx = teamContext({
-    rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))],
+    rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", SECRET)] }), creates("main", "agent/T-1.1", url(1))],
     // Without the "open with this text" option, 1 is "Edit it" (no editor here: asked again), 2 the mechanical text,
     // which is shown and asked about like the proposal: 1 opens with it.
     answers: [1, 2, 1, 1],
   });
   assert.equal(await ship(ctx), 0);
   assert.ok(ctx.out_lines.some((l) => l.includes("the mechanical text")), JSON.stringify(ctx.out_lines));
-  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account")));
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it holds what looks like a secret")));
   const c = created(ctx, "agent/T-1.1")!;
-  assert.doesNotMatch(c[c.indexOf("--body") + 1], /octocat/);
+  assert.doesNotMatch(c[c.indexOf("--body") + 1], /ghp_/);
 });
 
 test("a text that closes an issue says so before publishing; a no publishes nothing", async () => {
@@ -648,47 +650,37 @@ test("a text that closes an issue says so before publishing; a no publishes noth
   assert.ok(yes.out_lines.some((l) => l.includes("this text closes #12")));
 });
 
-test("a text that closes an issue by its full address says so too; another repository's address is refused", async () => {
+test("a text that closes an issue by its full address says so too, another repository's address as written", async () => {
   chain(["T-1.1", "a.txt"]);
   const rules = (body: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
-  for (const body of [`Fixes https://github.com/${OR}/issues/12`, `closes: www.github.com/${OR}/issues/12`, `Resolves github.com/${OR}/issues/12`]) {
-    const no = teamContext({ rules: rules(body), answers: [4] });
+  for (const addr of [`https://github.com/${OR}/issues/12`, `www.github.com/${OR}/issues/12`, `github.com/other/repo/issues/12`]) {
+    const no = teamContext({ rules: rules(`Fixes ${addr}`), answers: [4] });
     await assert.rejects(ship(no), ForgeError);
-    assert.ok(no.out_lines.some((l) => l.includes("this text closes #12")), `${body}: ${JSON.stringify(no.out_lines)}`);
+    assert.ok(no.out_lines.some((l) => l.includes(`this text closes ${addr}`)), `${addr}: ${JSON.stringify(no.out_lines)}`);
     assert.ok(!ran(no, "create"));
   }
-  const other = teamContext({ rules: rules("Fixes https://github.com/other/repo/issues/12"), answers: [3] });
-  await assert.rejects(ship(other), ForgeError);
-  assert.ok(other.out_lines.some((l) => l.includes("refused: it refers to another repository")));
 });
 
-// forge neutralizes what GitHub would decode: the human sees, and gh gets, the neutralized text, whole (rules 1 and 4).
+// Rules 1 and 4 (T-85): forge publishes the text as the human saw it, whole, with the author line, and neutralizes nothing.
 const publishedBody = (ctx: ReturnType<typeof teamContext>) => { const c = created(ctx, "agent/T-1.1")!; return c[c.indexOf("--body") + 1]; };
 const shownBody = (ctx: ReturnType<typeof teamContext>) => ctx.out_lines.filter((l) => l.startsWith("  | ")).map((l) => l.slice(4)).join("\n");
 
-test("a backslash outside code is doubled, a reference is neutralized, code is left alone: what is shown is what gh gets, no question beyond the usual", async () => {
+test("a text with angle brackets, a mention, another repository's reference, HTML and a backslash is shown and published as written, author line included", async () => {
   chain(["T-1.1", "a.txt"]);
-  const body = "match src/\\(a|b\\)/*.ts, `src/\\(a\\)`, &#64;x and &commat;y";
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] }), creates("main", "agent/T-1.1", url(1))];
+  const body = "Edits <file>, cc @octocat, see other/repo#4, <b>x</b>, src/\\(a|b\\)/*.ts, `src/\\(a\\)`, &#64;x and `never closed";
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: <name>", body)] }), creates("main", "agent/T-1.1", url(1))];
   const ctx = teamContext({ rules, answers: [1, 1] });
   assert.equal(await ship(ctx), 0);
-  const want = "match src/\\\\(a|b\\\\)/*.ts, `src/\\(a\\)`, &amp;#64;x and &amp;commat;y";
+  const want = `${body}\n\nWritten by the Runtime agent team.`;
   assert.equal(publishedBody(ctx), want);
   assert.equal(shownBody(ctx), want);
+  const c = created(ctx, "agent/T-1.1")!;
+  assert.equal(c[c.indexOf("--title") + 1], "feat: <name>");
 });
 
-test("a text forge cannot read like GitHub (a backtick never closed) is refused with the fragment and has no yes; nothing is published", async () => {
+test("a text that holds a secret, behind a backslash or not, is not published", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "see `src/\\(a")] }), creates("main", "agent/T-1.1", url(1))];
-  // Edit it, mechanical text, stop: no "open with this text" option.
-  const ctx = teamContext({ rules, answers: [3] });
-  await assert.rejects(ship(ctx), /nothing shipped/);
-  assert.ok(!ran(ctx, "create") && !ran(ctx, "cherry-pick") && onGithub("agent/T-1.1") === null);
-});
-
-test("a mention or a secret behind an escape is not published: refused on the neutralized text", async () => {
-  chain(["T-1.1", "a.txt"]);
-  for (const body of ["cc \\@octocat", "token ghp_" + "a".repeat(36) + " and \\("]) {
+  for (const body of [SECRET, `${SECRET} and \\(`]) {
     // The menu is: edit, mechanical, stop.
     const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", body)] })], answers: [3] });
     await assert.rejects(ship(ctx), /nothing shipped/);
@@ -698,18 +690,18 @@ test("a mention or a secret behind an escape is not published: refused on the ne
 
 test("Edit it: no editor changes nothing; a text refused again publishes nothing", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", SECRET)] })];
   const none = teamContext({ rules, answers: [1, 3] });
   await assert.rejects(ship(none), /nothing shipped/);
   assert.ok(!ran(none, "create"));
-  const ed = teamContext({ editor: true, rules, answers: [1, "feat: api\n\nsee other/repo#4", 3] });
+  const ed = teamContext({ editor: true, rules, answers: [1, `feat: api\n\n${SECRET}`, 3] });
   await assert.rejects(ship(ed), /nothing shipped/);
   assert.ok(!ran(ed, "create"));
 });
 
 test("an editor that hands the file back unchanged (code without -w) leaves the text as it was and publishes nothing", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] })];
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", SECRET)] })];
   const ctx = teamContext({ editor: "unchanged", rules, answers: [1, 3] });
   await assert.rejects(ship(ctx), /nothing shipped/);
   assert.ok(!ran(ctx, "create"));
@@ -717,7 +709,7 @@ test("an editor that hands the file back unchanged (code without -w) leaves the 
 
 test("an editor that changes nothing leaves the state of the choice as it was: the mechanical text taken stays taken, and is not offered again", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "cc @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", SECRET)] }), creates("main", "agent/T-1.1", url(1))];
   // Refused proposal: options are edit, mechanical, stop. Take the mechanical text (options: use, edit, stop), edit with an editor that
   // changes nothing, then answer 3: stop. If the unchanged text reset the choice, 3 would offer the mechanical text again, 1 would use it and the last 1 would sign.
   const ctx = teamContext({ editor: "unchanged", rules, answers: [2, 2, 3, 1, 1] });
@@ -725,30 +717,29 @@ test("an editor that changes nothing leaves the state of the choice as it was: t
   assert.ok(!ran(ctx, "create"));
 });
 
-test("a long neutralized text is shown whole before the question, and gh gets exactly what was shown", async () => {
+test("a long text is shown whole before the question, and gh gets exactly what was shown", async () => {
   chain(["T-1.1", "a.txt"]);
   const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
-  lines[55] = "match src/\\(a|b\\)/*.ts";
   const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", lines.join("\n"))] }), creates("main", "agent/T-1.1", url(1))];
   const ctx = teamContext({ rules, answers: [1, 1] });
   assert.equal(await ship(ctx), 0);
   assert.equal(publishedBody(ctx), shownBody(ctx));
-  assert.equal(shownBody(ctx).split("\n").length, 60);
+  assert.equal(shownBody(ctx).split("\n").length, 62);
 });
 
-test("an issue closed behind an entity closes nothing once neutralized; a plain one is announced", async () => {
+// Rule 2 (T-85): a redelivery of a pull request that carries the line already does not double it.
+test("an open pull request that carries the author line is replaced with a text that carries it once", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = (b: string) => [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", b)] }), creates("main", "agent/T-1.1", url(1))];
-  const hidden = teamContext({ rules: rules("Fixes &#35;12"), answers: [1, 1] });
-  assert.equal(await ship(hidden), 0);
-  assert.equal(publishedBody(hidden), "Fixes &amp;#35;12");
-});
-
-test("the mechanical text (commit subjects) is neutralized like a proposal: a subject with a backslash does not block the shipment", async () => {
-  chain(["T-1.1", "x\\(1\\).txt"]);
-  const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  assert.equal(await ship(teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [1, 1] })), 0);
+  const old = JSON.stringify({ title: "old", body: "old\n\nWritten by the Runtime agent team." });
+  const ctx = teamContext({
+    rules: [ticket({ status: "pr-review", subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: new", "new body\n\nWritten by the Runtime agent team.")] }),
+      prs("agent/T-1.1", [url(1), "OPEN"]), { match: "gh pr view", stdout: old }],
+    answers: [1],
+  });
   assert.equal(await ship(ctx), 0);
-  assert.ok(publishedBody(ctx).includes("add x\\\\(1\\\\).txt"), publishedBody(ctx));
+  const edit = ctx.calls.find((c) => c.includes("edit") && c.includes("--body"))!;
+  assert.equal(edit[edit.indexOf("--body") + 1], "new body\n\nWritten by the Runtime agent team.");
 });
 
 test("an edited text is checked again before it is published", async () => {
@@ -757,10 +748,10 @@ test("an edited text is checked again before it is published", async () => {
     editor: true,
     rules: [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "ok")] }), creates("main", "agent/T-1.1", url(1))],
     // Edit; the editor gives a text with a cross reference; refused (options: edit, mechanical, stop), edit again, then fine; publish.
-    answers: [2, "feat: api\n\nsee other/repo#4", 1, "feat: api v2\n\nclean", 1, 1],
+    answers: [2, `feat: api\n\n${SECRET}`, 1, "feat: api v2\n\nclean", 1, 1],
   });
   assert.equal(await ship(ctx), 0);
-  assert.ok(ctx.out_lines.some((l) => l.includes("refers to another repository")));
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it holds what looks like a secret")));
   const c = created(ctx, "agent/T-1.1")!;
   assert.equal(c[c.indexOf("--title") + 1], "feat: api v2");
 });
@@ -783,27 +774,27 @@ test("an open pull request with another text: a new proposal asks before replaci
   const e = yes.calls.find((c) => c.includes("gh") && c.includes("edit") && c.includes("pr"))!;
   assert.equal(e[e.indexOf("--title") + 1], "feat: better title");
   // The same text on GitHub: no question.
-  const same = teamContext({ rules: rules(JSON.stringify({ title: "feat: better title", body: "Why and what." })) });
+  const same = teamContext({ rules: rules(JSON.stringify({ title: "feat: better title", body: "Why and what.\n\nWritten by the Runtime agent team." })) });
   assert.equal(await ship(same), 0);
   assert.equal(textQuestions(same).length, 0);
 });
 
 // Rule 1: the mechanical text is the commits' subjects, written in a container
 // like the rest: with a mention it is refused, and cannot be published as it is.
-test("a mechanical text that mentions an account is refused, never published", async () => {
-  chain(["T-1.1", "@octocat"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+test("a mechanical text that holds a secret is refused, never published", async () => {
+  chain(["T-1.1", `ghp_${"a".repeat(36)}`]);
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", SECRET)] }), creates("main", "agent/T-1.1", url(1))];
   // Take the mechanical text (2 of: edit, mechanical, stop): refused, so only edit (no editor) and stop are left (2).
   const ctx = teamContext({ rules, answers: [2, 2] });
   await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
-  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account (@octocat)")), JSON.stringify(ctx.out_lines));
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it holds what looks like a secret")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
 });
 
 // Rule 4: a no to the mechanical text publishes and signs nothing.
 test("a no to the mechanical text publishes and signs nothing", async () => {
   chain(["T-1.1", "a.txt"]);
-  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks @octocat")] }), creates("main", "agent/T-1.1", url(1))];
+  const rules = [ticket({ subtasks: [sub(1, "The API")], prProposals: [proposal("T-1.1", "feat: api", "thanks")] }), creates("main", "agent/T-1.1", url(1))];
   // Mechanical text (2), then stop (3 of: use, edit, stop).
   const ctx = teamContext({ rules, answers: [2, 3] });
   await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
@@ -821,7 +812,7 @@ test("a sub-task without proposal: the mechanical text is shown whole and asked 
   assert.ok(ctx.out_lines.some((l) => l.includes("the mechanical text") && l.includes("agent/T-1.1")), JSON.stringify(ctx.out_lines));
   assert.ok(ctx.out_lines.some((l) => l.includes("add a.txt")));
   const c = created(ctx, "agent/T-1.1")!;
-  assert.match(c[c.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 1/);
+  assert.match(c[c.indexOf("--body") + 1], /Ticket T-1, pull request 1 of 1.*\n\nWritten by the Runtime agent team\.$/s);
 });
 
 // Rule 6 (T-49): the fallback title is the sub-task's, the body the commits' subjects, even for one commit.
@@ -853,12 +844,12 @@ test("a no to a mechanical text without proposal publishes and signs nothing", a
   }
 });
 
-test("a mechanical text without proposal that mentions an account is refused, never published", async () => {
-  chain(["T-1.1", "@octocat"]);
+test("a mechanical text without proposal that holds a secret is refused, never published", async () => {
+  chain(["T-1.1", `ghp_${"a".repeat(36)}`]);
   // Refused: only edit (no editor here) and stop are left.
   const ctx = teamContext({ rules: [ticket({ subtasks: [sub(1, "The API")] }), creates("main", "agent/T-1.1", url(1))], answers: [2] });
   await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /nothing shipped/.test(e.message));
-  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it mentions an account")), JSON.stringify(ctx.out_lines));
+  assert.ok(ctx.out_lines.some((l) => l.includes("refused: it holds what looks like a secret")), JSON.stringify(ctx.out_lines));
   assert.ok(!ran(ctx, "create") && onGithub("agent/T-1.1") === null && signQuestions(ctx).length === 0);
 });
 
