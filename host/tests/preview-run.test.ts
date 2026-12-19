@@ -301,14 +301,37 @@ test("a project with executors.env is told the preview no longer reads it, and w
   assert.ok(said[0]!.includes("preview-env.write"), said[0]);
 });
 
-// Raison 3 : il n'y a plus d'aperçu de la base du projet : sans ticket, ou avec --main, rien ne se lance.
-test("a preview without a ticket is refused: the base branch has none", async () => {
+// Sans argument, rien ne se lance : un ticket ou --main.
+test("a preview without a ticket nor --main is refused", async () => {
   previewProject();
   const fake = host();
   const ctx = fakeContext({ incus: fake, rules: rules() });
-  await assert.rejects(cmdTeam(ctx, ["preview", "run"], { run: { onSignal: noSignal } }), /takes a ticket/);
-  await assert.rejects(cmdTeam(ctx, ["preview", "run", "--main"], { run: { onSignal: noSignal } }), /takes a ticket/);
+  await assert.rejects(cmdTeam(ctx, ["preview", "run"], { run: { onSignal: noSignal } }), /takes a ticket or --main/);
   assert.equal(preview(fake), undefined);
+});
+
+// --main (spec §6.3) : la branche de base du premier dépôt, lue dans le miroir d'origine, lancée par la liste de
+// ce dépôt ; aucune note sur un ticket (record jamais appelé).
+test("--main previews the base branch of the first repository, from the origin mirror, noted on no ticket", async () => {
+  writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
+    project: { repositories: { web: { repo: "o/web", base: "main" } }, executors: { count: 1 } },
+  }));
+  writeFileSync(join(home, "agent-forge", "launch.json"), JSON.stringify(LAUNCH));
+  mkdirSync(repoOriginMirror("web"), { recursive: true });
+  mkdirSync(repoTeamMirror("web"), { recursive: true });
+  const fake = host();
+  const ctx = fakeContext({ incus: fake, rules: rules() });
+  const s = streamer({ "pnpm install": { lines: ["installed"] }, "pnpm dev": { lines: ["ready"] }, mailpit: { lines: ["listening"] } });
+  let recorded = 0;
+  const code = await cmdTeam(ctx, ["preview", "run", "--main"], { run: { stream: s.stream, onSignal: noSignal, record: async () => { recorded++; return 0; } } });
+  assert.equal(code, 0);
+  assert.equal(recorded, 0); // --main ne note rien sur un ticket
+  const said = ctx.out_lines.join("\n");
+  assert.ok(said.includes("--main"), said);
+  assert.ok(said.includes(BASE.slice(0, 12)), said);
+  // Le clone vient du miroir d'origine (origin), pas du miroir d'équipe.
+  const clone = flat(ctx).find((c) => c.includes("git clone"));
+  assert.ok(clone !== undefined && clone.includes("/forge/origins/web.git"), clone ?? "no clone");
 });
 
 // Raison 3 : le Mac et l'hôte s'accordent sur le dépôt qu'un ticket lance : le premier, dans l'ordre du ticket, qui a une

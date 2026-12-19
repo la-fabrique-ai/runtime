@@ -14,6 +14,10 @@ export interface Project {
   error?: string;
   /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
   forge?: { workstation: string; host: string | null };
+  /** The console's `autoPreview` setting (settings.json): start the preview of main when the console opens, Voir when a ticket in Validation opens. */
+  autoPreview?: boolean;
+  /** `forge preview --main --yes --host <host>`, when the project's first repository has a launch list; absent otherwise. */
+  mainPreview?: string[];
 }
 
 interface OnHost {

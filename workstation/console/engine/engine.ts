@@ -58,11 +58,12 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
   try {
     // What this machine keeps: the settings (which host, which forge) and what it has seen.
     const home = process.env.FORGE_CONSOLE_HOME ?? process.env.MISSION_CONTROL_HOME ?? join(homedir(), ".config", "agent-forge", "console");
-    let settings: { runtimeHost?: string; forge?: string; hosts?: { host: string; name?: string }[] } = {};
+    let settings: { runtimeHost?: string; forge?: string; autoPreview?: boolean; hosts?: { host: string; name?: string }[] } = {};
     const names = new Map<string, string>();
     try {
       settings = JSON.parse(readFileSync(join(home, "settings.json"), "utf8"));
       if (settings.runtimeHost !== undefined && !settingsAlias(settings.runtimeHost)) throw new Error();
+      if (settings.autoPreview !== undefined && typeof settings.autoPreview !== "boolean") throw new Error();
       for (const entry of settings.hosts ?? []) {
         if (!settingsAlias(entry.host)) throw new Error();
         const name = entry.name?.trim();
@@ -72,9 +73,21 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new CommandError("Impossible de lire les réglages du projet.");
     }
     const configuredBin = settings.forge || join(import.meta.dirname, "..", "..", "..", "cli", "forge");
+    const autoPreview = settings.autoPreview === true;
     const inventoryFile = join(home, "hosts.json");
     const discover = async () => {
       const installed = await projects(names);
+      // Lancer main (spec 2026-12-14 §3): the command goes with every project whose first repository has a launch
+      // list, whether or not autoPreview is on — the button is a manual gesture. autoPreview only decides whether
+      // the screen starts it by itself when the console opens.
+      await Promise.all(installed.map(async (project) => {
+        if (autoPreview) project.autoPreview = true;
+        try {
+          const forge = { host: project.host, bin: configuredBin };
+          const first = (await readSize(forge)).repositories[0]?.name;
+          if (first !== undefined && await launchListed(forge, first)) project.mainPreview = [configuredBin, "preview", "--main", "--yes", "--host", project.host];
+        } catch { /* no launch list, or the host does not answer: no main preview */ }
+      }));
       try { saveSnapshot(inventoryFile, installed.map(project => project.host)); } catch { /* The live inventory is still usable. */ }
       return installed;
     };

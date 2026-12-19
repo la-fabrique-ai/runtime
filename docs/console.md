@@ -68,7 +68,8 @@ directory for both settings and observations. For a host named
 {
   "runtimeHost": "forge-local",
   "hosts": [{ "host": "forge-local", "name": "Workshop" }],
-  "forge": "/opt/agent-forge/cli/forge"
+  "forge": "/opt/agent-forge/cli/forge",
+  "autoPreview": true
 }
 ```
 
@@ -76,6 +77,10 @@ directory for both settings and observations. For a host named
   the screen starts in a terminal (`fetch`, `ship`, `preview`). It defaults to
   `cli/forge` in this checkout. Everything else goes to the host through the
   protocol (below), not through this executable.
+- `autoPreview` (a product owner's setting, [the preview](preview.md)): when the
+  console opens, the preview of the project's base branch starts (`Lancer main`);
+  when a ticket reaches Validation, its **Voir** starts. It never pauses an
+  executor: a preview that lacks memory is refused, with the numbers.
 - `hosts` gives each project a display name in the sidebar. The alias is the
   default name. Select a project to see its issues and missions. A ticket
   belongs to its host, even when another host uses the same ticket ID.

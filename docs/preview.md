@@ -112,8 +112,13 @@ or with `forge call preview-env.write`:
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal
-  opens over the console; the click is your yes. The base branch has no preview.
+  opens over the console; the click is your yes. **Lancer main** on the project's
+  page runs the base branch of its first repository. With the `autoPreview`
+  setting (settings.json), the preview of main starts when the console opens,
+  and **Voir** starts when a ticket reaches Validation.
 - **By hand**: `forge preview T-24` asks first (`--yes` skips the question).
+  `forge preview --main` previews the project's first repository at its base
+  branch (`origin/<base>`), noted on no ticket.
 
 The terminal first shows the repository, the ticket and the commit it runs (`web: T-24 at 6c579b72a99f`), then
 each step and each service, their lines prefixed by their name. Once every

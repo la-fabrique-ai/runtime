@@ -1,6 +1,7 @@
 // forge-host team preview run (spec 2026-12-14-host-preview-design.md, §6, §7.3 ; T-46) : le commit d'un ticket
-// (le haut de sa pile, dans le miroir d'équipe), lancé dans le container d'aperçu par la liste de lancement de
-// son dépôt, chez l'hôte : un dépôt sans liste ne se prévisualise pas. Plus d'aperçu de la base du projet. Les étapes une à une, puis les
+// (le haut de sa pile, dans le miroir d'équipe), ou `--main` (la branche de base du premier dépôt, dans le miroir
+// d'origine), lancé dans le container d'aperçu par la liste de lancement de son dépôt, chez l'hôte : un dépôt sans
+// liste ne se prévisualise pas. Les étapes une à une, puis les
 // services ensemble ; leur sortie arrive au terminal, préfixée de leur nom et rendue imprimable. La fin du
 // terminal (SIGHUP, SIGINT, SIGTERM), à toute étape, la fin de tous les services, ou 30 minutes sans connexion
 // relayée arrêtent le container : ce qu'il a lancé s'arrête avec lui. Un seul run à la fois (un verrou). Jamais
@@ -26,7 +27,8 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { MISSION_KEY, readHeld, readSessionMarks, SESSIONS_KEY } from "../../container-api/missions.ts";
 import { humanPause, humanResume, resumeOrphanedPauses } from "../../container-api/pause.ts";
 import { pauseMarked } from "../../container-api/pause-marks.ts";
-import { CONTROL, projectMembers, repoTeamMirror } from "./project.ts";
+import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror } from "./project.ts";
+import { repoBase } from "../git/repo-base.ts";
 import { clonePreview, executorsEnvNotice, PREVIEW, PREVIEW_DIR, PREVIEW_PIPE, PREVIEW_ROLE, PREVIEW_RUNNER, preparePreview, previewInstance, previewMemory, requireProject, stopPreview, stopPreviewInstance } from "./provision.ts";
 import { clearPreviewState, previewActivity, processIdentity, readPreviewState, releasePreviewLock, takePreviewLock, touchPreviewActivity, writePreviewState } from "./preview-state.ts";
 import { limitBytes } from "./team-memory.ts";
@@ -42,7 +44,8 @@ const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 
 /** What the preview runs: the commit, the repository and the mirror it is read from. */
 export type PreviewTarget = {
-  ticket: string; repository: string; mirror: "team"; sha: string; unfinished: string[];
+  // null for `--main`: the project's base branch, noted on no ticket.
+  ticket: string | null; repository: string; mirror: "origin" | "team"; sha: string; unfinished: string[];
   // Ce commit est déjà le dernier noté sur le ticket : pas une note de plus.
   noted: boolean;
 };
@@ -81,7 +84,17 @@ async function readTicket(ctx: Context, id: string): Promise<ReplyTicket> {
 
 /** The commit to preview: the top of a ticket's stack in the team mirror, in the repository the stack is in. */
 export async function previewTarget(ctx: Context, p: ProjectConfig, what: string): Promise<PreviewTarget> {
-  if (!isTicketId(what)) throw new ForgeError("forge team preview run takes a ticket (T-24)");
+  // `--main`: the project's first repository, at its base branch in the origin mirror (spec §6.3). Noted on no ticket.
+  if (what === "--main") {
+    const repository = Object.keys(p.repositories)[0];
+    if (repository === undefined) throw new ForgeError("the project has no repository: nothing to show");
+    const base = repoBase(p, repository);
+    if (base === null) throw new ForgeError(`${repository} has no base branch yet: nothing to show`);
+    const sha = await mirrorTip(ctx, repoOriginMirror(repository), `refs/heads/${base}`);
+    if (sha === null) throw new ForgeError(`${base} is not in the origin mirror of ${repository} yet: nothing to show`);
+    return { ticket: null, repository, mirror: "origin", sha, unfinished: [], noted: true };
+  }
+  if (!isTicketId(what)) throw new ForgeError("forge team preview run takes a ticket (T-24) or --main");
   const reply = await readTicket(ctx, what);
   // Le contrôle répond ce que sa base dit, que le Pilote peut écrire : un dépôt est un dépôt déclaré du projet
   // (son nom devient un chemin de l'hôte), une sous-tâche un id de sous-tâche (il devient une réf) ; rien
@@ -293,7 +306,7 @@ export async function previewRun(ctx: Context, cfg: ForgeConfig, what: string, r
     }
     launch = list;
     ports = parsePorts(rawPorts, launch);
-    ctx.out(`${printableText(target.repository)}: ${target.ticket} at ${target.sha.slice(0, 12)}, in the preview container`);
+    ctx.out(`${printableText(target.repository)}: ${target.ticket ?? "--main"} at ${target.sha.slice(0, 12)}, in the preview container`);
     if (target.unfinished.length > 0) ctx.err(`${target.ticket} is still moving: ${target.unfinished.join(", ")} not done`);
     // Un container resté allumé sans run (le verrou est à nous) : arrêté, sa mémoire revient avant le calcul.
     if (await stopPreview(ctx)) ctx.err("A preview container left running is stopped.");
