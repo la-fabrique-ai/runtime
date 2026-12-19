@@ -348,6 +348,15 @@ test("the ticket base: the default is accepted; the home, the root, a link to th
   assert.throws(() => ticketsBase(withBase("~/.local/share/agent-forge/orchestrator-run")), /holds the orchestrator's sockets/);
 });
 
+test("a brief store that holds the orchestrator's socket folder is refused: the Pilot would see the sockets", async () => {
+  const cfg = parseConfig("/c.json", {
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets" }, briefs: { dir: "~/.local/share" } },
+  });
+  const { fake, ctx } = setup();
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /holds the orchestrator's sockets/);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
+});
+
 test("a refused ticket base stops the orchestrator before anything is launched", async () => {
   const cfg = parseConfig("/c.json", {
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/" } },
