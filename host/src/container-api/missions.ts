@@ -11,6 +11,8 @@
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
 import { replayBranch } from "../services/git/replay.ts";
+import { alignBranches } from "../services/git/align.ts";
+import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { LINES_MAX } from "../../../shared/src/ticket/follow-up.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
@@ -105,6 +107,10 @@ export type MissionRequest =
   // T-42 : rejouer une branche sans conflit sur sa base, par le programme de l'hôte
   // (services/git/replay.ts), sans mission ni exécuteur. Un verbe du contrôle seul.
   | { op: "replace"; repository: string; branch: string; base: string }
+  // T-74 : aligner les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés,
+  // d'après la correspondance (commit de l'équipe, commit signé) du poste, que l'hôte vérifie entière
+  // (services/git/align.ts). Un verbe du contrôle seul ; tout ou rien.
+  | { op: "align"; repository: string; branches: { branch: string; pairs: [string, string][] }[] }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -132,13 +138,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "replace", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "replace", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], replace: ["repository", "branch", "base"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], replace: ["repository", "branch", "base"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -175,6 +181,7 @@ function checkBase(base: string, subtask: string, verb = "assign"): void {
 // Les branches d'une pile : au plus STACK_MAX, chacune exactement
 // `repository`, `branch` (agent/<sous-tâche>) et `base`.
 const STACK_MAX = 50;
+const ALIGN_BRANCHES_MAX = 20;
 function parseStack(v: unknown): StackBranch[] {
   if (!Array.isArray(v) || v.length > STACK_MAX) throw new ForgeError(`stack: branches must be a list of at most ${STACK_MAX}`);
   return v.map((b, i) => {
@@ -409,6 +416,22 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (typeof base !== "string") throw new ForgeError("replace: base must be a string");
       checkBase(base, branch.slice("agent/".length), "replace");
       return { op: "replace", repository, branch, base };
+    }
+    case "align": {
+      const { repository, branches } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("align: repository must be a repository name");
+      if (!Array.isArray(branches) || branches.length === 0 || branches.length > ALIGN_BRANCHES_MAX) {
+        throw new ForgeError(`align: branches must be a list of 1 to ${ALIGN_BRANCHES_MAX}`);
+      }
+      return {
+        op: "align", repository,
+        branches: branches.map((b, i) => {
+          const l = parseAlignList(isObj(b) ? { repository, ...b } : b);
+          if (typeof l === "string") throw new ForgeError(`align: branches[${i}]: ${l}`);
+          if (isObj(b) && b.repository !== undefined) throw new ForgeError(`align: branches[${i}]: an alignment must be {branch, pairs}`);
+          return { branch: l.branch, pairs: l.pairs };
+        }),
+      };
     }
     case "refresh":
       return { op: "refresh" };
@@ -797,7 +820,7 @@ function entryFields(
     to: req !== null && "to" in req ? req.to : null,
     task: mission?.subtask ?? null,
     // Un brief écrit : son chemin et sa taille, jamais son texte.
-    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
+    outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "align" ? `${req.repository}: ${req.branches.map((b) => b.branch).join(" ")}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
       // Un `tell` : ce qui est dit et de quel ticket, jamais la ligne tapée (l'hôte l'écrit, mais le journal garde des faits).
       : req?.op === "tell" ? `${req.what} ${req.ticket}` : null,
     text: req === null ? null
@@ -962,6 +985,24 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           record, bottomMerged,
         );
         return replayBranch(d.ctx, req.repository, req.branch, req.base);
+      });
+      return { reply: () => ({ ok: true, ...r }) };
+    }
+    case "align": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      // Sous la même section que `done` et `replace` : la branche de l'équipe ne change pas sous un exécuteur
+      // qui la tient, et l'alignement lit ce que `done` écrit. Les exécuteurs se lisent dans la section, après le dernier assign.
+      const r = await exclusive(async () => {
+        const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
+        const held = new Set<string>();
+        let unreadable = false;
+        for (const m of executors(p)) {
+          const h = readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]);
+          if (h === "unreadable") unreadable = true;
+          else if (h !== null && h.repository === req.repository) held.add(h.branch);
+        }
+        const defaultBranch = await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository));
+        return alignBranches(d.ctx, req.repository, req.branches, { held: unreadable ? "unreadable" : held, defaultBranch });
       });
       return { reply: () => ({ ok: true, ...r }) };
     }
