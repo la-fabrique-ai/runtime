@@ -433,3 +433,16 @@ test("une branche sans commit propre n'est pas fusionnée, même si la base a av
   const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
   assert.equal(r.kind === "needs-agent" && r.reason, "odd-commit");
 });
+
+// T-72.2, règle 6 : un `builtOn` absent du miroir (gc, force-push) faisait lever `rev-list` : une erreur au
+// lieu d'une fusion reconnue. L'ascendance seule fait foi, jamais une erreur.
+test("un builtOn absent du miroir ne fait pas échouer la reconnaissance d'une fusion", async () => {
+  g(work, "checkout", "-q", "-B", "base", main1);
+  const s = scenario("lost-built", { file: "l.txt", text: "l\n" }, [{ file: "l2.txt", text: "own\n", msg: "feat: merged" }]);
+  setBuilt(s.branch, "1".repeat(40));
+  g(work, "checkout", "-q", "-B", "up-lost-2", s.newMain);
+  g(work, "merge", "-q", "--no-ff", "-m", "Merge pull request", s.oldTip);
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, s.branch, "origin/main");
+  assert.equal(r.kind, "no-object");
+});
