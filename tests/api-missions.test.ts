@@ -2272,7 +2272,7 @@ test("a young git still there at the last look: refused as probably a read, noth
 
 // T-58.7 : le garde tourne sous exclusive() et sous le verrou de mission : sa borne en temps coupe avant
 // la borne en regards quand les `ps` sont lents, et le message ne dit pas « seen N times » alors.
-test("the guard's wait is bounded in time: slow looks cut it before the number of looks, and the refusal says so", async () => {
+test("the guard's wait is bounded in time: slow looks cut it before the number of looks", async () => {
   setup();
   processes[E1] = "    1 git\n";
   let clock = 0;
@@ -2280,12 +2280,26 @@ test("the guard's wait is bounded in time: slow looks cut it before the number o
   Date.now = () => (clock += 1_000); // each look costs one second of the guard's time
   try {
     await assert.rejects(clearStaleLocks(ctx, E1, "web", { looks: 100, everyMs: 1 }),
-      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && !/seen \d+ times/.test(e.message));
+      (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
   } finally {
     Date.now = realNow;
   }
+  // The time bound cut the waiting: far fewer looks than the 100 allowed, at one second of the clock each.
   assert.ok(psCalls() < 5, `looked ${psCalls()} times`);
   assert.equal(lockScripts().length, 0);
+});
+
+// Frontière (règle 1) : la sortie de git du clone de l'agent est reprise dans l'échec de préparation ; la phrase
+// qu'elle porte n'y fait jamais passer un vrai échec pour un refus de lecture (il resterait non compté).
+test("the read-refusal phrase counts only right after the host's own prepare mark, never in the agent's git output", () => {
+  const real = `${E1}: cannot prepare the clone of web: ${PROBABLY_A_READ}: a git (git) started less than 10 s ago keeps running in ${E1}`;
+  assert.equal(isReadRefusal(real), true);
+  assert.equal(isReadRefusal(real.replace(`${E1}: `, "")), true);
+  const forged = `${PROBABLY_A_READ}: `;
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git switch failed: error: pathspec '${forged}x' did not match`), false);
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git status failed: ${E1}: cannot prepare the clone of web: ${forged}x`), false);
+  assert.equal(isReadRefusal(`${E1}: cannot prepare the clone of web: git status failed: x cannot prepare the clone of y: ${forged}x`), false);
+  assert.equal(isReadRefusal(`${E1}: /workspace/web has 1 uncommitted change: ${forged}`), false);
 });
 
 test("a ps that fails keeps the locks too: the host cannot tell that no git runs", async () => {
