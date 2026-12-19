@@ -158,7 +158,7 @@ async function dispatch(
       }
       if (b === "replace") {
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> replace [--json] [--host <name>]");
-        return cmdTicketReplace(ctx, a, { host: laptop.host, json: relay.json });
+        return cmdTicketReplace(ctx, a, { host: laptop.host, json: args.json });
       }
       if (b === "priority") {
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
