@@ -82,12 +82,11 @@
   loop: [cli/forge, cli/forge-host]
 
 # The projects of the release (plan des sous-projets, étape 5): those the host receives, never workstation/.
-# forge_users_projects as the run set it: the role's default, or contributor.yml's for the dev VM.
 - name: Read the release's projects
   ansible.builtin.stat:
     path: "/opt/agent-forge/current/{{ item }}"
   register: verify_projects
-  loop: [host, containers, shared, contributor, workstation]
+  loop: [host, containers, shared, workstation]
 
 - name: Check the forge user's account, tools and forge release
   ansible.builtin.assert:
@@ -110,7 +109,7 @@
       - verify_forge_legacy.results | map(attribute='stat.lnk_target') | list == ['../host/forge-host'] * 2
       - >-
         verify_projects.results | selectattr('stat.exists') | map(attribute='item') | list
-        == ['host', 'containers', 'shared', 'contributor'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
+        == ['host', 'containers', 'shared'] | select('in', forge_users_projects | default(['host', 'containers', 'shared'])) | list
     # What the checks read, when one fails: the legacy entries' targets, the release's projects, the links'.
     fail_msg: >-
       {{ {'legacy': verify_forge_legacy.results | map(attribute='stat') | map(attribute='lnk_target', default=None) | list,

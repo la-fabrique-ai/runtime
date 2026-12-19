@@ -263,12 +263,11 @@ const withClone = () => saveHost({ ...host, clones: { web: "/clones/web" } });
 
 // Règle 7 : le choix du niveau par dépôt.
 test("the level of a repository: a deploy key wins, then gh and a known clone, else on demand", () => {
-  const ok = { ghReady: true, clone: true, cloud: false };
+  const ok = { ghReady: true, clone: true };
   assert.equal(chooseLevel({ deployKey: true }, ok), 1);
   assert.equal(chooseLevel({ deployKey: false }, ok), 2);
   assert.equal(chooseLevel({ deployKey: false }, { ...ok, ghReady: false }), 3);
   assert.equal(chooseLevel({ deployKey: false }, { ...ok, clone: false }), 3);
-  assert.equal(chooseLevel({ deployKey: false }, { ...ok, cloud: true }), 3);
   assert.equal(chooseLevel({ deployKey: false, lfs: true }, ok), 3);
 });
 

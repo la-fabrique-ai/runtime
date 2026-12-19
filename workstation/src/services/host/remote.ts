@@ -98,14 +98,12 @@ export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty
 }
 
 // The agent forwarded, for the host commands that reach GitHub with it (the
-// team's origin mirror): `forge team up` and `forge team sync`. A cloud host
-// never gets it: its VM holds no key of the developer's.
+// team's origin mirror): `forge team up` and `forge team sync`.
 // Outside the shared connection (ControlPath=none): OpenSSH forwards the agent
 // to a multiplexed session only if the master connection does, and the master
 // is opened by forge without it (services/host/connection.ts). This costs one key touch
 // per command, which suits a deliberate gesture.
 export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: string[]): Promise<number> {
-  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
   return ctx.attach(["ssh", "-A", "-o", "ControlPath=none", host.name, "--", remoteCommand(argv)]).then((code) => sayOutdated(ctx, host, argv, code));
 }
 
@@ -113,16 +111,15 @@ export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: str
 // lines). BatchMode: nothing to type; an agent key that wants a touch still asks for it.
 // `input` and `timeoutMs` as remoteExec takes them (forge call).
 export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
-  if (host.kind === "cloud") throw new ForgeError(`${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.`);
   const cmd = ["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)];
   if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd).then((r) => olderHost(host, argv, r));
   return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
 }
 
-// The admin's `ssh … <command>` to `address` (the host's, or its relay's),
-// with forge's known_hosts and one key. By address, not by an alias whose
-// ForwardAgent no would apply: a Host * of ~/.ssh/config must not forward the
-// agent to a cloud VM. `command` is ssh's last arguments, as they are.
+// The admin's `ssh … <command>` to `address`, with forge's known_hosts and one
+// key. By address, not by an alias whose ForwardAgent no would apply: a Host *
+// of ~/.ssh/config must not forward the agent to the admin account. `command` is
+// ssh's last arguments, as they are.
 //
 // The admin's connection forge opened once for an install (services/host/admin-connection.ts)
 // is reused when its socket is there: one touch for the whole install, not one per command.
@@ -130,7 +127,7 @@ export function adminSsh(host: LaptopHost, address: string, options: string[] = 
   const control = adminControlPath(host, address);
   const argv = ["ssh", "-o", sshOption("UserKnownHostsFile", knownHostsPath()), "-o", "IdentitiesOnly=yes",
     ...(existsSync(control) ? ["-o", sshOption("ControlPath", control), "-o", "ControlMaster=no"] : []), ...options];
-  // Never the agent to the admin account: not to a cloud VM, and not to a host either, whatever a Host * says.
+  // Never the agent to the admin account, whatever a Host * says.
   argv.push("-o", "ForwardAgent=no");
   if (host.identityAgent) argv.push("-o", sshOption("IdentityAgent", host.identityAgent));
   argv.push("-i", host.adminKey, `${host.admin}@${address}`, ...command);
@@ -144,14 +141,10 @@ export function adminControlPath(host: LaptopHost, address: string): string {
   return join(sshDir(), "forge-cm", `admin-${h}`);
 }
 
-// remoteExec and remoteAttach, as the admin, by address.
+// remoteExec, as the admin, by address.
 export function adminExec(ctx: Context, host: LaptopHost, address: string, argv: string[], input?: string): Promise<ExecResult> {
   const cmd = adminSsh(host, address, ["-o", "BatchMode=yes"], ["--", remoteCommand(argv)]);
   return input === undefined ? ctx.exec(cmd) : ctx.exec(cmd, { input });
-}
-
-export function adminAttach(ctx: Context, host: LaptopHost, address: string, argv: string[]): Promise<number> {
-  return ctx.attach(adminSsh(host, address, [], ["--", remoteCommand(argv)]));
 }
 
 // ---------------------------------------------------------------- forge team, from the human's machine

@@ -868,8 +868,8 @@ that is too large is stopped by the machine that sends it (or fills the host's d
 
 Opening a ticket brings the origin mirrors up to date by level before the Pilot starts: your machine pushes the
 level 2 repositories (`forge team receive`, no agent), the host reads the level 1 ones with their deploy key, and
-your SSH agent is forwarded (the verb is marked `forwardAgent`) only when a repository has no other way (level 3),
-never to a cloud host. A repository that cannot be brought up to date no longer refuses the opening: the answer's
+your SSH agent is forwarded (the verb is marked `forwardAgent`) only when a repository has no other way (level 3).
+A repository that cannot be brought up to date no longer refuses the opening: the answer's
 `warnings` gets `{"code": "pilot-mirror-stale", "message": "web is not up to date: <why>; last refreshed <ISO date | never>"}`
 for each one (an optional code: a reader that does not know it shows the message as any other warning). The opening is
 refused (`refused`) only for a repository with no mirror at all: none on the host, or a level 2 repository of which

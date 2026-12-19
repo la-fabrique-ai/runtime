@@ -10,7 +10,7 @@ Your one question: **what does an agent that wants to harm gain with this change
 
 Before you look at the diff, read:
 - `docs/security-principles.md`: the principles, the place that holds each, the four follow-up questions, and what is accepted on purpose;
-- the `README.md` of each project the change touches (`workstation/`, `host/`, `containers/common/`, `containers/control/`, `containers/executor/`, `shared/`, `contributor/`): whom it trusts, what crosses its boundary, its critical files.
+- the `README.md` of each project the change touches (`workstation/`, `host/`, `containers/common/`, `containers/control/`, `containers/executor/`, `shared/`): whom it trusts, what crosses its boundary, its critical files.
 
 Read them as they are at the head of the range.
 

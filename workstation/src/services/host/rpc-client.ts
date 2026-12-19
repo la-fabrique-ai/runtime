@@ -2,7 +2,7 @@
 // §3) : une requête sur l'entrée de `forge rpc` sur l'hôte, par SSH, et sa ligne de
 // réponse. Ce que seul un client peut dire a ses propres codes.
 import { pilotConversation } from "../../../../shared/src/workstation-api/pilot-reading.ts";
-import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import type { Context } from "../../../../shared/src/system/context.ts";
 import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -37,10 +37,7 @@ export async function callHost<V extends VerbName>(
   if ("forwardAgent" in spec && spec.forwardAgent) {
     // A verb that reads the mirrors: this machine pushes the ones it can first (level 2, no agent), within
     // half of the verb's budget so that the pushes never eat the verb's own; the agent is forwarded only
-    // when a repository has no other way. A cloud host never gets the agent: the verb is not for it.
-    if (host.kind === "cloud") {
-      return { ok: false, error: { code: "refused", message: `${host.name} is a cloud host: it never gets your SSH agent, so this command is not for it.` } };
-    }
+    // when a repository has no other way.
     // Loaded here: the mirror levels read the host through reading.ts, which imports this client.
     const { prepareMirrors, staleMessage } = await import("../git/mirror-levels.ts");
     const prepared = await prepareMirrors(ctx, host, undefined, spec.budgetMs / 2);

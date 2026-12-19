@@ -165,16 +165,6 @@ Machines
                                     not fetched): a local VM is deleted, a remote one is left as it is
   destroy [--force]                 Uninstall forge from this computer: each machine as remove does, then what
                                     forge put here (asks first); the tools and this checkout stay
-  cloud create [--host <name>]      Create the dev VM and its relay on AWS and install them (or resume
-                                    that install)
-  cloud start|stop|rebuild [--host <name>]
-                                    Start the VMs and open herdr, stop them (disks kept), or replace
-                                    the dev VM with a new one (its disk is lost)
-  cloud rebuild-relay [--host <name>]
-                                    Replace the relay with a new one: a new bot token, push key and
-                                    signing key
-  cloud destroy [--host <name>]     Destroy the dev VM, its relay and every AWS resource they use (asks
-                                    first); then forge remove forgets the host
 
 A bracketed argument is asked for when you leave it out, as a numbered menu.
 With no terminal on stdin (scripts, CI) nothing is asked and the command

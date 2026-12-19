@@ -1,4 +1,4 @@
-// The admin account's connection to a machine (the host, or a cloud host's relay), opened by forge
+// The admin account's connection to a machine (the host), opened by forge
 // itself, once, before the playbook, and reused by the playbook and by every call of forge to the
 // admin account until the install ends, where it is closed.
 //

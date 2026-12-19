@@ -11,9 +11,8 @@ import { githubAgent } from "./keys.ts";
 
 const LIMA_FLOOR = "2.1.2";
 const ANSIBLE_FLOOR = "2.20";
-const TOFU_FLOOR = "1.10.0";
 
-export type HostKind = "lima" | "remote" | "cloud";
+export type HostKind = "lima" | "remote";
 export type Prerequisite = {
   id: string; label: string; state: "present" | "missing" | "old";
   // La version lue, ou ce qui a été trouvé (`1 key`) ; null quand rien.
@@ -38,7 +37,7 @@ function atLeast(found: string, floor: string): boolean {
 }
 
 // Ce que forge install vérifie, dans cet ordre ; le reste ne sert qu'à forge init.
-const INSTALL_IDS = ["lima", "tofu", "aws", "ansible-playbook", "ansible-galaxy", "herdr", "git", "ssh"];
+const INSTALL_IDS = ["lima", "ansible-playbook", "ansible-galaxy", "git", "ssh"];
 
 // Les trois CLI d'agent (spec 2026-12-14-opencode-first-init-design) : celle
 // que forge init a choisie est requise ; les deux autres restent listées,
@@ -99,25 +98,10 @@ async function probe(ctx: Context, kind: HostKind, platform: NodeJS.Platform, on
           "  (needs qemu-system-x86 and qemu-utils, and your user in the kvm group)",
     }, ["limactl", "--version"], /limactl version (\d+(?:\.\d+)*)/, LIMA_FLOOR);
   }
-  if (kind === "cloud") {
-    await versioned({
-      id: "tofu", label: "OpenTofu (tofu)", required: true, brew: "opentofu",
-      manual: `OpenTofu ${TOFU_FLOOR} or newer: https://opentofu.org/docs/intro/install/`,
-    }, ["tofu", "version"], /OpenTofu v(\d+(?:\.\d+)*)/, TOFU_FLOOR);
-    await versioned({
-      id: "aws", label: "AWS CLI v2 (aws)", required: true, brew: "awscli",
-      manual: "AWS CLI v2: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
-    }, ["aws", "--version"], /aws-cli\/(\d+(?:\.\d+)*)/, "2");
-  }
   const ansible = mac ? "brew install ansible (Homebrew: https://brew.sh)" : `pipx install ansible-core   # ${ANSIBLE_FLOOR} or newer`;
   await versioned({ id: "ansible-playbook", label: "ansible-playbook (ansible-core)", required: true, brew: "ansible", manual: ansible },
     ["ansible-playbook", "--version"], /\[core (\d+(?:\.\d+)*)/, ANSIBLE_FLOOR);
   await present({ id: "ansible-galaxy", label: "ansible-galaxy", required: true, brew: "ansible", manual: ansible }, ["ansible-galaxy", "--version"]);
-  // L'interface terminal a quitté la machine de dev (décision 59) : herdr ne
-  // sert plus qu'à l'hôte cloud, dont forge cloud start ouvre l'agent.
-  if (kind === "cloud") {
-    await present({ id: "herdr", label: "herdr", required: true, brew: "herdr", manual: "herdr: install it from its releases, https://herdr.dev" }, ["herdr", "--version"]);
-  }
   if (wanted("hc")) {
     // Le hc de Herdr App, sur la ligne 0.x à partir du minimum (hc.ts).
     const r = await run(["hc", "--version"]);

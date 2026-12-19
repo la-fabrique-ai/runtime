@@ -11,7 +11,7 @@ import { closeAdminConnections } from "../../services/host/admin-connection.ts";
 import { askHello, ownStamp, stampText } from "../../services/host/capability.ts";
 import { ensureConnection } from "../../services/host/connection.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
-import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
+import { checkoutHead, INSTALL_STEPS, playbook, resumeCommand } from "./install.ts";
 import { hostForgeCommit, relation, short } from "../../services/host/behind.ts";
 import { up } from "../team/up.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
@@ -22,11 +22,9 @@ export type UpdateOptions = { host?: string; checkout?: string; now?: () => Date
 const SYSTEM_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-// Les dossiers d'Ansible et de l'infrastructure, le plus récent d'abord : le déplacement (étape C du plan
-// des sous-projets) ajoute host/ansible et contributor/infra, et garde les anciens dans le pathspec, pour
-// qu'un renommage de l'un à l'autre se lise comme un seul fichier.
+// Les dossiers d'Ansible, le plus récent d'abord : le déplacement (étape C du plan des sous-projets) ajoute
+// host/ansible, et garde l'ancien dans le pathspec, pour qu'un renommage de l'un à l'autre se lise comme un seul fichier.
 const ANSIBLE_DIRS: readonly string[] = ["host/ansible", "ansible"];
-const INFRA_DIRS: readonly string[] = ["contributor/infra", "infra"];
 
 // Ce que le tag forge-deploy déploie, ou qui ne touche pas l'hôte (tests,
 // docs, le template Lima d'une VM neuve), relatif au dossier d'Ansible. L'image
@@ -37,22 +35,20 @@ const DEPLOYED = [
   "roles/forge_users/templates/forge-api.service.j2", "preflight/", "tests/", "lima/",
   "README.md", "inventory.example.yml", "inventory.lima.example.yml", "image.yml", "roles/forge_image/",
 ];
-// Seulement pour un hôte cloud : sa VM et son relais (tout le dossier de l'infrastructure, et ceci d'Ansible).
-const CLOUD_ONLY = ["contributor.yml", "relay.yml", "roles/forge_contributor/", "roles/forge_relay/"];
+// Ce que le retrait de l'ancien modèle contributeur a ôté d'Ansible : aucun hôte ne le déployait (ni l'un ni
+// l'autre ne tournait sur un hôte ordinaire), le dire d'une release qui le supprime serait un faux bruit.
+const RETIRED = ["contributor.yml", "relay.yml", "roles/forge_contributor/", "roles/forge_relay/"];
 
 const listed = (rest: string, list: readonly string[]): boolean => list.some((p) => rest === p || (p.endsWith("/") && rest.startsWith(p)));
-// Le dossier d'Ansible ou de l'infrastructure d'un chemin, et le reste ; null hors d'eux.
-function rooted(f: string, ansibleDirs: readonly string[], infraDirs: readonly string[]): { root: string; infra: boolean; rest: string } | null {
-  for (const [dirs, infra] of [[ansibleDirs, false], [infraDirs, true]] as const) {
-    const root = dirs.find((d) => f.startsWith(`${d}/`));
-    if (root !== undefined) return { root, infra, rest: f.slice(root.length + 1) };
-  }
-  return null;
+// Le dossier d'Ansible d'un chemin, et le reste ; null hors de lui.
+function rooted(f: string, ansibleDirs: readonly string[]): { root: string; rest: string } | null {
+  const root = ansibleDirs.find((d) => f.startsWith(`${d}/`));
+  return root === undefined ? null : { root, rest: f.slice(root.length + 1) };
 }
 
 // Le dossier d'un fichier, pour une ligne courte : <ansible>/roles/<rôle>, sinon son dossier.
-function area(f: string, ansibleDirs: readonly string[], infraDirs: readonly string[]): string {
-  const r = rooted(f, ansibleDirs, infraDirs);
+function area(f: string, ansibleDirs: readonly string[]): string {
+  const r = rooted(f, ansibleDirs);
   if (r === null) return f;
   const parts = r.rest.split("/");
   return parts[0] === "roles" && parts.length > 2 ? `${r.root}/roles/${parts[1]}` : parts.length > 1 ? `${r.root}/${parts[0]}` : f;
@@ -60,23 +56,21 @@ function area(f: string, ansibleDirs: readonly string[], infraDirs: readonly str
 
 // Les dossiers que la sortie de `git diff --name-status -M` nomme hors du tag : un fichier déplacé sans
 // changement (R100) n'en est pas un ; un fichier déplacé et changé compte à son nouveau chemin.
-export function outsideAreas(nameStatus: string, cloud: boolean, ansibleDirs = ANSIBLE_DIRS, infraDirs = INFRA_DIRS): string[] {
+export function outsideAreas(nameStatus: string, ansibleDirs = ANSIBLE_DIRS): string[] {
   const files = nameStatus.split("\n").filter((l) => l !== "" && !l.startsWith("R100\t")).map((l) => l.split("\t").at(-1)!);
   const outside = files.filter((f) => {
-    const r = rooted(f, ansibleDirs, infraDirs);
-    if (r === null) return false;
-    if (r.infra) return cloud;
-    return !listed(r.rest, DEPLOYED) && (cloud || !listed(r.rest, CLOUD_ONLY));
+    const r = rooted(f, ansibleDirs);
+    return r !== null && !listed(r.rest, DEPLOYED) && !listed(r.rest, RETIRED);
   });
-  return [...new Set(outside.map((f) => area(f, ansibleDirs, infraDirs)))];
+  return [...new Set(outside.map((f) => area(f, ansibleDirs)))];
 }
 
 // Les dossiers changés entre deux commits que forge update ne déploie pas.
 // null : le checkout ne sait pas le dire (un commit qu'il ne connaît pas).
-async function outsideDeploy(ctx: Context, host: LaptopHost, checkout: string, from: string, to: string): Promise<string[] | null> {
-  const r = await ctx.exec(["git", "-C", checkout, "diff", "--name-status", "-M", from, to, "--", ...ANSIBLE_DIRS, ...INFRA_DIRS]);
+async function outsideDeploy(ctx: Context, checkout: string, from: string, to: string): Promise<string[] | null> {
+  const r = await ctx.exec(["git", "-C", checkout, "diff", "--name-status", "-M", from, to, "--", ...ANSIBLE_DIRS]);
   if (r.code !== 0) return null;
-  return outsideAreas(r.stdout, host.kind === "cloud");
+  return outsideAreas(r.stdout);
 }
 
 export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise<number> {
@@ -88,7 +82,7 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
     throw new ForgeError(`${host.name} was installed from another computer and attached here: update it from the computer that installed it (forge update there)`);
   }
   // Avant tout appel : un hôte à moitié installé se reprend par forge install.
-  if (!stepsFor(host.kind).every((s) => host.done.includes(s))) {
+  if (!INSTALL_STEPS.every((s) => host.done.includes(s))) {
     throw new ForgeError(`${host.name}'s install is not finished: ${resumeCommand(host)}`);
   }
   try {
@@ -153,7 +147,7 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   // Le commit et la date des deux côtés, tels que `hello` les rend : ce que l'hôte dit de lui, pas ce que ce poste a noté.
   const said = await askHello(ctx, host);
   lines.push(`this machine: forge ${stampText(await ownStamp(ctx, checkout))}; ${host.name}: ${said.state === "answered" ? `forge ${stampText(said.stamp)}` : "does not say its version yet"}`);
-  const whole = host.kind === "cloud" ? resumeCommand(host) : `forge install --host ${host.name}`;
+  const whole = `forge install --host ${host.name}`;
   // Ce qui reste à faire : un seul `forge install`, avec toutes ses raisons, en bloc final.
   const todo: NextAction[] = [];
   const install = (why: string, cost?: string) =>
@@ -161,7 +155,7 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   // Ce que la release change hors du tag, depuis le dernier playbook entier (#230).
   const since = host.playbookDeployed ?? old;
   if (head && since && head !== since) {
-    const outside = await outsideDeploy(ctx, host, checkout, since, head);
+    const outside = await outsideDeploy(ctx, checkout, since, head);
     if (outside === null) {
       install(`forge cannot tell what changed since its last run (${short(since)})`);
     } else if (outside.length > 0) {
@@ -179,14 +173,6 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
     }
   } else if (days > SYSTEM_DAYS) {
     install(`the whole playbook last ran ${days} days ago: it also updates the system`);
-  }
-  // Un hôte cloud n'a pas de projet : ni forge setup ni converge (forge install
-  // ne les y lance pas non plus).
-  if (host.kind === "cloud") {
-    lines.push(`${host.name} is a cloud host: forge is deployed, and it has no project to converge`);
-    for (const l of lines) ctx.out(l);
-    printNextSteps(ctx, todo);
-    return 0;
   }
   // The shared connection, opened once and without the agent, for what follows.
   await ensureConnection(ctx, host);

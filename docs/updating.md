@@ -47,12 +47,11 @@ writes in its role memory, which a new session reads first, as information and n
 Incus within its channel, the hardening, the firewall), `forge-host setup`, and the
 `agent-base` image when its inputs changed (it asks when it cannot tell).
 `forge update` builds no image. It says when to run `forge install --host
-<name>` (`forge cloud create --host <name>` for a cloud host), on the last
+<name>`, on the last
 lines of its summary:
 
 - when the release changes a part of the playbook it does not deploy (a role
-  such as the firewall, the hardening or Incus; for a cloud host, its
-  `contributor/infra/aws` or the relay), compared with the commit the whole playbook last
+  such as the firewall, the hardening or Incus), compared with the commit the whole playbook last
   deployed; or when it cannot tell;
 - when `agent-base` is older than what builds it in this release, or was
   built from a commit this checkout does not know;

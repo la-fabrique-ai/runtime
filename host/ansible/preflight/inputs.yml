@@ -2,8 +2,7 @@
 # Validates the inventory's user-facing variables and normalizes the optional
 # ones to their defaults, as facts. Every forge_* variable the roles read is
 # listed here: this file is the single reference for their defaults.
-# forge_users, which has none, is checked in forge_users.yml: relay.yml shares
-# this file and has no forge user.
+# forge_users is checked in forge_users.yml, right after this file.
 - name: Normalize the optional variables to their defaults
   ansible.builtin.set_fact:
     forge_ssh_port: "{{ forge_ssh_port | default(22) | int }}"

@@ -118,7 +118,7 @@ type Check = { readable: boolean; base: string | null; error: string | null };
 // clé de déploiement). Seuls les noms demandés sont lus de la réponse.
 async function repoChecks(ctx: Context, host: LaptopHost, names: string[], deployKey: boolean): Promise<Record<string, Check>> {
   if (names.length === 0) return {};
-  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey && host.kind !== "cloud");
+  const { value: v } = await hostLine(ctx, host, ["repo-check", ...names], undefined, !deployKey);
   const bad = () => new ForgeError(`${host.name} answered something that is not forge team repo-check's line`);
   if (!isObj(v.repositories)) throw bad();
   const out: Record<string, Check> = {};

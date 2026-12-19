@@ -26,7 +26,7 @@ import { writeRecord } from "../../services/briefs/local.ts";
 import { consoleDir, consoleReady, herdrAppSource, setUpConsole } from "../../services/herdr/console.ts";
 import { printNextSteps, type NextAction } from "../../ui/next-steps.ts";
 import { behindAction } from "../../services/host/behind.ts";
-import { askHostName, sshConfig, stepsFor } from "./install.ts";
+import { askHostName, INSTALL_STEPS, sshConfig } from "./install.ts";
 import { forgetOnThisMachine, knownHostKeys } from "./remove.ts";
 
 export const ATTACH_USAGE = "Usage: forge attach [<user>@]<address>";
@@ -88,8 +88,8 @@ export async function cmdAttach(ctx: Context, target: string | undefined, deps: 
     await forgetOnThisMachine(ctx, host, [], knownHostKeys(host));
     throw e;
   }
-  // Attached counts as installed wherever stepsFor is tested (start, update, init).
-  host.done = [...stepsFor(host.kind)];
+  // Attached counts as installed wherever INSTALL_STEPS is tested (start, update, init).
+  host.done = [...INSTALL_STEPS];
   saveHost(host);
   ctx.out(`${name}: attached (${basis.kind === "certificate" ? "its key is certified by your key" : "its key is pinned after your yes"}).`);
 

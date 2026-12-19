@@ -21,13 +21,13 @@ export type Level = 1 | 2 | 3;
 export type DeclaredRepository = { name: string; repo: string; deployKey: boolean; lfs?: boolean; pushed?: boolean; pushedAt?: string | null };
 
 // Le choix, par dépôt : une clé de déploiement, niveau 1 ; sinon `gh` connecté et un clone de travail connu
-// (jamais pour un hôte cloud, ni pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;
+// (jamais pour un dépôt avec LFS, que la poussée de git ne porte pas), niveau 2 ;
 // sinon niveau 3, à la demande.
 export function chooseLevel(
-  r: Pick<DeclaredRepository, "deployKey" | "lfs">, env: { ghReady: boolean; clone: boolean; cloud: boolean },
+  r: Pick<DeclaredRepository, "deployKey" | "lfs">, env: { ghReady: boolean; clone: boolean },
 ): Level {
   if (r.deployKey) return 1;
-  return env.ghReady && env.clone && !env.cloud && r.lfs !== true ? 2 : 3;
+  return env.ghReady && env.clone && r.lfs !== true ? 2 : 3;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

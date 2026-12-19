@@ -7,7 +7,6 @@
 import { existsSync, rmSync } from "node:fs";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { stateHasResources, tofuStatePath } from "../../services/install/cloud.ts";
 import { forgetHostKeys, HOST_KEY_ALIAS, limaInstance } from "../../services/install/lima.ts";
 import { forgeMachines, removeMachine } from "../../services/herdr/machines.ts";
 import { readTickets, Unreachable } from "../../services/host/reading.ts";
@@ -35,8 +34,8 @@ export async function cmdRemove(ctx: Context, opts: RemoveOptions = {}): Promise
 type AtRisk = { tickets: { id: string; title: string }[] } | { unknown: string; unreachable: boolean };
 
 async function atRisk(ctx: Context, host: LaptopHost): Promise<AtRisk> {
-  // Un hôte sans forge setup n'a pas d'équipe, un hôte cloud pas de projet.
-  if (host.kind === "cloud" || !host.done.includes("setup")) return { tickets: [] };
+  // Un hôte sans forge setup n'a pas d'équipe.
+  if (!host.done.includes("setup")) return { tickets: [] };
   try {
     const { reply } = await readTickets(ctx, host, []);
     const tickets = reply.tickets.filter((t) => t.status !== "done" && t.status !== "cancelled" &&
@@ -58,14 +57,6 @@ async function atRisk(ctx: Context, host: LaptopHost): Promise<AtRisk> {
 export async function removeHost(ctx: Context, host: LaptopHost, opts: { force: boolean; usage?: string }): Promise<Removal> {
   const noAnswer = (): ForgeError =>
     new ForgeError(`nothing was removed: forge asks before deleting, and got no answer.\n${opts.usage ?? REMOVE_USAGE}`);
-  // Le dossier d'un hôte cloud porte l'état OpenTofu de ses ressources AWS :
-  // sans lui, elles resteraient orphelines. forge cloud destroy les détruit.
-  if (host.kind === "cloud" && stateHasResources(host.name)) {
-    ctx.err(`${host.name} is a cloud host: its folder holds the OpenTofu state of its AWS resources (${tofuStatePath(host.name)}), ` +
-      `which would be left without it. forge cloud destroy --host ${host.name} destroys them; then run forge remove --host ${host.name} again.`);
-    return "refused";
-  }
-
   // 1-2. Ce qui serait perdu.
   const risk = await atRisk(ctx, host);
   if ("unknown" in risk) {
@@ -154,7 +145,6 @@ export async function forgetOnThisMachine(ctx: Context, host: LaptopHost, machin
 export function knownHostKeys(host: LaptopHost): string[] {
   const keys = [host.name, host.port === 22 ? host.address : `[${host.address}]:${host.port}`];
   if (host.kind === "lima") keys.push(HOST_KEY_ALIAS);
-  if (host.relayAddress) keys.push(host.relayAddress);
   return keys.filter((k) => k !== "");
 }
 

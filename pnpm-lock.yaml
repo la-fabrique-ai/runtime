@@ -194,8 +194,6 @@ importers:
 
   containers/control: {}
 
-  contributor: {}
-
   host: {}
 
   shared:

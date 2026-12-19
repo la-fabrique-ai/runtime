@@ -710,7 +710,7 @@ no previous conversation context. On the wire, `pilot.open` and `pilot.start`
 with `fresh` cut nothing while the Pilot is working unless the caller also sends
 `cut: true`: the answer is then `{ working: true }` and the caller asks the human
 (the console already asked before `missions.create` with `fresh`, and sends `cut`). `pilot.open` first pushes the mirrors this machine can push (level 2, no agent), as
-`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way, the Pilot does not open on a cloud host. A
+`forge pilot <ticket>` does; your SSH agent is forwarded only when a repository has no other way. A
 repository that is not up to date does not refuse the opening: the answer's `warnings` carries a `pilot-mirror-stale` entry
 naming it and the date of its last refresh. Only a repository with no mirror at all is refused.
 

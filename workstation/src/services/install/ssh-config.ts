@@ -70,8 +70,7 @@ function settings(h: LaptopHost, o: SshPaths): [string, string][] {
   if (h.identityAgent) s.push(["IdentityAgent", h.identityAgent]);
   // No host receives the SSH agent through the alias: the shared connection is opened
   // without it (services/host/connection.ts), and a command that wants it asks for it
-  // itself, on a connection of its own (remote.ts, remoteAttachForwarding). The dev VM
-  // is an agent's machine with full rights, and never gets it either (spec 5.3).
+  // itself, on a connection of its own (remote.ts, remoteAttachForwarding).
   s.push(["ForwardAgent", "no"]);
   // One connection shared by every forge command and Herdr App machine
   // (DX 5, decision 18): one touch of the hardware key opens a master that

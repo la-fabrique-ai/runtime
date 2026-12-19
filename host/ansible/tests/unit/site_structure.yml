@@ -1,5 +1,5 @@
 ---
-# Pins how site.yml's and relay.yml's provisioning plays load their roles.
+# Pins how site.yml's provisioning play loads its roles.
 # Handlers run in the order they are loaded, and handlers of roles listed under
 # `roles:` load before those that a role brings in with import_role, such as
 # devsec's "Restart sshd". So `roles:` would load the firewall before sshd
@@ -23,7 +23,6 @@
           section (got {{ unit_provision.roles | default(unit_imported) }}).
       loop:
         - {file: site.yml, play: Provision the host, roles: [base, hardening, firewall, fail2ban, incus, forge_users, forge_memory_watchdog]}
-        - {file: relay.yml, play: Provision the relay, roles: [base, hardening, firewall, fail2ban, forge_relay]}
       loop_control:
         label: "{{ item.file }}"
       vars:
@@ -36,10 +35,9 @@
              | selectattr('key', 'equalto', 'ansible.builtin.import_role')
              | map(attribute='value.name') | list }}
 
-    # The forge user's checks left inputs.yml so that the relay can share it.
-    # site.yml must still run them before anything changes on the host: a
-    # forge user named like the admin would take the admin's groups, sudo
-    # included.
+    # site.yml must run the forge user's checks before anything changes on the
+    # host: a forge user named like the admin would take the admin's groups,
+    # sudo included.
     - name: Check site.yml's preflight checks the forge user right after the inputs
       ansible.builtin.assert:
         that:
