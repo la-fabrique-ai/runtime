@@ -515,12 +515,6 @@ async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: str
   }
 }
 
-// Un ticket commencé dont le ticket de base annulé vient d'être remplacé (T-23) : sa première
-// sous-tâche, posée sur les commits du ticket annulé, repart en rebase (`git rebase --onto <nouvelle
-// base> <ancienne>` : l'hôte retient l'ancienne), et le ticket repasse en `dev`, puis par la QA. La
-// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas finie, que la
-// photographie remet en `dev`. Rien n'est replacé quand elle n'a aucun travail (jamais confiée), ni
-// quand un exécuteur la tient (`in-dev`) : il n'est pas arraché à sa mission.
 // T-71 : vrai quand l'hôte dit la pile du ticket à jour sur sa base. Un hôte qui ne répond pas, une pile qu'on ne
 // lit pas : faux (le geste ne dit rien qu'il ne sache).
 async function notBehind(d: ChannelDeps, ticket: Ticket): Promise<boolean> {
@@ -539,6 +533,12 @@ async function notBehind(d: ChannelDeps, ticket: Ticket): Promise<boolean> {
   }
 }
 
+// Un ticket commencé dont le ticket de base annulé vient d'être remplacé (T-23) : sa première
+// sous-tâche, posée sur les commits du ticket annulé, repart en rebase (`git rebase --onto <nouvelle
+// base> <ancienne>` : l'hôte retient l'ancienne), et le ticket repasse en `dev`, puis par la QA. La
+// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas finie, que la
+// photographie remet en `dev`. Rien n'est replacé quand elle n'a aucun travail (jamais confiée), ni
+// quand un exécuteur la tient (`in-dev`) : il n'est pas arraché à sa mission.
 async function replaceOnNewBase(d: ChannelDeps, ticket: Ticket): Promise<void> {
   const { tickets } = d;
   if (ticket.repositories.length !== 1) return;
