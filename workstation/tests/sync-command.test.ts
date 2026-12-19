@@ -146,7 +146,7 @@ test("a ticket on two repositories is named only beside the one that is behind",
 
 test("gh logged out: the repositories are refreshed, no pull request read and no pr-states sent", async () => {
   const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE,
-    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com" }, { match: "gh auth status", code: 1, stderr: "not logged in" }, PR_STATES] });
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   const calls = joined(ctx);
   assert.ok(calls.some((c) => c.includes("'sync' 'web'")));
@@ -199,7 +199,7 @@ test("--json: tickets is null with the reason when gh could not read them; a dep
   assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
   const pass = JSON.parse(ctx.out_lines[0]!);
   assert.equal(pass.tickets, null);
-  assert.match(pass.ticketsError, /gh auth status failed: error connecting to api\.github\.com/);
+  assert.match(pass.ticketsError, /gh auth status failed with a token present.*error connecting to api\.github\.com/);
   assert.deepEqual(pass.repositories[1], { name: "api", refreshed: null, by: "deploy-key", error: null });
 });
 
@@ -257,7 +257,7 @@ const CLONE_OF = (url: string): ExecRule[] => [
   { match: "rev-parse --show-toplevel", stdout: "/clones/web\n" }, { match: "config --get remote.origin.url", stdout: `${url}\n` },
 ];
 const LEVEL2: ExecRule[] = [
-  hostSays("receive", line({ repository: "web", mirror: "kept" })), { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
+  hostSays("receive", line({ repository: "web", mirror: "kept" })), { match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" }, { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
 ];
 const withClone = () => saveHost({ ...host, clones: { web: "/clones/web" } });
 
@@ -287,7 +287,7 @@ test("--watch refreshes a level-2 repository from this machine: gh over HTTPS, a
   assert.ok(fetch.includes("https://github.com/o/web.git") && fetch.includes("credential.helper=!gh auth git-credential"), fetch);
   assert.ok(fetch.includes("+refs/heads/*:refs/forge/mirror/heads/*") && !/refs\/heads\/\*:refs\/heads/.test(fetch), fetch);
   const push = ctx.calls.findIndex((c) => c.includes("push"));
-  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent/")), "agent branches are dropped before the push");
+  assert.ok(ctx.calls.some((c) => c.includes("for-each-ref") && c.includes("refs/forge/mirror/heads/agent")), "agent branches are dropped before the push");
   assert.ok(push >= 0 && ctx.execOptions[push]!.env!.GIT_SSH_COMMAND!.includes("ForwardAgent=no"));
   assert.ok(calls[push]!.includes("ssh://forge-local/web") && calls[push]!.includes("refs/forge/mirror/heads/*:refs/heads/*"));
   const dflt = ctx.calls.findIndex((c) => c.join(" ").includes("'receive' 'default' 'web'"));
@@ -311,7 +311,7 @@ test("a host naming another repository than the clone's is not read: the reposit
 test("gh logged out: a level-2 repository is not read, and a watch leaves it alone", async () => {
   withClone();
   const ctx = fakeContext({ rules: [...CLONE_OF("git@github.com:o/web.git"), REPOSITORIES, ...LEVEL2, IN_PR_REVIEW, WHOLE,
-    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth status", code: 1, stderr: "no" }] });
+    { match: "gh --version", stdout: "gh 2\n" }, { match: "gh auth token", code: 1, stderr: "no oauth token found for github.com" }, { match: "gh auth status", code: 1, stderr: "no" }] });
   const stop = new AbortController();
   stop.abort();
   await cmdSync(ctx, [], { host: "forge-local", watch: true, json: true, stop: stop.signal });
@@ -334,18 +334,18 @@ async function level2Fails(rules: ExecRule[]): Promise<string> {
 }
 
 test("gh logged in without access to the repository: the cause, gh auth login, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "https://github.com/o/web.git\n" }, { match: " fetch ", code: 128, stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/o/web.git/' not found" }]);
   assert.ok(error.includes("gh auth login") && error.includes("forge team sync web"), error);
 });
 
 test("a git configuration rewriting https to ssh: the cause, the rule to remove, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "git@github.com:o/web.git\n" },
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "git@github.com:o/web.git\n" },
     { match: " fetch ", code: 128, stderr: "fatal: transport 'ssh' not allowed" }]);
   assert.ok(error.includes("insteadOf") && error.includes("forge team sync web"), error);
 });
 
 test("a shallow clone: the cause, git fetch --unshallow, and the fallback", async () => {
-  const error = await level2Fails([{ match: "--get-url", stdout: "https://github.com/o/web.git\n" },
+  const error = await level2Fails([{ match: "--get-url https://", stdout: "https://github.com/o/web.git\n" },
     { match: "push", code: 1, stderr: "! [remote rejected] (shallow update not allowed)" },
     { match: "--is-shallow-repository", stdout: "true\n" }]);
   assert.ok(error.includes("--unshallow") && error.includes("forge team sync web"), error);

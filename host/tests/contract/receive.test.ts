@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext } from "../../../shared/src/system/context.ts";
-import { ensureEmptyMirror, receivePackArgv } from "../../src/services/git/mirror.ts";
+import { dropAgentRefs, ensureEmptyMirror, receivePackArgv } from "../../src/services/git/mirror.ts";
 import { pushWasAccepted } from "../../src/commands/team/receive.ts";
 
 let root: string;
@@ -115,4 +115,18 @@ test("a trace bigger than the bound is not read: the push does not count (fails 
   writeFileSync(trace, "packet: receive-pack> ok refs/heads/x\n");
   truncateSync(trace, 65 * 1024 * 1024); // sparse: costs no disk
   assert.equal(pushWasAccepted(trace), false);
+});
+
+test("a branch named exactly agent is refused too, as the machine of the human leaves it out", () => {
+  assert.equal(push("HEAD", "refs/heads/agent").ok, false);
+  assert.ok(!refs().includes("refs/heads/agent"));
+});
+
+test("a mirror that was read by the host (level 3) loses its old agent references when it passes to level 2", async () => {
+  const old = git(["rev-parse", "HEAD"], work);
+  for (const ref of ["refs/heads/agent/T-1.1", "refs/heads/agent/T-1.2"]) git(["--git-dir", mirror, "fetch", "-q", work, `${old}:${ref}`], root);
+  assert.ok(refs().some((r) => r.startsWith("refs/heads/agent/")));
+  await dropAgentRefs(createContext(), mirror);
+  assert.ok(!refs().some((r) => r.startsWith("refs/heads/agent")), refs().join("\n"));
+  assert.ok(refs().includes("refs/heads/main"), "the branches of the remote stay");
 });

@@ -13,6 +13,7 @@ const host: LaptopHost = {
 };
 const WEB = { name: "web", repo: "o/web", deployKey: false };
 const OK: ExecRule[] = [
+  { match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" },
   { match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent/T-1\n" },
   { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" },
 ];
@@ -50,14 +51,55 @@ test("the push never takes a submodule along", async () => {
   assert.ok(push?.includes("--no-recurse-submodules"), push?.join(" "));
 });
 
-test("what forge sync --watch runs before the pushes is bounded too: the host's list, gh --version, gh auth status", async () => {
+test("what forge sync --watch runs before the pushes is bounded too: the host's list, gh --version, gh auth token, gh auth status", async () => {
   const ctx = fakeContext({ rules: [{ match: "repositories", stdout: '{"version":1,"repositories":[]}' }] });
   await readDeclared(ctx, host);
   assert.equal(ctx.execOptions.at(-1)?.timeoutMs, COMMAND_TIMEOUT_MS);
   const gh = fakeContext({ rules: [] });
   assert.equal(await ghReady(gh), null);
-  assert.equal(gh.calls.length, 2);
+  assert.equal(gh.calls.length, 3);
   for (const o of gh.execOptions) assert.equal(o?.timeoutMs, COMMAND_TIMEOUT_MS);
   const hung = fakeContext({ rules: [{ match: "gh --version", code: 124, timedOut: true }] });
   assert.match((await ghReady(hung)) ?? "", /timed out/);
+});
+
+test("the branch agent is left out of the push like agent/*: the host refuses both, so they have one fate", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" }, { match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent\nrefs/forge/mirror/heads/agent/T-1\nrefs/forge/mirror/heads/agents\n" },
+    { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" }] });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const dropped = ctx.calls.filter((c) => c.includes("update-ref")).map((c) => c.at(-1));
+  assert.deepEqual(dropped, ["refs/forge/mirror/heads/agent", "refs/forge/mirror/heads/agent/T-1"]);
+});
+
+test("a clone that rewrites the host's address (insteadOf) gets no push: the objects go only where the alias says", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-url ssh://", stdout: "ssh://elsewhere.example/web\n" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
+  assert.ok(!ctx.calls.some((c) => c.includes("push")));
+});
+
+test("no program is asked for a password by the git runs in the clone", async () => {
+  const ctx = fakeContext({ rules: OK });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const gits = ctx.calls.filter((c) => c[0] === "git");
+  assert.ok(gits.every((g) => g.includes("core.askPass=")), gits.map((g) => g.join(" ")).join("\n"));
+  assert.ok(ctx.execOptions.every((o) => o?.env === undefined || o.env.GIT_ASKPASS === ""));
+});
+
+test("a pushInsteadOf rule of the clone that covers the host's address gets no push either", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof ssh://forge-local/\n" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
+  assert.ok(!ctx.calls.some((c) => c.includes("push")));
+});
+
+test("the reads and the push set the switches the security page lists: hooks, fsmonitor, askPass, and no extra http header", async () => {
+  const ctx = fakeContext({ rules: OK });
+  assert.equal(await pushRepository(ctx, host, WEB, "/clones/web"), null);
+  const gits = ctx.calls.filter((c) => c[0] === "git").map((g) => g.join(" "));
+  for (const g of gits) for (const k of ["core.fsmonitor=false", "core.askPass="]) assert.ok(g.includes(k), g);
+  assert.ok(gits.filter((g) => g.includes(" fetch ") || g.includes("ls-remote --symref")).every((g) => g.includes("http.extraHeader=")));
+});
+
+test("a pushInsteadOf rule with an empty prefix covers every address, so it gets no push", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof \n" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
 });
