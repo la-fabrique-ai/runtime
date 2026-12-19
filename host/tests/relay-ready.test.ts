@@ -17,7 +17,7 @@ import { relayReadyCommand } from "../src/commands/team/relay-ready.ts";
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "forge-ready-"));
 const plan = proxyPlan("10.77.0.1/24", 0);
 const names = { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict", relayAcl: "forge-relay" };
-const nic = desiredRelayProfile(loadConfig(join(process.env.XDG_CONFIG_HOME, "none.json")), names, { lowLevel: true }).devices.eth0;
+const nic: Record<string, string> = { ...desiredRelayProfile(loadConfig(join(process.env.XDG_CONFIG_HOME, "none.json")), names, { lowLevel: true }).devices.eth0, "ipv4.address": plan.relayAddress };
 const nodePath = join(process.env.XDG_CONFIG_HOME, "fake-node");
 writeFileSync(nodePath, "not really node");
 

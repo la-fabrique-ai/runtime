@@ -44,7 +44,7 @@ const flags = () => Object.fromEntries(Object.entries(JSON.parse(readFileSync(cf
 
 async function relay() {
   const fake = FakeIncus.withRuntime();
-  const nic = desiredRelayProfile(loadConfig(join(home, "none.json")), names, { lowLevel: true }).devices.eth0;
+  const nic: Record<string, string> = { ...desiredRelayProfile(loadConfig(join(home, "none.json")), names, { lowLevel: true }).devices.eth0, "ipv4.address": plan.relayAddress };
   fake.addProfile("agent-forge", "forge-relay", { devices: { eth0: nic } });
   fake.addInstance("agent-forge", "forge-proxy", { status: "Running", config: { "user.forge.proxy_recipe": "1" } });
   await convergeRelay(fakeContext({ incus: fake }), { plan, nic });

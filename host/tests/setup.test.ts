@@ -65,12 +65,32 @@ test("an empty Incus gives every creation, in order", async () => {
     "instance forge-proxy: created",
     "network acl forge-relay: created",
     "profile forge-relay: created",
-    "instance forge-relay: created",
   ]);
   assert.equal(profile(fake).config["raw.idmap"], "uid 501 1001\ngid 20 1001");
   assert.ok(profile(fake).config["raw.lxc"]);
   assert.equal(fake.networks.get("forgebr0")!.config["ipv4.address"], "10.77.0.1/24");
   assert.equal(fake.expandedDevices("agent-forge", "forge-proxy").eth0["ipv4.address"], "10.77.0.2");
+});
+
+// A machine of states (rule 3): the relay container serves a host with a repository in contributor mode.
+test("the relay container is made only on a host with a repository in contributor mode (or asking), and stays once there", async () => {
+  const exists = (fake: FakeIncus) => fake.instances.get("agent-forge")!.has("forge-relay");
+  const none = new FakeIncus();
+  await cmdSetup(fakeContext({ incus: none, rules: [NO_HERDR] }), opts());
+  assert.equal(exists(none), false);
+  const asked = new FakeIncus();
+  await cmdSetup(fakeContext({ incus: asked, rules: [NO_HERDR] }), opts({ withRelay: true }));
+  assert.equal(exists(asked), true);
+  assert.equal(asked.expandedDevices("agent-forge", "forge-relay").eth0["ipv4.address"], "10.77.0.9");
+  // The last repository leaves the mode: the container (and its key) stays.
+  await cmdSetup(fakeContext({ incus: asked, rules: [NO_HERDR] }), opts());
+  assert.equal(exists(asked), true);
+  const contributor = new FakeIncus();
+  writeConfig({ project: { repositories: { web: { repo: "o/web", contributor: true } }, executors: { count: 1 } } });
+  const c = fakeContext({ incus: contributor, rules: [NO_HERDR] });
+  await cmdSetup(c, opts());
+  assert.equal(exists(contributor), true);
+  assert.ok(c.out_lines.includes("instance forge-relay: created"));
 });
 
 test("a second run reports only unchanged and makes no mutating call", async () => {
