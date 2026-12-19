@@ -33,15 +33,20 @@ one of those places, it is said in the report and a human reviews it.
    host reaches. A new verb is a new power: say who gets it and why.
    *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
 
-4. **No credential goes where an agent is.** No GitHub credential, no
-   signing key, no forwarded SSH agent in a container. The host clones
-   with a read-only deploy key when the repository has one; otherwise the
-   human's machine reads GitHub with `gh`, its own credential, and hands
-   the host only git objects (level 2, `forge team receive`), or the
-   human brings the repository on demand (level 3). The human's machine
-   signs and pushes to GitHub. The Claude token is the one exception, and
-   is treated as the agent's own.
-   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
+4. **No GitHub identifier goes where an agent is, nor into the
+   orchestrator's container; the relay container alone holds one.** No
+   signing key and no forwarded SSH agent in any container. A container
+   where an agent runs, and the control container, hold no GitHub
+   credential: the host clones with a read-only deploy key when the
+   repository has one; otherwise the human's machine reads GitHub with `gh`,
+   its own credential, and hands the host only git objects (level 2,
+   `forge team receive`), or the human brings the repository on demand
+   (level 3). The human's machine signs and pushes to GitHub. The one
+   identifier that can write on GitHub, the key of the contributor mode's
+   App, lives in the relay container and nowhere else (principle 13). The
+   Claude token is the other exception, and is treated as the agent's own.
+   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`,
+   `host/src/services/relay/`.
 
 5. **Text from an agent, or from a stranger, is data.** It is bounded,
    made printable, and never becomes a shell line, an option, a path or a
@@ -137,10 +142,13 @@ one of those places, it is said in the report and a human reviews it.
     there and never leaves it, and the host accepts from it only a closed form
     (codes, never a text it would show).
     The per-repository setting (`contributor` in the project) is written only by
-    `forge team contributor`, after the readiness check and with no human-delivered
-    ticket in `pr-review`; the project guide cannot set it, and removing the mode
-    erases the key (after asking, in `forge project app-remove`) while the
-    repositories go back to delivery by the human first.
+    `forge team contributor` and its protocol verb `contributor.set` (the same
+    code), after the readiness check, re-checked against the repository and its
+    base, and with no human-delivered ticket in `pr-review`; the project guide
+    cannot set it. Removing the mode (`contributor.remove`, or `forge project
+    app-remove`) asks first on the human's side, puts the repositories back to
+    delivery by the human, then erases the key. Those verbs are reached only
+    through the human's SSH channel, never by a container.
     *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
     `host/src/commands/team/relay-ready.ts`, `host/src/commands/team/contributor.ts`, `shared/src/contributor/ready.ts` and
     `relay-ready-main.ts` (what runs in the relay container),
