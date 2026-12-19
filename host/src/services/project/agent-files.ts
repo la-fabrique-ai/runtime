@@ -3,7 +3,7 @@
 // (containers/common/agent-instructions.md, plus le prompt du rôle), le .env, le lanceur, le canal
 // d'API et forge-team, les réglages, le kit et les plugins.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullText, pushText } from "../incus/incus.ts";
@@ -32,6 +32,11 @@ const CODEX_AGENTS_MD = `${CODEX_HOME}/AGENTS.md`;
 export const CODEX_CONFIG = `${CODEX_HOME}/config.toml`;
 const OLD_HOOKS_DIR = "/home/aiuser/.claude/hooks";
 const OLD_HOOK = `${OLD_HOOKS_DIR}/pre-bash.sh`;
+// La marque qui dit à containers/common/pre-bash.sh qu'il tourne dans un container ou une VM
+// forge, où il ne juge rien (T-77.4) : un fichier ordinaire à root, dans un dossier à root, hors
+// du HOME de l'agent, que l'agent ne peut ni écrire ni remplacer. Le hook en tient le chemin et
+// le propriétaire (root) en constantes ; tests/agent-files.test.ts lit les deux côtés.
+export const INSTANCE_MARK = "/etc/forge/instance";
 // Le seul marché de plugins que forge sait ajouter ; un plugin `nom@autre` est
 // refusé avant toute création.
 const MARKETPLACES: Record<string, string> = {
@@ -135,6 +140,12 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   await mustSucceed("remove the old security hook",
     instanceCall(ctx, m.name, ["exec", m.name, "--", "rm", "-f", OLD_HOOK]));
   await instanceCall(ctx, m.name, ["exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR]);
+  // La marque du hook (INSTANCE_MARK), posée à la création et à chaque converge : une instance
+  // d'avant elle la reçoit sans être recréée. Le dossier d'abord, à root et fermé aux autres.
+  await mustSucceed("create the forge marker directory",
+    instanceCall(ctx, m.name, ["exec", m.name, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", dirname(INSTANCE_MARK)]));
+  await mustSucceed("push the forge instance marker",
+    pushText(ctx, m.name, INSTANCE_MARK, "forge instance: the pre-bash hook of the repository does not run here\n", { uid: 0, gid: 0, mode: "644" }));
   const kitChanged = await installReferenceKit(ctx, m);
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
   const opencodeKitChanged = await installReferenceKit(ctx, { ...m, agent: "opencode" });

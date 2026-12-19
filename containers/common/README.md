@@ -7,6 +7,7 @@
 - **What it may import:** nothing. No TypeScript here.
 - **Critical files to review:**
   - `forge-agent` — the agent's launcher: the token, for the agent's process only.
+  - `pre-bash.sh` — the hook of the human's machine; its exit for a Runtime container or VM rests on the root-owned marker the host pushes.
   - `forge-team` — how an agent talks to Runtime: one JSON line to a socket.
   - `forge-preview-env` — writes a preview environment file in a clone an agent filled: under the root, no `..`, no link, no `.git`.
 
@@ -20,8 +21,17 @@ A change to a critical file is said in the report and needs a human review.
 - `agent-instructions.md`: the instructions of every session. forge adds after them, in this order, the section it generates for the kind of instance (`agent-place-container.md`, `agent-place-vm.md` with the VM's packages, or the control's note on its executors' kind), then the role's prompt (`containers/control/pilot-prompt.md`, `containers/executor/executor-prompt.md`).
 - `roles.json`, `skills/`, `agents/`: the reference kit, what each role receives besides its prompt.
 - `settings.json`, `claude.json`, `opencode-status.js`: the tools' settings.
-- `pre-bash.sh`: the hook of the sessions on the developer's machine
-  (`.claude/settings.json` applies it). No hook runs in a container. The `~/.claude/forge-place` marker it reads is advisory, like `forge-mode`: the agent can write it, and in a VM it is already root, so it gains nothing by doing so; Runtime does not wire the hook into a VM executor.
+- `pre-bash.sh`: the hook of the sessions on the developer's machine and on the contributor's dev
+  VM (`.claude/settings.json` applies it). It does not apply inside a Runtime container or VM: the
+  host pushes a marker there (`/etc/forge/instance`: an ordinary file owned by root, in a directory
+  owned by root, outside the agent's home, pushed at creation and at each converge), and the hook,
+  which reads it before anything else, exits 0 without judging or logging. Why: an executor is
+  disposable and the host is protected by the isolation, not by this hook; the hook only reaches an
+  executor through the repository's own `.claude/settings.json`. The marker is never a file of the
+  home or an environment variable (a session on the human's machine could forge those); the hook
+  checks that it is a regular file, not a link, owned by root, and that neither it nor its directory
+  is writable by group or others, and applies all its rules on any doubt. The `~/.claude/forge-place`
+  marker it reads is advisory, like `forge-mode`: the agent can write it, and in a VM it is already root, so it gains nothing by doing so.
 
 ## Whom it trusts
 

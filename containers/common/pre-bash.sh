@@ -5,6 +5,34 @@
 # Regex en ERE POSIX (grep -E) uniquement — jamais grep -P/\s : portable
 # entre BSD grep (tests sur macOS) et GNU grep (containers Ubuntu).
 
+# Dans un conteneur ou une VM forge, ce hook ne juge rien : il sort 0 tout de suite, sans
+# journaliser (T-77.4). L'exécuteur est jetable et l'hôte est protégé par l'isolation, pas
+# par ce hook. Le hook n'y arrive que par le .claude/settings.json de ce dépôt, que l'hôte
+# ne pose pas lui-même.
+# Il reconnaît un tel endroit à une marque que l'agent ne peut pas poser : un fichier
+# ordinaire (ni lien, ni répertoire) posé par l'hôte, à root, dans un dossier à root,
+# hors du HOME de l'agent (/etc/forge, où l'hôte pose déjà les fichiers de mission), que
+# ni le fichier ni son dossier ne laissent écrire au groupe ou aux autres. Jamais un fichier du
+# HOME ni une variable d'environnement : une session sur la machine de l'humain pourrait
+# les fabriquer. Sans cette marque, ou au moindre doute (stat GNU absent, propriétaire
+# autre, droits d'écriture ouverts), toutes les règles s'appliquent comme avant.
+# Ces deux lignes sont des constantes : la suite de tests en tient une copie réécrite.
+FORGE_INSTANCE_MARK=/etc/forge/instance
+FORGE_INSTANCE_MARK_UID=0
+forge_instance_marked() {
+  local dir="${FORGE_INSTANCE_MARK%/*}" f d
+  [ -f "$FORGE_INSTANCE_MARK" ] && [ ! -L "$FORGE_INSTANCE_MARK" ] || return 1
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  f=$(stat -c '%u %a' -- "$FORGE_INSTANCE_MARK" 2> /dev/null) || return 1
+  d=$(stat -c '%u %a' -- "$dir" 2> /dev/null) || return 1
+  [ "${f%% *}" = "$FORGE_INSTANCE_MARK_UID" ] && [ "${d%% *}" = "$FORGE_INSTANCE_MARK_UID" ] || return 1
+  # Droits : les deux derniers chiffres (groupe, autres) sans le bit d'écriture (2).
+  local fm="${f#* }" dm="${d#* }"
+  [[ "$fm" =~ ^[0-7]*[0145][0145]$ && "$dm" =~ ^[0-7]*[0145][0145]$ ]] || return 1
+  return 0
+}
+if forge_instance_marked; then exit 0; fi
+
 # Fail-closed : un hook qui ne peut pas lire sa commande la refuse. Sans jq,
 # COMMAND restait vide, aucune règle ne correspondait et tout passait (image v2
 # sans jq, constaté le 2026-10-17). FORGE_JQ est overridable pour les tests.
@@ -165,228 +193,9 @@ if echo "$COMMAND" | grep -qE 'git[[:space:]]+config.*core\.(hooksPath|fsmonitor
   block "Modification de core.hooksPath/fsmonitor/sshCommand non autorisée."
 fi
 
-# Suppression récursive forcée (rm -rf, -fr, -r -f, --recursive --force) : refusée,
-# sauf quand chaque cible est strictement sous /tmp (le dossier temporaire de la
-# mission, /tmp/forge-mission/<mission>, y est) ou sous le clone du dépôt
-# (/workspace/<dépôt>), et jamais /tmp ni le clone eux-mêmes (T-77.4). Un exécuteur
-# n'a rien à protéger hors de ces endroits, mais sans cette porte il ne peut pas
-# vider ses propres dossiers. Règle de doute : tout ce que le hook ne sait pas
-# vérifier est refusé (variable, substitution, guillemets, redirection, sous-shell,
-# motif hors du dernier composant, chemin qui sort après `..` ou lien, programme
-# autre que `rm` en tête de segment). Les autres règles ne changent pas.
-# FORGE_TMP_ROOT et FORGE_WORKSPACE_ROOT ne sont surchargés que par les tests.
-RM_TMP_ROOT="${FORGE_TMP_ROOT:-/tmp}"
-RM_WORKSPACE_ROOT="${FORGE_WORKSPACE_ROOT:-/workspace}"
-RM_CWD=$(printf '%s' "$INPUT" | "$JQ" -r '.cwd // empty' 2> /dev/null || true)
-
-# realpath -m (GNU) : le chemin normalisé, ses liens résolus, même s'il n'existe
-# pas. Sans lui (BSD), rien ne peut être vérifié : le hook refuse.
-RM_REALPATH=""
-for c in realpath grealpath; do
-  if command -v "$c" > /dev/null 2>&1 && "$c" -m / > /dev/null 2>&1; then RM_REALPATH="$c"; break; fi
-done
-
-# Les endroits où la suppression passe (chemins résolus), calculés au premier besoin.
-RM_ROOTS=()
-rm_roots_init() {
-  [ -n "$RM_REALPATH" ] || return 1
-  local tmp ws top
-  tmp=$("$RM_REALPATH" -m -- "$RM_TMP_ROOT") || return 1
-  if [ "$tmp" != "/" ]; then RM_ROOTS+=("$tmp"); fi
-  # Le clone : la racine git du dossier courant de la session, seulement si elle
-  # est strictement sous l'espace de travail (jamais un dépôt posé ailleurs).
-  if [ -n "$RM_CWD" ] && [ "${RM_CWD:0:1}" = "/" ] && ws=$("$RM_REALPATH" -m -- "$RM_WORKSPACE_ROOT"); then
-    top=$(git -C "$RM_CWD" rev-parse --show-toplevel 2> /dev/null) || top=""
-    if [ -n "$top" ] && top=$("$RM_REALPATH" -m -- "$top") && [ "$ws" != "/" ] && [[ "$top" == "$ws"/* ]]; then
-      RM_ROOTS+=("$top")
-    fi
-  fi
-  return 0
-}
-
-# Vrai si $1 (résolu) est strictement sous un des endroits ; avec $2=dir, égal ou
-# sous l'un d'eux (le dossier d'un motif : /tmp/forge-* a /tmp pour dossier).
-rm_in_roots() {
-  local p="$1" mode="${2:-strict}" r
-  for r in "${RM_ROOTS[@]}"; do
-    if [[ "$p" == "$r"/* ]]; then return 0; fi
-    if [ "$mode" = "dir" ] && [ "$p" = "$r" ]; then return 0; fi
-  done
-  return 1
-}
-
-# Une cible de rm. $2=1 : un chemin relatif est permis (le dossier courant est
-# celui que le hook a lu : aucune commande avant n'a pu le changer).
-rm_target_ok() {
-  local t="$1" rel="$2" dir base
-  [[ "$t" =~ ^[A-Za-z0-9._/+@:,*?-]+$ ]] || return 1
-  if [ "${t:0:1}" != "/" ]; then
-    [ "$rel" = 1 ] || return 1
-    [ -n "$RM_CWD" ] && [ "${RM_CWD:0:1}" = "/" ] || return 1
-    t="$RM_CWD/$t"
-  fi
-  while [ "${#t}" -gt 1 ] && [ "${t: -1}" = "/" ]; do t="${t%/}"; done
-  base="${t##*/}"
-  dir="${t%/*}"
-  [ -n "$dir" ] || dir="/"
-  [ -n "$base" ] && [ "$base" != "." ] && [ "$base" != ".." ] || return 1
-  case "$dir" in *[*?]*) return 1 ;; esac
-  case "$base" in
-    *[*?]*)
-      # Un motif : seulement dans le dernier composant, sous un dossier vérifié.
-      dir=$("$RM_REALPATH" -m -- "$dir") || return 1
-      rm_in_roots "$dir" dir
-      ;;
-    *)
-      t=$("$RM_REALPATH" -m -- "$t") || return 1
-      rm_in_roots "$t"
-      ;;
-  esac
-}
-
-rm_segment_ok() {
-  local seg="$1" rel="$2" tok endopts=0 ntargets=0 tokens
-  [[ "$seg" =~ ^[A-Za-z0-9._/+@:,*?[:space:]-]+$ ]] || return 1
-  [ "${#RM_ROOTS[@]}" -gt 0 ] || return 1
-  set -f
-  IFS=$' \t' read -ra tokens <<< "$seg"
-  set +f
-  [ "${tokens[0]:-}" = "rm" ] || return 1
-  for tok in "${tokens[@]:1}"; do
-    [ -n "$tok" ] || continue
-    if [ "$endopts" = 0 ] && [ "$tok" = "--" ]; then endopts=1; continue; fi
-    if [ "$endopts" = 0 ] && [ "${tok:0:1}" = "-" ]; then
-      [[ "$tok" =~ ^-[A-Za-z]+$ || "$tok" =~ ^--(recursive|force|verbose|dir|one-file-system|interactive=never)$ ]] || return 1
-      continue
-    fi
-    rm_target_ok "$tok" "$rel" || return 1
-    ntargets=$((ntargets + 1))
-  done
-  [ "$ntargets" -gt 0 ]
-}
-
-# Détection par ce que la commande fait, pas par son écriture : le segment est
-# normalisé (guillemets et barres obliques inverses ôtés, continuation de ligne
-# jointe) avant de chercher `rm` ; les drapeaux comptent aussi sous leurs
-# abréviations de getopt (--r, --rec, --f, --fo). Un nom de commande que le hook
-# ne lit pas (variable, substitution) avec de tels drapeaux est traité comme rm.
-# Le segment n'est ensuite accepté que s'il passe rm_segment_ok, à la lettre.
-RM_REC_RE='(^|[[:space:]])(-[A-Za-z]*[rR][A-Za-z]*|--r[a-z]*)([[:space:]]|$)'
-RM_FORCE_RE='(^|[[:space:]])(-[A-Za-z]*f[A-Za-z]*|--f[a-z]*)([[:space:]]|$)'
-RM_LEGACY_RE='rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'
-RM_SEG_INDEX=0
-RM_INITED=0
-RM_ACCEPTED=0
-RM_OTHERS=()
-# Un séparateur échappé (rm a\;b -rf x) coupe le segment sans couper la commande : la
-# vieille règle, sur la commande entière, reste le filet. Elle ne s'apaise que si chaque segment passe.
-RM_JOINED="${COMMAND//\\$'\n'/}"
-RM_WHOLE_SUSPECT=0
-if printf '%s\n' "$RM_JOINED" | grep -qE "$RM_LEGACY_RE" || { printf '%s\n' "$RM_JOINED" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; }; then
-  RM_WHOLE_SUSPECT=1
-fi
-# Un séparateur échappé (\| dans un motif de grep) ne sépare rien pour bash : il reste dans le
-# mot. Le découpage le masque donc (\001) pour qu'un morceau de motif ne soit jamais lu comme
-# un nom de commande. Le filet RM_WHOLE_SUSPECT ci-dessus couvre toujours un rm.
-RM_SPLIT="$RM_JOINED"
-for c in ';' '&' '|'; do RM_SPLIT="${RM_SPLIT//\\$c/$'\001'}"; done
-while IFS= read -r SEGMENT; do
-  case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
-  RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
-  NORM="${SEGMENT//[\\\'\"]/}"
-  RM_TRIGGER=0
-  # Le mot de commande : le premier qui n'est ni une affectation, ni un mot qui en lance un
-  # autre, ni une accolade ou parenthèse de groupe. Un segment sans mot de commande
-  # (`X=/tmp/dépôt`) ne lance rien. Une parenthèse collée (`(grep`) ouvre un sous-shell.
-  FIRST=""
-  set -f
-  for w in $SEGMENT; do
-    case "$w" in
-      time | nice | env | exec | command | nohup | then | do | else | if | '!' | '{' | '}' | '(' | ')') continue ;;
-    esac
-    [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._/+@:,-]*$ ]] && continue
-    while [ "${w:0:1}" = "(" ]; do w="${w:1}"; done
-    [ -n "$w" ] || continue
-    FIRST="$w"
-    break
-  done
-  set +f
-  # Un mot de commande n'est « illisible » que s'il peut se développer en autre chose
-  # (variable, substitution, accolades, motif, ~) : une parenthèse ou un guillemet resté
-  # d'un motif coupé par un séparateur échappé (grep "a\|b(" -r) ne lance rien. Une
-  # affectation `x=$(cmd …)` a pour mot de commande celui de la substitution.
-  FNORM="${FIRST//[\\\'\"]/}"
-  FNORM="${FNORM#[A-Za-z_]*=\$(}"
-  # Lisible : un mot simple (éventuellement suivi de parenthèses, reste d'un motif coupé),
-  # ou le test `[` / `[[`. Tout le reste (redirection, `x=$(` sans mot collé, développement)
-  # est illisible.
-  RM_READABLE=0
-  if [[ "$FNORM" =~ ^[A-Za-z0-9._/+@:,=-]+[\(\)]*$ || "$FNORM" =~ ^\[\[?$ ]]; then RM_READABLE=1; fi
-  # Seuls des programmes qui ne lancent pas d'autre commande, et dont un -r ou un rm cité
-  # n'est pas une suppression, relâchent le doute sur la présence du mot rm : grep et ses
-  # cousins, echo, printf, et git pour ses sous-commandes de lecture ou de message.
-  RM_INERT=0
-  case "$FNORM" in
-    grep | egrep | fgrep | rg | ag | echo | printf) RM_INERT=1 ;;
-    git)
-      GSUB=""
-      set -f
-      for w in ${SEGMENT#*git}; do case "$w" in -*) ;; *) GSUB="$w"; break ;; esac; done
-      set +f
-      case "$GSUB" in commit | log | show | diff | grep | tag | notes | add | status | branch) RM_INERT=1 ;; esac
-      ;;
-  esac
-  # Une substitution ou un remplacement de processus (`$(…)`, accents graves, `<(…)`, `>(…)`)
-  # lance ce qu'elle contient, quel que soit le mot de commande extérieur : plus d'inertie.
-  if printf '%s\n' "$SEGMENT" | grep -qE '[$]\(|`|[<>]\('; then RM_INERT=0; fi
-  if printf '%s\n' "$NORM" | grep -qE "$RM_LEGACY_RE"; then
-    RM_TRIGGER=1
-  elif [ "$RM_INERT" = 0 ] && printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' \
-       && { printf '%s\n' "$NORM" | grep -qE "$RM_REC_RE" || printf '%s\n' "$NORM" | grep -qE '[][${}()`]'; }; then
-    # rm récursif (avec ou sans -f : sans question de Claude Code, c'est la même suppression),
-    # ou rm dont un argument se développe après coup (accolades, variable, $'…', substitution,
-    # crochets) : ses drapeaux ne se lisent pas, donc le doute joue.
-    RM_TRIGGER=1
-  elif [ -n "$FIRST" ]; then
-    # Aucun `rm` lisible. Le nom de la commande peut pourtant s'écrire autrement
-    # (variable, substitution, $'\x72m', accolades…) : si le mot de commande ne se lit
-    # pas tel quel, ou si le segment porte un échappement $'…' / $"…", et qu'un drapeau
-    # récursif y paraît (collé ou non à ${IFS}), le hook le vérifie comme un rm, et le
-    # refuse puisqu'il ne commence pas par `rm`.
-    if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
-       && { [ "$RM_READABLE" = 0 ] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
-      RM_TRIGGER=1
-    fi
-  fi
-  if [ "$RM_TRIGGER" = 1 ]; then
-    if [ "$RM_INITED" = 0 ]; then rm_roots_init || true; RM_INITED=1; fi
-    REL=0
-    if [ "$RM_SEG_INDEX" = 1 ]; then REL=1; fi
-    if ! rm_segment_ok "$SEGMENT" "$REL"; then
-      block "rm -rf non autorisé hors de /tmp et du clone (cible invérifiable, ou hors de ces endroits)."
-    fi
-    RM_ACCEPTED=1
-  else
-    RM_OTHERS+=("$SEGMENT")
-  fi
-done <<< "$(printf '%s\n' "$RM_SPLIT" | tr ';&|' '\n\n\n')"
-# Les cibles sont résolues à la lecture de la commande, avant son exécution : un autre
-# segment (ln -s / /tmp/l && rm ... /tmp/l/etc) peut changer ce qu'elles désignent.
-# Dans une commande qui porte un rm accepté, tout autre segment doit donc être un mot
-# connu pour ne rien créer ni déplacer (liste fermée, caractères simples) ; le doute refuse.
-if [ "$RM_ACCEPTED" = 1 ]; then
-  for SEGMENT in "${RM_OTHERS[@]}"; do
-    case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
-    read -r W _ <<< "$SEGMENT"
-    if ! [[ "$SEGMENT" =~ ^[A-Za-z0-9._/+@:,*?[:space:]-]+$ ]] \
-       || ! [[ "$W" =~ ^(cd|echo|true|false|ls|pwd|cat|sleep|test)$ ]]; then
-      block "rm -rf non autorisé : un autre segment de la commande peut changer ce que la cible désigne (lien, déplacement)."
-    fi
-  done
-fi
-# Un séparateur échappé dans une commande qui porte rm : trop ambigu pour le découpage, refusé.
-if [ "$RM_WHOLE_SUSPECT" = 1 ] && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; then
-  block "rm -rf non autorisé : séparateur échappé dans une commande qui porte rm."
+# Bloquer rm -rf (suppression récursive forcée)
+if echo "$COMMAND" | grep -qE 'rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*f[A-Za-z]*r)'; then
+  block "rm -rf non autorisé."
 fi
 
 # Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
