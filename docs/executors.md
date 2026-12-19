@@ -4,9 +4,9 @@
 
 Each container of the project gets a channel to the host: a Unix socket,
 `/var/lib/forge/api.sock` in its container, in a directory of root. In an
-executor only `aiuser` (the agent) can open it; in the control container only
-the orchestrator's user, `forge-orch`, can, and the agent's own user cannot read
-the orchestrator's state or the ticket base. The host side is `forge api
+executor only `aiuser` (the agent) can open it; in the orchestrator's container (no agent runs there) only
+the orchestrator's user, `forge-orch`, can; the control container (the Pilot) has no such socket,
+and no agent's user reads the orchestrator's state or the ticket base. The host side is `forge api
 serve`, a systemd user service of the forge user that Ansible installs and
 `forge-host team converge` restarts. A [VM executor](#vm-executors) has no
 such socket: it calls the same service over TCP, on port 7070 of the
@@ -243,8 +243,8 @@ does not offer VMs and `forge team up` refuses them. See "VM support" in
 | An agent sends code or tokens out | Accepted in the default open mode. Strict mode limits egress to your allowlist |
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge-host hc-exec` serves only the project's containers, from your SSH session, never from a container |
-| An agent abuses the channel to the host | An executor's socket answers four verbs, `ask`, `done`, `no-object` and `status` (the first three hand the mission back, nothing more, and only the one the executor holds); only the control container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
-| An agent edits the tickets | The ticket base and the orchestrator's state (its cursor) are mounted in the control container only, under the orchestrator's user's home, which the agent's user cannot enter. The Pilot's session reaches it only through the orchestrator's few verbs, on a local socket executors do not have; nothing a developer writes enters the control container: a question becomes a request in the ticket, for you |
+| An agent abuses the channel to the host | An executor's socket answers four verbs, `ask`, `done`, `no-object` and `status` (the first three hand the mission back, nothing more, and only the one the executor holds); only the orchestrator's container's, owned by the orchestrator's user, can assign or release; every request read field by field, a mission that holds the Claude token refused, every change in a journal |
+| An agent edits the tickets | The ticket base and the orchestrator's state (its cursor) are mounted in the orchestrator's container only, under the orchestrator's user's home: the Pilot's container does not hold them, and neither does an executor's. The Pilot's session reaches the orchestrator only through its few verbs, on a socket the host relays into the control container and executors do not have; the human's channel is a socket only the host opens; nothing a developer writes enters the orchestrator's container except through the orchestrator's own operations: a question becomes a request in the ticket, for you |
 | An agent rewrites a brief or plants a file in a deposit | The brief store is mounted read-only for the Pilot; it writes a brief only through the orchestrator's `write-brief`, checked and bounded, and a pull never overwrites a file you changed. A deposit is checked entry by entry before it replaces a set: no link, no path leaving it, bounded. Executors get only their ticket's briefs, read-only |
 | A stranger writes to the Pilot through GitHub | `forge comments` imports only your comments and those of accounts with write access to the repository, never a bot's, capped and stored as text in the ticket; what it leaves out never leaves your machine; the Pilot's session gets one line with a ticket id and a count, and the Pilot acts on a comment only with your agreement |
 | The Pilot marks a ticket shipped or merged | Those gestures go through a reserved channel only the orchestrator's user reaches, which the host uses for `forge ship` and `forge comments`; the Pilot's channel has no such verb |

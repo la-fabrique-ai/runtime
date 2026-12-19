@@ -155,6 +155,31 @@ one of those places, it is said in the report and a human reviews it.
     `host/src/services/egress/proxy.ts` (the fixed relay rule),
     `host/src/services/incus/objects.ts` (the relay's ACL and profile).
 
+14. **The orchestrator reads what agents write, so it has a container of its
+    own, and the host is only its client.** The orchestrator reads texts written
+    by agents and runs the adapters of the connector (third-party code): it
+    lives in `agent-orchestrator`, with no agent, no Claude token, no clone and
+    no GitHub identifier (the relay container, principle 13, is another
+    container). The ticket base is in it, not in the container where the Pilot
+    runs. The host reaches it by two sockets that Incus creates on the host's
+    side, in a folder only the forge user opens and that no device mounts, so
+    the container can neither replace nor move them: `human.sock` (the human's
+    gestures; no other container has it) and `pilot.sock` (relayed by the host
+    into the control container, where the Pilot's `forge-team` speaks to it).
+    What comes back from the container is text: bounded (8 MiB), read as JSON,
+    checked against the shape the read expects, each request on its own
+    connection with its own delay, so an orchestrator that does not answer holds
+    neither the host nor the other requests. No port and no SSH relay: the
+    identity is who can open which socket. What it protects: the Pilot can no
+    longer reach the ticket base or the orchestrator's account. What it does not:
+    a compromised orchestrator still answers the host with texts (checked, never
+    run), and the forge user on the host is root-equivalent through Incus.
+    *Held by:* `host/src/container-api/orchestrator-access.ts`,
+    `host/src/workstation-api/control.ts`, `host/src/workstation-api/orchestrator-socket.ts`,
+    `host/src/services/project/provision.ts` (the container, its devices, the migration),
+    `host/src/commands/team/converge.ts`,
+    `containers/control/src/orchestrator/channel.ts`.
+
 ## The question to ask of a change
 
 > What does an agent that wants to harm gain with this, that it did not

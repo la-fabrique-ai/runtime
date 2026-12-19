@@ -1072,9 +1072,10 @@ the console opens a new one by itself.
 
 The budget is for the console only (the terminal's commands keep one call per launch): **300 ms, hot, to read a ticket
 and open its page**, from a machine against a remote host. "Hot" means the console is open, its engine has answered
-once, and the host's connection is shared. The list is expected at 600 to 750 ms at this stage, and the first read after
-the console opens may cost up to a second (it opens the session). These are the figures the script below checks; a
-figure over its budget needs a reason said in the report, not a bigger budget.
+once, and the host's connection is shared. The same 300 ms is the aim for **reading the list**: the script gives its
+figure and does not judge it (before the orchestrator had its own container it was 600 to 750 ms, the figure of the table
+below). The first read after the console opens may cost up to a second (it opens the session). The script checks the
+page; a figure over its budget needs a reason said in the report, not a bigger budget.
 
 **To measure it**, on your machine, against your host, with its alias (the shared connection open: `forge connection open`):
 
@@ -1133,7 +1134,8 @@ into the control container to call `forge-team` (the page's `status` also probes
 reads started together and waits for the slower. **The hot page is over its budget (447 ms against 300) and the script
 keeps its OVER verdict; the rest is on the host's side.** It is the object of the next parts of the design: the host's
 session speaks to the orchestrator's socket directly, and the orchestrator moves to its own container, so a read starts
-no `incus` and no `forge-team`. The page is not yet shown after `ticket.read` alone (the state completed later): it would
+no `incus` and no `forge-team`. **The figures above are the "before" of that part**: the "after" are run by the maintainer,
+on a migrated host, with this script, and are written beside them when they exist. The page is not yet shown after `ticket.read` alone (the state completed later): it would
 gain at most the 125 ms between the two reads (468 against 343), and is left for those parts. The programs-per-minute
 count of the first run (0 with the console open, 272 closed) was drowned by the host's own load and is not a figure of
 the console's; the second run skipped it (`--rest 0`).

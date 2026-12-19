@@ -80,6 +80,27 @@ what it runs and what it can do in its answer to `hello` (see
 - **Going back.** The order of two versions is read in git: `forge update`
   asks before sending a checkout older than the host's.
 
+### The orchestrator moves to its own container
+
+The orchestrator used to run in the control container, next to the Pilot. It now runs in its
+own container, `agent-orchestrator` (no agent, no Claude token, no clone), which the host
+reaches by a socket (see [reading](reading.md#the-orchestrators-socket-orchestratorsocket)).
+A host installed before that is moved at the update that brings this release (`forge update`,
+`forge setup` or `forge team up`: each ends in converge), **with nothing for you to do**. In
+this order: the container is created (nothing mounted, nothing running), the old service
+is stopped (nobody writes the ticket base any more), the base, the orchestrator's state and the
+briefs are moved from the control container to the new one (the folders on the host do not
+move; the base is read before and after, and a ticket lost or rewritten refuses the move),
+the new service starts and its two sockets answer, then the control container is cleaned of
+the old unit, code and account. A step that fails before that last point puts the host back as it was: the new
+container removed, the mounts given back to the control, the old service restarted, the base
+untouched; the next update tries again from the start. An update killed in the middle is undone
+by the next one. A host already moved is not moved again.
+
+While the host has not moved, a console of this release reads as before (one call per read);
+a console of an older release reads a moved host with no change (the protocol is the same). Your
+console's open sessions are closed by the update and it opens a new one by itself.
+
 ## Release notes: the ticket-driven model
 
 The teams of agents (a lead, developers, a reviewer, a pilot that talked to the
@@ -112,9 +133,8 @@ To move a host from teams to a project:
    team containers (`incus --project agent-forge delete <container> --force`;
    their workspaces under `~/workspaces` stay until you remove them).
 3. **Update forge** (`git pull`, then `forge install`, see
-   [Updating](#updating)): it runs `forge setup` and builds the image, now
-   with `forge-orch`.
-4. **Create the project's containers:** `forge team up`.
+   [Updating](#updating)): it runs `forge setup` and builds the image.
+4. **Create the project's containers:** `forge team up` (the orchestrator's container, `agent-orchestrator`, is one of them).
 
 Until `teams` and `pilot` are gone from the config, every host command
 (`forge setup`, `forge install`, the API service) stops on that refusal.

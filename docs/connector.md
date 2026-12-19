@@ -34,19 +34,19 @@ On the forge host, in `~/.config/agent-forge/config.json`:
 
 - `command`: the absolute path of your executable on the host: one file, run
   with no argument (a script with a shebang, or a binary). What it needs to
-  run (an interpreter) must be in the control container's image.
+  run (an interpreter) must be in the orchestrator's container's image (the base image).
 - `credential`: optional, the path of the file holding your ticket manager's
   token on the host.
 
 Then `forge team converge` (or `forge team up` from your machine). It copies
-both into the control container, under `/var/lib/forge-orch/adapter` (mode
+both into the orchestrator's container, under `/var/lib/forge-orch/adapter` (mode
 `0700`, owned by the orchestrator's user): the executable in mode `0700`, the
 credential file in `0600`. The agents' user cannot read either. The
 orchestrator then reads and writes the tickets through your adapter instead of
 the Markdown base, which is neither created nor mounted. Without `adapter`,
 forge uses the Markdown base, as before. A change of the executable or of the
 token on the host reaches the container at the next converge. Moving a project
-to an adapter unmounts its Markdown base from the control container (the folder
+to an adapter unmounts its Markdown base from the orchestrator's container (the folder
 stays on the host, and converge says so); removing the adapter from the config
 removes its folder from the container, the credential file with it. In both
 cases the orchestrator stops before the old source goes, and restarts on the
@@ -63,7 +63,7 @@ user on the host: converge refuses otherwise, before touching the container.
   allowed, a second line is not). Anything on stderr is ignored.
 - **Exit code 0.** Any other exit code is a failure, whatever stdout holds.
 - **30 seconds.** Past that, forge kills it and the operation fails.
-- **Where it runs**: in the control container, as the orchestrator's user
+- **Where it runs**: in the orchestrator's container, as the orchestrator's user
   (`forge-orch`), with the credential of your ticket manager. The agents'
   user (`aiuser`) neither runs nor reads it. Only the orchestrator calls it:
   what an agent or the Pilot writes reaches it through the orchestrator's
