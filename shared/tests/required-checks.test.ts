@@ -238,6 +238,14 @@ test("la lecture tolère la forme, reste exigeante sur le fond, et rend l'illisi
   assert.deepEqual(doneLineIssues("V1 est faite par la QA.\nUn texte libre\n- V2 [QA] texte"), []);
 });
 
+// Un résultat qui dit l'échec, sans « faite », ne compte pas et revient à l'auteur.
+test("une ligne sans « faite » dont le résultat dit l'échec ne compte pas", () => {
+  const failing = ["- V1: `pnpm run check` | 2 tests failed | abc1234", "- V2: `pnpm test` | FAIL | abc1234", "- V3: `x` | 3 rouges | abc1234"];
+  assert.deepEqual([...doneIn(failing.join("\n"))], []);
+  assert.deepEqual(doneLineIssues(failing.join("\n")).map((i) => i.id), ["V1", "V2", "V3"]);
+  assert.deepEqual([...doneIn("- V1: `pnpm test` | 216 pass, 0 fail | abc1234\n- V2: faite | `x` | 1 fail before, fixed | abc1234")].sort(), ["V1", "V2"]);
+});
+
 test("une longue ligne d'espaces ne bloque pas la lecture (l'orchestrateur relit chaque compte rendu)", () => {
   for (const line of ["V1:" + " ".repeat(60000) + "x", "- V1: faite |" + " ".repeat(60000) + "x", "V1:" + "\t ".repeat(30000)]) {
     const t0 = Date.now();

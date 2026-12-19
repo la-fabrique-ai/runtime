@@ -38,11 +38,14 @@ const WHO: Record<string, Who> = { equipe: "équipe", team: "équipe", qa: "QA",
 // Une ligne `V<n>` hors puce (sans tiret, cellule de tableau, prose) : un rôle qui ne se lit pas.
 const LOOSE_V = /^\|?\s*V[1-9][0-9]{0,3}\b/i;
 // Une ligne de compte rendu : puce, `V<n>:`, « faite »/« done » facultatif, commande, résultat, commit, puis ce qu'on veut.
-const DONE_LINE = /^(?:[-*]\s+)?(V[1-9][0-9]{0,3})[ \t]*:[ \t]*(?:(?:faite|done)[ \t]*\|[ \t]*)?((?:[^|\s][^|\n]*)?)\|([^|\n]*)\|\s*([0-9a-f]{7,40})(?![0-9a-z])/i;
+const DONE_LINE = /^(?:[-*]\s+)?(V[1-9][0-9]{0,3})[ \t]*:[ \t]*((?:faite|done)[ \t]*\|[ \t]*)?((?:[^|\s][^|\n]*)?)\|([^|\n]*)\|\s*([0-9a-f]{7,40})(?![0-9a-z])/i;
 // Ce qui commence comme une ligne de compte rendu : `V<n>:` après la puce et le gras.
 const DONE_START = /^(?:[-*]\s+)?(V[1-9][0-9]{0,3})\s*:/i;
 // Une ligne plus longue n'est pas lue (l'orchestrateur relit tous les comptes rendus à chaque tick) : problème de forme.
 const DONE_LINE_MAX = 2000;
+// Un résultat qui dit l'échec (« 2 fail », « rouge », « KO ») ; « 0 fail », « no failure » n'en sont pas.
+const FAILURE = /\b(?:fail(?:ed|ing|ures?|s)?|errors?|ko|red|[ée]chou\w*|[ée]checs?|rouges?)\b/i;
+const NO_FAILURE = /\b(?:0|no|zero|sans|aucune?)\s+(?:fail(?:ed|ing|ures?|s)?|errors?|[ée]checs?|[ée]chou\w*|rouges?)\b/gi;
 const FILLER = /^(?:faite|done)$/i;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
@@ -119,8 +122,10 @@ function readDone(raw: string): DoneRead | null {
   if (t.length > DONE_LINE_MAX) return { id, ok: false, reason: `the line is longer than ${DONE_LINE_MAX} characters: keep each check on one short line` };
   const m = DONE_LINE.exec(t);
   if (m) {
-    if (FILLER.test(m[2]!.trim()) || m[2]!.trim() === "") return { id, ok: false, reason: "no command" };
-    if (m[3]!.trim() === "") return { id, ok: false, reason: "no result" };
+    if (FILLER.test(m[3]!.trim()) || m[3]!.trim() === "") return { id, ok: false, reason: "no command" };
+    if (m[4]!.trim() === "") return { id, ok: false, reason: "no result" };
+    // Sans « faite » ni « done », un résultat qui dit l'échec ne vaut pas preuve : « faite » est ce qui affirme.
+    if (m[2] === undefined && FAILURE.test(m[4]!.replace(NO_FAILURE, " "))) return { id, ok: false, reason: "the result reports a failure: a failed check is not done, fix it or say so; write `faite` only for a check that passed" };
     return { id, ok: true };
   }
   const fields = t.slice(start[0].length).split("|").map((f) => f.trim());
