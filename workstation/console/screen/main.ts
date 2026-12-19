@@ -8294,7 +8294,7 @@ export default class Console extends View {
   /** What is said where the variables are typed and shown: test values only, written by agents' code to read. */
   envWarning(): NativeElement {
     return div().id("env-warning").px(12).py(8).rounded(8).bg("#2B2414").text_size(12.5).text_color("#F1C25B")
-      .child("Des valeurs de test seulement. Le code écrit par les agents tourne dans la prévisualisation et lit ces fichiers : jamais une clé de production ni un secret réel (forge ne peut pas le vérifier). Les valeurs s’affichent ici telles que l’hôte les garde.");
+      .child("Des valeurs de test seulement. Le code écrit par les agents tourne dans la prévisualisation et lit ces fichiers : jamais une clé de production ni un secret réel (forge ne peut pas le vérifier). Ce code peut les envoyer dehors quand la sortie réseau est ouverte : le seul garde-fou est cet avertissement. Les valeurs s’affichent ici telles que l’hôte les garde.");
   }
 
   /** The variables of the repository: as the host keeps them, or the fields being edited. */

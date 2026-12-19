@@ -288,20 +288,25 @@ test("the launch list of a project from before becomes its first repository's", 
   assert.equal(migrateLaunch(p), null);
 });
 
-// Raison 2 : un projet dont project.executors.env servait l'aperçu est prévenu à chaque lancement, avec quoi recopier
-// où ; la valeur n'est ni lue ni dite.
-test("a project with executors.env is told the preview no longer reads it, and where to copy the variables", async () => {
+// Raison 2 : un projet dont project.executors.env servait l'aperçu est prévenu une fois (puis seulement si le texte change),
+// avec quoi recopier où ; la valeur n'est ni lue ni dite.
+test("a project with executors.env is told once the preview no longer reads it, and where to copy the variables", async () => {
   previewProject();
   const cfg = JSON.parse(readFileSync(join(home, "agent-forge", "config.json"), "utf8"));
   cfg.project.executors.env = join(home, "missing.env");
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify(cfg));
-  const fake = host();
-  const ctx = fakeContext({ incus: fake, rules: rules() });
-  const s = streamer({});
-  assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0 } }), 0);
-  const said = ctx.err_lines.filter((l) => l.includes("project.executors.env"));
-  assert.equal(said.length, 1);
-  assert.ok(said[0]!.includes("preview-env.write"), said[0]);
+  const launch = async () => {
+    const ctx = fakeContext({ incus: host(), rules: rules() });
+    assert.equal(await cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: streamer({}).stream, onSignal: noSignal, record: async () => 0 } }), 0);
+    return ctx.err_lines.filter((l) => l.includes("project.executors.env"));
+  };
+  const first = await launch();
+  assert.equal(first.length, 1);
+  assert.ok(first[0]!.includes("preview-env.write"), first[0]);
+  assert.equal((await launch()).length, 0);
+  // Un texte qui change se dit de nouveau : l'empreinte gardée n'est plus la sienne.
+  writeFileSync(join(home, "agent-forge", "executors-env-notice"), "stale\n");
+  assert.equal((await launch()).length, 1);
 });
 
 // Raison 3 : il n'y a plus d'aperçu de la base du projet : sans ticket, ou avec --main, rien ne se lance.
