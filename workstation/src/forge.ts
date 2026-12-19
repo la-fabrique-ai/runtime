@@ -98,7 +98,7 @@ async function dispatch(
   const [cmd, a, b] = positionals;
   await openFirst(ctx, cmd, laptop.host);
   switch (cmd) {
-    case "team": return cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: args.json, quick: args.quick, repository: args.repository, base: args.base });
+    case "team": return cmdTeamLaptop(ctx, positionals.slice(1), { host: laptop.host, json: args.json, quick: args.quick, watch: laptop.watch, repository: args.repository, base: args.base });
     case "call":
       if (b !== undefined) throw new UsageError("usage: forge call <verb> [--params-file <file|->] [--by <name>] [--host <name>]");
       return cmdCall(ctx, a, { host: laptop.host, paramsFile: laptop.paramsFile, by: laptop.by });
@@ -139,7 +139,7 @@ async function dispatch(
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
     case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: args.json, model: args.model, effort: args.effort });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: args.json, brief: laptop.brief, force });
-    case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: args.json });
+    case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: args.json, watch: laptop.watch });
     case "ticket": {
       // forge ticket <id> prs (lot 5), or one ticket whole.
       if (b === "prs") {
@@ -293,7 +293,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   }
   if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
   if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview, pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
-  if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
+  if (values.watch && !["sync", "tickets", "team"].includes(cmd)) throw new ForgeError("--watch only goes with sync, tickets and team status: forge sync --watch 10, forge tickets --watch, forge team status --watch");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
   if (picked.length > 1) throw new ForgeError("forge ticket prints one mission file: --spec, --answers or --split");
