@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
 import { createdText } from "../src/ticket/deposit.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, doneLineIssues, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
@@ -218,4 +218,22 @@ test("après des correctifs créés depuis une revue, une ligne « faite » d'av
   assert.deepEqual(missingChecks(SPEC, [dev, created, c("b", "note", "- V1: faite | t | r | def5678"), qa], [], RUNS).map((x) => x.id), []);
   // le même texte écrit par un autre auteur ne rouvre rien
   assert.deepEqual(missingChecks(SPEC, [dev, c("b", "note", createdText("R-1", ["T-1.3"])), qa], [], RUNS).map((x) => x.id), []);
+});
+
+// Règle 7 et règle 6 : les deux lignes réelles du 19 décembre 2026 (T-70 compte, T-65.3 ne se lit pas).
+test("la lecture tolère la forme, reste exigeante sur le fond, et rend l'illisible comme problème de forme", () => {
+  const t70 = "- V1: `bash tests/lib/run-node-tests.sh tests/pr-text-both-sides.test.ts` | 16/16 pass | acb8a430. Also tests/agent-files, tests/x";
+  const t65 = "- V1: `node --test tests/a.test.ts` 216 pass, 0 fail; check ok";
+  assert.deepEqual([...doneIn(t70)], ["V1"]);
+  assert.deepEqual([...doneIn(t65)], []);
+  assert.deepEqual(doneLineIssues(t65).map((i) => i.id), ["V1"]);
+  assert.equal(doneLineIssues(t70).length, 0);
+  // gras, puce `*` ou aucune, accents graves, « done »
+  assert.deepEqual([...doneIn("**V1:** `pnpm test` | 12 pass | abc1234 (all green)\n* V2: done | `x` | y | ABCDEF1234\nV3: faite | x | y | abc1234")].sort(), ["V1", "V2", "V3"]);
+  // le fond : sans commit (ou trop court, ou trop long), résultat ou commande, rien ne compte
+  const bad = ["- V1: faite | pnpm test | ok", "- V2: faite | pnpm test | ok | abc12", "- V3: faite | pnpm test | | abc1234", "- V4: faite | | ok | abc1234", "- V5: faite | pnpm test | ok | " + "a".repeat(41), "- V6: faite | ok | abc1234"];
+  assert.deepEqual([...doneIn(bad.join("\n"))], []);
+  assert.deepEqual(doneLineIssues(bad.join("\n")).map((i) => i.id), ["V1", "V2", "V3", "V4", "V5", "V6"]);
+  // ce qui ne commence pas par V<n>: n'est pas un problème de forme
+  assert.deepEqual(doneLineIssues("V1 est faite par la QA.\nUn texte libre\n- V2 [QA] texte"), []);
 });
