@@ -176,6 +176,21 @@ with a way to stop, and a way to wait for another open ticket. The fields are in
 [reading](reading.md); a ticket base that does not keep the data is in
 [the connector](connector.md#what-a-ticket-waits-for-optional).
 
+**A ticket waited for takes the priority of those that wait for it.** For the hand-out, an
+unfinished ticket takes the most urgent priority among its own and those of the tickets that wait
+for it, directly or through a chain of waits, as long as they wait (priority 0, none, counts only
+when nothing else does; a `done` or cancelled ticket gives nothing). Its own priority is never
+rewritten, in the ticket or in the connector: the calculation is made again at each turn, and once
+the wait is lifted (the ticket waited for is merged, or `undepend`) the ticket is back to its own
+priority. `forge tickets`, `forge ticket` and the console show it when it differs, with the ticket
+that gives it (`(P2 for T-70)` after the own priority, blank for a ticket without one, of a ticket that T-70 waits for), and
+`forge tickets` lists the tickets in the order of the hand-out (the effective priority, then the number; the hand-out also puts a ticket sent back from review before one never reviewed, which the workstation does not know). The console shows the effective priority on the ticket's page and keeps its own list order (sprint and rank). The workstation computes it from
+`priority` and `dependsOn` with the same function as the orchestrator: no field was added to the
+protocol, so nothing changes for an older host. A reading limited to some statuses
+(`forge tickets dev`), or `forge ticket` when the list cannot be read, may not show the ticket that
+waits: the own priority is shown then, never a wrong one. A loop of waits (refused when made) does not
+stop the calculation; the orchestrator says it as a problem.
+
 #### Starting from the branch of the ticket it waits for
 
 A ticket that waits for **one** ticket of the **same repository** does not wait

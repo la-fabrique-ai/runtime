@@ -5,11 +5,10 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
+import { effectiveNote, handOutOrder, shownEffective } from "../../../../shared/src/ticket/effective-priority.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 
 const p = (s: string) => printableText(s);
-const rank = (t: { priority: number }) => (t.priority === 0 ? 5 : t.priority);
-const number = (t: { id: string }) => Number(t.id.replace(/\D+/g, "").replace(/^$/, "0"));
 
 export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
   for (const s of statuses) {
@@ -23,15 +22,18 @@ export async function cmdTickets(ctx: Context, statuses: string[], opts: Reading
       return 0;
     }
     if (reply.tickets.length === 0) ctx.out("no ticket under way");
-    // In the order they will go: priority 1 to 4, then 0 (none), then the number (the connector's own order).
-    const ordered = [...reply.tickets].sort((a, b) => rank(a) - rank(b) || number(a) - number(b));
+    // In the order the hand-out takes them: the effective priority (T-79: a ticket waited for takes the priority of
+    // those that wait for it, as far as this reading shows them), 1 to 4 then 0 (none), then the number.
+    const effective = shownEffective(reply.tickets);
+    const ordered = handOutOrder(reply.tickets, effective);
     for (const t of ordered) {
       const w = waitsFor(t);
       const b = baseNote(t);
       const dep = dependsNote(t);
       const stopped = pausedNote(t);
       const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
-      ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}`);
+      const eff = effective.get(t.id);
+      ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}`);
       for (const l of stuckLines(t.problems)) ctx.out(l);
     }
     const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));

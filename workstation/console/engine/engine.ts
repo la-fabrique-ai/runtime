@@ -9,6 +9,7 @@ import { CommandError, type Action, type MissionDetail, type Payloads, type Prep
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
+import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
@@ -16,6 +17,7 @@ import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-no
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
 
+const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
 /** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
 const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
@@ -228,7 +230,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
-        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host })), problems: list.problems };
+        // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
+        const effective = shownEffective(list.tickets);
+        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
@@ -237,7 +241,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
         const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
-        return { data: { ...issueOf(line, kept(key).opened), host, description: t.description, url: "", ...(mission ? { mission } : {}) } };
+        // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
+        const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);
+        return { data: { ...issueOf(line, kept(key).opened), host, ...effectiveOf(waited), description: t.description, url: "", ...(mission ? { mission } : {}) } };
       },
       "agents.read": async ({ models }) => ({ data: await readAgents(forge, models !== false) }),
       "agents.set": async ({ target, profile }) => ({ data: await setAgents(forge, target, profile ?? null) }),
