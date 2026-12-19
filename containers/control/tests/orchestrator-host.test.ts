@@ -202,3 +202,19 @@ test("stack envoie la ligne du contrat et rend un état par branche ; un état d
     await assert.rejects(socketHost(path).stack(branches), (e) => e instanceof HostError && /stack/.test(e.message));
   });
 });
+
+test("un examen (mission recheck) tenu par un exécuteur se lit dans status, et son done dans events ; un qa non nul sur un examen est refusé", async () => {
+  const held = { kind: "recheck", ticket: "T-1", subtask: "T-1.1", repository: "r", branch: "agent/T-1.1", base: "main" };
+  await withServer(JSON.stringify({ ok: true, executors: [{ name: "e", mission: held, session: "working" }] }), async (path) => {
+    const r = await socketHost(path).status();
+    assert.equal(r[0].mission?.kind, "recheck");
+  });
+  const done = { id: 6, kind: "done", executor: "e", ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: "verdict: current", mission: "recheck", qa: null };
+  await withServer(JSON.stringify({ ok: true, events: [done], last: 6 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [done], last: 6 });
+  });
+  const withQa = { ...done, qa: { verdict: "ok", defects: [], ran: [], prs: [] } };
+  await withServer(JSON.stringify({ ok: true, events: [withQa], last: 6 }), async (path) => {
+    await assert.rejects(socketHost(path).events(0), HostError);
+  });
+});
