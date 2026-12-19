@@ -4772,12 +4772,13 @@ test("a recheck whose session is lost gave no verdict: replace", async () => {
 test("a recheck that rendered nothing in time is released and counts as replace; a ticket that left the review frees it", async () => {
   const late = await exam();
   replacedByProgram(late.host);
-  // Waiting in the queue is not lateness: before the launch note a long delay costs nothing (the launch note is the start).
+  // The examination was launched (exam() ran the turn that assigned it) and 30 minutes later no verdict came: it expires, the executor is released and the stack is replaced.
   await tick({ ...late, now: () => Date.now() + 30 * 60_000 });
   assert.equal((await late.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(late.host.executors[0]!.mission, null);
   // The released examination no longer holds the top: the same turn replaces the whole stack.
   assert.deepEqual(late.host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  // A ticket that left the review frees the executor and writes no result note.
   const gone = await exam();
   await gone.tickets.setTicketStatus({ id: "T-2", status: "dev" });
   await turn(gone);
