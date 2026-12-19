@@ -1394,8 +1394,6 @@ test("a QA done withdrawing the follow-up (followUp: null) reaches the orchestra
   await withHost(async (host) => assert.equal(((await host.events(0)).events[0] as { qa?: { followUp?: unknown } }).qa?.followUp, null));
 });
 
-// T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
-// vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
 // T-85 (règle 6, un bug arrivé : #601 à #603 sont parties avec chaque mot entre accents graves mangé par le shell).
 test("a QA report refuses a pull request text a shell ate words from, and accepts the right text of the same stack", () => {
   const ran = ["npm start, then the page"];
@@ -1408,6 +1406,8 @@ test("a QA report refuses a pull request text a shell ate words from, and accept
   assert.equal(ok(right)().prs?.[0]?.body, right);
 });
 
+// T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
+// vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
 test("a QA report's pull request texts: an ok carries them, once per sub-task of its ticket, one-line title, bounded, no secret; a ko writes none", () => {
   const ran = ["npm start, then the page"];
   const ok = (prs: unknown) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, ...(prs === undefined ? {} : { prs }) }, "T-1", ["tok-123"]);
