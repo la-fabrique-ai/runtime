@@ -1,7 +1,6 @@
 ---
 # Validates forge_users, for the playbooks that create the forge user
-# (site.yml), right after inputs.yml: it reads forge_admin_user. relay.yml
-# shares inputs.yml but has no forge user, so these checks live apart.
+# (site.yml), right after inputs.yml: it reads forge_admin_user.
 - name: Check forge_users
   ansible.builtin.assert:
     that:

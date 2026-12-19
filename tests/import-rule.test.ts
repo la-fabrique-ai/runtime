@@ -11,15 +11,12 @@ import { CONTROL_SOURCES } from "../host/src/services/project/provision.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-// L'exception de la règle 6 (design §7.4) : le programme de l'hôte garde la commande du relais.
-const EXCEPTIONS: [string, string][] = [["host/src/forge-host.ts", "contributor/src/commands/relay.ts"]];
-
 // Ce que l'hôte copie dans le contrôle, sans node_modules (CONTROL_SOURCES, lu là où la copie le lit) :
 // ces fichiers n'importent que node:* et eux-mêmes.
 const CONTROL_COPY = CONTROL_SOURCES;
 
 // Les dossiers des sources de chaque projet.
-const SCANNED = ["workstation/src", "workstation/console", "host/src", "host/ansible/roles/forge_memory_watchdog/files", "shared/src", "contributor/src", "containers/control/src"];
+const SCANNED = ["workstation/src", "workstation/console", "host/src", "host/ansible/roles/forge_memory_watchdog/files", "shared/src", "containers/control/src"];
 
 function listTs(dir: string): string[] {
   if (!existsSync(join(ROOT, dir))) return [];
@@ -32,6 +29,8 @@ function listTs(dir: string): string[] {
 
 // import … from "x", import type … from "x", export … from "x", import("x"), import "x"
 const SPECIFIER = /(?:\b(?:import|export)\b[^"';]*?\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)["']([^"']+)["']/gm;
+
+const key = (a: string, b: string) => `${a} -> ${b}`;
 
 type Import = { from: string; spec: string; target: string | null };
 
@@ -51,16 +50,13 @@ export function projectOf(file: string): string {
 
 const files = SCANNED.flatMap(listTs).sort();
 const imports = files.flatMap(importsOf);
-const key = (a: string, b: string) => `${a} -> ${b}`;
-const exceptions = new Set(EXCEPTIONS.map(([a, b]) => key(a, b)));
-// Les passages d'une frontière, hors exceptions : ceux que la règle refuse.
+// Les passages d'une frontière que la règle refuse.
 function crossings(): string[] {
   const out: string[] = [];
   for (const i of imports) {
     if (i.target === null) continue;
     const a = projectOf(i.from), b = projectOf(i.target);
     if (a === b || b === "shared") continue;
-    if (exceptions.has(key(i.from, i.target))) continue;
     out.push(key(i.from, i.target));
   }
   return [...new Set(out)];

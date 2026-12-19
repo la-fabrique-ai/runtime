@@ -458,7 +458,7 @@ and that `MemoryMin` and `OOMScoreAdjust` are in place.
 false, `incus-base`, the daemon without QEMU, so the host cannot start a VM;
 true, the full `incus` package, which adds QEMU to `incus-base`, for
 executors that are Incus VMs (#347). `forge install` asks it of a new remote
-or cloud host and writes it into the inventory. The host also needs
+host and writes it into the inventory. The host also needs
 `/dev/kvm` (on a cloud VM, nested virtualisation).
 
 Turning it to true on a host installed without it is one more playbook run:

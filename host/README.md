@@ -4,9 +4,7 @@
   container API and the workstation API.
 - **Where it runs:** on the host, the VM that holds Incus, as the forge user (never root:
   `forge-host` refuses to run as root). The playbooks run from the human's machine.
-- **What it may import:** `shared/` and `node:*`, with one exception (design §7.4):
-  `src/forge-host.ts` loads `contributor/src/commands/relay.ts` when `forge relay` is typed
-  (`tests/import-rule.test.ts`).
+- **What it may import:** `shared/` and `node:*`, no exception (`tests/import-rule.test.ts`).
 - **Critical files to review:**
   - `src/services/relay/`, `src/commands/team/relay-key.ts`, `src/commands/team/relay-ready.ts`, `src/services/relay/contributor.ts`, `src/commands/team/contributor.ts` — the relay container, the GitHub App's key and the readiness service pushed into it, the per-repository setting and the removal of the key (contributor mode).
   - `src/container-api/` — the whole folder.
@@ -34,8 +32,7 @@ A change to a critical file is said in the report and needs a human review.
 
 ## What is here
 
-- `ansible/`: the playbooks (`site.yml` for a host, `contributor.yml` for the contributor's dev VM,
-  `relay.yml` for the relay, `image.yml` for the image's build instance), their roles, the Lima
+- `ansible/`: the playbooks (`site.yml` for a host, `image.yml` for the image's build instance), their roles, the Lima
   template (`ansible/lima/`) and their tests. See [its README](ansible/README.md).
 - `src/forge-host.ts`: the program, run through `forge-host` → `../shared/launcher.sh`; on the host,
   `/usr/local/bin/forge` leads there too.

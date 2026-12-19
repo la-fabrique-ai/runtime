@@ -1,7 +1,6 @@
 ---
-# Overrides of devsec.hardening 11.0.0 that another playbook may set in turn:
-# relay.yml, which hardens a machine with no Incus and no forge user. Defaults,
-# not vars, so that a play's vars win over them. site.yml keeps these values.
+# Overrides of devsec.hardening 11.0.0, set by site.yml. Defaults, not vars, so
+# that a play's vars win over them.
 hardening_sysctl_overwrite:
   # Incus's NAT bridge routes container traffic.
   net.ipv4.ip_forward: 1
@@ -31,9 +30,6 @@ hardening_ssh_match_user:
   - user: "{{ forge_users | map(attribute='name') | join(',') }}"
     rules:
       - AllowAgentForwarding yes
-# Match Address blocks, devsec's format: [{address: <CIDR list>, rules: [...]}].
-# None on a forge host.
-hardening_ssh_match_address: []
 # The host certificate, when forge signed one (forge_users/tasks/host_certificate.yml installs the file): devsec's
 # template must carry the line, or its next run would drop what forge update added.
 hardening_host_certificate_file: /etc/ssh/ssh_host_ed25519_key-cert.pub

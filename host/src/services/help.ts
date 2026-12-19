@@ -66,13 +66,7 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
   team relay-ready                  Called by forge project app-check: is this repository ready for contributor mode (request on stdin,
                                     answered by the relay container; no key or token comes out)
   team contributor                  Called by forge project contributor and app-remove: the per-repository setting (request on stdin;
-                                    on only when ready, off, or erase the key; one JSON line)
-  relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
-  relay pr <task> --title <text> --body-file <file|->
-  relay comment <pr> --body-file <file|->
-  relay reply <pr> <comment-id> --body-file <file|->
-  relay read <number>
-  relay ci <pr> [<job-id>]          The dev VM agent's pull requests, comments and CI, through the relay`;
+                                    on only when ready, off, or erase the key; one JSON line)`;
 
 export type HelpList = "laptop" | "host" | "internal";
 

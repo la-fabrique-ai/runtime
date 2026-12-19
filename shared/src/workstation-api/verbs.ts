@@ -52,7 +52,7 @@ export type VerbSpec = {
   params: z.ZodType;
   result: z.ZodType;
   errors: readonly ErrorCode[];
-  // Le laptop lance ce verbe avec l'agent SSH transmis, et le refuse pour un hôte cloud.
+  // Le laptop lance ce verbe avec l'agent SSH transmis.
   forwardAgent?: true;
 };
 
