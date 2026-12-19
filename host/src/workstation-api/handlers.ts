@@ -80,4 +80,7 @@ export const HANDLERS: Handlers = {
   "contributor.check": async (ctx, _p, params) => (await contributor()).contributorCheck(ctx, params),
   "contributor.set": async (ctx, p, params) => (await contributor()).contributorSet(ctx, p, params),
   "contributor.remove": async (ctx) => (await contributor()).contributorRemove(ctx),
+  // Les variables d'un dépôt retiré du projet : les nommer, puis les retirer (jamais un effet d'un autre verbe).
+  "preview-env.orphans": async (_ctx, p) => (await previewEnv()).orphansVerb(p),
+  "preview-env.forget": async (_ctx, p, params) => (await previewEnv()).forgetVerb(p, params),
 };

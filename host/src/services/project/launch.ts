@@ -13,7 +13,9 @@ import { configPath } from "../config/paths.ts";
 
 export const launchPath = (): string => join(dirname(configPath()), "launch.json");
 
-type Lists = Record<string, Launch>;
+// Les listes telles que le fichier les porte : une liste n'est lue (et refusée) que pour son dépôt. Une liste mal formée
+// ne refuse donc que la sienne ; celles des autres dépôts se lisent, et une écriture les garde comme elles sont.
+type Lists = Record<string, unknown>;
 
 // Un temporaire renommé : un lecteur ne voit jamais un fichier à moitié écrit.
 function writeLists(lists: Lists, path: string): void {
@@ -25,7 +27,7 @@ function writeLists(lists: Lists, path: string): void {
 }
 
 // Les listes de chaque dépôt ; le fichier d'avant (`setup` et `services` à la racine) devient celle du premier dépôt.
-// Un fichier qui n'en est pas un est une erreur, jamais « aucune liste ».
+// Un fichier qui n'en est pas un (JSON invalide, pas un objet) est une erreur, jamais « aucune liste » : il n'a pas de dépôts à isoler.
 function readLists(p: ProjectConfig, path: string): Lists {
   if (!existsSync(path)) return {};
   let v: unknown;
@@ -43,20 +45,17 @@ function readLists(p: ProjectConfig, path: string): Lists {
     writeLists(migrated, path);
     return migrated;
   }
-  const lists: Lists = {};
-  for (const [repository, list] of Object.entries(record)) {
-    const parsed = parseLaunch(list);
-    if ("error" in parsed) throw new ForgeError(`${path}: ${repository}: ${parsed.error}`);
-    lists[repository] = parsed.launch;
-  }
-  return lists;
+  return record;
 }
 
-/** A repository's launch list; null when it has none. */
+/** A repository's launch list; null when it has none. A list that is malformed is an error for its repository only. */
 export function readLaunch(p: ProjectConfig, repository: string, path = launchPath()): Launch | null {
   const lists = readLists(p, path);
   // Un nom de dépôt comme `constructor` n'est pas une liste : seule une clé propre en est une.
-  return Object.hasOwn(lists, repository) ? lists[repository] ?? null : null;
+  if (!Object.hasOwn(lists, repository)) return null;
+  const parsed = parseLaunch(lists[repository]);
+  if ("error" in parsed) throw new ForgeError(`${path}: ${repository}: ${parsed.error}`);
+  return parsed.launch;
 }
 
 /** Whether a repository has a launch list (an unreadable file counts as one: the caller asks, it does not fall). */
@@ -66,6 +65,7 @@ export function hasLaunch(p: ProjectConfig, repository: string, path = launchPat
 
 /** Replaces one repository's list (null removes it); the other repositories' lists are kept as they are. */
 export function writeLaunch(p: ProjectConfig, repository: string, launch: Launch | null, path = launchPath()): void {
+  // Les autres listes sont gardées telles quelles, même mal formées : écrire un dépôt ne répare ni n'efface un autre.
   const lists = readLists(p, path);
   if (launch === null) delete lists[repository]; else lists[repository] = launch;
   writeLists(lists, path);

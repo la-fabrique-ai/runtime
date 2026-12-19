@@ -109,6 +109,14 @@ or with `forge call preview-env.write`:
   every launch, never a refusal**, in the terminal and on the settings screen,
   with the line to add to the `.gitignore` (a ticket does it, not forge).
 
+- **A repository that left the project.** Its values stay in `preview-env.json`
+  until you remove them: `forge preview forget <repository>` says how many files
+  and variables go, asks for a yes, and removes only that repository's entry
+  (a no removes nothing; a repository still in the project is refused).
+- **A malformed list or entry.** A launch list (or a variables entry) that is
+  not valid refuses its own repository only: the others are read, previewed and
+  edited as before, and writing one never repairs or erases another.
+
 ## Running it
 
 - **The console**: **Voir** on a ticket waiting for your review. Its terminal

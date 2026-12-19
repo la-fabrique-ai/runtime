@@ -207,3 +207,38 @@ test("the verbs are in the table with a strict repository", () => {
   assert.equal(VERBS["preview-env.read"].params.safeParse({ repository: "../x" }).success, false);
   assert.equal(VERBS["preview-env.write"].params.safeParse({ repository: "web", env: null, extra: 1 }).success, false);
 });
+
+// T-66.2, raison 4 (un geste irréversible) : retirer les valeurs d'un dépôt qui n'est plus dans le projet. Le verbe nomme
+// d'abord ce qui part (des comptes), ne retire que cela, et ne touche ni un dépôt déclaré ni un autre dépôt retiré.
+test("preview-env.forget removes only a repository the project no longer declares; orphans name them with counts", async () => {
+  setup();
+  writePreviewEnv("gone", ENV);
+  writePreviewEnv("other-gone", { files: [], vars: [{ name: "A", value: "1" }] });
+  writeFileSync(join(home, "agent-forge", "preview-env-checks.json"), JSON.stringify({ gone: { commit: TOP, ignored: { "apps/api/.env": true } } }));
+  const orphans = (await rpc({ v: 1, verb: "preview-env.orphans", params: {} })).data.orphans;
+  assert.deepEqual(orphans, [{ repository: "gone", files: 1, vars: 4 }, { repository: "other-gone", files: 0, vars: 1 }]);
+  assert.equal(JSON.stringify(orphans).includes(SECRET), false);
+  // Un dépôt du projet : refusé, ses valeurs restent.
+  assert.equal((await rpc({ v: 1, verb: "preview-env.forget", params: { repository: "web" } })).error?.code, "refused");
+  assert.deepEqual(readPreviewEnv("web"), ENV);
+  // Un dépôt sans valeurs gardées : not-found.
+  assert.equal((await rpc({ v: 1, verb: "preview-env.forget", params: { repository: "never" } })).error?.code, "not-found");
+  const done = await rpc({ v: 1, verb: "preview-env.forget", params: { repository: "gone" } });
+  assert.deepEqual(done.data, { repository: "gone", files: 1, vars: 4 });
+  assert.equal(readPreviewEnv("gone"), null);
+  assert.deepEqual(readEnvChecks(), {});
+  assert.deepEqual(readPreviewEnv("web"), ENV);
+  assert.deepEqual(readPreviewEnv("other-gone"), { files: [], vars: [{ name: "A", value: "1" }] });
+});
+
+// Raison 3 (T-66.2) : le fichier garde les entrées des autres dépôts quand l'une est mal formée ; seule la sienne refuse.
+test("a malformed variables entry refuses its own repository only", () => {
+  setup();
+  const path = previewEnvPath();
+  const all = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...all, broken: { files: "x", vars: 1 } }));
+  assert.throws(() => readPreviewEnv("broken"), /broken/);
+  assert.deepEqual(readPreviewEnv("web"), ENV);
+  writePreviewEnv("web", { files: [], vars: [] });
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).broken, { files: "x", vars: 1 });
+});
