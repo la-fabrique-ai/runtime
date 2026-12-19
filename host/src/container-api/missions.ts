@@ -983,7 +983,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // parole de l'appelant.
         const changed = record !== null && record.base !== req.base;
         const home = changed ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
-        const moved = changed && ((home !== null && req.base === `origin/${home}` && await baseMerged(d.ctx, req.repository, record, req.base))
+        const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
           || await bottomInBase(d.ctx, req.repository, record.base, req.base));
         refuseReplace(
           req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
@@ -1925,8 +1925,10 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
 // la pose maintenant sur `origin/<b>` : le commit de cette base sur lequel la fiche dit que la branche était
 // posée est un ancêtre de la pointe de `origin/<b>`, dans le miroir d'origine. Rien d'autre ne le prouve ici :
 // une fusion par écrasement n'a pas ce lien, et la fiche garde sa base (le refus de `refuseReplace` demeure).
-export async function baseMerged(ctx: Context, repository: string, record: { base: string; builtOn: string | null }, base: string): Promise<boolean> {
-  if (!record.base.startsWith("agent/") || !base.startsWith("origin/") || record.builtOn === null || !isSha(record.builtOn)) return false;
+export async function baseMerged(
+  ctx: Context, repository: string, record: { base: string; builtOn: string | null }, base: string, defaultBranch: string | null,
+): Promise<boolean> {
+  if (!record.base.startsWith("agent/") || defaultBranch === null || base !== `origin/${defaultBranch}` || record.builtOn === null || !isSha(record.builtOn)) return false;
   const tip = await mirrorTip(ctx, repoOriginMirror(repository), `refs/heads/${base.slice("origin/".length)}`);
   if (tip === null) return false;
   const r = await ctx.exec(["git", `--git-dir=${repoOriginMirror(repository)}`, "merge-base", "--is-ancestor", record.builtOn, tip],

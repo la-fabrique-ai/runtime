@@ -108,7 +108,7 @@ test("V1: a delivered, aligned stack whose bottom is merged by a merge commit: t
   const merged = mergeBottom();
   // The control puts the top on the default branch now; its record still names the bottom.
   assert.equal(branchRecord(REPO, B)!.base, A);
-  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main"), true);
+  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main", "main"), true);
   assert.doesNotThrow(() => refuseReplace({ repository: REPO, branch: B, base: "origin/main" }, [], { base: "origin/main" }));
   // The bottom has nothing to replace (its tip is in the default branch): not stale, not for an agent.
   const states = await stackStates(ctx, [
@@ -137,8 +137,17 @@ test("a branch whose tip is in its base is merged: nothing is replaced and no ag
 test("a base that is not merged stays refused: the record's base is only moved on proof of ascendance", async () => {
   await alignBranches(ctx, REPO, exact(), free);
   // Nothing merged: the default branch does not hold the bottom.
-  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main"), false);
+  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main", "main"), false);
   // An unsigned base (not aligned) is not in the origin mirror: no proof, the refusal stands.
-  assert.equal(await baseMerged(ctx, REPO, { base: A, builtOn: w.a[1]! }, "origin/main"), false);
+  assert.equal(await baseMerged(ctx, REPO, { base: A, builtOn: w.a[1]! }, "origin/main", "main"), false);
   assert.throws(() => refuseReplace({ repository: REPO, branch: B, base: "origin/main" }, [], { base: A }), /its base is/);
+});
+
+test("only the default branch proves a merged base: another origin branch that holds the bottom does not move the record's base", async () => {
+  await alignBranches(ctx, REPO, exact(), free);
+  mergeBottom();
+  pushTo(origin(), w.sa[1]!, "release");
+  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/release", "main"), false);
+  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main", null), false);
+  assert.equal(await baseMerged(ctx, REPO, branchRecord(REPO, B)!, "origin/main", "main"), true);
 });
