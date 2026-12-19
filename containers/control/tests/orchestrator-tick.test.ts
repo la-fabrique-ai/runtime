@@ -4577,4 +4577,5 @@ test("a stacked sub-task whose base branch carries its commits is not declared m
   assert.deepEqual(await mergedNotes(tickets), []);
   assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
   assert.ok(host.calls.some((c) => c === "replace agent/T-2.2"));
+  assert.deepEqual(host.assigned, []);
 });
