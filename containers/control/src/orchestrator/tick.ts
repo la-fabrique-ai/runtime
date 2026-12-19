@@ -15,6 +15,7 @@ import type { HostApi } from "./host-client.ts";
 import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
 import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
+import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
@@ -492,6 +493,22 @@ async function askAboutCancelledBases(d: TickDeps, picture: Picture[], report: T
   }
 }
 
+// La priorité effective de chaque ticket non terminé (T-79), recalculée à ce tour sur toute la base :
+// rien n'en est écrit. Une base illisible, ou une boucle d'attentes, se dit et ne bloque pas le tour
+// (sans elle, la distribution suit les priorités propres).
+async function effectiveOf(d: TickDeps, report: TickReport): Promise<Map<string, EffectivePriority>> {
+  try {
+    const all = await d.tickets.listTickets({});
+    const r = effectivePriorities(all.tickets);
+    for (const loop of r.loops) say(report, "ticket-invalid", `${loop[0]}: waits in a loop (${[...loop, loop[0]].join(" → ")}): remove one of the waits`);
+    return r.byId;
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `effective priority: ${message(e)}`);
+    return new Map();
+  }
+}
+
 // Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
 // le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
 // retient le ticket et le dit.
@@ -948,7 +965,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
   const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
-  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed));
+  const effective = await effectiveOf(d, report);
+  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed, effective));
   say(report, "ticket-invalid", ...qa.problems);
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
@@ -992,7 +1010,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
   // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
   const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
-  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed), held, waiting);
+  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed, effective), held, waiting);
   say(report, "ticket-invalid", ...found.problems);
   const paused = d.paused?.() ?? false;
   for (const c of found.candidates) {
