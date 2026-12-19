@@ -6,6 +6,7 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
+import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
@@ -3561,6 +3562,8 @@ export default class Console extends View {
   priorityError = "";
   /** The QA's follow-up proposal being decided (T-52): its buttons wait meanwhile; why the last decision failed. */
   decidingFollowUp: string | null = null;
+  /** The proposal whose « Refuser » was pressed once: a refusal is final, the second press confirms (rule 4). */
+  refusingFollowUp: string | null = null;
   followUpError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
@@ -4501,6 +4504,7 @@ export default class Console extends View {
     this.prioritizing = null;
     this.priorityError = "";
     this.decidingFollowUp = null;
+    this.refusingFollowUp = null;
     this.followUpError = "";
     this.detail = null;
     this.detailError = "";
@@ -10647,15 +10651,23 @@ export default class Console extends View {
     const state = f.state === "pending" ? "à décider" : f.state === "refused" ? "refusée : rien n’a été créé" : f.state === "withdrawn" ? "retirée par la QA : rien n’a été créé" : `acceptée : ${f.ticket ?? ""}`;
     const body = f.lines.join("\n");
     const busy = this.decidingFollowUp === f.comment;
-    const button = (id: string, label: string, accept: boolean) => {
+    const button = (id: string, label: string, accept: boolean, act: (cx: Context) => void) => {
       const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(10).border_1().border_color(accept ? "#4DD4AE" : "#262A33")
         .bg(accept ? "#224C43" : "#20242D").text_size(13.5).font_semibold().text_color("#ffffff").child(label);
-      return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => this.decideFollowUp(detail.issueKey, detail.host, f.comment, accept, cx));
+      return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => act(cx));
     };
+    const asking = this.refusingFollowUp === f.comment;
+    // The label comes from the agent's proposal: without its invisible characters, on one line.
+    const target = f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${stripHidden(f.addToTitle).replace(/\s+/g, " ").trim().slice(0, 40)}` : ""}`;
     return [
       ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
       ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()
-        .child(button("follow-up-accept", f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${f.addToTitle.replace(/\s+/g, " ").trim().slice(0, 40)}` : ""}`, true)).child(button("follow-up-refuse", "Refuser", false))
+        .child(button("follow-up-accept", target, true, (cx) => { this.refusingFollowUp = null; this.decideFollowUp(detail.issueKey, detail.host, f.comment, true, cx); }))
+        .children(asking
+          ? [div().text_size(13).text_color("#C0C6CF").child("Refuser ? Rien ne sera créé, et le refus est définitif."),
+            button("follow-up-refuse-confirm", "Oui, refuser", false, (cx) => { this.refusingFollowUp = null; this.decideFollowUp(detail.issueKey, detail.host, f.comment, false, cx); }),
+            button("follow-up-refuse-keep", "Non", false, (cx) => { this.refusingFollowUp = null; cx.notify(); })]
+          : [button("follow-up-refuse", "Refuser", false, (cx) => { this.refusingFollowUp = f.comment; cx.notify(); })])
         .when(this.followUpError !== "", (el) => el.child(div().max_w(420).text_size(13).text_color("#F1C25B").truncate().child(this.followUpError)))] : []),
     ];
   }
