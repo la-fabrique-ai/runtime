@@ -38,18 +38,21 @@ export async function appLink(ctx: Context, organisation: string | undefined, op
   return 0;
 }
 
-export async function appKey(ctx: Context, file: string | undefined, opts: AppOptions): Promise<number> {
-  if (file === undefined) throw new ForgeError(`forge project app-key takes the .pem file GitHub downloaded.\n${USAGE}`);
-  let pem: string;
+// Le fichier de la clé, lu ici : jamais un lien suivi ni un fichier géant, et aucune erreur ne reprend son contenu.
+export function readKeyFile(file: string): string {
   try {
-    // Un lien suivi ou un fichier géant n'est pas une clé téléchargée.
     const st = lstatSync(file);
     if (!st.isFile()) throw new ForgeError(`${file} is not a regular file`);
     if (st.size > KEY_FILE_MAX) throw new ForgeError(`${file} is far too large to be a GitHub App key`);
-    pem = readFileSync(file, "utf8");
+    return readFileSync(file, "utf8");
   } catch (e) {
     throw new ForgeError(e instanceof ForgeError ? e.message : `cannot read ${file}`);
   }
+}
+
+export async function appKey(ctx: Context, file: string | undefined, opts: AppOptions): Promise<number> {
+  if (file === undefined) throw new ForgeError(`forge project app-key takes the .pem file GitHub downloaded.\n${USAGE}`);
+  const pem = readKeyFile(file);
   const host = await selectHost(ctx, opts.host);
   requireCapability(await readCapabilities(ctx, host), "contributor.relay-key", "the contributor mode's relay container");
   // La clé part sur l'entrée de SSH vers `forge-host team relay-key`, jamais dans un argument.
