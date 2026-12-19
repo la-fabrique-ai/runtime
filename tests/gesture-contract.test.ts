@@ -31,7 +31,7 @@ const ITEMS = [{ repository: "web", title: "The pager", text: "Add the pager.", 
 test("every gesture's real answer from the channel, through the host's code, passes its verb's schema", async () => {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-gesture-contract-")));
   for (const title of ["one", "two"]) await tickets.createTicket({ title, description: "d", repositories: [{ name: "web", base: "main" }] });
-  const host = { base: async () => ({ base: "main", present: true }), status: async () => [], release: async () => {} } as unknown as HostApi;
+  const host = { base: async () => ({ base: "main", present: true }), inBase: async () => ({ kind: "current", onto: "a".repeat(40) }), status: async () => [], release: async () => {} } as unknown as HostApi;
   const d: ChannelDeps = { tickets, problems: () => [], log: () => {}, host, retry: () => 0 };
   const pilot = async (req: object) => assert.equal(((await handleChannel(d, JSON.stringify(req))) as { ok: boolean }).ok, true);
 
