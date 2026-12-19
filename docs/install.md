@@ -508,6 +508,13 @@ and the old dev VM did not: your git identity, `forge setup`, the images), like
 any remote host. What forge cannot do any more is start, stop, rebuild or
 destroy its VM: do it at your provider, in its console or with its tools.
 
+If that VM was a contributor's dev VM, treat it as retired rather than as a
+host to keep: it still holds the old agent's clone and the bot's credentials
+(the relay's client key, the Claude token), which no playbook of this release
+removes, and, as a remote host, it receives your SSH agent for the commands
+that need it (`forge team up`, `forge team sync`, `forge pilot`). Destroy it
+at your provider, and revoke those credentials, rather than updating it.
+
 Its folder under `~/.config/agent-forge/hosts/<name>/` still holds what
 `forge cloud` wrote there (`cloud.json`, the OpenTofu state `terraform.tfstate`
 and its variables, `relay-inventory.yml`, `relay-link.json`, `relay-client.pub`).
