@@ -389,6 +389,11 @@ rf $RM_SANDBOX/outside"
   # Régression : un | échappé dans un motif de grep -r, une substitution, une affectation.
   expect_allow_in "$C" 'grep -n "a\|b(" host/src -r | head'
   expect_allow_in "$C" 'x=$(grep -r foo .)'
+  # Un morceau de motif derrière un \| n'est pas un nom de commande, quoi qu'il contienne.
+  expect_allow_in "$C" 'grep -n "a\|(b" host/src -r | head'
+  expect_allow_in "$C" 'grep -n "a\|$x" host/src -r'
+  expect_allow_in "$C" 'grep -n "a\|.*b" host/src -r'
+  expect_block_in "$C" 'echo a\|b; $x -rf /etc'
   expect_allow_in "$C" 'FOO=1'
   expect_block_in "$C" "x=rm; y=\$(\$x -rf $RM_SANDBOX/outside)"
   expect_block_in "$C" "x=rm; >/tmp/o \$x -rf $RM_SANDBOX/outside"

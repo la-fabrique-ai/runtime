@@ -285,6 +285,11 @@ RM_WHOLE_SUSPECT=0
 if printf '%s\n' "$RM_JOINED" | grep -qE "$RM_LEGACY_RE" || { printf '%s\n' "$RM_JOINED" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' && printf '%s\n' "$RM_JOINED" | grep -qE -- '\\[;&|]'; }; then
   RM_WHOLE_SUSPECT=1
 fi
+# Un séparateur échappé (\| dans un motif de grep) ne sépare rien pour bash : il reste dans le
+# mot. Le découpage le masque donc (\001) pour qu'un morceau de motif ne soit jamais lu comme
+# un nom de commande. Le filet RM_WHOLE_SUSPECT ci-dessus couvre toujours un rm.
+RM_SPLIT="$RM_JOINED"
+for c in ';' '&' '|'; do RM_SPLIT="${RM_SPLIT//\\$c/$'\001'}"; done
 while IFS= read -r SEGMENT; do
   case "$SEGMENT" in *[![:space:]]*) ;; *) continue ;; esac
   RM_SEG_INDEX=$((RM_SEG_INDEX + 1))
@@ -340,7 +345,7 @@ while IFS= read -r SEGMENT; do
   else
     RM_OTHERS+=("$SEGMENT")
   fi
-done <<< "$(printf '%s\n' "$RM_JOINED" | tr ';&|' '\n\n\n')"
+done <<< "$(printf '%s\n' "$RM_SPLIT" | tr ';&|' '\n\n\n')"
 # Les cibles sont résolues à la lecture de la commande, avant son exécution : un autre
 # segment (ln -s / /tmp/l && rm ... /tmp/l/etc) peut changer ce qu'elles désignent.
 # Dans une commande qui porte un rm accepté, tout autre segment doit donc être un mot
