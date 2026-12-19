@@ -351,8 +351,7 @@ async function textItems(
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const found = t.proposals.find((p) => p.subtask === step.subtask.id);
-    const proposal = found;
+    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     const { plan } = step;
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
