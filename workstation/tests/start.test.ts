@@ -32,7 +32,7 @@ const LOCAL: LaptopHost = {
 const NO_STUDIO: StudioSync = { configured: false, done: true, problems: [], set: null };
 
 function world(over: Partial<{ vm: string | null; team: boolean; console: boolean; vmCode: number; teamCode: number;
-  studio: StudioSync | { error: string } }> = {}) {
+  studio: StudioSync | { error: string }; screen: boolean }> = {}) {
   const ran: string[] = [];
   const state = { vm: over.vm === undefined ? "Stopped" : over.vm, team: over.team ?? false };
   const deps: StartDeps = {
@@ -45,6 +45,7 @@ function world(over: Partial<{ vm: string | null; team: boolean; console: boolea
     pullBriefs: async () => { ran.push("pull"); return 0; },
     consoleReady: () => over.console ?? true,
     openConsole: () => { ran.push("console"); return "/c/console.log"; },
+    hasScreen: () => over.screen ?? true,
   };
   return { ran, deps };
 }
@@ -66,13 +67,23 @@ test("what already runs is left as it is", async () => {
   assert.deepEqual(ran, ["studio", "pilot", "console"]);
 });
 
-test("without a console, or off macOS, the Pilot is shown where to find it", async () => {
+test("the console opens on macOS and Linux when it is set up, not on another system nor when it is not", async () => {
   saveHost(LOCAL);
-  for (const [platform, console] of [["darwin", false], ["linux", true]] as const) {
+  for (const [platform, console, expected] of [["darwin", false, ["studio", "pilot"]], ["linux", false, ["studio", "pilot"]], ["win32", true, ["studio", "pilot"]], ["linux", true, ["studio", "pilot", "console"]]] as const) {
     const { ran, deps } = world({ vm: "Running", team: true, console });
     assert.equal(await cmdStart(fakeContext(), { deps, platform }), 0);
-    assert.deepEqual(ran, ["studio", "pilot"]);
+    assert.deepEqual(ran, expected);
   }
+});
+
+test("without a graphical session, forge start does not open the console nor claim it does", async () => {
+  saveHost(LOCAL);
+  const { ran, deps } = world({ vm: "Running", team: true, screen: false });
+  const ctx = fakeContext();
+  assert.equal(await cmdStart(ctx, { deps, platform: "linux" }), 0);
+  assert.deepEqual(ran, ["studio", "pilot"]);
+  assert.match(ctx.out_lines.join("\n"), /not opened: no graphical session/);
+  assert.doesNotMatch(ctx.out_lines.join("\n"), /Console: opening/);
 });
 
 test("a forge not installed, or a failure, stops there and says what to run", async () => {

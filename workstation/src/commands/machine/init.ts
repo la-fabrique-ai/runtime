@@ -4,7 +4,7 @@
 // le projet sur l'hôte) et passe ce qui est fait, en le disant : forge init
 // relancé reprend à la première étape qui ne l'est pas, sans état à lui. Chaque
 // étape est aussi une commande (forge install, forge project, forge team up,
-// forge briefs push, forge pilot). Une étape qui échoue arrête là. Sur macOS,
+// forge briefs push, forge pilot). Une étape qui échoue arrête là. Sur macOS et Linux,
 // forge init finit par la console (docs/console.md) : préparée après un oui,
 // puis ouverte sur le Pilote, à qui l'humain dit là ce qu'il veut construire.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { readAgentChoice, writeAgentChoice } from "../../services/config/agent-c
 import { request } from "../../services/host/answered.ts";
 import { CONTROL as CONTROL_BYTES, EXECUTOR_MIN, gib, LAPTOP_KEEPS, sizeLines, VM_SYSTEM, type SizeLine } from "../../services/install/sizing.ts";
 import { limaInstance, LIMA_NAME, resizeLimaVm, type LimaSize } from "../../services/install/lima.ts";
-import { consoleDir, consoleReady as realConsoleReady, herdrAppSource, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../../services/herdr/console.ts";
+import { consoleDir, consoleReady as realConsoleReady, consoleSupported, hasScreen as realHasScreen, herdrAppHint, herdrAppSource, openConsole as realOpenConsole, setUpConsole as realSetUpConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
 import { installMissing as realInstallMissing, printPrerequisites } from "../../services/install/prereqs-install.ts";
 import { allPrerequisites, type HostKind, type Prerequisite } from "../../services/install/prereqs.ts";
@@ -56,12 +56,13 @@ export type InitDeps = {
   pilot(ctx: Context, host: LaptopHost, brief: string | undefined): Promise<number>;
   // Le texte tapé, jusqu'à une ligne « . » ou la fin de l'entrée.
   typeText(ctx: Context): Promise<string>;
-  // La console : prête, le Herdr.app à copier, sa préparation, son ouverture
-  // (rend le journal de l'app).
+  // La console : prête, le binaire Herdr App à copier, sa préparation, son
+  // ouverture (rend le journal de l'app), et s'il y a un écran où l'ouvrir.
   consoleReady(): boolean;
   herdrApp(): string | null;
   setUpConsole(ctx: Context, source: string): Promise<void>;
   openConsole(): string;
+  hasScreen(): boolean;
 };
 
 export type InitOptions = { host?: string; json?: boolean; tty?: boolean; platform?: NodeJS.Platform; agent?: string; deps?: Partial<InitDeps> };
@@ -113,6 +114,7 @@ const realDeps: InitDeps = {
   herdrApp: () => herdrAppSource(),
   setUpConsole: (ctx, source) => realSetUpConsole(ctx, source),
   openConsole: () => realOpenConsole(),
+  hasScreen: () => realHasScreen(),
 };
 
 // Le Pilote, sans l'agent : le démarrer ne touche pas GitHub. forge team up le
@@ -236,11 +238,11 @@ async function survey(ctx: Context, deps: InitDeps, opts: InitOptions, platform:
   steps.push({ id: "team", label: "Team", done: team, detail: team ? "every container is up" : "not up" });
   const agents = team ? (await deps.agentsToWrite(ctx, host!, agent)).length === 0 : false;
   steps.push({ id: "agents", label: "Agents", done: agents, detail: agents ? `pilot, dev and qa run ${agent}` : `pilot, dev or qa does not run ${agent} yet` });
-  if (platform === "darwin") {
+  if (consoleSupported(platform)) {
     const ready = deps.consoleReady();
     steps.push({ id: "console", label: "Console", done: ready, detail: ready ? `set up in ${consoleDir()}, opened on the Pilot at the end` : `a separate Herdr App in ${consoleDir()}, asked at the end` });
   }
-  steps.push({ id: "brief", label: "What to build", done: false, detail: platform === "darwin" ? "told to the Pilot in the console, or asked at the end without it" : "asked at the end" });
+  steps.push({ id: "brief", label: "What to build", done: false, detail: consoleSupported(platform) ? "told to the Pilot in the console, or asked at the end without it" : "asked at the end" });
   return steps;
 }
 
@@ -398,18 +400,26 @@ export async function cmdInit(ctx: Context, opts: InitOptions = {}): Promise<num
     ctx.out(`Agents: ${toWrite.join(", ")} set to ${agent}${model ? ` (${model})` : ""}.`);
   }
 
-  // 8. La console, sur macOS : préparée une fois, après un oui. Avec elle,
-  // l'humain dit au Pilote ce qu'il veut construire dans la console : aucune
-  // question ici. Sans elle (refusée, Herdr App absent, un autre système), le
-  // premier brief se demande ici, puis le Pilote est dans Herdr App.
+  // 8. La console, sur macOS et Linux : préparée une fois, après un oui, et
+  // ouverte seulement avec un écran (sur Linux une session graphique : DISPLAY
+  // ou WAYLAND_DISPLAY). Avec elle, l'humain dit au Pilote ce qu'il veut
+  // construire dans la console : aucune question ici. Sans elle (refusée,
+  // Herdr App absent, pas d'écran, un autre système), le premier brief se
+  // demande ici, puis le Pilote est dans Herdr App.
   host = loadHosts().find((h) => h.name === host!.name) ?? host;
   const byHand = `Open Herdr App, machine ${machineName(host.name, "agent-control")}, terminal agent.`;
+  const noScreen = "No graphical session (DISPLAY or WAYLAND_DISPLAY): the console is not opened here.";
   let withConsole = false;
-  if (platform === "darwin") {
-    if (deps.consoleReady()) { already("Console", `set up in ${consoleDir()}`); withConsole = true; }
-    else {
+  if (consoleSupported(platform)) {
+    if (deps.consoleReady()) {
+      already("Console", `set up in ${consoleDir()}`);
+      withConsole = deps.hasScreen();
+      if (!withConsole) ctx.out(noScreen);
+    } else if (!deps.hasScreen()) {
+      ctx.out(`${noScreen} Run forge init from a desktop session to set the console up.`);
+    } else {
       const source = deps.herdrApp();
-      if (source === null) ctx.out("The console needs Herdr App in /Applications or ~/Applications (https://herdr.dev): run forge init again once it is there.");
+      if (source === null) ctx.out(`The console needs ${herdrAppHint(platform)} (https://herdr.dev): run forge init again once it is there.`);
       else if ((await ctx.prompt.pick(`Set up the console, a separate Herdr App in ${consoleDir()} (a copy of ${source}; yours is not touched)?`, ["yes", "no"])) === 1) {
         await deps.setUpConsole(ctx, source).catch((e: unknown) => stop(e instanceof Error && !(e instanceof ForgeError) ? new ForgeError(e.message) : e));
         ctx.out(`Console: set up in ${consoleDir()}`);

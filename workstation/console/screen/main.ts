@@ -9601,7 +9601,7 @@ export default class Console extends View {
   previewNote(detail: MissionDetail): NativeElement[] {
     const state = previewState(detail);
     const line = (text: string) => div().id("preview-note").px(10).mt(4).text_size(12.5).text_color("#9AA2AD").child(text);
-    if (state === "ready") return [line("« Voir » relit, lance le projet sur votre Mac, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance.")];
+    if (state === "ready") return [line("« Voir » relit, lance le projet sur votre machine, puis revient à la console sur son onglet du navigateur ; un nouveau « Voir » le relance.")];
     if (state === "none") return [line("« Voir » est grisé : ce ticket n’a pas de dépôt à lancer.")];
     const repository = detail.deliveryCommands!.previewRepository!;
     const host = detail.host;
