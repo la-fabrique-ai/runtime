@@ -1530,8 +1530,10 @@ async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, 
   await startOrchestrator(ctx, cfg, name);
   if ((await orchestratorState(ctx, name)) !== "active") throw new ForgeError(`${ORCH_SERVICE} does not run in ${name}`);
   // Le point de non-retour : le marqueur de provisionnement part en dernier.
-  await mustSucceed("clear the migration record", configUnset(ctx, name, MIGRATION_KEY));
   await sealOrchestrator(ctx, name);
+  // Le point de non-retour est passé : la trace du retour en arrière part après lui, et son échec n'annule rien
+  // (un converge tué avant elle trouverait un conteneur déjà migré, sans marqueur).
+  await configUnset(ctx, name, MIGRATION_KEY);
 }
 
 // Migre l'orchestrateur d'un contrôle d'avant. Une étape qui échoue : l'hôte est remis dans son état d'avant
