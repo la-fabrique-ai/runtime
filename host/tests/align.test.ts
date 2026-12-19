@@ -95,7 +95,7 @@ const tips = () => [A, B].map((b) => bare(team(), "rev-parse", `refs/heads/${b}`
 const built = () => [A, B].map((b) => branchRecord(REPO, b)!.builtOn);
 
 // Un refus ne bouge rien : ni réf de l'équipe, ni fiche.
-async function refused(lists: AlignInput[], reason: string, opts = free) {
+async function refused(lists: AlignInput[], reason: string, opts: Parameters<typeof alignBranches>[3] = free) {
   const before = [tips(), built()];
   const r = await alignBranches(ctx, REPO, lists, opts);
   assert.equal(r.kind, "refused");
