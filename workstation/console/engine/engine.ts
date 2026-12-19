@@ -17,8 +17,8 @@ import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-no
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
 interface Kept { opened?: true; seen?: Seen }
 
-/** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
 const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
+/** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
 const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
   ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
