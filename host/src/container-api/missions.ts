@@ -27,7 +27,7 @@ import type { Context, ExecResult } from "../../../shared/src/system/context.ts"
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
 import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/sessions/mission-tmp.ts";
-import { clearMessages, hcArgv, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
+import { clearMessages, hcArgv, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
@@ -43,7 +43,8 @@ import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
-import { tellPilot } from "../services/sessions/pilot.ts";
+import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { cleanPrText, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
@@ -68,7 +69,9 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   // Le redémarrage d'une VM libre marquée (restarts.ts), et l'attente de l'assign : les tests les remplacent.
   restartVm?: VmRestarter; restartWaitMs?: number;
   // La RAM de l'hôte contre laquelle une VM arrêtée est vérifiée avant de démarrer ; les tests la fixent.
-  hostMemory?: number };
+  hostMemory?: number;
+  // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
+  tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string> };
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
@@ -842,17 +845,31 @@ function entryFields(
 let pilotNotices: Promise<unknown> = Promise.resolve();
 // Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
 type PilotOutcome = { told: true } | { told: false; why: string };
-function notifyPilot(ctx: Context, line: string): Promise<PilotOutcome> {
+// L'attente d'un `tell` vers le Pilote (file des lignes comprise) : sous les 30 s de l'orchestrateur, qui sinon
+// reçoit une erreur de l'hôte. Passé ce délai la ligne n'est pas tapée par cet appel (la file la saute, l'envoi
+// en cours est borné par le même instant) : réponse claire « gardée », l'orchestrateur la rejoue au tick suivant.
+export const TELL_PILOT_MS = 20_000;
+export const TELL_KEPT = "the Pilot did not finish in time: the line is kept, not typed by this call; the orchestrator replays it";
+type TellPilot = (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string>;
+function notifyPilot(ctx: Context, line: string, opts: { budgetMs?: number; tell?: TellPilot } = {}): Promise<PilotOutcome> {
+  const budgetMs = opts.budgetMs ?? PILOT_OPERATION_MS;
+  const tell: TellPilot = opts.tell ?? tellPilot;
+  const deadline = hostUptimeMs() + budgetMs;
   const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
+    // Arrivée trop tard dans la file : rien n'est tapé, l'appelant a déjà reçu « gardée ».
+    if (hostUptimeMs() >= deadline) return { told: false, why: TELL_KEPT };
     try {
-      const r = await tellPilot(ctx, line);
+      const r = await tell(ctx, line, undefined, deadline);
       return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };
     } catch (e) {
+      if (e instanceof PilotRefusal && e.code === "pilot_send_timeout") return { told: false, why: TELL_KEPT };
       return { told: false, why: `the Pilot was not told: ${e instanceof ForgeError ? e.message : "internal error"}` };
     }
   });
   pilotNotices = outcome;
-  return outcome;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<PilotOutcome>((resolve) => { timer = setTimeout(() => resolve({ told: false, why: TELL_KEPT }), budgetMs); });
+  return Promise.race([outcome, late]).finally(() => clearTimeout(timer));
 }
 
 // Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
@@ -936,7 +953,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       try {
         if (req.what === "fixes-created" || req.what === "fixes-refused" || req.what === "returned") {
           // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
-          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks), { budgetMs: d.tellPilotMs ?? TELL_PILOT_MS, ...(d.tellPilot && { tell: d.tellPilot }) });
           if (o.told) told = true;
           else why = o.why;
         } else {

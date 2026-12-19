@@ -634,7 +634,7 @@ started, then told), or `null`; `warnings` says what did not follow
 (`pilot-not-told`: the gesture is applied, the Pilot was not told). `told` is
 what the host reports for the line it was asked to type (`tell`): `true` only
 when the line was typed; `false` when nothing was typed (no session, or an
-executor that does not hold the QA), and then the host's journal records the
+executor that does not hold the QA, or a Pilot that did not finish within the host's 20 s bound, under the orchestrator's 30 s: the line is then kept, not typed by that call, and the orchestrator replays it), and then the host's journal records the
 call as `refused`, with the reason, no longer `ok`; the answer itself stays ok,
 the wake being best effort. A wake that names more than 50 sub-tasks is sent in
 batches of 50, and an error of the host is reported by the turn instead of being
