@@ -75,18 +75,17 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
     const inventoryFile = join(home, "hosts.json");
     const discover = async () => {
       const installed = await projects(names);
-      // autoPreview (spec 2026-12-14 §3): the preview of main, when the console opens, for a project whose first
-      // repository has a launch list. The command goes with the project; the screen starts it.
-      if (autoPreview) {
-        await Promise.all(installed.map(async (project) => {
-          project.autoPreview = true;
-          try {
-            const forge = { host: project.host, bin: configuredBin };
-            const first = (await readSize(forge)).repositories[0]?.name;
-            if (first !== undefined && await launchListed(forge, first)) project.mainPreview = [configuredBin, "preview", "--main", "--yes", "--host", project.host];
-          } catch { /* no launch list, or the host does not answer: no main preview */ }
-        }));
-      }
+      // Lancer main (spec 2026-12-14 §3): the command goes with every project whose first repository has a launch
+      // list, whether or not autoPreview is on — the button is a manual gesture. autoPreview only decides whether
+      // the screen starts it by itself when the console opens.
+      await Promise.all(installed.map(async (project) => {
+        if (autoPreview) project.autoPreview = true;
+        try {
+          const forge = { host: project.host, bin: configuredBin };
+          const first = (await readSize(forge)).repositories[0]?.name;
+          if (first !== undefined && await launchListed(forge, first)) project.mainPreview = [configuredBin, "preview", "--main", "--yes", "--host", project.host];
+        } catch { /* no launch list, or the host does not answer: no main preview */ }
+      }));
       try { saveSnapshot(inventoryFile, installed.map(project => project.host)); } catch { /* The live inventory is still usable. */ }
       return installed;
     };
