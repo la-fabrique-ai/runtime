@@ -4835,6 +4835,64 @@ test("a rewritten base, or a host that cannot answer, writes no point and change
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
 });
 
+// T-71, point 2 (règle 3) : un examen sans exécuteur libre, ou un hôte qui ne sait pas dire ce qui est arrivé,
+// ne laisse pas le ticket en revue sans limite : à la limite, le repli est le replacement puis la QA.
+const LATE = () => Date.now() + 30 * 60_000;
+test("a recheck no executor takes stays in review until the limit, then falls back to the replacement and the QA", async () => {
+  const c = await finished("human-review");
+  c.host.executors.length = 0;
+  c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  c.host.arrivedReply = SHARED;
+  replacedByProgram(c.host);
+  await turn(c);
+  assert.equal((await execNotes(c.tickets, "[forge recheck] started")).length, 1);
+  await tick({ ...c, now: () => Date.now() + 10 * 60_000 });
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  await tick({ ...c, now: LATE });
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.equal((await execNotes(c.tickets, "[forge recheck] result")).length, 1);
+  assert.deepEqual(c.host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+});
+
+test("a host that cannot say what arrived: the first silence starts the clock, the limit falls back to the replacement; an answer in between clears it", async () => {
+  const c = await finished("human-review");
+  c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  replacedByProgram(c.host);
+  c.host.failArrived = new HostError("arrived is not a verb");
+  const at = Date.now();
+  await tick({ ...c, now: () => at });
+  await tick({ ...c, now: () => at + 5 * 60_000 });
+  assert.equal((await execNotes(c.tickets, "[forge recheck] unreached")).length, 1);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  await tick({ ...c, now: () => at + 30 * 60_000 });
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(c.host.replacedBranches, ["agent/T-2.1", "agent/T-2.2"]);
+  // An answer clears the clock: the host that comes back is not judged by a silence it has ended.
+  const b = await finished("human-review");
+  b.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  b.host.failArrived = new HostError("arrived is not a verb");
+  await tick({ ...b, now: () => at });
+  b.host.failArrived = null;
+  b.host.arrivedReply = { tip: TIP1 };
+  await tick({ ...b, now: () => at + 1_000 });
+  b.host.failArrived = new HostError("arrived is not a verb");
+  await tick({ ...b, now: () => at + 30 * 60_000 });
+  assert.equal((await b.tickets.getTicket({ id: "T-2" })).status, "human-review");
+});
+
+// T-71, point 1 : `ticket.replace` sur un ticket à jour le dit (un avertissement), sans refuser.
+test("the human's replace on a ticket that is not behind its base says so and still goes back to QA; behind, it says nothing", async () => {
+  for (const behind of [false, true]) {
+    const { tickets, host } = await finished("human-review");
+    host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind });
+    const d: ChannelDeps = { tickets, problems: () => [], log: () => {}, host };
+    const r = await handleChannel(d, JSON.stringify({ op: "replace", id: "T-2" }), "human") as { ok: boolean; already: boolean; warnings?: { code: string }[] };
+    assert.equal(r.ok, true);
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+    assert.deepEqual((r.warnings ?? []).map((w) => w.code), behind ? [] : ["not-behind"]);
+  }
+});
+
 test("a ticket not behind is not asked; a conflict keeps today's path and is not asked either", async () => {
   const { tickets, host, cursor } = await finished("human-review");
   await turn({ tickets, host, cursor });

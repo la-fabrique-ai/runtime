@@ -32,7 +32,7 @@ import { pendingReviews, type Review } from "../../../../shared/src/ticket/depos
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, notRunChecks, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { sharedLine } from "./overlap.ts";
-import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
+import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, unreachedAt, unreachedText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -992,7 +992,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // le contrôle d'ancienneté lit alors des branches alignées, et ne replace pas ce qui n'a qu'un autre identifiant.
   await alignShipped(tickets, host, report);
   await settleRechecks(tickets, host, executors, report, now(), held);
-  await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams);
+  await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams, now());
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
   // demande est répondue et plus rien ne manque (l'humain a dispensé), le ticket
@@ -2345,7 +2345,7 @@ async function alignShipped(tickets: Connector, host: HostApi, report: TickRepor
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
-async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>, examHeld: Set<string>, exams: DueExam[]): Promise<void> {
+async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>, examHeld: Set<string>, exams: DueExam[], t: number): Promise<void> {
   let listed;
   try {
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
@@ -2390,7 +2390,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) {
         // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
-        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams });
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams, t });
         continue;
       }
       touched.add(q.ticket.id);
@@ -2431,7 +2431,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
 // Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
 // Rien ici ne touche une dispense ni une preuve acquise : le code du ticket n'a pas changé.
 export type DueExam = { q: QaCandidate; exam: Pick<Exam, "since" | "tip">; builtOn: string };
-type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; examHeld: Set<string>; exams: DueExam[] };
+type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; examHeld: Set<string>; exams: DueExam[]; t: number };
 
 async function judgeAdvance(
   tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport, j: Judging,
@@ -2445,7 +2445,15 @@ async function judgeAdvance(
     if (exam !== null) {
       // L'examen en cours n'est pas doublé ; rendu, son verdict s'applique.
       if (exam.result === null) {
-        if (!j.examHeld.has(q.ticket.id)) j.exams.push({ q, exam, builtOn });
+        if (j.examHeld.has(q.ticket.id)) return;
+        // T-71 : un examen qu'aucun exécuteur n'a pris dans RECHECK_MAX_MS (ou perdu) ne laisse pas le ticket en
+        // revue sans jugement : le repli est le chemin d'aujourd'hui, comme un examen sans verdict.
+        if (j.t - exam.at > RECHECK_MAX_MS) {
+          await noteResult(tickets, q.ticket.id, "orchestrator", "none", "");
+          const fresh = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+          return await applyExam(tickets, host, q, { ...exam, result: "none", reason: "" }, builtOn, fresh, report, j);
+        }
+        j.exams.push({ q, exam, builtOn });
         return;
       }
       return await applyExam(tickets, host, q, exam, builtOn, comments, report, j);
@@ -2464,9 +2472,37 @@ async function judgeAdvance(
       text: verifiedText(q.ticket.id, base.base, a.tip, builtOn, a),
     });
   } catch (e) {
-    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
+    if (e instanceof HostError) {
+      say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
+      return await unreached(tickets, host, q, builtOn, report, j);
+    }
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: verified point: ${message(e)}`);
+  }
+}
+
+// T-71 : l'hôte ne sait pas dire ce qui est arrivé. Le premier silence est noté (le point de départ du délai) ; un
+// silence qui dure plus de RECHECK_MAX_MS repasse le ticket par le replacement, le chemin d'aujourd'hui.
+async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, builtOn: string, report: TickReport, j: Judging): Promise<void> {
+  const base = q.stack[0]!;
+  try {
+    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+    const since = unreachedAt(comments, base.base, builtOn);
+    if (since === null) {
+      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: unreachedText(q.ticket.id, base.base, verifiedPoint(comments, base.base, builtOn), builtOn) });
+      return;
+    }
+    if (j.t - since <= RECHECK_MAX_MS) return;
+    j.touched.add(q.ticket.id);
+    const line = `[forge replay] ${q.ticket.id} goes back to QA: the host could not say what arrived on ${base.base} for too long, the stack is replaced first.\n`;
+    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
+    await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
+    q.ticket.status = "qa";
+    await replaceFrom(tickets, host, q, 0, report, j.held);
+  } catch (e) {
+    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: replace after arrived: ${e.message}`);
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: arrived stays silent: ${message(e)}`);
   }
 }
 
