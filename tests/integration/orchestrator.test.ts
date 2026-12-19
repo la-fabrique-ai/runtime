@@ -7,7 +7,7 @@
 // Le même montage que project.test.ts (project-lib.ts) : un projet Incus
 // jetable, forge-selftest-orchestrator, un miroir d'origine tiré d'un dépôt
 // local, l'API servie dans ce process. Ici, l'orchestrateur n'est pas arrêté :
-// le service forge-orchestrator du contrôle lit la base des tickets et
+// le service forge-orchestrator de son conteneur lit la base des tickets et
 // distribue. Aucun Claude : le forge-agent de chaque exécuteur ne fait que
 // dormir (la session reste vivante, la reprise reste muette), et la suite joue
 // l'agent : un commit sur la branche de la mission, puis `forge-team done`.
@@ -15,7 +15,7 @@ import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { CONTROL, executorName, ORCHESTRATOR } from "../../host/src/services/project/project.ts";
 import { openMarkdownBase } from "../../containers/control/src/tickets/markdown-base.ts";
 import { hashBrief, writeLinks } from "../../shared/src/ticket/brief-links.ts";
 import { branchRecord } from "../../host/src/services/git/branch-records.ts";
@@ -95,8 +95,8 @@ test("tickets in a Markdown base become stacked branches through the real orches
   cfg = h!.seed();
 
   const converged = h!.forge(["team", "converge"]);
-  if (converged.status !== 0 && /the image has no forge-orch user/.test(converged.stderr)) {
-    return t.skip("agent-base has no forge-orch user: run 'forge image build' with this branch");
+  if (converged.status !== 0 && /the image has no setfacl or node/.test(converged.stderr)) {
+    return t.skip("agent-base has no setfacl or node: run 'forge image build' with this branch");
   }
   must("team converge", converged);
 
@@ -156,7 +156,7 @@ test("tickets in a Markdown base become stacked branches through the real orches
     if (!finished) await pause(POLL_MS);
   }
   if (!finished) {
-    const journal = h!.inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "50"]);
+    const journal = h!.inOrchestrator(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "50"]);
     assert.fail([
       `the tickets did not reach qa in ${DEADLINE_MS / 1000} s (played: ${[...played].join(", ") || "none"})`,
       raw("forge team status --json", h!.forge(["team", "status", "--json"])),
@@ -195,10 +195,10 @@ test("tickets in a Markdown base become stacked branches through the real orches
 });
 
 // Issue 201 : l'état de l'orchestrateur vit dans un dossier de l'hôte, monté
-// dans le contrôle. La suite reprend le contrôle du test précédent, dont le
+// dans le conteneur de l'orchestrateur. La suite reprend le contrôle du test précédent, dont le
 // curseur a consommé les évènements des quatre sous-tâches.
 const STATE = "/var/lib/forge-orch/state";
-const journal = () => must("the orchestrator's journal", h!.inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-o", "cat"])).stdout;
+const journal = () => must("the orchestrator's journal", h!.inOrchestrator(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-o", "cat"])).stdout;
 // La dernière ligne de reprise du journal, attendue au plus 60 s.
 async function resumedAfter(): Promise<string> {
   for (let i = 0; i < 30; i++) {
@@ -206,11 +206,11 @@ async function resumedAfter(): Promise<string> {
     if (line) return line;
     await pause(POLL_MS);
   }
-  assert.fail(raw("no state line in the orchestrator's journal", h!.inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "30"])));
+  assert.fail(raw("no state line in the orchestrator's journal", h!.inOrchestrator(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "30"])));
 }
 const cursorNow = async () => must("the cursor, as forge-orch", await h!.asOrch(["cat", `${STATE}/cursor`])).stdout.trim();
 
-test("the orchestrator's state survives the control: deleted and created again, no event is read twice; a control of before moves its state to the host once", { skip: !ENABLED }, async (t: TestContext) => {
+test("the orchestrator's state survives its container: deleted and created again, no event is read twice", { skip: !ENABLED }, async (t: TestContext) => {
   if (!flowed) return t.skip("the flow above did not run");
   const dir = join(h!.root, "data", "agent-forge", "orchestrator", PROJECT);
   // The host folder: the forge user's, nothing for anyone else.
@@ -224,13 +224,13 @@ test("the orchestrator's state survives the control: deleted and created again, 
   assert.ok(after >= SUBTASKS.length, `cursor ${cursor}`);
   // aiuser neither reads nor writes it.
   for (const argv of [["cat", `${STATE}/cursor`], ["touch", `${STATE}/aiuser`]]) {
-    const r = await h!.asAiuser(CONTROL, argv);
+    const r = await h!.asAiuser(ORCHESTRATOR, argv);
     assert.notEqual(r.status, 0, raw(`aiuser ${argv.join(" ")}`, r));
   }
 
   // The processed tickets leave the base: an event read again would be logged as dropped.
-  must("remove the tickets", h!.inControl(["rm", "-r", "-f", ...TICKETS.map((id) => `/var/lib/forge-orch/tickets/${id}`)]));
-  must("delete the control", incus(PROJECT, ["delete", CONTROL, "--force"]));
+  must("remove the tickets", h!.inOrchestrator(["rm", "-r", "-f", ...TICKETS.map((id) => `/var/lib/forge-orch/tickets/${id}`)]));
+  must("delete the orchestrator's container", incus(PROJECT, ["delete", ORCHESTRATOR, "--force"]));
   must("team converge", h!.forge(["team", "converge"]));
   await h!.waitOrchestratorActive();
   assert.ok((await resumedAfter()).startsWith(`[orchestrator] state: after event ${after}`), journal());
@@ -239,21 +239,6 @@ test("the orchestrator's state survives the control: deleted and created again, 
   const replayed = journal().split("\n").filter((l) => / event [0-9]+ /.test(l));
   assert.deepEqual(replayed, [], journal());
   assert.equal(await cursorNow(), cursor);
-
-  // A control of before: its state in a local folder, the host folder empty.
-  must("stop the orchestrator", h!.inControl(["systemctl", "stop", "forge-orchestrator"]));
-  must("unmount the state", incus(PROJECT, ["config", "device", "remove", CONTROL, "orch-state"]));
-  must("a local state", h!.inControl(["sh", "-c",
-    `mkdir -p ${STATE} && printf '%s\\n' '${cursor}' > ${STATE}/cursor && chown -R forge-orch:forge-orch ${STATE} && chmod 700 ${STATE}`]));
-  for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true, force: true });
-  must("team converge", h!.forge(["team", "converge"]));
-  await h!.waitOrchestratorActive();
-  // Still the forge user's folder: the move copies the entries, never the old folder's owner or mode.
-  assert.equal(statSync(dir).uid, process.getuid!());
-  assert.deepEqual(readdirSync(dir), ["cursor"]);
-  assert.equal(await cursorNow(), cursor);
-  assert.notEqual(h!.inControl(["test", "-e", `${STATE}.moving`]).status, 0, "the copy set aside is gone");
-  assert.ok((await resumedAfter()).startsWith(`[orchestrator] state: after event ${after}`), journal());
 });
 
 // Conflits et rafraîchissement (décision 48) : deux tickets d'un dépôt, tous
@@ -318,7 +303,7 @@ test("several tickets on one repository: a base that moved leaves a reviewed tic
       await pause(POLL_MS);
     }
     assert.fail([`${what}: not in ${DEADLINE_MS / 1000} s (played: ${[...played].join(", ") || "none"})`,
-      raw("the orchestrator's journal", h!.inControl(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "50"])),
+      raw("the orchestrator's journal", h!.inOrchestrator(["journalctl", "-u", "forge-orchestrator", "--no-pager", "-n", "50"])),
       `the ticket base:\n${dumpBase(h!.ticketBase)}`].join("\n"));
   };
   const status = async (id: string) => (await base.getTicket({ id })).status;

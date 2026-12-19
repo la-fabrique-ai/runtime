@@ -15,10 +15,10 @@
 // orchestrator.test.ts (project-lib.ts).
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hcArgv } from "../../host/src/services/sessions/hc-session.ts";
-import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
+import { CONTROL, executorName, ORCHESTRATOR } from "../../host/src/services/project/project.ts";
 import { ENABLED, FORGE, SENTINEL, incus, must, raw, run } from "./lib.ts";
 import { REPO, git, pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -86,48 +86,73 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   const teamMirror = h!.teamMirror;
 
   const converged = forge(["team", "converge"]);
-  if (converged.status !== 0 && /the image has no forge-orch user/.test(converged.stderr)) {
-    return t.skip("agent-base has no forge-orch user: run 'forge image build' with this branch");
+  if (converged.status !== 0 && /the image has no setfacl or node/.test(converged.stderr)) {
+    return t.skip("agent-base has no setfacl or node: run 'forge image build' with this branch");
   }
   must("team converge", converged);
   for (const [name, kind] of [[CONTROL, "control"], [EX1, "executor"], [EX2, "executor"]]) {
     assert.match(converged.stdout, new RegExp(`^${name}\\s+${kind}\\s+Running\\s+${kind === "control" ? "-" : "free"}`, "m"), raw("converge", converged));
   }
 
-  // L'orchestrateur tourne en service dans le contrôle, en forge-orch avec son
+  // L'orchestrateur tourne en service dans SON conteneur, en forge-orch avec son
   // groupe supplémentaire 1001 (systemd fait initgroups), et `forge team status`
   // le dit. L'API ne tourne pas encore : ses tours échouent sans qu'il sorte.
   const inControl = h!.inControl;
+  const inOrch = h!.inOrchestrator;
   await h!.waitOrchestratorActive();
   const mainPid = () => must("the orchestrator's MainPID",
-    inControl(["systemctl", "show", "-p", "MainPID", "--value", "forge-orchestrator"])).stdout.trim();
+    inOrch(["systemctl", "show", "-p", "MainPID", "--value", "forge-orchestrator"])).stdout.trim();
   const pid = mainPid();
   assert.match(pid, /^[1-9][0-9]*$/);
-  const proc = must("the orchestrator's /proc status", inControl(["cat", `/proc/${pid}/status`])).stdout;
+  const proc = must("the orchestrator's /proc status", inOrch(["cat", `/proc/${pid}/status`])).stdout;
   assert.match(proc, /^Uid:\s+1002\s/m, proc);
   const groups = (/^Groups:\s*(.*)$/m.exec(proc)?.[1] ?? "").trim().split(/\s+/);
   assert.ok(groups.includes("1001"), `Groups: ${groups.join(" ")}`);
-  assert.equal(must("the orchestrator's command line", inControl(["cat", `/proc/${pid}/cmdline`])).stdout.split("\0").slice(0, 2).join(" "),
+  assert.equal(must("the orchestrator's command line", inOrch(["cat", `/proc/${pid}/cmdline`])).stdout.split("\0").slice(0, 2).join(" "),
     "/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts");
   const statusJson = JSON.parse(must("team status --json", forge(["team", "status", "--json"])).stdout) as { members: { name: string; orchestrator?: string }[] };
   assert.equal(statusJson.members.find((m) => m.name === CONTROL)?.orchestrator, "active");
   // Un second converge sans changement ne le relance pas.
   must("second team converge", forge(["team", "converge"]));
-  assert.equal(inControl(["systemctl", "is-active", "forge-orchestrator"]).stdout.trim(), "active");
+  assert.equal(inOrch(["systemctl", "is-active", "forge-orchestrator"]).stdout.trim(), "active");
   assert.equal(mainPid(), pid, "the second converge restarted the orchestrator");
   // Le canal réservé (plan 3d) : forge-orch l'atteint (le refus d'un ticket
   // inconnu vient du canal lui-même), aiuser non (le client sort en 2).
   const CLIENT = "/opt/forge/containers/control/src/human-client.ts";
   const MERGED = JSON.stringify({ op: "merged", id: "T-404" });
-  assert.match(must("the reserved socket's mode", inControl(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
+  assert.match(must("the reserved socket's mode", inOrch(["stat", "-c", "%a %U", "/run/forge-orch/human.sock"])).stdout, /^600 forge-orch$/m);
   const byOrch = await asOrch(["node", CLIENT], MERGED);
   assert.equal(byOrch.status, 1, raw("human-client as forge-orch", byOrch));
   assert.match(byOrch.stderr, /T-404/);
-  const byAiuser = await asAiuser(CONTROL, ["sh", "-c", `echo '${MERGED}' | node ${CLIENT}`]);
+  const byAiuser = await asAiuser(ORCHESTRATOR, ["sh", "-c", `echo '${MERGED}' | node ${CLIENT}`]);
   assert.equal(byAiuser.status, 2, raw("human-client as aiuser", byAiuser));
+  // T-75 : les deux sockets de l'hôte. Celle de l'humain est créée par Incus dans l'arbre de l'hôte, à l'utilisateur
+  // forge seul (0600) dans un dossier 0700 ; aucun device de conteneur ne la monte ; celle du Pilote est relayée
+  // dans le contrôle, que le Pilote (aiuser) ouvre par forge-team, et aucun exécuteur ne l'a.
+  const sockets = join(root, "data", "agent-forge", "orchestrator-run", PROJECT);
+  assert.equal(statSync(sockets).mode & 0o777, 0o700);
+  for (const f of ["human.sock", "pilot.sock"]) {
+    const st = statSync(join(sockets, f));
+    assert.deepEqual([st.uid, st.mode & 0o777], [process.getuid!(), 0o600], f);
+  }
+  const listed = await asAiuser(CONTROL, ["forge-team", "tickets"]);
+  assert.equal(listed.status, 0, raw("forge-team tickets as the Pilot", listed));
+  for (const name of [EX1, EX2]) {
+    assert.notEqual((await asAiuser(name, ["test", "-e", "/var/lib/forge/orch.sock"])).status, 0, `${name} has the Pilot's channel`);
+  }
+  // Le conteneur de l'orchestrateur n'a aucun chemin vers les fichiers de socket de l'hôte, ni le contrôle vers human.sock.
+  assert.equal(must("look for the host's sockets", inOrch(["sh", "-c", "find / -xdev \\( -name pilot.sock -o -name orch.sock \\) 2>/dev/null; true"])).stdout.trim(), "");
+  assert.notEqual(inControl(["test", "-e", "/run/forge-orch/human.sock"]).status, 0, "the human's socket is in the control");
+  // Un redémarrage du conteneur : les sockets de l'hôte restent, le Pilote est de nouveau servi dès que le service l'est.
+  must("restart the orchestrator's container", incus(PROJECT, ["restart", ORCHESTRATOR]));
+  await h!.waitOrchestratorActive();
+  assert.ok(existsSync(join(sockets, "human.sock")));
+  let again = await asAiuser(CONTROL, ["forge-team", "tickets"]);
+  for (let i = 0; i < 30 && again.status !== 0; i++) { await pause(1000); again = await asAiuser(CONTROL, ["forge-team", "tickets"]); }
+  assert.equal(again.status, 0, raw("forge-team tickets after the restart", again));
   // La suite joue le rôle de l'orchestrateur sur la socket : le vrai, qui
   // reprendrait les missions perdues, s'arrête.
-  must("stop the orchestrator", inControl(["systemctl", "stop", "forge-orchestrator"]));
+  must("stop the orchestrator", inOrch(["systemctl", "stop", "forge-orchestrator"]));
 
   // Une session sans modèle : le forge-agent de chaque exécuteur se dit idle et dort.
   for (const name of [EX1, EX2]) {
@@ -136,13 +161,14 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
 
   await h!.serve(cfg);
 
-  // Le contrôle : la socket et la maison de l'orchestrateur sont à forge-orch seul.
-  assert.equal(must("stat the control's socket", incus(PROJECT, ["exec", CONTROL, "--", "stat", "-c", "%u %g %a", "/var/lib/forge/api.sock"])).stdout.trim(),
+  // Le conteneur de l'orchestrateur : la socket et la maison de l'orchestrateur sont à forge-orch seul ; le contrôle n'a pas l'API.
+  assert.equal(must("stat the orchestrator's socket", incus(PROJECT, ["exec", ORCHESTRATOR, "--", "stat", "-c", "%u %g %a", "/var/lib/forge/api.sock"])).stdout.trim(),
     "1002 1002 600");
-  const aiuserCall = await asAiuser(CONTROL, ["node", "-e", CALL], JSON.stringify({ op: "status" }));
-  assert.equal(aiuserCall.status, 2, raw("aiuser reached the control's socket", aiuserCall));
+  assert.notEqual(inControl(["test", "-e", "/var/lib/forge/api.sock"]).status, 0, "the control has the API's socket");
+  const aiuserCall = await asAiuser(ORCHESTRATOR, ["node", "-e", CALL], JSON.stringify({ op: "status" }));
+  assert.equal(aiuserCall.status, 2, raw("aiuser reached the orchestrator's socket", aiuserCall));
   assert.match(aiuserCall.stderr, /EACCES/);
-  const aiuserLs = await asAiuser(CONTROL, ["ls", "/var/lib/forge-orch"]);
+  const aiuserLs = await asAiuser(ORCHESTRATOR, ["ls", "/var/lib/forge-orch"]);
   assert.notEqual(aiuserLs.status, 0, raw("aiuser listed the orchestrator's home", aiuserLs));
   assert.match(must("forge-orch lists its home", await asOrch(["ls", "/var/lib/forge-orch"])).stdout, /^tickets$/m);
   // La base des tickets : écrite par forge-orch, lisible et inscriptible par l'humain sur l'hôte.
@@ -151,7 +177,8 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   // Après l'humain, forge-orch réécrit le fichier (l'ACL par défaut) ; aiuser, lui, ne le lit pas.
   must("forge-orch rewrites the human's ticket", await asOrch(["sh", "-c", "echo again > /var/lib/forge-orch/tickets/T-1.md"]));
   assert.equal(readFileSync(join(root, "tickets", "T-1.md"), "utf8"), "again\n");
-  const aiuserCat = await asAiuser(CONTROL, ["cat", "/var/lib/forge-orch/tickets/T-1.md"]);
+  const aiuserCat = await asAiuser(ORCHESTRATOR, ["cat", "/var/lib/forge-orch/tickets/T-1.md"]);
+  assert.notEqual(inControl(["test", "-e", "/var/lib/forge-orch"]).status, 0, "the control has the orchestrator's home");
   assert.notEqual(aiuserCat.status, 0, raw("aiuser read a ticket", aiuserCat));
 
   // Le dossier des briefs : le Pilote le lit sous /workspace/briefs, forge-orch
@@ -165,7 +192,7 @@ test("a project: the control's socket and home, assign, done, a stacked sub-task
   assert.equal(must("forge-orch reads a brief", await asOrch(["cat", "/var/lib/forge-orch/briefs/shop/story.md"])).stdout, "a story\n");
   const targets = ["/workspace/briefs/mine.md", "/workspace/briefs/shop/mine.md", "/var/lib/forge-orch/briefs/mine.md",
     "/var/lib/forge-orch/briefs/shop/mine.md", "/var/lib/forge-orch/briefs/.forge/links/T-9.json"];
-  for (const [who, as] of [["aiuser", (argv: string[]) => asAiuser(CONTROL, argv)], ["forge-orch", asOrch]] as const) {
+  for (const [who, as] of [["aiuser", (argv: string[]) => asAiuser(CONTROL, argv)], ["aiuser in the orchestrator", (argv: string[]) => asAiuser(ORCHESTRATOR, argv)], ["forge-orch", asOrch]] as const) {
     for (const path of targets) {
       const r = await as(["sh", "-c", `mkdir -p "$(dirname ${path})" 2>/dev/null; echo x > ${path}`]);
       assert.notEqual(r.status, 0, raw(`${who} created ${path}`, r));
@@ -343,6 +370,8 @@ test("project-write: the control's and the executors' sizes reach the containers
   assert.doesNotMatch(`${converged.stdout}${converged.stderr}`, /memory limits add up/, raw("converge", converged));
   const limit = (name: string) => incus(PROJECT, ["config", "get", name, "limits.memory"]).stdout.trim();
   for (const name of [CONTROL, EX1, EX2]) assert.equal(limit(name), "2GiB", name);
+  // The orchestrator's container has its own, explicit limit: never the profile's.
+  assert.equal(limit(ORCHESTRATOR), "1GiB");
 
   // The same repository twice: refused, the file byte for byte, the containers as they were.
   const file = join(root, "config", "agent-forge", "config.json");
@@ -352,4 +381,6 @@ test("project-write: the control's and the executors' sizes reach the containers
   assert.equal(readFileSync(file, "utf8"), before);
   must("team converge", forge(["team", "converge"]));
   for (const name of [CONTROL, EX1, EX2]) assert.equal(limit(name), "2GiB", name);
+  // The orchestrator's container has its own, explicit limit: never the profile's.
+  assert.equal(limit(ORCHESTRATOR), "1GiB");
 });

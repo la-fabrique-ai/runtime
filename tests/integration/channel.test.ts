@@ -1,12 +1,12 @@
 // Le canal local de l'orchestrateur (plan 2c), sur un Incus jetable, opt-in :
-// après un converge, aiuser du contrôle parle au canal et à lui seul ; un
-// exécuteur n'a pas de canal.
+// après un converge, aiuser du contrôle parle au canal que l'hôte relaie depuis le conteneur de l'orchestrateur
+// (T-75) et à lui seul ; un exécuteur n'a pas de canal.
 //
 //   FORGE_INTEGRATION=1 node --test --test-concurrency=1 tests/integration/channel.test.ts
 import { test, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { CONTROL, executorName } from "../../host/src/services/project/project.ts";
-import { CHANNEL_SOCKET } from "../../host/src/services/project/provision.ts";
+import { PILOT_SOCKET } from "../../host/src/container-api/orchestrator-access.ts";
 import { ENABLED, must, raw } from "./lib.ts";
 import { pause, projectHarness, type ProjectHarness } from "./project-lib.ts";
 
@@ -33,8 +33,8 @@ test("aiuser in the control reaches the channel, not the orchestrator's files no
   if (!h!.prepareImage()) return t.skip("no agent-base in project agent-forge (run 'forge image build')");
   const cfg = h!.seed();
   const converged = h!.forge(["team", "converge"]);
-  if (converged.status !== 0 && /the image has no forge-orch user/.test(converged.stderr)) {
-    return t.skip("agent-base has no forge-orch user: run 'forge image build' with this branch");
+  if (converged.status !== 0 && /the image has no setfacl or node/.test(converged.stderr)) {
+    return t.skip("agent-base has no setfacl or node: run 'forge image build' with this branch");
   }
   must("team converge", converged);
   await h!.waitOrchestratorActive();
@@ -53,6 +53,6 @@ test("aiuser in the control reaches the channel, not the orchestrator's files no
   const api = await h!.asAiuser(CONTROL, ["node", "-e", CONNECT, "/var/lib/forge/api.sock"]);
   assert.notEqual(api.status, 0, raw("aiuser connecting to the API socket", api));
 
-  const none = await h!.asAiuser(EXECUTOR, ["test", "-e", CHANNEL_SOCKET]);
-  assert.notEqual(none.status, 0, `${CHANNEL_SOCKET} exists in ${EXECUTOR}`);
+  const none = await h!.asAiuser(EXECUTOR, ["test", "-e", PILOT_SOCKET]);
+  assert.notEqual(none.status, 0, `${PILOT_SOCKET} exists in ${EXECUTOR}`);
 });
