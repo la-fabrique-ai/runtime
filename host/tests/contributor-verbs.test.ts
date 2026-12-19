@@ -119,6 +119,14 @@ test("key: a key that is refused, or a request that is malformed, answers withou
   assert.ok(!c.calls.some((x) => x.includes(RELAY_KEY) && x.includes("sh")));
 });
 
+test("key: a write that fails inside the relay answers refused without the key, even if the failing command echoed it", async () => {
+  writeCfg({ web: { repo: "o/web" } });
+  const c = fakeContext({ incus: await relay(), rules: [{ match: "umask 077", code: 1, stderr: `cat: ${rsa}` }] });
+  const a = await rpc(c, "contributor.key", { key: rsa });
+  assert.equal(a.ok, false);
+  assert.ok(!JSON.stringify(a).includes("PRIVATE") && !JSON.stringify(a).includes(rsa.split("\n")[1]!), JSON.stringify(a));
+});
+
 test("state: without a relay it says so (no failure); with the relay it says what the host already holds", async () => {
   writeCfg({ web: { repo: "o/web", base: "develop", contributor: true }, api: { repo: "o/api" } });
   const none = await rpc(fakeContext({ incus: FakeIncus.withRuntime() }), "contributor.state");

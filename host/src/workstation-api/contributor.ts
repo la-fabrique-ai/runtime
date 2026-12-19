@@ -30,7 +30,14 @@ export async function contributorLink(params: Params<"contributor.link">): Promi
 }
 
 export async function contributorKey(ctx: Context, params: Params<"contributor.key">): Promise<Result<"contributor.key">> {
-  await refusing(() => installKey(ctx, params.key));
+  try {
+    await installKey(ctx, params.key);
+  } catch (e) {
+    // Défense en profondeur : un échec dans le conteneur recopie son stderr (mustSucceed) ; rien de la clé n'en sort.
+    if (!(e instanceof ForgeError)) throw e;
+    const lines = params.key.split(/\r?\n/).filter((l) => l.length >= 8);
+    throw new RpcError("refused", lines.reduce((m, l) => m.split(l).join("[redacted]"), e.message));
+  }
   return { installed: true };
 }
 
