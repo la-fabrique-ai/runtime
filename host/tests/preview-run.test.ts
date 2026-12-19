@@ -70,9 +70,9 @@ function host(): FakeIncus {
 // tourne jusqu'à son arrêt (143).
 type Script = Record<string, { lines?: string[]; code?: number; forever?: boolean }>;
 function streamer(script: Script) {
-  const calls: string[][] = [], killed: string[] = [];
-  const stream: Streamer = (argv) => {
-    calls.push(argv);
+  const calls: string[][] = [], killed: string[] = [], inputs: (string | undefined)[] = [];
+  const stream: Streamer = (argv, input) => {
+    calls.push(argv); inputs.push(input);
     const run = argv.at(-1)!;
     const s = script[run] ?? {};
     let stop!: () => void;
@@ -85,7 +85,7 @@ function streamer(script: Script) {
     const child: Streamed = { lines: lines(), done, kill: () => { killed.push(run); stop(); } };
     return child;
   };
-  return { stream, calls, killed };
+  return { stream, calls, killed, inputs };
 }
 
 const preview = (fake: FakeIncus) => fake.instances.get("agent-forge")!.get(PREVIEW);
@@ -106,8 +106,11 @@ test("a ticket's preview runs the top of its stack, the steps then the services,
   assert.ok(calls.some((c) => c.includes(`checkout --detach ${TOP}`)));
   assert.deepEqual(s.calls.map((a) => a.at(-1)), ["pnpm install", "pnpm dev", "mailpit"]);
   const web = s.calls[1]!.join(" ");
-  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "FORGE_PREVIEW_URL_3000=http://127.0.0.1:49213",
-    "FORGE_PREVIEW_URL_8025=http://127.0.0.1:8025", "-- /usr/local/bin/forge-preview-run pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
+  for (const part of [`exec ${PREVIEW}`, "--user 1001", "--cwd /home/aiuser/preview/apps/web", "-- /usr/local/bin/forge-preview-run --env-stdin pnpm dev"]) assert.ok(web.includes(part), `${part} in ${web}`);
+  // The preview's addresses reach the step on stdin, not in an argument.
+  assert.ok(!web.includes("http://127.0.0.1"), web);
+  const urls = Object.fromEntries(s.inputs[1]!.split("\n").filter(Boolean).map((l) => [l.split(" ")[0], Buffer.from(l.split(" ")[1]!, "base64").toString()]));
+  assert.deepEqual(urls, { FORGE_PREVIEW_URL_3000: "http://127.0.0.1:49213", FORGE_PREVIEW_URL_8025: "http://127.0.0.1:8025" });
   assert.ok(ctx.out_lines.includes("[Portail] ready"));
   assert.equal(preview(fake)!.status, "Stopped");
 });

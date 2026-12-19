@@ -3433,6 +3433,20 @@ function keepEngineOpen(cx: Pick<Context, "timer">, open: boolean): void {
   if (open) void l.ensure(); // the page opens it: the first read does not wait for it to start
 }
 
+/**
+ * The arguments of one engine program: the payload (it can carry the preview's values) is written in the engine's
+ * private folder (mode 700) and named by `@<file>`, never put on the command line, which any process of the machine reads.
+ * The engine reads the file once and removes it.
+ */
+export async function oneShotArgv(engine: string, action: string, payload: unknown): Promise<string[]> {
+  const dir = `${appHome()}/engine`;
+  await exec("mkdir", ["-p", dir]);
+  await exec("chmod", ["700", dir]);
+  const file = `${dir}/request-${Math.random().toString(36).slice(2, 12)}.json`;
+  await writeTextFile(file, JSON.stringify(payload), null);
+  return [engine, action, `@${file}`];
+}
+
 /** The engine's answer text for an action, or the error it comes to; one-shot when the engine cannot stay open. */
 async function runEngine(action: Action, payload: unknown, timeout: number, write: boolean): Promise<{ stdout: string } | { error: { code: string; message: string } }> {
   if (!oneShot) {
@@ -3448,8 +3462,14 @@ async function runEngine(action: Action, payload: unknown, timeout: number, writ
   const started = Date.now();
   try {
     const { engine } = props() as { engine: string };
-    const { stdout } = await exec("sh", [engine, action, JSON.stringify(payload)], { timeout });
-    return { stdout };
+    const argv = await oneShotArgv(engine, action, payload);
+    try {
+      const { stdout } = await exec("sh", argv, { timeout });
+      return { stdout };
+    } finally {
+      // The engine removes the file once it has read it; one that never started leaves nothing behind.
+      await exec("rm", ["-f", argv[2]!.slice(1)]).catch(() => {});
+    }
   } catch {
     // exec rejects on its timeout as on any failure to run: the time spent tells them apart.
     if (Date.now() - started >= timeout - 1000) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };

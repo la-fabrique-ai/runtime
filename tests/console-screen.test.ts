@@ -1008,10 +1008,15 @@ function harness() {
   const calls: { action: string; payload: any }[] = [];
   const hcCalls: unknown[][] = [];
   const state = { engine: ((): unknown => failed) as Engine, props: { engine: "/e/engine.sh" } as Record<string, unknown> };
+  const sent = new Map<string, string>();
   Object.assign(H, {
-    exec: async (_sh: string, args: string[]) => {
+    // The payload reaches the engine through a file, never the arguments.
+    appHome: () => "/app",
+    writeTextFile: async (path: string, text: string) => { sent.set(path, text); return null; },
+    exec: async (command: string, args: string[]) => {
+      if (command !== "sh") return { code: 0, stdout: "", stderr: "" };
       const action = args[1]!;
-      const payload = JSON.parse(args[2]!);
+      const payload = JSON.parse(sent.get(args[2]!.slice(1))!);
       calls.push({ action, payload });
       return { stdout: JSON.stringify(await state.engine(action, payload)) };
     },
@@ -4466,6 +4471,7 @@ for (const read of [false, true]) {
     shown = consoleLayout("/e/engine.sh", "forge-local-control/b", "pilot", "chat", false, "b");
     sets.length = 0;
     await chat.close(); // Herdr closes A's chat
+    await flush(); // the engine's request file is written before the program starts
     assert.equal(readings, read ? 2 : 1, "la lecture d’avant l’envoi est partie");
     before.resolve(failed); // 3: A's reading fails, late
     await flush();
@@ -4625,6 +4631,7 @@ async function failingBeforeSend(opts: { alias: string; published?: string; move
   h.draw(chat);
   h.act(chat, () => chat.sendToPilot("Mardi", h.cx)); // the reading before the send, on its way
   opts.move?.(h);
+  await flush(); // the engine's request file is written before the program starts
   assert.equal(readings, 2, "la lecture d’avant l’envoi est partie");
   before.resolve(failed); // it fails
   await flush();
@@ -5858,6 +5865,7 @@ test("Voir is ready with a list, says which repository lacks one, and leads to t
   h.act(page, () => go.click({}, h.cx));
   assert.deepEqual([page.page, page.settingsTab, page.settingsOn(), page.previewChoice.get("forge-a")], ["settings", "preview", "forge-a", "api"]);
   assert.equal(page.previewNote({ host: "forge-a", deliveryCommands: { fetch: [], ship: [] } }).map((el: any) => find(el.__node, "preview-open-settings")).find(Boolean), undefined);
+  for (let i = 0; i < 4; i++) await flush(); // the readings the gesture started end here, never in the next test
 });
 
 // The Paramètres page holds the preview and the models: each tab reads its own setting, of the one project the page shows.
@@ -5996,6 +6004,7 @@ test("while a setting is written from one place, the other sends nothing and off
   const sets = () => h.calls.filter((call) => call.action === "agents.set" || call.action === "agents.restartPilot").length;
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx)); // from Suivi
   assert.equal(page.agentsWriting("forge-a"), true);
+  await flush();
   const before = sets();
   page.page = "settings"; page.settingsTab = "models";
   const locked = h.draw(page);
@@ -6007,6 +6016,7 @@ test("while a setting is written from one place, the other sends nothing and off
   assert.ok(toolOptions.length > 1, "les outils sont listés");
   assert.deepEqual(toolOptions.map((node: any) => node.click), toolOptions.map(() => undefined));
   h.act(page, () => page.setAgent("forge-a", "qa", codex, h.cx));
+  await flush();
   assert.equal(sets(), before);
   // The other way: Paramètres writes, Suivi offers no restart.
   page.listsOf("forge-a").assigning = undefined;
@@ -6019,6 +6029,7 @@ test("while a setting is written from one place, the other sends nothing and off
   assert.ok(chip);
   assert.equal(chip.click, undefined);
   h.act(page, () => page.assign("forge-a", "dev", codex, h.cx));
+  await flush();
   assert.equal(sets(), before + 1);
 });
 

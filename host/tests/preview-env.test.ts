@@ -26,7 +26,7 @@ const SECRET = "s3cr3t-value-of-a-test";
 const LAUNCH = { setup: [{ name: "install", run: "pnpm install" }], services: [{ name: "Api", run: "pnpm dev", url: "http://localhost:4000" }] };
 const ENV = {
   files: [{ path: "apps/api/.env", vars: [{ name: "TOKEN", value: SECRET }, { name: "API_URL", value: "${FORGE_PREVIEW_URL_4000}/v1" }] }],
-  vars: [{ name: "MODE", value: "test" }],
+  vars: [{ name: "MODE", value: "test" }, { name: "KEY", value: SECRET }],
 };
 
 function setup(env: unknown = ENV) {
@@ -56,13 +56,13 @@ function host(): FakeIncus {
   return fake;
 }
 function streamer() {
-  const calls: string[][] = [];
-  const stream: Streamer = (argv) => {
-    calls.push(argv);
+  const calls: string[][] = [], inputs: (string | undefined)[] = [];
+  const stream: Streamer = (argv, input) => {
+    calls.push(argv); inputs.push(input);
     const s: Streamed = { lines: (async function* () { /* rien */ })(), done: Promise.resolve(0), kill: () => {} };
     return s;
   };
-  return { stream, calls };
+  return { stream, calls, inputs };
 }
 const run = async (ctx: ReturnType<typeof fakeContext>, s: ReturnType<typeof streamer>) =>
   cmdTeam(ctx, ["preview", "run", "T-24"], { ports: "4000=49000", run: { stream: s.stream, onSignal: () => () => {}, record: async () => 0 } });
@@ -98,7 +98,7 @@ test("only ${FORGE_PREVIEW_URL_<port>} of a forwarded port is replaced; everythi
   // Un passage : ce qui remplace n'est pas relu.
   assert.equal(substituteUrls("${FORGE_PREVIEW_URL_4000}", { FORGE_PREVIEW_URL_4000: "${FORGE_PREVIEW_URL_4000}" }), "${FORGE_PREVIEW_URL_4000}");
   assert.equal(renderEnvFile([{ name: "A", value: "$(id) ${FORGE_PREVIEW_URL_4000}" }], urls), "A=$(id) http://127.0.0.1:49000\n");
-  assert.deepEqual(exportedVars(ENV, urls), { MODE: "test" });
+  assert.deepEqual(exportedVars(ENV, urls), { MODE: "test", KEY: SECRET });
 });
 
 // Raison 3 : le fichier est posé avant les étapes, par le geste du container (aiuser, stdin), l'emplacement non ignoré
@@ -116,7 +116,11 @@ test("the files are written before the steps, by the container's writer on stdin
   assert.equal(ctx.execOptions[wrote]!.input, `TOKEN=${SECRET}\nAPI_URL=http://127.0.0.1:49000/v1\n`);
   assert.ok(calls.some((c) => c.includes("check-ignore") && c.includes("core.excludesFile=/dev/null") && c.endsWith("-- apps/api/.env")));
   assert.deepEqual(s.calls.map((a) => a.at(-1)), ["pnpm install", "pnpm dev"]);
-  assert.ok(s.calls.every((a) => a.includes("MODE=test")), "a variable without a file reaches every step and service");
+  // Rule 3, on the arguments really built: a variable without a file reaches every step and service on stdin, never in an argument.
+  const decoded = (input: string | undefined) => Object.fromEntries((input ?? "").split("\n").filter(Boolean).map((l) => [l.split(" ")[0], Buffer.from(l.split(" ")[1]!, "base64").toString()]));
+  assert.equal(s.inputs.length, 2);
+  for (const input of s.inputs) assert.deepEqual(decoded(input), { MODE: "test", KEY: SECRET, FORGE_PREVIEW_URL_4000: "http://127.0.0.1:49000" });
+  assert.ok(s.calls.every((a) => a.includes("--env-stdin") && !a.some((x) => x.includes(SECRET) || x.includes("MODE=") || x.includes("http://127.0.0.1:49000"))), "no value in an argument of a step or service");
   const said = [...ctx.out_lines, ...ctx.err_lines].join("\n");
   assert.match(said, /warning: apps\/api\/\.env is not ignored by git/);
   assert.match(said, /\/apps\/api\/\.env/);
