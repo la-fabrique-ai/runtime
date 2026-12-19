@@ -981,14 +981,15 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // fiche dit que la branche était posée est dans la branche par défaut du dépôt, jamais une autre branche
         // d'origine). Repli : la comparaison des changements (fusion par écrasement, rebase ; T-65). Jamais sur la
         // parole de l'appelant.
+        const holders = executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) }));
+        // Les refus propres à l'hôte d'abord (une branche tenue, une clé abîmée), sans aucun appel git : un refus ne touche à rien.
+        refuseReplace(req, holders, null);
         const changed = record !== null && record.base !== req.base;
-        const home = changed ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
+        // La branche par défaut ne se lit que si la base demandée est `origin/<b>` : sinon l'ascendance n'a rien à prouver.
+        const home = changed && req.base.startsWith("origin/") ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
         const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
           || await bottomInBase(d.ctx, req.repository, record.base, req.base));
-        refuseReplace(
-          req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
-          record, moved,
-        );
+        refuseReplace(req, holders, record, moved);
         const out = await replayBranch(d.ctx, req.repository, req.branch, req.base);
         // La fiche suit la pile seulement quand la branche est posée sur sa nouvelle base (ou n'a plus d'objet).
         if (moved && (out.kind === "replaced" || out.kind === "current")) setBase(req.repository, req.branch, req.base);
