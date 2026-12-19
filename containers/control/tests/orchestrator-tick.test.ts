@@ -3558,6 +3558,27 @@ test("règle 3 : des refus de lecture de suite sur un même exécuteur : jamais 
   assert.equal(prep.has("a"), false);
 });
 
+test("règle 3 : la ligne des refus de lecture s'efface quand l'exécuteur n'est pas essayé ou tient une mission, et ne revient qu'avec de nouveaux refus", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = () => READ_REFUSAL("a");
+  const prep = new Map();
+  const cursor = memCursor();
+  const turnLines = async () => (await turn({ tickets, host, cursor, prep, refusals: new Map() })).problems.filter((p) => p.code === "executor-failing");
+  for (let i = 0; i < READ_REFUSALS_REPORTED; i++) await turnLines();
+  assert.equal(prep.get("a").reads, READ_REFUSALS_REPORTED);
+  // « a » tient une mission : aucune tentative sur lui ; la ligne ne reste pas et le compte s'efface.
+  host.executors[0]!.mission = { ticket: "T-9", subtask: "T-9.1", kind: "dev", repository: "web", branch: "agent/T-9.1", base: "origin/main" } as never;
+  host.executors[0]!.session = "working";
+  assert.equal((await turnLines()).length, 0);
+  assert.equal(prep.has("a"), false);
+  // Il se libère : la suite repart de zéro, la ligne n'attend pas moins de READ_REFUSALS_REPORTED nouveaux refus.
+  host.executors[0]!.mission = null;
+  host.executors[0]!.session = "none";
+  for (let i = 1; i < READ_REFUSALS_REPORTED; i++) assert.equal((await turnLines()).length, 0, `refus ${i}`);
+  assert.equal((await turnLines()).length, 1);
+});
+
 test("un refus qui ne tient pas au clone (pas la phrase de préparation) n'est jamais compté contre l'exécuteur", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a"]);

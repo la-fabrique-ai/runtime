@@ -1442,7 +1442,7 @@ const changeCount = (stdout: string) => stdout.split("\n").filter((l) => l.trim(
 // status` lisent d'un exécuteur libre.
 //
 // Un clone lu propre il y a moins de CLONE_STATE_TTL_MS resert, avec son âge (`ageMs`,
-// absent d'une lecture fraîche), à tous les appelants de l'hôte : le tour de l'orchestrateur,
+// absent d'une lecture fraîche), aux appelants de l'hôte qui lisent l'état d'un exécuteur libre (ni la préparation, ni `fresh`) : le tour de l'orchestrateur,
 // ses gestes d'événements et `forge team status` ne lancent qu'un `git status` par clone et
 // par fenêtre. Seul « propre » se garde (un clone sale ou illisible se relit), et une
 // lecture déjà en cours se partage (son appelant attend donc au plus ce que la lecture

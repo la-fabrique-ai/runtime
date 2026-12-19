@@ -1090,6 +1090,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what to do)`);
     } else if (failed.prepared.has(name)) {
       say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
+    } else if (!failed.readRefused.has(name)) {
+      // Pas de refus de lecture sur cet exécuteur ce tour-ci (pas essayé, ou il tient une mission, ou il a répondu) :
+      // la suite est rompue, le compte s'efface, et la ligne ne reste pas avec un texte devenu faux.
+      f.reads = 0;
+      if (f.count === 0) prep.delete(name);
     } else if ((f.reads ?? 0) >= READ_REFUSALS_REPORTED) {
       // Une suite sans fin de git jeunes : jamais comptée, jamais de côté, mais dite.
       say(report, "executor-failing",
