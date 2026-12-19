@@ -7,7 +7,6 @@ import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
-import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
