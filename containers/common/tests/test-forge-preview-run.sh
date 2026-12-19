@@ -51,5 +51,12 @@ if [ "$rc" -eq 0 ] || [ -e "$TMP/ran3" ] || [[ "$out" == *secret-value* ]]; then
   FAIL=1
 fi
 
+rc=0
+printf 'A !!not-base64!!\n' | FORGE_ENV_FILE="$TMP/absent" bash "$LAUNCHER" --env-stdin "touch $TMP/ran4" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] || [ -e "$TMP/ran4" ]; then
+  echo "FAIL: une valeur illisible de l'entrée standard ne arrête pas le lanceur (rc=$rc)"
+  FAIL=1
+fi
+
 [ "$FAIL" -eq 0 ] && echo "forge-preview-run: ok"
 exit "$FAIL"

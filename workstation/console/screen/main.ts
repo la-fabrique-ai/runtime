@@ -3462,8 +3462,14 @@ async function runEngine(action: Action, payload: unknown, timeout: number, writ
   const started = Date.now();
   try {
     const { engine } = props() as { engine: string };
-    const { stdout } = await exec("sh", await oneShotArgv(engine, action, payload), { timeout });
-    return { stdout };
+    const argv = await oneShotArgv(engine, action, payload);
+    try {
+      const { stdout } = await exec("sh", argv, { timeout });
+      return { stdout };
+    } finally {
+      // The engine removes the file once it has read it; one that never started leaves nothing behind.
+      await exec("rm", ["-f", argv[2]!.slice(1)]).catch(() => {});
+    }
   } catch {
     // exec rejects on its timeout as on any failure to run: the time spent tells them apart.
     if (Date.now() - started >= timeout - 1000) return { error: { code: write ? "outcome_unknown" : "failed", message: TIMED_OUT } };
