@@ -17,7 +17,8 @@ export async function status(ctx: Context, opts: TeamLaptopOptions): Promise<num
     read: async () => {
       const r = answered(host, await remoteExec(ctx, host, argv, undefined, STATUS_TIMEOUT_MS));
       if (r.timedOut) throw new HostUnreachable(`${host.name} did not answer in ${STATUS_TIMEOUT_MS / 1000} s`);
-      if (r.code !== 0) throw new ForgeError(r.stderr.trim().split("\n").at(-1) || `forge team status failed (exit code ${r.code})`);
+      // A host command that failed is shown like a silent host: the watch reads again by itself.
+      if (r.code !== 0) throw new HostUnreachable(r.stderr.trim().split("\n").at(-1) || `forge team status failed (exit code ${r.code})`);
       return { lines: r.stdout.replace(/\n$/, "").split("\n") };
     },
   });
