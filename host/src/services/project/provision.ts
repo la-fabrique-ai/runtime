@@ -1567,7 +1567,12 @@ async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, 
   await sealOrchestrator(ctx, name);
   // Le point de non-retour est passé : la trace du retour en arrière part après lui, et son échec n'annule rien
   // (un converge tué avant elle trouverait un conteneur déjà migré, sans marqueur).
-  await configUnset(ctx, name, MIGRATION_KEY);
+  try {
+    await configUnset(ctx, name, MIGRATION_KEY);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: the migration record of ${name} could not be removed: ${e.message}. It is ignored: the container is migrated.`);
+  }
 }
 
 // Migre l'orchestrateur d'un contrôle d'avant. Une étape qui échoue : l'hôte est remis dans son état d'avant
@@ -1592,6 +1597,14 @@ export async function migrateOrchestrator(ctx: Context, cfg: ForgeConfig): Promi
         (tickets.source === undefined || realPath(tickets.source) !== ticketsBase(p) || tickets.path !== TICKETS_MOUNT)) {
       throw new ForgeError(`the ticket base mounted in ${CONTROL} (${tickets.source ?? "?"}) is not project.tickets.base (${p.tickets.base}): ` +
         "reconcile the mount, then converge again");
+    }
+    // Un état gardé dans le contrôle même (sans le dossier de l'hôte monté) serait effacé avec la maison de forge-orch :
+    // la migration le refuse, et le dit. Une sonde qui ne répond pas ne refuse rien.
+    if (devices[STATE_DEVICE] === undefined) {
+      const local = await execArgv(ctx, CONTROL, ["find", ORCH_STATE, "-mindepth", "1", "-print", "-quit"]);
+      if (local.code === 0 && local.stdout.trim() !== "") {
+        throw new ForgeError(`${CONTROL} keeps the orchestrator's state in ${ORCH_STATE}, not in a folder of the host: run converge with the previous release first, or move it to ${orchestratorStateDir()}`);
+      }
     }
     snapshot = { devices, wasActive: (await orchestratorState(ctx, CONTROL)) === "active" };
     await migrationSteps(ctx, cfg, p, snapshot, studioToken, (s) => { step = s; });
