@@ -10,7 +10,7 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { replayBranch } from "../services/git/replay.ts";
+import { isSha, replayBranch } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
 import { knownBase } from "../services/git/repo-base.ts";
@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
-import { branchRecord, recordBranch, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
 import { clearMessages, hcArgv, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
@@ -976,15 +976,24 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       const r = await exclusive(async () => {
         const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
         const record = branchRecord(req.repository, req.branch);
-        // La preuve que le socle noté a été fusionné dans la nouvelle base, lue seulement quand la base demandée
-        // n'est pas celle de la fiche (T-65) ; sans elle, ce changement de socle reste refusé.
-        const bottomMerged = record !== null && record.base !== req.base
-          ? await bottomInBase(d.ctx, req.repository, record.base, req.base) : false;
-        refuseReplace(
-          req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
-          record, bottomMerged,
-        );
-        return replayBranch(d.ctx, req.repository, req.branch, req.base);
+        // La base de la fiche est celle de la dernière mission : une fois la branche d'en dessous fusionnée,
+        // la pile pose celle-ci sur la branche par défaut. Première preuve : l'ascendance (le commit sur lequel la
+        // fiche dit que la branche était posée est dans la branche par défaut du dépôt, jamais une autre branche
+        // d'origine). Repli : la comparaison des changements (fusion par écrasement, rebase ; T-65). Jamais sur la
+        // parole de l'appelant.
+        const holders = executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) }));
+        // Les refus propres à l'hôte d'abord (une branche tenue, une clé abîmée), sans aucun appel git : un refus ne touche à rien.
+        refuseReplace(req, holders, null);
+        const changed = record !== null && record.base !== req.base;
+        // La branche par défaut ne se lit que si la base demandée est `origin/<b>` : sinon l'ascendance n'a rien à prouver.
+        const home = changed && req.base.startsWith("origin/") ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
+        const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
+          || await bottomInBase(d.ctx, req.repository, record.base, req.base));
+        refuseReplace(req, holders, record, moved);
+        const out = await replayBranch(d.ctx, req.repository, req.branch, req.base);
+        // La fiche suit la pile seulement quand la branche est posée sur sa nouvelle base (ou n'a plus d'objet).
+        if (moved && (out.kind === "replaced" || out.kind === "current")) setBase(req.repository, req.branch, req.base);
+        return out;
       });
       return { reply: () => ({ ok: true, ...r }) };
     }
@@ -1913,6 +1922,22 @@ async function executorSession(ctx: Context, p: ProjectConfig, name: string, run
   return clones.every((c) => c.state === "clean") ? state : "unknown";
 }
 
+// La base d'une branche empilée (`agent/<x>`) est fusionnée dans la branche par défaut du dépôt, quand la pile
+// la pose maintenant sur `origin/<b>` : le commit de cette base sur lequel la fiche dit que la branche était
+// posée est un ancêtre de la pointe de `origin/<b>`, dans le miroir d'origine. Rien d'autre ne le prouve ici :
+// une fusion par écrasement n'a pas ce lien, et la fiche garde sa base (le refus de `refuseReplace` demeure).
+export async function baseMerged(
+  ctx: Context, repository: string, record: { base: string; builtOn: string | null }, base: string, defaultBranch: string | null,
+): Promise<boolean> {
+  if (!record.base.startsWith("agent/") || defaultBranch === null || base !== `origin/${defaultBranch}` || record.builtOn === null || !isSha(record.builtOn)) return false;
+  const tip = await mirrorTip(ctx, repoOriginMirror(repository), `refs/heads/${base.slice("origin/".length)}`);
+  if (tip === null) return false;
+  const r = await ctx.exec(["git", `--git-dir=${repoOriginMirror(repository)}`, "merge-base", "--is-ancestor", record.builtOn, tip],
+    { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_MS });
+  if (r.timedOut) throw new ForgeError(`git merge-base in the origin mirror timed out after ${GIT_MS / 1000} s`);
+  return r.code === 0;
+}
+
 // Les deux refus propres à l'hôte du verbe `replace` : une branche qu'un
 // exécuteur tient (un replacement sous lui lui ferait perdre son travail, ou le
 // ferait diverger), et une base qui n'est pas celle que la fiche de la branche
@@ -2090,6 +2115,14 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
     if (baseTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${b.base} is not in the origin mirror`);
     const behind = builtOn !== baseTip;
     if (!behind) {
+      out.push({ branch: b.branch, current: true, builtOn, behind });
+      continue;
+    }
+    // Une branche dont la pointe est dans la branche par défaut est fusionnée (l'ascendance, pas la comparaison
+    // de changements) : il n'y a rien à replacer, ni à rendre à un agent.
+    const own = await tip(team, `refs/heads/${b.branch}`);
+    if (own !== null && (await ctx.exec(["git", `--git-dir=${repoOriginMirror(b.repository)}`, "merge-base", "--is-ancestor", own, baseTip],
+      { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS })).code === 0) {
       out.push({ branch: b.branch, current: true, builtOn, behind });
       continue;
     }

@@ -83,13 +83,21 @@ function parseCommit(text: string): Commit | "encoding" | null {
   const parents: string[] = [];
   let author: RegExpExecArray | null = null;
   let committer: RegExpExecArray | null = null;
+  // `gpgsig` (la signature que `forge ship` a posée, et que l'alignement a fait entrer dans la branche de
+  // l'équipe) et ses lignes de suite (une espace en tête) : le commit rejoué est de toute façon non signé (la
+  // signature ne couvrirait plus rien : autre parent, autre arbre) et `forge ship` le re-signe. Seul cet en-tête
+  // s'écarte : tout autre en-tête inconnu va toujours à un agent.
+  let inSignature = false;
   for (const line of head) {
-    if (line.startsWith("tree ")) tree = line.slice(5);
+    if (inSignature && line.startsWith(" ")) continue;
+    inSignature = false;
+    if (line.startsWith("gpgsig ") || line.startsWith("gpgsig-sha256 ")) inSignature = true;
+    else if (line.startsWith("tree ")) tree = line.slice(5);
     else if (line.startsWith("parent ")) parents.push(line.slice(7));
     else if (line.startsWith("author ") && author === null) author = IDENT.exec(line.slice(7));
     else if (line.startsWith("committer ") && committer === null) committer = IDENT.exec(line.slice(10));
     else if (line.startsWith("encoding ")) return "encoding";
-    // Tout autre en-tête (gpgsig, mergetag, ligne de suite…) se perdrait au rejeu : un agent.
+    // Tout autre en-tête (mergetag, ligne de suite hors signature…) se perdrait au rejeu : un agent.
     else if (!line.startsWith("author ") && !line.startsWith("committer ")) return null;
   }
   if (!isSha(tree) || author === null || committer === null || parents.some((p) => !isSha(p))) return null;
@@ -138,6 +146,10 @@ export async function replayBranch(
     if (record !== null && record.builtOn !== onto) setBuiltOn(repository, branch, onto);
     return { kind: "current", onto };
   }
+  // Une fusion se reconnaît par l'ascendance : la pointe de la branche est dans sa base, il n'y a rien à
+  // replacer ni à rendre à un agent, quelle que soit la fiche (une fusion par écrasement, qui n'a pas ce lien,
+  // passe par le rejeu ci-dessous, où chaque commit devenu vide tombe). `commits: 0` : rien n'a été compté.
+  if ((await git(GIT_MS, ["merge-base", "--is-ancestor", oldTip, onto])).code === 0) return { kind: "no-object", onto, commits: 0 };
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un
@@ -154,7 +166,9 @@ export async function replayBranch(
   }
 
   const listed = (await must("rev-list", git(GIT_MS, ["rev-list", "--reverse", "--topo-order", "--parents",
-    `--max-count=${REPLAY_MAX_COMMITS + 1}`, oldTip, "--not", upstream]))).split("\n").filter((l) => l !== "");
+    // `onto` aussi : un commit que la base a déjà (la fusion de la branche d'en dessous, un commit de cette
+    // branche que la base porte sous le même identifiant) ne se rejoue pas, il ne peut donc pas entrer en conflit avec lui-même.
+    `--max-count=${REPLAY_MAX_COMMITS + 1}`, oldTip, "--not", upstream, onto]))).split("\n").filter((l) => l !== "");
   if (listed.length === 0) return needs("odd-commit", `${branch} has no commit of its own`);
   if (listed.length > REPLAY_MAX_COMMITS) return needs("too-many-commits", `${branch} has more than ${REPLAY_MAX_COMMITS} commits of its own`);
 

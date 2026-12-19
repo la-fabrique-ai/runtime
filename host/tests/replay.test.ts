@@ -385,3 +385,25 @@ test("le fetch de la base est borné (30 s) et l'échec le dit, sans toucher la 
   assert.deepEqual(waits, [30_000]);
   assert.equal(bare(repoTeamMirror(REPO), "rev-parse", `refs/heads/${s.branch}`), s.oldTip);
 });
+
+test("la signature de la livraison (gpgsig, et ses lignes de suite) tombe au rejeu : le commit rejoué est non signé, le message est intact", async () => {
+  g(work, "checkout", "-q", "-B", "sg", main1);
+  write("sg.txt", "1\n");
+  const real = commit("feat: sg\n\ncorps");
+  const raw = g(work, "cat-file", "commit", real);
+  const cut = raw.indexOf("\n\n");
+  const forged = `${raw.slice(0, cut)}\ngpgsig -----BEGIN SSH SIGNATURE-----\n AAAA\n \n -----END SSH SIGNATURE-----${raw.slice(cut)}\n`;
+  const sha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: work, env: ENV, input: forged, encoding: "utf8" }).trim();
+  g(work, "push", "-q", "-f", repoTeamMirror(REPO), `${sha}:refs/heads/agent/sg`);
+  recordBranch({ branch: "agent/sg", repository: REPO, ticket: "T-1", subtask: "sg", base: "origin/main", executor: null });
+  setBuilt("agent/sg", main1);
+  g(work, "checkout", "-q", "-B", "up-sg", main1);
+  write("c2.txt", "c\n");
+  commit("main moves for sg");
+  g(work, "push", "-q", "-f", repoOriginMirror(REPO), "HEAD:refs/heads/main");
+  const r = await replayBranch(ctx, REPO, "agent/sg", "origin/main");
+  assert.equal(r.kind, "replaced");
+  const text = bare(repoTeamMirror(REPO), "cat-file", "commit", "refs/heads/agent/sg");
+  assert.equal(text.includes("gpgsig"), false);
+  assert.ok(text.endsWith("feat: sg\n\ncorps"));
+});

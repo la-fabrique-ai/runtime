@@ -1570,7 +1570,7 @@ test("stack: each branch against the tip of its base today, from the host's mirr
 // Décision 48 : une branche sans fiche est derrière sa base ; seule la fusion
 // d'essai qui entre en conflit la dit à rebaser.
 test("stack: a branch without a record is behind, not current when its trial merge conflicts; one the team mirror lacks is refused; an executor may not ask", async () => {
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-tree", code: 1 }]);
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-tree", code: 1 }]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [STACK[0]] }), { ok: true, branches: [
     { branch: "agent/T-1.1", current: false, builtOn: null, behind: true },
   ] });
@@ -1935,7 +1935,7 @@ test("stack: the trial merge takes the branch's builtOn as its merge base when i
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });
   setBuiltOn("web", "agent/T-1.2", OLD);
   const top = { repository: "web", branch: "agent/T-1.2", base: "origin/main", top: "agent/T-1.2" };
-  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
+  setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
   assert.deepEqual(await call(CONTROL, { op: "stack", branches: [top] }), { ok: true, branches: [
     { branch: "agent/T-1.2", current: true, builtOn: OLD, behind: true },
   ] });

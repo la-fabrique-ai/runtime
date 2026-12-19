@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { replayAndPush } from "../src/services/git/replay.ts";
 import { pairsOf } from "../src/services/git/pairs.ts";
-import { planTask, type Base } from "../src/services/git/ship-plan.ts";
+import { notShipped, planTask, type Base } from "../src/services/git/ship-plan.ts";
 import { createLayout, git, hybridContext, type Layout } from "../../tests/lib/git-layout.ts";
 
 // Real git: which signed commit replaces which commit of the team is read from trees and positions, never
@@ -68,4 +68,25 @@ test("a branch whose commits are already GitHub's own is aligned: nothing to tak
   git(layout.container, "push", "-q", layout.github, "agent/t");
   const r = await pairsOf(hybridContext(), layout.clone, await plan());
   assert.equal(r.kind, "aligned");
+});
+
+test("the team aligned on GitHub's commits, the bottom merged by a merge commit: the top is not rewritten, and the bottom is merged", async () => {
+  layout.commit(layout.container, "agent/a", "a.txt");
+  git(layout.container, "branch", "agent/b", "agent/a");
+  layout.commit(layout.container, "agent/b", "b.txt");
+  // Aligned: GitHub's branches are the team's, commit for commit.
+  git(layout.container, "push", "-q", layout.github, "agent/a", "agent/b");
+  // The bottom is merged by a merge commit, and main moves on.
+  git(layout.clone, "fetch", "-q", "origin");
+  git(layout.clone, "checkout", "-q", "-B", "m", "origin/main");
+  layout.commit(layout.clone, "other", "o.txt");
+  git(layout.clone, "checkout", "-q", "m");
+  git(layout.clone, "merge", "-q", "--no-ff", "-m", "Merge a", "origin/agent/a");
+  git(layout.clone, "merge", "-q", "--no-ff", "-m", "Merge other", "other");
+  git(layout.clone, "push", "-q", "origin", "m:main");
+  sync();
+  const p = await planTask(hybridContext(), layout.clone, C, "b", { kind: "task", task: "a" }, { prBase: "main", merged: true });
+  assert.equal(p.rewrite, false);
+  assert.deepEqual(p.commits, []);
+  assert.equal(await notShipped(hybridContext(), layout.clone, C, "a", main), 0);
 });
