@@ -257,6 +257,11 @@ test("une ligne non lancée ne compte pas, ne revient pas à son auteur, et gard
     ["- V6: non faite | ce qui manque", "ce qui manque"],
     ["- V7: **Non faite** | ce qui manque | abc1234", "ce qui manque"],
     ["- V8: not done | x | y", "x | y"],
+    ["- V1: not run (no KVM) | npm test | abc1234", "(no kvm) | npm test"],
+    ["- V2: skipped, no KVM | x | abc1234", "no kvm | x"],
+    ["- V3: n/a: no device | x | abc1234", "no device | x"],
+    ["- V4: non lancée - pas de KVM | x | abc1234", "pas de kvm | x"],
+    ["- V5: pas faite. | x | abc1234", "x"],
   ];
   for (const [line, why] of lines) {
     const id = /V\d/.exec(line)![0]!;

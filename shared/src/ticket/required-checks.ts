@@ -49,10 +49,11 @@ const NO_FAILURE = /\b(?:0|no|zero|sans|aucune?)\s+(?:fail(?:ed|ing|ures?|s)?|er
 const FILLER = /^(?:faite|done)$/i;
 // Un mot d'état d'échec en tête de ligne : une ligne qui dit l'échec ne prouve rien (`V1: ko | npm test | abc1234`).
 const FAILED = /^(?:ko|fail(?:ed|ure)?|echec|échec)$/i;
-// Un mot d'état « jamais lancée » seul dans le champ d'état (le premier champ, accents et casse ignorés) : l'agent
+// Un mot d'état « jamais lancée » en tête du champ d'état (le premier champ, accents et casse ignorés), suivi de rien,
+// d'un blanc, d'une ponctuation ou d'une parenthèse (« not run (no KVM) », « skipped, no KVM »), pas d'un autre mot (« not run.sh ») : l'agent
 // dit qu'il n'a pas pu lancer la vérification. Ce n'est pas une faute de forme (rien ne revient à l'auteur) : la
 // ligne ne compte pas, et `notRunIn` en donne la raison. Le champ entier, jamais un mot libre du résultat (« 12 skipped »).
-const NOT_RUN = /^(?:not\s+run|skipped|n\/a|non\s+lancee|pas\s+lancee|non\s+faite|pas\s+faite|not\s+done)\s*[.!]?$/;
+const NOT_RUN = /^(?:not\s+run|skipped|n\/a|non\s+lancee|pas\s+lancee|non\s+faite|pas\s+faite|not\s+done)(?=$|[\s,;:!(\[—–-]|\.(?:\s|$))/;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
@@ -127,7 +128,12 @@ function readDone(raw: string): DoneRead | null {
   const id = start[1]!.toUpperCase();
   if (t.length > DONE_LINE_MAX) return { id, ok: false, reason: `the line is longer than ${DONE_LINE_MAX} characters: keep each check on one short line` };
   const rest = t.slice(start[0].length).split("|").map((f) => f.trim());
-  if (NOT_RUN.test(fold(rest[0]!))) return { id, ok: false, notRun: rest.slice(1).filter((f) => !/^[0-9a-f]{7,40}$/i.test(f)).join(" | ") };
+  const head = NOT_RUN.exec(fold(rest[0]!));
+  if (head) {
+    // ce qui suit le mot dans le premier champ (« (no KVM) ») est une partie de la raison
+    const tail = fold(rest[0]!).slice(head[0].length).replace(/^[\s.,;:!—–-]+/, "");
+    return { id, ok: false, notRun: [tail, ...rest.slice(1).filter((f) => !/^[0-9a-f]{7,40}$/i.test(f))].filter((f) => f !== "").join(" | ") };
+  }
   const m = DONE_LINE.exec(t);
   if (m) {
     if (FILLER.test(m[3]!.trim()) || m[3]!.trim() === "") return { id, ok: false, reason: "no command" };
