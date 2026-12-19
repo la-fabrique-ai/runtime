@@ -11,8 +11,9 @@ Read with `git log`, `git diff <base>...<top>` (three dots, from the merge base;
 Look in this order, and stop at none:
 1. **Each request of the brief and of the spec, one by one**: done, not done, done differently. A gap that no report says out loud is a defect.
 2. **Real defects, each with a scenario that fails**: state machines, resuming after a stop, two gestures at once, error paths, the second round, what happens between two sub-tasks.
-3. **What the reports, comments and docs claim, against the code.** A false claim is a defect.
-4. **The repository's own rules** (its `CLAUDE.md`, test conventions, contracts, sensitive files), applied to the whole range.
+3. **Where each file runs.** For each file the stack changes, find how it reaches the place it runs: what the console installer copies, the host, the control's copy into its container, or the push of `containers/common`. Check by reading (never by running) that its imports and paths exist there; a test that passes from the clone does not prove it. A missing one is a finding, with `file:line`.
+4. **What the reports, comments and docs claim, against the code.** A false claim is a defect.
+5. **The repository's own rules** (its `CLAUDE.md`, test conventions, contracts, sensitive files), applied to the whole range.
 
 A finding is proven: it names the file and the line, and the scenario that fails (the input, the state, the wrong result). Say what you **read** in the code and what you only **deduce**. A deduction you did not check is never a finding: it goes under "Deduced". A preference, a style, or a choice the spec leaves open is not a defect.
 
