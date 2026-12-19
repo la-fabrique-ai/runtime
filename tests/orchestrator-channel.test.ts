@@ -1681,7 +1681,7 @@ test("pr-states: a done sub-task with a live fix on its branch has the fix's exe
   const run = await tickets.openRun({ ticket: "T-1", subtask: fix.id, executor: "a", kind: "dev" });
   const released: string[] = [];
   const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: fix.id } }];
-  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); executors.pop(); } } as unknown as HostApi;
+  d.host = { status: async () => executors, release: async (to: string) => { released.push(to); executors.pop(); }, inBase: async () => ({ kind: "no-object" }) } as unknown as HostApi;
   assert.equal((await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] })).ok, true);
   assert.deepEqual(released, ["a"]);
   assert.notEqual((await tickets.listRuns({ ticket: "T-1" })).find((r) => r.id === run.id)!.endedAt, null);
