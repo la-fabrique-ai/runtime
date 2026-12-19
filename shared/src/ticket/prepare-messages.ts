@@ -11,4 +11,11 @@ export const isPrepareFailure = (text: string): boolean => / cannot prepare the 
 // dans l'exécuteur) : l'hôte l'écrit avec cette phrase, l'orchestrateur ne le compte pas parmi
 // les échecs qui mettent un exécuteur de côté (un vrai git qui traîne, lui, se compte).
 export const PROBABLY_A_READ = "probably a read by forge";
-export const isReadRefusal = (text: string): boolean => isPrepareFailure(text) && text.includes(`${PROBABLY_A_READ}: `);
+// Seul le garde de l'hôte écrit la phrase, juste après « cannot prepare the clone of <dépôt>: ». Le reste du
+// message peut reprendre la sortie de git du clone de l'agent : la phrase n'y compte jamais. On la cherche donc
+// derrière la première marque de préparation (celle de l'hôte, écrite avant tout texte de l'agent), nulle part ailleurs.
+const PREPARE_MARK = /(?:^| )cannot prepare the clone of \S+: /;
+export const isReadRefusal = (text: string): boolean => {
+  const m = PREPARE_MARK.exec(text);
+  return m !== null && text.startsWith(`${PROBABLY_A_READ}: `, m.index + m[0].length);
+};

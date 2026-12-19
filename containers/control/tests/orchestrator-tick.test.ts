@@ -13,7 +13,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
@@ -3542,20 +3542,63 @@ test("règle 3 : des refus de lecture de suite sur un même exécuteur : jamais 
   const lines = async () => {
     host.calls = [];
     const r = await turn({ tickets, host, cursor, prep, refusals: new Map() });
-    assert.equal(host.calls.filter((c) => c.startsWith("assign a")).length, 1, "a est toujours essayé");
     return r.problems.filter((p) => p.code === "executor-failing");
   };
   for (let i = 1; i < READ_REFUSALS_REPORTED; i++) assert.equal((await lines()).length, 0, `refus ${i}`);
-  for (let i = 0; i < 3; i++) {
-    const l = await lines();
-    assert.equal(l.length, 1);
-    assert.match(l[0]!.text, /^a: \d+ preparations in a row were cut by a young git/);
-    assert.doesNotMatch(l[0]!.text, /^a: set aside/);
-  }
+  const l = await lines();
+  assert.equal(l.length, 1);
+  assert.match(l[0]!.text, /^a: \d+ preparations in a row were cut by a young git/);
+  assert.doesNotMatch(l[0]!.text, /^a: set aside/);
   assert.equal(prep.get("a").until, null);
+  // Sauté pendant READ_REFUSAL_SKIP_TURNS tours, puis une réussite le libère.
+  for (let i = 0; i < READ_REFUSAL_SKIP_TURNS; i++) await lines();
   busy = false;
   await lines();
   assert.equal(prep.has("a"), false);
+});
+
+test("règle 3 : READ_REFUSALS_REPORTED refus de suite, READ_REFUSAL_SKIP_TURNS tours sautés sans assign, puis un nouvel essai", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = () => READ_REFUSAL("a");
+  const prep = new Map();
+  const cursor = memCursor();
+  const run = async () => {
+    host.calls = [];
+    const r = await turn({ tickets, host, cursor, prep, refusals: new Map() });
+    return { tried: host.calls.filter((c) => c.startsWith("assign a")).length, lines: r.problems.filter((p) => p.code === "executor-failing") };
+  };
+  for (let i = 0; i < READ_REFUSALS_REPORTED; i++) assert.equal((await run()).tried, 1, `refus ${i + 1}`);
+  for (let i = 0; i < READ_REFUSAL_SKIP_TURNS; i++) {
+    const r = await run();
+    assert.equal(r.tried, 0, `tour sauté ${i + 1}`);
+    assert.equal(r.lines.length, 1, `la ligne reste au tour sauté ${i + 1}`);
+    assert.match(r.lines[0]!.text, /skipped for \d+ more turns/);
+  }
+  const retry = await run();
+  assert.equal(retry.tried, 1, "un nouvel essai");
+  assert.equal((await run()).tried, 0, "refusé encore : sauté de nouveau");
+});
+
+test("règle 3 : la ligne des refus de lecture s'efface quand l'exécuteur n'est pas essayé ou tient une mission, et ne revient qu'avec de nouveaux refus", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  host.failAssign = () => READ_REFUSAL("a");
+  const prep = new Map();
+  const cursor = memCursor();
+  const turnLines = async () => (await turn({ tickets, host, cursor, prep, refusals: new Map() })).problems.filter((p) => p.code === "executor-failing");
+  for (let i = 0; i < READ_REFUSALS_REPORTED; i++) await turnLines();
+  assert.equal(prep.get("a").reads, READ_REFUSALS_REPORTED);
+  // « a » tient une mission : aucune tentative sur lui ; la ligne ne reste pas et le compte s'efface.
+  host.executors[0]!.mission = { ticket: "T-9", subtask: "T-9.1", kind: "dev", repository: "web", branch: "agent/T-9.1", base: "origin/main" } as never;
+  host.executors[0]!.session = "working";
+  assert.equal((await turnLines()).length, 0);
+  assert.equal(prep.has("a"), false);
+  // Il se libère : la suite repart de zéro, la ligne n'attend pas moins de READ_REFUSALS_REPORTED nouveaux refus.
+  host.executors[0]!.mission = null;
+  host.executors[0]!.session = "none";
+  for (let i = 1; i < READ_REFUSALS_REPORTED; i++) assert.equal((await turnLines()).length, 0, `refus ${i}`);
+  assert.equal((await turnLines()).length, 1);
 });
 
 test("un refus qui ne tient pas au clone (pas la phrase de préparation) n'est jamais compté contre l'exécuteur", async () => {

@@ -25,7 +25,7 @@ Oui, par construction : le tour de l'orchestrateur lit `status` d'un exécuteur 
 
 ## Borne proposée de l'état gardé (point 4)
 
-**5 s** : au plus un `git status` par clone toutes les 5 s pour tous les appelants de l'hôte (les 10 s du tour de l'orchestrateur la dépassent, donc le tour lit toujours un état frais, mais ses événements et les `forge team status` du même instant resservent). Raisonnement : assez courte pour que « libre et propre » ne mente pas plus longtemps que le tour ne l'ignore déjà ; assez longue pour couvrir les rafales d'un même tour. Jamais gardé : préparation, `done`/`ask`, libération (état réel). Un clone `dirty` ou `unreadable` ne se garde pas : la lecture suivante le relit.
+**5 s** : au plus un `git status` par clone toutes les 5 s pour les appelants de l'hôte qui lisent l'état d'un exécuteur libre (les 10 s du tour de l'orchestrateur la dépassent, donc le tour lit toujours un état frais, mais ses événements et les `forge team status` du même instant resservent). Raisonnement : assez courte pour que « libre et propre » ne mente pas plus longtemps que le tour ne l'ignore déjà ; assez longue pour couvrir les rafales d'un même tour. Jamais gardé : préparation, `done`/`ask`, libération (état réel). Un clone `dirty` ou `unreadable` ne se garde pas : la lecture suivante le relit.
 
 ## Ce qui n'a pas pu tourner
 

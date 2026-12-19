@@ -59,8 +59,12 @@ and it counts against the executor: wait for it to end, or stop it
 is refused as `probably a read by forge`: nothing is touched, the mission goes to the next free
 executor in the same turn, no delay is put on the sub-task, and this does not count against the
 executor; the next turn tries again, so do not stop any git for it. If the same executor is cut
-this way 3 times in a row, one `executor-failing` line says so (still nothing is set aside, and it
-goes away at its next successful preparation): look at what runs there
+this way 3 times in a row, it is skipped for 5 turns (it gets no mission meanwhile, so the host
+does not look at its clone every turn), then tried once more, and one `executor-failing` line says
+so, with the turns left; nothing else is set aside. If that extra try is cut again, it is skipped
+for 5 more turns, and so on. The count starts again at a turn where the executor is not cut this
+way, at a preparation that succeeds, or at a real failure of its preparation: the line goes away
+with it. Look at what runs there
 (`incus exec <executor> -- ps -u 1001 -o etimes,args`). A git that times out, or a lock the host cannot clear, counts as before. An executor that fails three missions in
 a row is set aside for 15 minutes and signalled by one line under its own name; fix
 its clone by hand (as `aiuser`, remove the `*.lock` files under `/workspace/<repository>/.git`)

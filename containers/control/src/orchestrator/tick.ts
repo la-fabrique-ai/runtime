@@ -188,7 +188,14 @@ export const PREPARE_ASIDE_MS = 15 * 60_000;
 // `reads` : les refus « sans doute une lecture de forge » de suite sur cet exécuteur ; ils ne comptent
 // pas dans `count` et ne mettent rien de côté, mais passé READ_REFUSALS_REPORTED une ligne le dit.
 export const READ_REFUSALS_REPORTED = 3;
-export type PrepareFault = { count: number; last: string; until: number | null; reads?: number };
+// Passé ce compte, l'exécuteur est sauté READ_REFUSAL_SKIP_TURNS tours (`skip` : ceux qui restent), puis essayé une
+// fois : un git jeune relancé sans fin ne prend plus 2 à 3 s de coups d'œil de l'hôte sous le verrou à chaque tour.
+export const READ_REFUSAL_SKIP_TURNS = 5;
+export type PrepareFault = { count: number; last: string; until: number | null; reads?: number; skip?: number };
+
+const skipLine = (name: string, reads: number, turns: number): string =>
+  `${name}: ${reads} preparations in a row were cut by a young git that may be a read by forge; it is skipped for ${turns} more turns, then tried once more ` +
+  `(it gets no mission meanwhile): if it lasts, look at what runs in ${name} (incus exec ${name} -- ps -u 1001 -o etimes,args)`;
 
 // Les sous-tâches dont l'assign a échoué ce tour-ci (leur id, et la marque d'un
 // exécuteur resté sans réponse), et ce que les préparations de clone ont dit.
@@ -209,6 +216,7 @@ class Failed extends Set<string> {
     const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
     f.count += 1;
     f.reads = 0;
+    f.skip = 0;
     f.last = reason;
     if (f.count >= PREPARE_FAILURES_ASIDE) f.until = this.clock() + PREPARE_ASIDE_MS;
     this.prep.set(to, f);
@@ -217,6 +225,7 @@ class Failed extends Set<string> {
   readRefusal(to: string): void {
     const f = this.prep.get(to) ?? { count: 0, last: "", until: null };
     f.reads = (f.reads ?? 0) + 1;
+    if (f.reads >= READ_REFUSALS_REPORTED) f.skip = READ_REFUSAL_SKIP_TURNS;
     this.prep.set(to, f);
     this.readRefused.add(to);
   }
@@ -926,7 +935,20 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
   const aside = (name: string): boolean => (prep.get(name)?.until ?? 0) > t;
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name)).map((e) => e.name).sort();
+  // Un exécuteur qui a eu trop de refus de lecture de suite est sauté ce tour-ci (il en reste `skip`), hors de la distribution.
+  const skipped = new Set<string>();
+  for (const [name, f] of prep) {
+    if ((f.skip ?? 0) > 0) {
+      // Un exécuteur qui tient une mission n'est pas sauté : la suite est rompue, le compte s'efface plus bas.
+      if (executors.find((e) => e.name === name)?.mission) {
+        f.skip = 0;
+        continue;
+      }
+      skipped.add(name);
+      f.skip = (f.skip ?? 0) - 1;
+    }
+  }
+  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name)).map((e) => e.name).sort();
   for (const [id, until] of refusals) {
     if (until <= t) {
       refusals.delete(id);
@@ -1090,11 +1112,16 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         `${new Date(f.until!).toISOString()}, then one more try: fix its clone (the reason above says what to do)`);
     } else if (failed.prepared.has(name)) {
       say(report, "executor-failing", `${name}: preparing its clone failed (${failed.prepared.get(name)}); the mission goes to another executor`);
+    } else if (skipped.has(name)) {
+      say(report, "executor-failing", skipLine(name, f.reads ?? 0, (f.skip ?? 0) + 1));
+    } else if (!failed.readRefused.has(name)) {
+      // Pas de refus de lecture sur cet exécuteur ce tour-ci (pas essayé, ou il tient une mission, ou il a répondu) :
+      // la suite est rompue, le compte s'efface, et la ligne ne reste pas avec un texte devenu faux.
+      f.reads = 0;
+      if (f.count === 0) prep.delete(name);
     } else if ((f.reads ?? 0) >= READ_REFUSALS_REPORTED) {
-      // Une suite sans fin de git jeunes : jamais comptée, jamais de côté, mais dite.
-      say(report, "executor-failing",
-        `${name}: ${f.reads} preparations in a row were cut by a young git that may be a read by forge, so no mission started there; nothing is set aside, ` +
-        `the next turn looks again: if it lasts, look at what runs in ${name} (incus exec ${name} -- ps -u 1001 -o etimes,args)`);
+      // Une suite de git jeunes : jamais comptée, mais l'exécuteur est sauté, et la ligne le dit.
+      say(report, "executor-failing", skipLine(name, f.reads ?? 0, f.skip ?? 0));
     }
   }
 
