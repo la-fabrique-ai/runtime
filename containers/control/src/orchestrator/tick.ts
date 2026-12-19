@@ -1856,7 +1856,7 @@ async function recover(
     await noteResult(tickets, held.ticket, ex.name, "none", "");
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
-    return;
+    return false;
   }
   if (held.kind === "qa") {
     // Une QA perdue est libérée ; tant que son ticket est en `qa`, l'étape de
@@ -2240,7 +2240,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) {
         // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
-        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, examHeld, exams });
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams });
         continue;
       }
       touched.add(q.ticket.id);
@@ -2281,7 +2281,7 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
 // Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
 // Rien ici ne touche une dispense ni une preuve acquise : le code du ticket n'a pas changé.
 export type DueExam = { q: QaCandidate; exam: Pick<Exam, "since" | "tip">; builtOn: string };
-type Judging = { touched: Set<string>; held: Set<string>; examHeld: Set<string>; exams: DueExam[] };
+type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; examHeld: Set<string>; exams: DueExam[] };
 
 async function judgeAdvance(
   tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport, j: Judging,
@@ -2344,7 +2344,7 @@ async function applyExam(
   if (comments.at(-1)?.text !== line) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
   await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
   q.ticket.status = "qa";
-  await replaceFrom(tickets, host, q, 0, report, j.held);
+  await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
 }
 
 // Le résultat d'un examen, écrit une fois : après la dernière note `started` sans résultat. Un évènement
