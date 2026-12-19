@@ -1183,6 +1183,27 @@ test("a local branch that differs from its published ref, diverged from the team
   assert.ok(!joined().some((c) => c.includes(" switch")));
 });
 
+// T-74.3 : l'équipe a repris les commits signés de la livraison. Le clone qui porte l'ancienne branche non signée, sans
+// l'avoir rendue (une question sans commit), a la même pointe en arbre : il repart du miroir, sans perte.
+const sameTree = (same: boolean): ExecRule => ({
+  match: "rev-parse refs/heads/agent/T-1.1^{tree} refs/remotes/team/agent/T-1.1^{tree}", stdout: same ? "t1\nt1\n" : "t1\nt2\n",
+});
+
+test("a diverged clone whose tip has the tree of team/<branch> (the signed commits taken back) restarts from it; one with another tree is refused", async () => {
+  for (const rules of [
+    [onBranch, notAncestor(TEAM, "HEAD"), notAncestor("HEAD", TEAM)],
+    [{ match: "symbolic-ref --short HEAD", stdout: "main\n" }, notAncestor("agent/T-1.1", TEAM), notAncestor(TEAM, "agent/T-1.1")],
+  ] as ExecRule[][]) {
+    setup([...rules, published(false), sameTree(true)]);
+    assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+    assert.ok(joined().some((c) => c.endsWith(`${GIT} switch -C agent/T-1.1 team/agent/T-1.1`)), joined().join("\n"));
+    await call(CONTROL, { op: "release", to: E1 });
+    setup([...rules, published(false), sameTree(false)]);
+    assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: false, error: DIVERGED });
+    assert.ok(!joined().some((c) => c.includes(" switch")), joined().join("\n"));
+  }
+});
+
 // Un replacement interrompu (T-19) : la marque que l'hôte pose à l'attribution
 // d'une mission de rebase dit que la branche du clone n'est que sa réécriture.
 const MARK = "refs/forge/replacing/agent/T-1.1";

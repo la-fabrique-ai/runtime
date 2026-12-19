@@ -1536,14 +1536,20 @@ async function prepareBranchFrom(ctx: Context, to: string, m: MissionSpec, repla
   const diverged = () => new ForgeError(
     `${m.branch} in ${to} has commits that ${team} does not have, and the reverse: ` +
     `forge team abandon ${to} ${m.branch} --repository ${m.repository} drops the clone's branch (it says what, and asks first), then assign again`);
-  // Divergé, mais le clone a rendu tout ce qu'il a (sa branche est la réf qu'il
-  // a publiée) : une mission de rebase l'a réécrite ailleurs, elle repart du
-  // miroir d'équipe. Appelé sur un clone sans changement suivi.
+  // Divergé, mais le clone n'a rien que le miroir n'ait : il a rendu tout ce qu'il a (sa branche est la réf qu'il
+  // a publiée : une mission de rebase l'a réécrite ailleurs), ou sa pointe a l'arbre de celle du miroir (l'équipe a
+  // repris les commits signés). Il repart du miroir d'équipe. Appelé sur un clone sans changement suivi.
   const handedBack = async (): Promise<boolean> => {
     if (replacing) return true;
     const r = await git(GIT_MS, "rev-parse", `refs/heads/${m.branch}`, `${PUBLISHED}/${m.branch}`);
     const [mine, sent] = r.stdout.trim().split("\n");
-    return r.code === 0 && mine !== undefined && mine !== "" && mine === sent;
+    if (r.code === 0 && mine !== undefined && mine !== "" && mine === sent) return true;
+    // T-74 : l'équipe a repris les commits signés de la livraison (services/git/align.ts) : la branche du miroir a
+    // d'autres identifiants, mais l'arbre de sa pointe est celui de la pointe du clone, dont rien ne se perd. Un clone
+    // qui a un commit de plus (un autre arbre) reste refusé.
+    const t = await git(GIT_MS, "rev-parse", `refs/heads/${m.branch}^{tree}`, `refs/remotes/${team}^{tree}`);
+    const [a, b] = t.stdout.trim().split("\n");
+    return t.code === 0 && a !== undefined && a !== "" && a === b;
   };
   const fromTeam = () => mustSucceed(`switch to ${m.branch}`, git(SWITCH_MS, "switch", "-C", m.branch, team));
 
