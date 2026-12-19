@@ -9,7 +9,7 @@ import { CommandError, type Action, type MissionDetail, type Payloads, type Prep
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readSize, restartPilot, sendPilot, setAgents, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { protocolCode, UNKNOWN } from "./rpc.ts";
-import { handOutOrder, shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
+import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
@@ -230,9 +230,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "issues.list": async () => {
         const list = await tickets(forge);
         const notes = readSyncNotes(host);
-        // The effective priority (T-79), by the hand-out's own calculation, and the hand-out's order.
+        // The effective priority (T-79), by the hand-out's own calculation, ; the list keeps the host's order (the screen orders it by sprint and rank).
         const effective = shownEffective(list.tickets);
-        return { data: handOutOrder(list.tickets, effective).map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) })), problems: list.problems };
+        return { data: list.tickets.map((line) => ({ ...issueOf(withElsewhere(line, notes[line.id]), kept(line.id).opened), host, ...effectiveOf(effective.get(line.id)) })), problems: list.problems };
       },
       "issues.show": async ({ key }) => {
         // One `ticket.read` and one `status`, started together: the issue and, when the ticket has a mission, the mission too.
