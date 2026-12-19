@@ -90,7 +90,16 @@ export async function alignBranches(
       if (log.code !== 0 || rows.length !== pairs.length || rows.some((r, i) => r.length !== 2 || (i > 0 && r[1] !== pairs[i - 1]![1]))) {
         return refuse("extra-signed", branch, `${branch} is on ${short(signedTip)}, but the signed commits of the list are not one chain`);
       }
-      plans.set(branch, { branch, oldTip, signedTip, signedBase: rows[0]![1]!, already: true });
+      // La fiche ne suit une base que de même arbre que celle qu'elle note (ou déjà celle-là) : rien d'autre n'y est écrit.
+      const sb = rows[0]![1]!;
+      if (sb !== record.builtOn) {
+        const bt = await tg(GIT_MS, ["rev-parse", `${record.builtOn}^{tree}`]);
+        const st = await og(GIT_MS, ["rev-parse", `${sb}^{tree}`]);
+        if (bt.code !== 0 || st.code !== 0 || bt.stdout.trim() !== st.stdout.trim()) {
+          return refuse("base", branch, `the signed commits of ${branch} stand on ${short(sb)}, which is not the base of the team's (${short(record.builtOn)})`);
+        }
+      }
+      plans.set(branch, { branch, oldTip, signedTip, signedBase: sb, already: true });
       continue;
     }
     if (lastTeam !== oldTip) return refuse("stale", branch, `${branch} is at ${short(oldTip)}, the list ends at ${short(lastTeam)}: it moved since it was shipped`);
@@ -189,10 +198,11 @@ export async function alignBranches(
     return { kind: "current" };
   }
 
-  // Les objets signés d'abord : un fetch local, objet par objet vérifié, sans réf.
+  // Les objets signés d'abord : un fetch local de chaque branche livrée (une branche annoncée, jamais un identifiant
+  // nu), objet par objet vérifié, sans réf : les commits signés sont ses ancêtres, vérifiés plus haut.
   const todo = [...plans.values()].filter((p) => !p.already);
   await must(`fetching the signed commits (at most ${FETCH_MS / 1000} s)`, tg(FETCH_MS, ["-c", "fetch.fsckObjects=true", "fetch", "--no-tags",
-    "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", origin, ...todo.map((p) => p.signedTip)]));
+    "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", origin, ...todo.map((p) => `refs/heads/${p.branch}`)]));
   for (const p of todo) await must(`${short(p.signedTip)} is in the team mirror`, tg(GIT_MS, ["cat-file", "-e", `${p.signedTip}^{commit}`]));
   // Le seul geste qui change quelque chose : toutes les réfs, chacune à son ancienne valeur, ou aucune.
   const script = ["start", ...todo.map((p) => `update refs/heads/${p.branch} ${p.signedTip} ${p.oldTip}`), "prepare", "commit"].join("\n") + "\n";

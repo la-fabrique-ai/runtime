@@ -193,3 +193,13 @@ test("une pile repose sur le commit signé d'en dessous, pas sur un autre commit
   l[1]!.pairs[0]![1] = sb;
   await refused(l, "base");
 });
+
+test("une branche déjà alignée ne laisse la fiche suivre qu'une base de même arbre que celle qu'elle note", async () => {
+  await alignBranches(ctx, REPO, exact(), free);
+  // La fiche de A est restée sur l'ancienne base (réponse perdue) : elle rattrape, la base signée a le même arbre.
+  setBuiltOn(REPO, A, w.main);
+  assert.equal((await alignBranches(ctx, REPO, exact(), free)).kind, "current");
+  // Une fiche sur une base d'un autre arbre n'est pas réécrite : le refus ne touche à rien.
+  setBuiltOn(REPO, A, w.a[0]!);
+  await refused(exact(), "base");
+});
