@@ -180,6 +180,11 @@ is said in the report.
   its token.
 - The forge user on the host is root-equivalent through Incus: it can read the
   App's key in the relay container.
+- The code a preview runs (a commit of an agent's branch) can read the preview
+  variables of its repository and send them out when the preview container's
+  network is open. Forge adds no filter and no refusal: the only protection is
+  the *test values only* warning where the values are typed
+  ([preview](preview.md)).
 - DNS can carry data out, in both modes.
 - Strict mode does not look inside TLS.
 - The Pilot's role memory crosses a restart. A session writes it

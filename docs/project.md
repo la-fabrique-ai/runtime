@@ -146,8 +146,10 @@ while a preview runs. It gets the executors' image, network rules (strict when
 they are), the repositories' mirrors
 read-only, and nothing else: no agent login, no git identity, no way to call
 the host. The preview no longer reads `executors.env` (that file is the
-executors'): a project that used it for its preview is told at each preview and
-at `forge team converge`, and copies the variables into the repository's preview
+executors'): a project that used it for its preview is told once, at the next preview or
+`forge team converge`, and again only if the note's text changes (the host keeps a
+hash of the text it said, `executors-env-notice` beside the configuration, never a
+value), and copies the variables into the repository's preview
 settings ([the environment of a repository](preview.md#the-environment-of-a-repository);
 the note says what to copy where, and the executors keep reading `executors.env`).
 

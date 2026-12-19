@@ -89,6 +89,14 @@ or with `forge call preview-env.write`:
   these files: never a production key or a real secret (forge cannot check it,
   and says so where the values are typed). The values are shown on screen, for
   you to read and correct.
+- **What this does not protect.** By design, the previewed code (a commit of an
+  agent's branch) can read every value of its repository, in the files and in
+  its environment, and send them out whenever the preview container's network
+  is open (the open mode, or a strict-mode allowlist that lets the destination
+  through). Forge adds no filter and no refusal: the only protection is the
+  *test values only* warning, shown where the values are typed (the console's
+  Prévisualisation tab) and here. A value that would harm if it left is
+  not a test value.
 - **Where they live.** On the host, in `preview-env.json` (mode 600, in the
   configuration folder, which no container mounts). Only the human's protocol
   (`preview-env.read`, `preview-env.write`) and a launch read them: never an

@@ -7,7 +7,7 @@ import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/contai
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
@@ -986,13 +986,20 @@ export async function preparePreview(ctx: Context, cfg: ForgeConfig): Promise<vo
 
 /**
  * Un projet dont `project.executors.env` servait l'aperçu : l'aperçu ne le lit plus, la ligne dit quoi recopier où.
- * Aucune valeur n'est lue ni dite ; rien si le projet n'en a pas.
+ * Aucune valeur n'est lue ni dite ; rien si le projet n'en a pas. La ligne se dit une fois, puis quand son texte change :
+ * l'empreinte du texte dit est gardée à côté de la configuration (aucune valeur dedans), et un lancement ou un converge
+ * qui trouve la même empreinte se tait. Une empreinte qu'on ne peut pas écrire se paie d'une ligne de plus, jamais d'un échec.
  */
 export function executorsEnvNotice(ctx: Context, p: ProjectConfig): void {
   if (p.executors.env === null) return;
-  ctx.err("NOTE: the preview no longer reads project.executors.env. Copy the variables it needs into the repository's preview " +
+  const text = "NOTE: the preview no longer reads project.executors.env. Copy the variables it needs into the repository's preview " +
     "settings (the Prévisualisation tab of the console's Settings, or forge call preview-env.write): " +
-    "each file with its place in the repository, the variables without a file for every step and service. The executors keep reading that file.");
+    "each file with its place in the repository, the variables without a file for every step and service. The executors keep reading that file.";
+  const stamp = join(dirname(configPath()), "executors-env-notice");
+  const digest = createHash("sha256").update(text).digest("hex");
+  try { if (readFileSync(stamp, "utf8").trim() === digest) return; } catch { /* jamais dit */ }
+  ctx.err(text);
+  try { writeFileSync(stamp, `${digest}\n`, { mode: 0o600 }); } catch { /* dit encore au prochain lancement */ }
 }
 
 // Le commit de l'aperçu, cloné en aiuser depuis le miroir monté (celui d'équipe pour un ticket, celui

@@ -307,7 +307,8 @@ of that repository ([Previewing a ticket](preview.md#the-launch-list)), and its
   pasted `.env` and fills the lines of its block (a name already there takes
   the pasted value). **Enregistrer** writes the whole set; **Supprimer les
   variables** asks first. The values are shown. The screen says, where they are
-  typed, that they are test values only, and a location git did not ignore at
+  typed, that they are test values only and that the previewed code can read
+  them and send them out when the network is open, and a location git did not ignore at
   the last launch carries a warning with the line to add to the `.gitignore`.
 - A host from before the per-repository verbs refuses them, or does not know the
   variables' verbs: the tab then shows the reason and writes nothing, and never
