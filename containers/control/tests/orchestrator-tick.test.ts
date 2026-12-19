@@ -3328,6 +3328,28 @@ test("T-83 : après le retour de forme d'un développeur, une vérification que 
   assert.match(asked[0]!.text, /- V1 \[équipe\]/);
 });
 
+// T-87 (règle 3) : une ligne non faite arrive à la question, sans retour de forme ni qa-refused, et ne boucle pas.
+for (const [name, line] of [["non faite", "- V1: non faite | no KVM here"], ["not run", "- V1: not run | no KVM here | abc1234"], ["n/a", "- V1: n/a | no KVM here | abc1234"]] as const) {
+  test(`T-87 : une ligne « ${name} » ouvre la demande à l'humain avec sa raison, sans retour de forme ni boucle`, async () => {
+    const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+    await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n${line}\n` });
+    host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V2")}\n`);
+    const r = await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+    assert.deepEqual(await refusals(tickets), []);
+    assert.ok(!r.problems.some((p) => p.code === "qa-refused"));
+    assert.ok(!r.qa.some((x) => x.verdict === "started"), "no QA is sent back for a form fault");
+    const asked = await checksRequests(tickets);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0]!.text, /- V1 \[équipe\][^\n]*could not run it[^\n]*no KVM here/);
+    // Rejoué : ni seconde demande, ni refus.
+    cursor.value = 0;
+    await turn({ tickets, host, cursor });
+    assert.equal((await checksRequests(tickets)).length, 1);
+    assert.deepEqual(await refusals(tickets), []);
+  });
+}
+
 test("T-83, T-72 rejoué : un ko retenu qui nomme ses défauts va à l'humain avec eux, sans demande de dispense", async () => {
   const { tickets, host, cursor } = await inQaWithSpec(SPEC);
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge qa] ko event 99: fixes\nSub-tasks done when decided: 0.\n" });

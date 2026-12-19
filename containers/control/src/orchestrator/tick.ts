@@ -29,7 +29,7 @@ import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, notRunChecks, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -1685,7 +1685,8 @@ async function onQaDone(
     if (missing.length > 0 && !failed) {
       const spec = (await tickets.readMission({ ticket: ev.ticket })).spec;
       const unreadable = new Set(formIssues(spec, (await tickets.listComments({ ticket: ev.ticket })).comments, await tickets.listRequests({ ticket: ev.ticket }), await tickets.listRuns({ ticket: ev.ticket })).map((i) => i.id));
-      const request = checksRequestText(missing, await backOf(tickets, ev.ticket), unreadable);
+      const notRun = notRunChecks(spec, (await tickets.listComments({ ticket: ev.ticket })).comments, await tickets.listRequests({ ticket: ev.ticket }), await tickets.listRuns({ ticket: ev.ticket }));
+      const request = checksRequestText(missing, await backOf(tickets, ev.ticket), unreadable, notRun);
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
       if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
