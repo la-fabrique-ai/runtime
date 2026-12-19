@@ -978,10 +978,12 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         const record = branchRecord(req.repository, req.branch);
         // La base de la fiche est celle de la dernière mission : une fois la branche d'en dessous fusionnée,
         // la pile pose celle-ci sur la branche par défaut. Première preuve : l'ascendance (le commit sur lequel la
-        // fiche dit que la branche était posée est dans la branche par défaut). Repli : la comparaison des changements
-        // (fusion par écrasement, rebase ; T-65). Jamais sur la parole de l'appelant.
+        // fiche dit que la branche était posée est dans la branche par défaut du dépôt, jamais une autre branche
+        // d'origine). Repli : la comparaison des changements (fusion par écrasement, rebase ; T-65). Jamais sur la
+        // parole de l'appelant.
         const changed = record !== null && record.base !== req.base;
-        const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base)
+        const home = changed ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
+        const moved = changed && ((home !== null && req.base === `origin/${home}` && await baseMerged(d.ctx, req.repository, record, req.base))
           || await bottomInBase(d.ctx, req.repository, record.base, req.base));
         refuseReplace(
           req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
