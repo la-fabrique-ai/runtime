@@ -32,7 +32,7 @@ import { pendingReviews, type Review } from "../../../../shared/src/ticket/depos
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, notRunChecks, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { sharedLine } from "./overlap.ts";
-import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, unreachedAt, unreachedText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
+import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, reachedText, replaceText, unreachedAt, unreachedText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -2460,6 +2460,10 @@ async function judgeAdvance(
     }
     const since = verifiedPoint(comments, base.base, builtOn);
     const a = await host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
+    // Une réponse de l'hôte, même sans avance, termine le silence noté : une erreur plus tard repart de zéro.
+    if (unreachedAt(comments, base.base, builtOn) !== null) {
+      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: reachedText(q.ticket.id, base.base) });
+    }
     if (!a.advanced || a.tip === since) return;
     if (a.sharedCount > 0) {
       // Le début de l'examen est écrit avant la mission : un tour rejoué le retrouve, sans en lancer un second.

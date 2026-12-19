@@ -4880,6 +4880,22 @@ test("a host that cannot say what arrived: the first silence starts the clock, t
   assert.equal((await b.tickets.getTicket({ id: "T-2" })).status, "human-review");
 });
 
+test("an answer that advances nothing between two errors ends the silence: the later error does not replace the stack", async () => {
+  const c = await finished("human-review");
+  c.host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  replacedByProgram(c.host);
+  const at = Date.now();
+  c.host.failArrived = new HostError("arrived is not a verb");
+  await tick({ ...c, now: () => at });
+  c.host.failArrived = null;
+  c.host.arrivedReply = { advanced: false };
+  await tick({ ...c, now: () => at + 1_000 });
+  c.host.failArrived = new HostError("arrived is not a verb");
+  await tick({ ...c, now: () => at + 30 * 60_000 });
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(c.host.replacedBranches, []);
+});
+
 // T-71, point 1 : `ticket.replace` sur un ticket à jour le dit (un avertissement), sans refuser.
 test("the human's replace on a ticket that is not behind its base says so and still goes back to QA; behind, it says nothing", async () => {
   for (const behind of [false, true]) {

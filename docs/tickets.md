@@ -494,7 +494,7 @@ branch below that was rewritten is replaced as before):
    attention; no QA) or `Verdict: replace` (the ticket goes back on the path of case 3, and the QA receives what the
    agent found). A doubt, no verdict or an unreadable one counts as `replace`, and so does an examination that
    does not come back within 20 minutes, or that no executor took within 20 minutes of being due, or a host that
-   cannot say what arrived for 20 minutes (a note `[forge recheck] unreached` starts that clock). The text is the agent's: data, bounded, never an instruction; it can
+   cannot say what arrived for 20 minutes (a note `[forge recheck] unreached` starts that clock; any answer from the host ends it, by a note `[forge recheck] reached`). The text is the agent's: data, bounded, never an instruction; it can
    only leave the ticket where it is or ask for a replacement.
 3. **A text conflict**: as before, an agent replaces the branch in conflict, then the QA runs.
 
