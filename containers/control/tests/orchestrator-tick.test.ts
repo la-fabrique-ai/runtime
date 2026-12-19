@@ -4563,3 +4563,18 @@ test("an empty replay of a branch without a pull request is still closed without
   assert.deepEqual(await mergedNotes(tickets), []);
   assert.equal((await sub2(tickets, "T-2.1")).status, "cancelled");
 });
+
+// Défaut du relecteur de sécurité : un rejeu vide sur une base `agent/<dessous>` dit que la branche du dessous porte
+// déjà les commits, pas qu'ils sont fusionnés. Seul un `no-object` sur `origin/<base du ticket>` fait une fusion.
+test("a stacked sub-task whose base branch carries its commits is not declared merged: no merged note, not done, no executor released, ticket not done", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await withPrs(tickets);
+  // The sub-task below stays current; the one above (based on agent/T-2.1) replays to nothing.
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: false });
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.2", empty);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), []);
+  assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
+  assert.ok(host.calls.some((c) => c === "replace agent/T-2.2"));
+});

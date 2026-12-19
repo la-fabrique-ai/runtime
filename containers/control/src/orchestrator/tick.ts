@@ -2085,7 +2085,9 @@ async function replaceFrom(
       // simple, le sommet dans le socle et l'écrasement), et `forge sync` ne lit pas tous les états
       // ni ne passe toujours avant ce tour. La fermer sans objet la ferait annuler ; l'attendre
       // laisserait un ticket `qa` ou `dev` coincé. L'orchestrateur la note fusionnée lui-même.
-      if (s.pr !== null) return await noteMergedByHost(tickets, host, q, i, report);
+      // Seulement sur `origin/<base du ticket>` : sur une base `agent/<dessous>`, un rejeu vide dit que la
+      // branche du dessous porte ses commits, pas qu'ils sont fusionnés ; cette sous-tâche reste sans objet.
+      if (s.pr !== null && b.base.startsWith("origin/")) return await noteMergedByHost(tickets, host, q, i, report);
       try {
         await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
       } catch (e) {
