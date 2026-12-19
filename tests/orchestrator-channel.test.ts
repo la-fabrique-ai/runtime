@@ -11,7 +11,7 @@ import type { Connector } from "../containers/control/src/tickets/connector.ts";
 import { HostError, type HostApi } from "../containers/control/src/orchestrator/host-client.ts";
 import { setLinksOnHost, writeBriefOnHost } from "../host/src/services/briefs/write.ts";
 import { ConnectorError } from "../shared/src/ticket/model.ts";
-import { handleChannel, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
+import { handleChannel, inTurn, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { verdictText } from "../shared/src/ticket/verdicts.ts";
 import { writeFollowUp } from "../containers/control/src/orchestrator/tick.ts";
@@ -1808,4 +1808,25 @@ test("shipped on a ticket in qa that no review ever passed is refused", async ()
   await tickets.setTicketStatus({ id: "T-1", status: "qa" });
   refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", /only a reviewed ticket/);
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});
+
+// T-67 (règle 3) : la cible de `addTo` est vérifiée et la note écrite dans la file de la cible. Un geste qui tient la
+// file de la cible (ici : son annulation) passe avant ; l'acceptation relit alors la cible, la refuse, n'écrit rien.
+test("follow-up: the target of addTo is checked and written in its own lane: a target cancelled meanwhile gets no points", async () => {
+  const { d, tickets } = await setup();
+  const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
+  const id = await proposed(tickets, { ...PROPOSAL, addTo: target.id });
+  let accepting!: Promise<unknown>;
+  await inTurn(target.id, async () => {
+    accepting = human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
+    // The acceptance has run as far as it can without the target's lane; the target changes under it.
+    await new Promise((r) => setTimeout(r, 20));
+    await tickets.setTicketStatus({ id: target.id, status: "cancelled" });
+  });
+  refusal(await accepting, "phase", /not yet started/);
+  assert.equal((await tickets.listComments({ ticket: target.id })).comments.length, 0);
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
+  // A proposal that names its own ticket cannot wait for its own lane: refused.
+  const own = await proposed(tickets, { ...PROPOSAL, title: "Own", addTo: "T-1" });
+  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: own }), "refused", /its own ticket/);
 });

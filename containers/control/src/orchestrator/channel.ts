@@ -1813,21 +1813,29 @@ async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<Cha
   const origin = await tickets.getTicket({ id });
   let target: string;
   if (f.addTo !== null) {
-    const t = await tickets.getTicket({ id: f.addTo });
-    if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
-      throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
-    }
-    // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
-    // dépôt n'a rien qui dise où les points vont : refusé.
-    const mine = origin.repositories.map((r) => r.name);
-    if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
-    if (!t.repositories.every((r) => mine.includes(r.name))) {
-      throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
-    }
-    const { comments } = await tickets.listComments({ ticket: t.id });
-    if (!comments.some((c) => c.gesture === gesture)) {
-      await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
-    }
+    // Une cible qui est le ticket d'origine : sa file est déjà tenue par ce geste.
+    if (f.addTo === id) throw new ChannelError(`${id}: the proposal names its own ticket: the points are added to another ticket`, "refused");
+    const to = f.addTo;
+    // La vérification de la cible et l'écriture de la note dans la file de la cible (le couloir du canal) : entre les
+    // deux, la cible ne peut ni être annulée, ni prise par une préparation, ni recevoir un autre geste.
+    const t = await inTurn(to, async () => {
+      const t = await tickets.getTicket({ id: to });
+      if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
+        throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
+      }
+      // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
+      // dépôt n'a rien qui dise où les points vont : refusé.
+      const mine = origin.repositories.map((r) => r.name);
+      if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
+      if (!t.repositories.every((r) => mine.includes(r.name))) {
+        throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
+      }
+      const { comments } = await tickets.listComments({ ticket: t.id });
+      if (!comments.some((c) => c.gesture === gesture)) {
+        await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
+      }
+      return t;
+    });
     target = t.id;
   } else {
     const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
