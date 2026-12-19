@@ -39,7 +39,7 @@ import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
 import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
-import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, orchestratorSocketDir, pilotSocketPath, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
+import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, humanSocketPath, orchestratorSocketDir, pilotSocketPath, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
@@ -1511,22 +1511,30 @@ async function rollbackMigration(ctx: Context, snapshot: Snapshot): Promise<void
 // Réglages de la sonde (le service peut redémarrer : Restart=always, RestartSec=5) ; les tests les raccourcissent.
 export const probeTiming = { attempts: 8, delayMs: 2_000, askMs: 5_000 };
 
-// Une vraie lecture (la liste des tickets) par la socket du Pilote de l'hôte : le service doit répondre `ok` avec
-// ses tickets. Réessayée un temps borné ; sans réponse valable, lève (la migration est défaite).
-async function probeOrchestratorSocket(): Promise<void> {
+// Une demande sur une socket de l'hôte, réessayée un temps borné ; sans réponse valable, lève (la migration est défaite).
+async function probeSocket(path: string, line: string, valid: (reply: Record<string, unknown>) => boolean, what: string): Promise<void> {
   let last = "no answer";
   for (let i = 0; i < probeTiming.attempts; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, probeTiming.delayMs));
     try {
-      const reply: unknown = JSON.parse(await askSocket(pilotSocketPath(), JSON.stringify({ op: "tickets" }), { timeoutMs: probeTiming.askMs }));
-      if (typeof reply === "object" && reply !== null && (reply as { ok?: unknown }).ok === true &&
-          Array.isArray((reply as { tickets?: unknown }).tickets)) return;
-      last = "its answer to a tickets read is not a ticket list";
+      const reply: unknown = JSON.parse(await askSocket(path, line, { timeoutMs: probeTiming.askMs }));
+      if (typeof reply === "object" && reply !== null && valid(reply as Record<string, unknown>)) return;
+      last = "its answer is not the one expected";
     } catch (e) {
       last = e instanceof SocketError ? `${e.why}: ${e.message}` : "its answer is not JSON";
     }
   }
-  throw new ForgeError(`${ORCH_SERVICE} runs in ${ORCHESTRATOR} but its socket does not answer a tickets read (${last})`);
+  throw new ForgeError(`${ORCH_SERVICE} runs in ${ORCHESTRATOR} but its ${what} does not answer (${last})`);
+}
+
+// Les deux sockets de l'hôte avant le sceau. Le Pilote : une vraie lecture (la liste des tickets), `ok` avec ses
+// tickets. Le canal réservé (human.sock, par où passent les gestes de l'humain) : un verbe qu'il ne connaît pas,
+// que seul ce canal-là refuse sans rien changer (`ok: false`) : une réponse JSON prouve le chemin, le device et le service.
+async function probeOrchestratorSocket(): Promise<void> {
+  await probeSocket(pilotSocketPath(), JSON.stringify({ op: "tickets" }),
+    (r) => r.ok === true && Array.isArray(r.tickets), "Pilot socket (a tickets read)");
+  await probeSocket(humanSocketPath(), JSON.stringify({ op: "probe" }),
+    (r) => r.ok === false, "reserved socket (human.sock)");
 }
 
 // Le travail des étapes, après les vérifications. Lève à la première qui échoue, en disant laquelle.
