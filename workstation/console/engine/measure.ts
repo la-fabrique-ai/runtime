@@ -65,14 +65,19 @@ const text = (path: string): string | null => { try { return readFileSync(path, 
 
 type Reply = { error?: { code: string; message: string } } & Record<string, unknown>;
 
-function oneShot(env: NodeJS.ProcessEnv, action: string, payload: object): Promise<{ ms: number; reply: Reply | null }> {
+/** One program per action. The payload goes in a private file named `@<file>` (the engine reads it once and removes it), never in an argument. */
+export function oneShot(env: NodeJS.ProcessEnv, action: string, payload: object): Promise<{ ms: number; reply: Reply | null }> {
   const t = performance.now();
+  const dir = mkdtempSync(join(tmpdir(), "forge-measure-req-")); // mode 700
+  const file = join(dir, "request.json");
+  writeFileSync(file, JSON.stringify(payload), { mode: 0o600 });
   return new Promise((resolve) => {
-    const p = spawn("sh", [ENGINE, action, JSON.stringify(payload)], { env, stdio: ["ignore", "pipe", "ignore"] });
+    const p = spawn("sh", [ENGINE, action, `@${file}`], { env, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     p.stdout.on("data", (d: Buffer) => { out += d.toString(); });
     p.on("close", () => {
       const ms = performance.now() - t;
+      rmSync(dir, { recursive: true, force: true });
       try { resolve({ ms, reply: JSON.parse(out.trim().split("\n").at(-1) ?? "") as Reply }); } catch { resolve({ ms, reply: null }); }
     });
   });
