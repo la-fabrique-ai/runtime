@@ -3195,6 +3195,94 @@ test("un verdict retenu pour l'humain ne saute pas le contrôle ; la ligne « fa
   assert.match(open[0]!.text, /- V1 \[équipe\]/);
 });
 
+// T-83 (règle 3 et règle 6) : les cas du 19 décembre 2026 rejoués à l'entrée en human-review.
+const T70 = "- V1: `bash tests/lib/run-node-tests.sh tests/pr-text-both-sides.test.ts` | 16/16 pass | acb8a430. Also tests/agent-files, tests/x";
+const T65 = "- V1: `node --test tests/a.test.ts` 216 pass, 0 fail; check ok";
+const refusals = async (tickets: Connector) => (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge qa] refused"));
+const checksRequests = async (tickets: Connector) => (await tickets.listRequests({ ticket: "T-2" })).filter((r) => r.text.startsWith("[forge checks]"));
+
+test("T-83, T-70 rejoué : une ligne sans « faite » et avec du texte après le commit compte, human-review sans demande", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n${T70}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(await checksRequests(tickets), []);
+});
+
+test("T-83, T-65 rejoué : la ligne illisible d'un développeur renvoie la QA, sans demande à l'humain ; la QA repasse et la couvre", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n${T65}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V2")}\n`);
+  const r = await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(await checksRequests(tickets), []);
+  assert.equal((await refusals(tickets)).length, 1);
+  assert.ok(r.qa.some((x) => x.verdict === "started"), "the QA starts again");
+  assert.ok(!(await tickets.listComments({ ticket: "T-2" })).comments.some((c) => c.kind === "qa-report"), "the refused report is not kept");
+  // Rejoué : le refus n'est pas écrit deux fois.
+  cursor.value = 0;
+  await turn({ tickets, host, cursor });
+  assert.equal((await refusals(tickets)).length, 1);
+  // La QA repasse sur le sommet : sa ligne pour V1 couvre celle du développeur.
+  host.executors[0].mission = { kind: "qa", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V1")}\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(await checksRequests(tickets), []);
+});
+
+test("T-83 : la ligne illisible de la QA elle-même revient à la QA, sans demande", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V1")}\n- V2: \`pnpm run check\` passed\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  assert.deepEqual(await checksRequests(tickets), []);
+  assert.equal((await refusals(tickets)).length, 1);
+});
+
+test("T-83 : après le retour de forme d'un développeur, une vérification que la QA ne mentionne pas ouvre la demande, dont le texte dit pourquoi", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n${T65}\n` });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await refusals(tickets)).length, 1);
+  host.executors[0].mission = { kind: "qa", ticket: "T-2", subtask: "T-2.2", repository: "web", branch: "agent/T-2.2", base: "agent/T-2.1" };
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
+  const asked = await checksRequests(tickets);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.text, /- V1 \[équipe\]/);
+});
+
+test("T-83, T-72 rejoué : un ko retenu qui nomme ses défauts va à l'humain avec eux, sans demande de dispense", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge qa] ko event 99: fixes\nSub-tasks done when decided: 0.\n" });
+  host.qaDone("a", KO("pnpm run check is red"), "check red, two tests red");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(await checksRequests(tickets), []);
+});
+
+test("T-83 : un premier ko avec défauts renvoie en développement, sans demande de dispense", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  host.qaDone("a", KO("pnpm run check is red"), "check red");
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.deepEqual(await checksRequests(tickets), []);
+});
+
+test("T-83 : une ligne de la QA sur le sommet couvre une vérification de l'équipe qu'un cycle de correctifs a rouverte", async () => {
+  const { tickets, host, cursor } = await inQaWithSpec(SPEC);
+  await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n${DONE("V1")}\n` });
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: "[forge fixes] created R-1: T-2.3\n" });
+  host.qaDone("a", { verdict: "ok", defects: [] }, `ok\n\n${DONE("V1")}\n${DONE("V2")}\n`);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.deepEqual(await checksRequests(tickets), []);
+});
+
 test("une vérification exigée faite et une preuve de l'humain : human-review, preuves en tête", async () => {
   const { tickets, host, cursor } = await inQaWithSpec(SPEC);
   await tickets.addComment({ ticket: "T-2", author: "b", kind: "note", subtask: "T-2.1", text: `done\n\n## Vérifications exigées\n${DONE("V1")}\n` });

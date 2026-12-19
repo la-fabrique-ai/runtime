@@ -27,7 +27,7 @@ import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite
 import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -368,6 +368,8 @@ export const MAX_RESTARTS = 3;
 // Les refus de suite d'un ok sans textes de PR, après quoi la QA ne repart plus d'elle-même (T-59).
 const QA_REFUSALS_MAX = 3;
 const QA_REFUSED = "[forge qa] refused event ";
+// Ce que dit le refus d'une ligne de vérification illisible (T-83) ; relu pour ne renvoyer qu'une fois les lignes d'un développeur.
+const FORM_REFUSED = "unreadable `V<n>:` lines: ";
 
 // Un tour fini sans rendre la mission (T-48) : la session est `done` (ou `idle`), la mission
 // encore tenue, aucune demande n'attend l'humain. Après UNRETURNED_GRACE_MS, forge tape une ligne
@@ -1541,8 +1543,14 @@ async function onQaDone(
   // reste en `qa` et la QA repasse ; la note dit ce qui manque.
   const pile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
   const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
-  if (missing.length > 0) {
-    const note = `[forge qa] refused event ${ev.id}: the QA said ok without the pull request text of ${missing.join(", ")}`;
+  // Une ligne `V<n>:` qui ne se lit pas et empêche une vérification exigée de compter revient à son auteur
+  // par le même refus, jamais à l'humain (T-83) : la QA repasse et écrit ses lignes, celles de l'équipe comprises.
+  const unread = qa.verdict === "ok" && missing.length === 0 ? await formReturn(tickets, ev, text) : [];
+  if (missing.length > 0 || unread.length > 0) {
+    const what = missing.length > 0 ? `the pull request text of ${missing.join(", ")}` : `readable \`V<n>:\` lines for ${unread.join(", ")}`;
+    const note = missing.length > 0
+      ? `[forge qa] refused event ${ev.id}: the QA said ok without the pull request text of ${missing.join(", ")}`
+      : `[forge qa] refused event ${ev.id}: ${FORM_REFUSED}${unread.join("; ")}; write one line per check you run: \`- V<n>: faite | <command> | <result> | <commit of 7 to 40 hex>\``;
     let { comments: seen } = await tickets.listComments({ ticket: ev.ticket });
     if (!seen.some((c) => c.text === note)) {
       await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
@@ -1558,7 +1566,7 @@ async function onQaDone(
     if (held) {
       const p: Problem = {
         ticket: ev.ticket, subtask: null, code: "qa-refused", retryAt: null,
-        text: `${ev.ticket}: the QA said ok without the pull request text of ${missing.join(", ")} ${count} times in a row; forge no longer restarts it: read the QA's last report in the ticket, then open ${ev.ticket} in forge and choose Retry what is stuck`,
+        text: `${ev.ticket}: the QA said ok without ${what} ${count} times in a row; forge no longer restarts it: read the QA's last report in the ticket, then open ${ev.ticket} in forge and choose Retry what is stuck`,
       };
       // Dit à chaque tour par la boucle des attentes (plus bas), celui-ci compris.
       refusals.set(`${ev.ticket} qa`, Number.POSITIVE_INFINITY);
@@ -1611,13 +1619,18 @@ async function onQaDone(
   } else {
     // Une vérification exigée de l'équipe ou de la QA que rien ne dit faite (#380) :
     // le ticket reste en `qa` et une demande attend l'humain, au lieu de human-review.
+    // Un `ko` retenu qui nomme ses défauts (le deuxième de suite) est lui-même la vérification qui échoue :
+    // il va à l'humain avec ses défauts, jamais en demande de dispense (T-83).
+    const failed = outcome === "held for the human" && allDefects(qa).length > 0;
     const missing = closedSinceVerdict((await tickets.listComments({ ticket: ev.ticket })).comments) ? [] : await missingOf(tickets, ev.ticket);
-    if (missing.length > 0) {
-      const request = checksRequestText(missing, await backOf(tickets, ev.ticket));
+    if (missing.length > 0 && !failed) {
+      const spec = (await tickets.readMission({ ticket: ev.ticket })).spec;
+      const unreadable = new Set(formIssues(spec, (await tickets.listComments({ ticket: ev.ticket })).comments, await tickets.listRequests({ ticket: ev.ticket }), await tickets.listRuns({ ticket: ev.ticket })).map((i) => i.id));
+      const request = checksRequestText(missing, await backOf(tickets, ev.ticket), unreadable);
       const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
       if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
-      const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
+      const notes = outcome === "held for the human" ? [heldNote(qa.verdict), ...(missing.length > 0 ? [`Required checks not proved (${missing.map((c) => c.id).join(", ")}): the QA's verdict is unfavourable, read its defects first.`] : [])] : [];
       await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
       entered = true;
     }
@@ -1669,6 +1682,20 @@ const heldNote = (verdict: string): string => `The QA found defects twice in a r
 async function backOf(tickets: Connector, ticket: string): Promise<{ ids: string[]; why: string } | null> {
   const spec = (await tickets.readMission({ ticket })).spec;
   return checksBack(spec, (await tickets.listComments({ ticket })).comments, await tickets.listRequests({ ticket }), await tickets.listRuns({ ticket }));
+}
+
+// Les lignes `V<n>:` illisibles qui empêchent une vérification exigée de compter, avec le compte rendu
+// de cette QA compris (pas encore écrit). Celles de la QA reviennent toujours ; celles d'un développeur
+// une seule fois par QA : après un refus de forme, une vérification que rien ne lit devient une demande.
+async function formReturn(tickets: Connector, ev: DoneEvent, text: string): Promise<string[]> {
+  const { comments } = await tickets.listComments({ ticket: ev.ticket });
+  if (verdictsOf(comments).some((v) => v.event === ev.id)) return [];
+  const spec = (await tickets.readMission({ ticket: ev.ticket })).spec;
+  const current = { id: "current", ticket: ev.ticket, author: ev.executor, kind: "qa-report", subtask: ev.subtask, at: new Date().toISOString(), text, gesture: null, by: null } as Comment;
+  const issues = formIssues(spec, [...comments, current], await tickets.listRequests({ ticket: ev.ticket }), await tickets.listRuns({ ticket: ev.ticket }));
+  const since = comments.findLastIndex((c) => c.kind === "qa-report");
+  const returned = comments.slice(since + 1).some((c) => c.text.startsWith(QA_REFUSED) && !c.text.startsWith(`${QA_REFUSED}${ev.id}:`) && c.text.includes(FORM_REFUSED));
+  return issues.filter((i) => i.comment === "current" || !returned).map((i) => `${i.id} (${i.reason})`);
 }
 
 // Les vérifications exigées de la spec que rien ne dit faites ni dispensées ;
