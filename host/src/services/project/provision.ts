@@ -39,8 +39,7 @@ import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
 import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
-import { pilotSocketPath } from "../../container-api/orchestrator-access.ts";
-import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, orchestratorSocketDir, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
+import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, orchestratorSocketDir, pilotSocketPath, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
