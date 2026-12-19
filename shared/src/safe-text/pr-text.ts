@@ -51,8 +51,9 @@ export const prLength = (s: string): number => [...s].length;
 // word eaten at the edge of a line or beside a single space ("see `x`." gives "see ."):
 // the instruction to the agents (agent-instructions.md) is the first defence, this is the net.
 // Two spaces after a final period and after the quote sign `>` at the start of a line are
-// a style, not a sign, and pass (T-97). One narrowness remains: "one.  `x` is bad", with the
-// word eaten right after a period, is accepted too. Any other double space between two
+// a style, not a sign, and pass (T-97). Two narrownesses remain: a word eaten right after a
+// period ("one.  `x` is bad", also after an abbreviation) or right after the quote sign
+// ("> `x` is bad") leaves the same two spaces as the style, and is accepted too. Any other double space between two
 // non-blank characters is still a sign, and so is a hole in a list.
 const EMPTY_ITEM = /^\s*(?:[-*+]|\d+[.)])\s*$/;
 // One pass, no nested quantifier: a long run of commas must not cost more than its length.
