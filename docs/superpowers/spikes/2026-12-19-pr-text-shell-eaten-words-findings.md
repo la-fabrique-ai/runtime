@@ -10,7 +10,7 @@ Cause confirmed: an unquoted heredoc around text that holds backticks. Not a def
 
 ## 2. How often, and which other files
 
-- The 30 writes of `prs.json` found in this host's transcripts (28 sessions): 27 use a quoted heredoc (`<<'EOF'` or `<<'PYEOF'`), 3 an unquoted one (`prs-10`, `-14`, `-24` in my scratch numbering). Only the T-78 one has backticks in its text, hence the only one that lost words. The habit is mostly right; the failure is occasional and silent.
+- The 30 writes of `prs.json` found in this host's transcripts (24 sessions): 27 use a quoted heredoc (`<<'EOF'` or `<<'PYEOF'`), 3 an unquoted one (`prs-10`, `-14`, `-24` in my scratch numbering). Only the T-78 one has backticks in its text, hence the only one that lost words. The habit is mostly right; the failure is occasional and silent.
 - Other files an agent hands to forge: `--report-file` (dev report, QA report `qa.md`), `qa.json`, `forge-team ask` / `no-object` (stdin), the Pilot's `write-mission`, `answer-request`, `comment`, `create-stack`, `create-fixes`, `create-ticket(s)`, `write-brief`, `propose-spec`, `propose-split` (stdin). The instructions show `<<'EOF'` for `answer-request` (`containers/common/skills/brief-change/SKILL.md:26`), `create-tickets` and `write-brief` (`import/SKILL.md:35,53`) and `ask`/`no-object` (`agent-instructions.md`), but **none says why** nor forbids the unquoted form; `qa/SKILL.md:32` (step 7) and `agent-instructions.md` say how to name the directory (`mktemp -d`), not how to write the files. Every one of these texts goes through the same shell risk; only the PR texts end up published under the human's name.
 - No other occurrence of lost words was looked for in other stored reports (the transcripts hold only the commands, not the stored result).
 
@@ -28,7 +28,7 @@ Detectors tried, on code-stripped text (fenced blocks including indented ones, i
 - two or more spaces between two non-space characters, outside table rows (`\S {2,}\S`).
 (`()` or "( or )" was tried and dropped: `exclusive()` appears in 19 real commit messages.)
 
-Corpus: **39** texts a QA deposited with a safe form in this host's transcripts (the texts of the PRs of this repository, 28 sessions; the editions the human made at `forge ship` are not in it), **1759** commit messages of `main` as a prose proxy, and the **3** T-78 texts as the shell left them (reproduced, §1).
+Corpus: **39** texts a QA deposited with a safe form in this host's transcripts (the texts of the PRs of this repository, 24 sessions; the editions the human made at `forge ship` are not in it), **1759** commit messages of `main` as a prose proxy, and the **3** T-78 texts as the shell left them (reproduced, §1).
 Results: 0 refused of the 39, 0 of the 1759 (after dropping `()`), 3 of the 3 T-78 texts (both "touched: , , ," and "an  session"). Synthetic: two-space ordered list (`1.  one`), a code block inside a list, a code span with two spaces, a table, a trailing hard break: accepted. Known false refusal: two spaces after a period ("Done.  Next."); the reason names the fragment and the agent rewrites. Not caught: a word eaten at the edge of a line or next to punctuation with a single space ("see `x`." gives "see ."), a text eaten whole.
 
 **Verdict: the host refusal holds** (the Pilot's default), no false refusal on the texts we have. It is cheap: one function in `shared/src/safe-text/pr-text.ts` (the host and `forge ship` both import that file), called from `parsePrTexts`. Limits to say: the corpus is the repository's own QA texts, small; GitHub's published texts could not be read. If the human wants zero risk of a false refusal, the same function can be called by `forge ship` as an announcement instead; it is the same code either way. A refusal only costs a rewrite at `done`; an announcement leaves the holes for the human to see in the preview only.
@@ -43,5 +43,5 @@ Stays outside: `forge-team` (kit in the container, imports nothing, may be older
 
 ## 6. What this changes for T-85.2 and T-85.3
 
-- T-85.2: `closedIssues` as in §3 (no `readings`, no decoding); `decodeBasicEntities` goes with `ship-texts.ts:… proposal` and the `ship.ts:300` comparison.
+- T-85.2: `closedIssues` as in §3 (no `readings`, no decoding); `decodeBasicEntities` goes with `ship-texts.ts:46` and the `ship.ts:300` comparison.
 - T-85.3: the guard in `shared/src/safe-text/pr-text.ts`, called in `parsePrTexts` (critical file `host/src/container-api/missions.ts`); test with the T-78.2 body as published ("Critical files touched: , , ,") refused, and a correct body of the same stack accepted; the instruction line in `agent-instructions.md` and `qa/SKILL.md` step 7 (the QA's `python3 - <<EOF` is the case to name: a quoted heredoc, or the Write tool, with `$dir` passed as an argument, not expanded inside the text).
