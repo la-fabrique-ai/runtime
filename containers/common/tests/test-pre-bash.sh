@@ -386,6 +386,11 @@ rf $RM_SANDBOX/outside"
   expect_block_in "$C" "x=\$'\\x72m'; \$x -r $RM_SANDBOX/outside"
   expect_allow_in "$C" "grep -rn 'a\\.b' src"
   expect_allow_in "$C" "FOO=1 ls -r src"
+  # Régression : un | échappé dans un motif de grep -r, une substitution, une affectation.
+  expect_allow_in "$C" 'grep -n "a\|b(" host/src -r | head'
+  expect_allow_in "$C" 'x=$(grep -r foo .)'
+  expect_allow_in "$C" 'FOO=1'
+  expect_block_in "$C" "x=rm; y=\$(\$x -rf $RM_SANDBOX/outside)"
   # Séparateur échappé, mot de commande derrière time/env/affectation (revue de sécurité).
   expect_block_in "$C" "rm a\\;b -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "rm a\\|b -rf $RM_SANDBOX/outside"

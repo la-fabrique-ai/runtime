@@ -316,8 +316,14 @@ while IFS= read -r SEGMENT; do
       break
     done
     set +f
+    # Un mot de commande n'est « illisible » que s'il peut se développer en autre chose
+    # (variable, substitution, accolades, motif, ~) : une parenthèse ou un guillemet resté
+    # d'un motif coupé par un séparateur échappé (grep "a\|b(" -r) ne lance rien. Une
+    # affectation `x=$(cmd …)` a pour mot de commande celui de la substitution.
+    FNORM="${FIRST//[\\\'\"]/}"
+    FNORM="${FNORM#[A-Za-z_]*=\$(}"
     if printf '%s\n' "$NORM" | grep -qE -- '-[A-Za-z]*[rR]|--r' \
-       && { ! [[ "$FIRST" =~ ^[A-Za-z0-9._/+@:,=-]+$ ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
+       && { [[ "$FNORM" == *['$`{}*?[]~']* ]] || printf '%s\n' "$SEGMENT" | grep -qE "[$][\"']"; }; then
       RM_TRIGGER=1
     fi
   fi
