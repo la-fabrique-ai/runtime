@@ -13,7 +13,8 @@ export type EffectivePriority = { priority: number; for: string | null };
 export type EffectivePriorities = {
   byId: Map<string, EffectivePriority>;
   // Les tickets pris dans une boucle d'attentes (refusée à la création, mais la base peut en tenir
-  // une) : le calcul s'arrête sur eux sans tourner, et l'orchestrateur le dit comme un problème.
+  // une) : le calcul ne tourne pas sans fin (tickets vus marqués) ; ses membres se donnent leur
+  // priorité entre eux, et l'orchestrateur le dit comme un problème.
   loops: string[][];
 };
 
