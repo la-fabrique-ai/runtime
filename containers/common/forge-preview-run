@@ -4,13 +4,19 @@
 # d'environnement des exécuteurs (`/home/aiuser/.config/forge/env`), s'il existe,
 # avec les règles de forge-agent (ni `source` ni `eval`, une valeur est du texte),
 # l'exporte, puis lance la ligne de la liste de lancement par /bin/sh.
-# Usage : forge-preview-run <ligne de commande>
-# Les variables FORGE_PREVIEW_URL_<port> viennent de l'hôte (incus exec --env),
-# jamais de ce fichier : FORGE_* y est refusé.
+# Usage : forge-preview-run [--env-stdin] <ligne de commande>
+# Avec --env-stdin, l'hôte envoie sur l'entrée standard les variables du dépôt et les
+# FORGE_PREVIEW_URL_<port>, une par ligne : `NOM base64(valeur)`. Jamais en argument ni en
+# `incus exec --env` : une valeur se lirait dans la liste des processus de l'hôte.
+# Ces variables ne viennent jamais du fichier d'environnement : FORGE_* y est refusé.
+# La ligne de commande lancée reçoit ensuite /dev/null en entrée, comme avant.
 set -e
 
 # FORGE_ENV_FILE n'est surchargé que par les tests.
 ENV_FILE="${FORGE_ENV_FILE:-/home/aiuser/.config/forge/env}"
+
+FROM_STDIN=0
+if [ "${1:-}" = "--env-stdin" ]; then FROM_STDIN=1; shift; fi
 
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
   echo "forge-preview-run: une ligne de commande." >&2
@@ -49,6 +55,22 @@ load_env() {
     export "$key=$value"
   done < "$ENV_FILE"
 }
+# Les variables de l'hôte, lues sur l'entrée standard : un nom valide, une valeur en base64 (une valeur peut porter
+# un saut de ligne). Une ligne mal formée arrête le lanceur sans la répéter.
+load_stdin() {
+  local n=0 key b64 value
+  while IFS=' ' read -r key b64 || [ -n "$key" ]; do
+    n=$((n + 1))
+    [ -n "$key" ] || continue
+    if ! [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      echo "forge-preview-run: entrée standard ligne $n : clé invalide." >&2; exit 1
+    fi
+    # Le `x` protège les sauts de ligne finaux, que $(…) retirerait.
+    value="$(printf '%s' "$b64" | base64 -d 2>/dev/null; printf x)" || { echo "forge-preview-run: entrée standard ligne $n : valeur illisible." >&2; exit 1; }
+    export "$key=${value%x}"
+  done
+}
+if [ "$FROM_STDIN" = 1 ]; then load_stdin; fi
 if [ -f "$ENV_FILE" ]; then load_env; fi
 
-exec /bin/sh -c "$1"
+exec /bin/sh -c "$1" </dev/null

@@ -377,10 +377,16 @@ async function play(seed: number, length: number, script?: Played[]): Promise<{ 
   const blocks = (tree: any, out: Record<string, unknown>[] = []) => { if (tree?.content?.mod === "console") out.push(tree.content.props); for (const one of tree?.children ?? []) blocks(one, out); return out; };
   let overlay: Record<string, unknown> | null = null;
   let closed = false;
+  const sent = new Map<string, string>();
   Object.assign(H, {
-    exec: async (_sh: string, args: string[]) => {
+    // The payload reaches the engine through a file, never the arguments (see tests/console-engine.test.ts).
+    appHome: () => "/app",
+    writeTextFile: async (path: string, text: string) => { sent.set(path, text); return null; },
+    exec: async (command: string, args: string[]) => {
+      if (command !== "sh") return { code: 0, stdout: "", stderr: "" };
       const action = args[1]!;
-      const payload = JSON.parse(args[2]!);
+      if (!args[2]!.startsWith("@")) throw new Error("the payload was put on the command line");
+      const payload = JSON.parse(sent.get(args[2]!.slice(1))!);
       if (trace) console.log(`    ${action} ${JSON.stringify(payload)}`);
       if (kindOf[action]) onWrite(action, payload);
       return { stdout: JSON.stringify(await engine(action, payload)) };

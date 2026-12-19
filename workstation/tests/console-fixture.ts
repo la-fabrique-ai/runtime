@@ -116,10 +116,11 @@ console.log("Briefs sent.");
     put(prefix + "status", { members: [{ name: "agent-control", kind: "control", present: true, mission: null, session: "idle" }], problems: null, tickets: null });
   }
   const action = (name: string, payload: object = { issueKey: "T-3" }) => new Promise<any>((resolve, reject) => {
-    execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name, JSON.stringify(payload)],
+    const child = execFile(process.execPath, [join(import.meta.dirname, "../console/engine/cli.ts"), name],
       { cwd: home, env: { FORGE_CONSOLE_HOME: home, XDG_CONFIG_HOME: path("config"), FORGE_HOME: home, PATH: path("bin") + ":/usr/bin:/bin" } }, (error, stdout) => {
         try { resolve(JSON.parse(stdout)); } catch (cause) { reject(error ?? cause); }
       });
+    child.stdin!.end(JSON.stringify(payload)); // the engine reads its payload on stdin, never a command line
   });
   const calls = (): Request[] =>
     existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];

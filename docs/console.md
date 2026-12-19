@@ -504,6 +504,11 @@ command targets the browser of the terminal tab it runs in.
 
 The screen calls the local engine through `engine.sh`. Their shared action
 and reply types live in [the engine contract](../workstation/console/engine/contract.ts).
+A request's payload (it can carry a preview's values) never travels on a command
+line, which any process of your machine reads: the engine that stays open takes it
+from a file of its private folder, and the one-by-one fallback
+(`engine.sh <action> @<file>`) from a file of that folder too, read once and removed
+(or from standard input when no file is named).
 The engine reaches a host only through the protocol
 (`docs/superpowers/specs/2026-12-06-host-rpc-design.md`): one request per
 call, `forge-host rpc` on the host over its SSH alias, through the same client as

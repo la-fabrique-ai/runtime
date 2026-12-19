@@ -35,5 +35,21 @@ if [ "$rc" -ne 3 ]; then
   FAIL=1
 fi
 
+# --env-stdin : les variables de l'hôte (NOM base64) arrivent sur l'entrée standard, un saut de ligne compris ; la ligne
+# lancée reçoit /dev/null (elle ne lit pas le reste) ; une clé invalide arrête le lanceur sans répéter la ligne.
+b64() { printf '%s' "$1" | base64 -w0; }
+out=$(printf 'A %s\nFORGE_PREVIEW_URL_3000 %s\n' "$(b64 $'x y\nz')" "$(b64 'http://127.0.0.1:1')" \
+  | FORGE_ENV_FILE="$TMP/absent" bash "$LAUNCHER" --env-stdin 'printf "%s|%s|" "$A" "$FORGE_PREVIEW_URL_3000"; cat | wc -c')
+if [ "$out" != $'x y\nz|http://127.0.0.1:1|0' ]; then
+  echo "FAIL: les variables de l'entrée standard ne passent pas (sortie='$out')"
+  FAIL=1
+fi
+rc=0
+out=$(printf 'BAD-NAME %s\n' "$(b64 secret-value)" | FORGE_ENV_FILE="$TMP/absent" bash "$LAUNCHER" --env-stdin "touch $TMP/ran3" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || [ -e "$TMP/ran3" ] || [[ "$out" == *secret-value* ]]; then
+  echo "FAIL: une clé invalide de l'entrée standard passe, ou la ligne est répétée (rc=$rc)"
+  FAIL=1
+fi
+
 [ "$FAIL" -eq 0 ] && echo "forge-preview-run: ok"
 exit "$FAIL"
