@@ -142,10 +142,13 @@ one of those places, it is said in the report and a human reviews it.
     there and never leaves it, and the host accepts from it only a closed form
     (codes, never a text it would show).
     The per-repository setting (`contributor` in the project) is written only by
-    `forge team contributor`, after the readiness check and with no human-delivered
-    ticket in `pr-review`; the project guide cannot set it, and removing the mode
-    erases the key (after asking, in `forge project app-remove`) while the
-    repositories go back to delivery by the human first.
+    `forge team contributor` and its protocol verb `contributor.set` (the same
+    code), after the readiness check, re-checked against the repository and its
+    base, and with no human-delivered ticket in `pr-review`; the project guide
+    cannot set it. Removing the mode (`contributor.remove`, or `forge project
+    app-remove`) asks first on the human's side, puts the repositories back to
+    delivery by the human, then erases the key. Those verbs are reached only
+    through the human's SSH channel, never by a container.
     *Held by:* `host/src/services/relay/`, `host/src/commands/team/relay-key.ts`,
     `host/src/commands/team/relay-ready.ts`, `host/src/commands/team/contributor.ts`, `shared/src/contributor/ready.ts` and
     `relay-ready-main.ts` (what runs in the relay container),
