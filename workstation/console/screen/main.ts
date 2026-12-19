@@ -10523,7 +10523,9 @@ export default class Console extends View {
     return h_flex().flex_none().items_center().gap(6)
       .when(this.priorityError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.priorityError)))
       .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
-      .children([0, 1, 2, 3, 4].map(chip));
+      .children([0, 1, 2, 3, 4].map(chip))
+      // T-79 : la distribution la traite avec la priorité d'un ticket qui l'attend ; la sienne ne change pas.
+      .when(issue.effectivePriority !== undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(`distribuée en P${issue.effectivePriority!.priority} pour ${issue.effectivePriority!.for}`)));
   }
 
   /**

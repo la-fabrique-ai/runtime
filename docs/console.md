@@ -366,7 +366,7 @@ the preceding verdict. A report awaiting a verdict is visible on its own.
 `–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
 `ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next
 hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
-changes, forge refuses and the console shows where to change it.
+changes, forge refuses and the console shows where to change it. When the hand-out takes the ticket with the priority of a ticket that waits for it, the header says so beside the buttons (`distribuée en P1 pour T-70`); the ticket's own priority, the one lit, does not change.
 
 **Decide the QA's follow-up proposal.** When the QA kept minor points out of the ticket, an open ticket in
 review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser**. When the proposal names a ticket (`addTo`), the first button says what happens instead, **Ajouter ces points à T-x · title**, and the block names the target by its title: no ticket is created. The

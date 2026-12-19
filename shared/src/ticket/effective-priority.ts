@@ -75,3 +75,25 @@ export function effectivePriorities(tickets: PriorityInput[]): EffectivePrioriti
   for (const t of tickets) if (live(t) && !state.has(t.id)) visit(t.id);
   return { byId: out, loops };
 }
+
+// L'affichage (T-79.3) : la priorité effective de chaque ticket d'une lecture du poste (`status`), calculée
+// par le même calcul que la distribution, sur ce que la lecture porte déjà (`priority`, `dependsOn`), sans
+// champ de protocole. Une lecture filtrée (ou un ticket seul) ne montre pas ceux qui l'attendent : la priorité
+// propre est alors ce qui s'affiche, jamais une priorité fausse. Rend seulement les tickets où elle diffère.
+export function shownEffective(
+  lines: { id: string; status: string; priority: number; dependsOn?: { id: string }[] }[],
+): Map<string, EffectivePriority> {
+  const { byId } = effectivePriorities(lines.map((t) => ({ id: t.id, status: t.status, priority: t.priority, dependsOn: (t.dependsOn ?? []).map((x) => x.id) })));
+  const own = new Map(lines.map((t) => [t.id, t.priority]));
+  return new Map([...byId].filter(([id, e]) => e.for !== null && e.priority !== own.get(id)));
+}
+
+// « P1 for T-70 » : ce qui s'ajoute à la priorité propre quand la priorité effective diffère ; `word` : « for » ou « pour ».
+export const effectiveNote = (e: EffectivePriority, word = "for"): string => `P${e.priority} ${word} ${e.for}`;
+
+// L'ordre de passage de la distribution, pour l'affichage : la priorité effective, puis le numéro (l'ordre du connecteur).
+export function handOutOrder<T extends { id: string; priority: number }>(lines: T[], effective: Map<string, EffectivePriority>): T[] {
+  const number = (t: { id: string }) => Number(t.id.replace(/\D+/g, "").replace(/^$/, "0"));
+  const key = (t: T) => urgency(effective.get(t.id)?.priority ?? t.priority);
+  return [...lines].sort((a, b) => key(a) - key(b) || number(a) - number(b));
+}

@@ -6,8 +6,9 @@ import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { followUpLines } from "../../../../shared/src/ticket/follow-up.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, readTickets, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
+import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
@@ -45,13 +46,16 @@ export async function cmdTicket(ctx: Context, id: string | undefined, opts: Read
       for (const l of p(text).replace(/\n$/, "").split("\n")) ctx.out(l);
       return 0;
     }
-    printTicket(ctx, reply);
+    // The effective priority (T-79) needs who waits for this ticket, which `ticket.read` does not say: the whole list does.
+    // A host that cannot say it, or a list that fails, leaves the own priority.
+    const effective = await readTickets(ctx, host, []).then(({ reply: list }) => shownEffective(list.tickets).get(id), () => undefined);
+    printTicket(ctx, reply, effective);
     return 0;
   });
 }
 
 // What `forge ticket <id>` prints of a ticket read whole; the loop of forge prints it the same way.
-export function printTicket(ctx: Context, reply: TicketWhole): void {
+export function printTicket(ctx: Context, reply: TicketWhole, effective?: EffectivePriority): void {
   const t = reply.ticket;
   const proofs = proofsLeft(reply.comments);
   const line: TicketLine = {
@@ -59,7 +63,7 @@ export function printTicket(ctx: Context, reply: TicketWhole): void {
     proofsLeft: proofs.length, waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
   };
   const w = waitsFor(line);
-  ctx.out(`${t.id} [${t.status}] P${t.priority} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+  ctx.out(`${t.id} [${t.status}] P${t.priority}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   const dep = dependsNote(reply, true);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);

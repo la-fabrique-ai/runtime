@@ -47,6 +47,8 @@ export interface IssueSummary extends OnHost {
   proofsLeft?: number;
   /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
   priority?: number;
+  /** The priority the hand-out gives it (T-79) when it differs from its own: that of a ticket that waits for it, `for` its key. Absent otherwise. */
+  effectivePriority?: { priority: number; for: string };
   /** Its rank in its tracker's backlog order, compared byte by byte, only between tickets of one host. */
   rank?: string;
   /** The tickets it waits for, each with its status as the list words it, and whether it is satisfied (`done`, merged). */
