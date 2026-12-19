@@ -18,6 +18,3 @@ merged pull request), notifications (need an account) and `GH-12` as an autolink
 | 3c | `https://github.com/o/r/compare/a...b` | **linked as a reference**, rendered `o/r@a...b` | not matched `:36` | **Bypass proven**. Refuse. |
 | 3d | `github.com/o/r/tree/…` without scheme | plain text | not matched | Harmless; refusing it too is accepted. |
 | 4 | `&#9;` `&#10;` | CommonMark: a tab and a line feed. Tried: both decoded; text after `&#9;` (`&#9;#1`) is read as a reference to this repository. | `decodeOne` `pr-text.ts:193` decodes only code points ≥ 0x20, so `Fixes&#9;#12` is not seen by `CLOSING` (`[ \t]+`, `:245`) | Decode 9 and 10 in `readings` (`:205-209`). Published text keeps them as `&amp;#9;` (neutralizer `:121`): only the second reading changes. |
-
-Security note (report only, never GitHub): only #2 and #3c let another
-repository's reference through today; #1 and #4 are announcement gaps.
