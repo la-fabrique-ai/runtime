@@ -6294,7 +6294,7 @@ test("a page that is not in front reads nothing of its own; the menu's list alon
 
 test("a ticket held back says by which tickets, with their subjects; only a ticket nothing holds stays « en file »", () => {
   const situationOf = rest.situationOf as (t: Record<string, unknown>, issues?: unknown[]) => { tone: string; text: string; blockedBy?: { key: string; title?: string }[] };
-  const list = [{ key: "T-1", host: "h", title: "Un​ titre" }, { key: "T-2", host: "h", title: "Deux" }, { key: "T-1", host: "other", title: "Autre" }];
+  const list = [{ key: "T-1", host: "h", title: "Un titre" }, { key: "T-2", host: "h", title: "Deux" }, { key: "T-1", host: "other", title: "Autre" }];
   const held = (dependsOn: { key: string; satisfied: boolean }[], retained = true) => ({ host: "h", phase: "dev", retained, dependsOn });
   // One waited ticket: its subject (cleaned), from the list of its own host.
   assert.deepEqual(situationOf(held([{ key: "T-1", satisfied: false }]), list).blockedBy, [{ key: "T-1", title: "Un titre" }]);

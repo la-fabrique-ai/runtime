@@ -347,6 +347,8 @@ Validation tab.
 
 On the page of a ticket that waits for another, the chip says `Part de T-3` (it starts from that ticket's branch, once that ticket has passed its QA) or `Attend T-3` (held back until the merge); its status is no longer `Retenu` when it starts from a branch. When the ticket it waits for is cancelled, the chip says `T-3 annulé : en attente de votre réponse`: the ticket stopped and asks you.
 
+A ticket held back by another is not shown as « en file » (that word is for a ticket nothing holds, which only waits for a free executor). Its pill, in the list and on the ticket's page, reads `Bloqué par T-3 · <subject>` (every unmet dependency is named, in order; the subject is taken from the list, and the number alone when the list no longer has it). The pill is a clickable badge: a click opens the ticket that holds it back (the first one named). The console reads nothing more for this: it uses `dependsOn` and `retained` from the ticket line.
+
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
 it corrects.

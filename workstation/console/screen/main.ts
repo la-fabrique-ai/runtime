@@ -3,7 +3,6 @@
 // docs/mockups/prepare-flow (states 01, 02, 08 to 13, 23 and 24), then after the
 // runtime's mockups (etats/04 to 08): Pilot talks with the operator in its own
 // terminal, and the orchestrator hands each sub-task to an executor.
-import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
@@ -1114,7 +1113,7 @@ export function agentName(container: string): string {
 
 /**
  * What holds a ticket back (T-76), from what the list already says (`dependsOn`, `retained`): the tickets it waits for that
- * are not satisfied, each with its subject taken from the tickets of the list (cleaned: another ticket wrote it), or by its
+ * are not satisfied, each with its subject taken from the tickets of the list (already cleaned by the engine: another ticket wrote it), or by its
  * number when the list lacks it (finished, cancelled). Empty when nothing holds it: it only waits for an executor.
  */
 export function blockersOf(t: { host?: string; phase?: string; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues: readonly { key: string; host?: string; title: string }[] = []): { key: string; title?: string }[] {
@@ -1122,7 +1121,7 @@ export function blockersOf(t: { host?: string; phase?: string; retained?: boolea
   const open = (t.dependsOn ?? []).filter((wait) => !wait.satisfied);
   if (t.retained !== true && open.length === 0) return [];
   return open.map((wait) => {
-    const title = stripHidden(issues.find((one) => one.key === wait.key && one.host === t.host)?.title ?? "").trim();
+    const title = (issues.find((one) => one.key === wait.key && one.host === t.host)?.title ?? "").trim();
     return title ? { key: wait.key, title } : { key: wait.key };
   });
 }

@@ -4,6 +4,7 @@
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
+import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
@@ -61,7 +62,8 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
 
 export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "proofsLeft" | "paused">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
-  return { key: line.id, title: line.title, status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+  // The title is cleaned here, where it enters the screen data: the screen is installed as one file and imports nothing of the repo.
+  return { key: line.id, title: stripHidden(line.title), status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
     // Who works on it and its sub-tasks, as forge says: absent from an older host.
     ...(Array.isArray(line.working) ? { working: line.working.map(({ subtask, executor, kind }) => ({ subtask, executor, kind })) } : {}),
     ...(line.subtasks ? { subtasks: { ready: line.subtasks.ready, inDev: line.subtasks.inDev, done: line.subtasks.done, cancelled: line.subtasks.cancelled } } : {}),
