@@ -1402,6 +1402,10 @@ test("a QA report refuses a pull request text a shell ate words from, and accept
   assert.throws(ok("Needs your attention\n\nCritical files touched: , , , : human review"), /qa\.prs\[0\]\.body has a hole.*quoted heredoc/);
   assert.throws(ok("Fixes an  session that never ends"), /qa\.prs\[0\]\.body has a hole/);
   assert.throws(ok("Files:\n- \n- a.ts"), /empty list item/);
+  // A long run of commas costs its length, not its square.
+  const t0 = Date.now();
+  assert.throws(ok(",".repeat(19_000) + "x"), /a hole/);
+  assert.ok(Date.now() - t0 < 2000);
   const right = "Critical files touched: `a.ts`, `b.ts`, `c.ts` : human review\n\n- an `error` session ends\n\n```\nx  =  1\n```\n\n1.  one";
   assert.equal(ok(right)().prs?.[0]?.body, right);
 });

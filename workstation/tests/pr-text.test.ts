@@ -95,6 +95,8 @@ test("the author line closes the body once, a redelivery does not double it, and
   const full = { title: "t", body: "x".repeat(PR_BODY_MAX) };
   assert.deepEqual(prTextProblems(full), []);
   assert.ok(withAuthorLine(full).body.length > PR_BODY_MAX);
+  // What ensurePr re-checks is the stored text, line included: the bound stays the agent's.
+  assert.deepEqual(prTextProblems(withAuthorLine(full)), []);
 });
 
 test("a closing keyword is announced as written, in the title or the body", () => {

@@ -52,7 +52,8 @@ export const prLength = (s: string): number => [...s].length;
 // the instruction to the agents (agent-instructions.md) is the first defence, this is the net.
 // Known false refusal: two spaces after a period; the reason names the fragment.
 const EMPTY_ITEM = /^\s*(?:[-*+]|\d+[.)])\s*$/;
-const HOLE_IN_LIST = /[:,]\s*(?:,\s*)+(?:[.;]|$)|[:,]\s+,/;
+// One pass, no nested quantifier: a long run of commas must not cost more than its length.
+const HOLE_IN_LIST = /[:,][ \t]*,/;
 const DOUBLE_SPACE = /\S {2,}\S/;
 
 export function eatenWordSign(text: string): string | null {
