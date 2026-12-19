@@ -10,8 +10,7 @@ Nothing is published on GitHub yet: no branch, no commit, no pull request
 (publishing comes in the next parts of the design).
 
 The word *relay* here is the **relay container**, a container of the host. It
-is not `forge-relay`, the second VM of the former contributor model, which goes
-away with that model.
+is not the second VM of the former contributor model, which no longer exists.
 
 ## What it is, and where the key lives
 

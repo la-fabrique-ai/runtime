@@ -193,7 +193,6 @@ code projects also have a short `CLAUDE.md` for agents.
 | [`containers/control/`](containers/control/README.md) | in `agent-control`: the orchestrator, the ticket base, the Pilot |
 | [`containers/executor/`](containers/executor/README.md) | in each executor: its instruction |
 | [`shared/`](shared/README.md) | everywhere: the contracts, the ticket vocabulary, safe text, the launcher |
-| [`contributor/`](contributor/README.md) | on the relay VM and the dev VM: the relay and its client, OpenTofu |
 
 The rules for the project's life. Where a test holds a rule, it is named; the
 others are checked in review.
@@ -221,20 +220,19 @@ others are checked in review.
    container, which has no `node_modules`, and what the control receives
    imports only what is copied. `containers/common/` imports nothing. The
    workstation's questions use `@clack/prompts`, which `workstation/` declares
-   and only `workstation/src/ui/clack-prompt.ts` imports. One exception:
-   `forge-host` loads the relay's command from `contributor/`. Held by
+   and only `workstation/src/ui/clack-prompt.ts` imports. Held by
    `tests/import-rule.test.ts`.
 7. **A folder is named by what it is for, not by its technique**:
    `container-api` and `workstation-api`, not `api` and `rpc`. The protocol
    may change; the folder stays. No test: checked in review.
-8. **A launcher is not copied.** `forge`, `forge-host` and `forge-relay` are
-   links to one script, `shared/launcher.sh`, which checks Node 24 and the
-   dependencies of the projects the program runs (`shared` for `forge-host`,
-   `shared` and `workstation` for `forge`, none for `forge-relay`), then runs
-   `src/<its own name>.ts`; a new program is a new link. Held by `shared/tests/test-forge-shim.sh` (the chains of the three
-   programs, with and without their dependencies) and by the Ansible unit
-   tests of the roles `forge_users` and `forge_relay` (a release's entry
-   points lead to the launcher).
+8. **A launcher is not copied.** `forge` and `forge-host` are links to one
+   script, `shared/launcher.sh`, which checks Node 24 and the dependencies of
+   the projects the program runs (`shared` for `forge-host`, `shared` and
+   `workstation` for `forge`), then runs `src/<its own name>.ts`; a new program
+   is a new link. Held by `shared/tests/test-forge-shim.sh` (the chains of the
+   two programs, with and without their dependencies) and by the Ansible unit
+   tests of the role `forge_users` (a release's entry points lead to the
+   launcher).
 9. **Files stay digestible.** A file that grows several commands or several
    subjects is cut. No line limit is enforced: checked in review.
 
@@ -262,17 +260,13 @@ the full list:
 Claude Code sessions in this repository follow `CLAUDE.md`, and the hook in
 `.claude/settings.json` applies to them.
 
-An agent can also develop Runtime on its own AWS VM, as a contributor: see
-[docs/contributor-model.md](docs/contributor-model.md).
-
-Its pull requests come from a bot's fork, through a relay that holds the bot's
-credentials. A pull request that changes the files below changes that
-boundary once merged and deployed, so they get extra scrutiny in review:
-`contributor/src/relay/`, `contributor/forge-relay`, `host/ansible/roles/forge_relay/`,
-`host/ansible/relay.yml`, `containers/common/pre-bash.sh`, `CLAUDE.md` and
-`.github/workflows/`. In the repository's settings, Actions, General, set
-"Require approval for all outside collaborators", so that every workflow run
-of such a pull request waits for the maintainer.
+An agent developing Runtime in a forge container follows the rules of
+[CLAUDE.md](CLAUDE.md): it commits on its branch and never pushes. A pull
+request that changes the files below changes a security boundary once merged
+and deployed, so they get extra scrutiny in review: `containers/common/pre-bash.sh`,
+`CLAUDE.md` and `.github/workflows/`. In the repository's settings, Actions,
+General, set "Require approval for all outside collaborators", so that every
+workflow run of such a pull request waits for the maintainer.
 
 ## License
 
