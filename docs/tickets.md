@@ -482,7 +482,7 @@ developer or of a QA repeats the lines that are theirs, one by one, in the form
 `- V1: faite | <command> | <result seen> | <short commit>`: without a command and
 a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly). A required check of the team or of the
 QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
-never a "not verified" line. A check left to the QA is not "not done" in a
+never a "not verified" line. A QA also writes one such line for each check of the team that it reruns on the top of the stack. The reading of these report lines forgives the form (`faite` or `done`, optional; backticks, bold, a bullet or none, text after the commit) and stays strict on the substance: a command, a result and a commit of 7 to 40 hexadecimal characters. A line that starts with `V<n>:` and does not read goes back to its author (the QA is refused and runs again), never to you; a check that failed is an unfavourable verdict, not a dispense request. A check left to the QA is not "not done" in a
 developer's report. The reading forgives what does not change the meaning: case, accents
 (`equipe`), bold (`**V1**`), `V1:` or `V1.`, parentheses for the brackets, a
 numbered bullet, a heading that goes on (`Vérifications exigées (par qui)`).
