@@ -12,7 +12,7 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
-import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import type { AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
@@ -189,6 +189,15 @@ class FakeHost implements HostApi {
     const out = this.replies.get(b.branch) ?? { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" };
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
+  }
+  // T-74.3 : ce que l'hôte répond à `align` (une erreur : un hôte qui ne le sait pas), et ce qu'on lui a présenté.
+  alignReply: AlignOutcome | HostError = { kind: "current" };
+  alignCalls: { repository: string; branches: { branch: string; pairs: [string, string][] }[] }[] = [];
+  async align(repository: string, branches: { branch: string; pairs: [string, string][] }[]): Promise<AlignOutcome> {
+    this.calls.push(`align ${repository} ${branches.map((b) => b.branch).join(" ")}`);
+    this.alignCalls.push({ repository, branches });
+    if (this.alignReply instanceof HostError) throw this.alignReply;
+    return this.alignReply;
   }
   stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
@@ -4379,4 +4388,59 @@ test("a loop of waits does not block the turn and is said as a problem", async (
   const r = await firstOf(tickets);
   assert.equal(r.assigned.length, 1);
   assert.ok(r.texts.some((x) => x.includes("loop") && x.includes("T-2") && x.includes("T-3")));
+});
+
+// T-74.3 : la correspondance que `forge ship` a donnée, gardée dans le ticket, est présentée à l'hôte au tour de l'orchestrateur.
+test("alignement : la liste d'un ticket livré est présentée à l'hôte ; réglée, elle n'est plus redemandée ; un hôte qui attend ou refuse", async () => {
+  const { alignListText } = await import("../../../shared/src/ticket/aligned.ts");
+  const { tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  const oid = (c: string) => c.repeat(40);
+  const list = { repository: "web", branch: "agent/T-1.1", pairs: [[oid("a"), oid("b")], [oid("c"), oid("d")]] as [string, string][] };
+  const give = (l: typeof list) => tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null, text: alignListText(l) });
+  const notes = async () => (await tickets.listComments({ ticket: "T-1" })).comments.map((c) => c.text.split("\n", 1)[0]);
+  await give(list);
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+
+  // Le miroir d'origine n'a pas encore le commit signé : rien n'est réglé, une seule ligne d'attente, à chaque tour la même demande.
+  host.alignReply = { kind: "refused", reason: "not-in-mirror", branch: "agent/T-1.1", detail: "bbbbbbbbbbbb is not in the origin mirror" };
+  await turn({ tickets, host, cursor });
+  await turn({ tickets, host, cursor });
+  assert.equal(host.alignCalls.length, 2);
+  assert.deepEqual(host.alignCalls[0], { repository: "web", branches: [{ branch: "agent/T-1.1", pairs: list.pairs }] });
+  assert.equal((await notes()).filter((n) => n.startsWith("[forge align] waiting:")).length, 1);
+  assert.ok(!(await notes()).some((n) => n.startsWith("[forge align] done")));
+
+  // L'hôte aligne : la liste est réglée, et plus jamais redemandée.
+  host.alignReply = { kind: "aligned", branches: [{ branch: "agent/T-1.1", oldTip: oid("c"), tip: oid("d") }] };
+  await turn({ tickets, host, cursor });
+  assert.equal((await notes()).filter((n) => n.startsWith("[forge align] done:")).length, 1);
+  const calls = host.alignCalls.length;
+  await turn({ tickets, host, cursor });
+  assert.equal(host.alignCalls.length, calls);
+
+  // Une nouvelle livraison donne une autre liste : redemandée. Un refus définitif la règle, avec sa raison, sans la redemander.
+  await give({ ...list, pairs: [[oid("e"), oid("f")]] });
+  host.alignReply = { kind: "refused", reason: "tree-differs", branch: "agent/T-1.1", detail: "pair 1 differs" };
+  await turn({ tickets, host, cursor });
+  assert.equal(host.alignCalls.length, calls + 1);
+  assert.ok((await notes()).some((n) => n.startsWith("[forge align] refused:")));
+  await turn({ tickets, host, cursor });
+  assert.equal(host.alignCalls.length, calls + 1);
+});
+
+test("alignement : un hôte qui ne sait pas aligner est un problème du tour, rien n'est réglé, et le tour continue", async () => {
+  const { alignListText } = await import("../../../shared/src/ticket/aligned.ts");
+  const { tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null,
+    text: alignListText({ repository: "web", branch: "agent/T-1.1", pairs: [["a".repeat(40), "b".repeat(40)]] }) });
+  const host = new FakeHost(["a"]);
+  host.alignReply = new HostError("hôte, align : align is not a verb of the control container");
+  const r = await turn({ tickets, host, cursor: memCursor() });
+  assert.ok(texts(r).some((t) => t.includes("align web")), texts(r).join("\n"));
+  assert.ok(!(await tickets.listComments({ ticket: "T-1" })).comments.some((c) => c.text.startsWith("[forge align] done")));
 });

@@ -565,6 +565,23 @@ test("team shipped runs the reserved channel's client as the orchestrator's user
   assert.ok(refused.err_lines.some((l) => l.includes("T-1 is dev: only a reviewed ticket is shipped")), refused.err_lines.join("\n"));
 });
 
+test("team shipped passes the alignments of a {prs, alignments} payload to the channel, and refuses any other shape before it", async () => {
+  const prs = [{ subtask: "T-1.1", url: "https://github.com/o/web/pull/1" }];
+  const alignments = [{ repository: "web", branch: "agent/T-1.1", pairs: [["a".repeat(40), "b".repeat(40)]] }];
+  const client = "/opt/forge/containers/control/src/human-client.ts";
+  const { ctx } = project(inControl(), [
+    { match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }, { match: client, stdout: '{"ok":true}\n' },
+  ]);
+  assert.equal(await cmdTeam(ctx, ["shipped", "T-1"], { stdin: async () => JSON.stringify({ prs, alignments }) }), 0);
+  const i = ctx.calls.findIndex((c) => c.includes(client));
+  assert.deepEqual(JSON.parse(ctx.execOptions[i]!.input!), { op: "shipped", id: "T-1", prs, alignments });
+  for (const bad of [{ prs, other: 1 }, { alignments }, "x"]) {
+    const refused = project(inControl(), [{ match: client, stdout: '{"ok":true}\n' }]).ctx;
+    await assert.rejects(cmdTeam(refused, ["shipped", "T-1"], { stdin: async () => JSON.stringify(bad) }), /reads a JSON array/);
+    assert.ok(!refused.calls.some((c) => c.includes(client)));
+  }
+});
+
 // ------------------------------------------- les commentaires des pairs, côté hôte (plan 3e, tâche 2)
 
 const ORCH_IDS: ExecRule[] = [{ match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }];

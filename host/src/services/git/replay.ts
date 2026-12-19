@@ -36,7 +36,7 @@ export const REPLAY_MAX_COMMITS = 100;
 const REPLAY_BUDGET_MS = 60_000;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const isSha = (s: string) => SHA.test(s) || SHA256.test(s);
+export const isSha = (s: string) => SHA.test(s) || SHA256.test(s);
 // La ligne d'identité d'un commit : `Nom <adresse> <secondes> <fuseau>`.
 const IDENT = /^([^<>\n]*) <([^<>\n]*)> (\d{1,12}) ([+-]\d{4})$/;
 
@@ -61,7 +61,7 @@ const UNSET = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTO
 const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
-function gitIn(ctx: Context, mirror: string) {
+export function gitIn(ctx: Context, mirror: string) {
   return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string> } = {}) =>
     ctx.exec(["git", `--git-dir=${mirror}`, ...CONFIG, ...args], {
       cwd: HOST_GIT_CWD, timeoutMs, env: { ...SAFE_ENV, ...extra.env }, unsetEnv: UNSET,
