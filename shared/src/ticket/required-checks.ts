@@ -48,7 +48,11 @@ const FAILURE = /\b(?:fail(?:ed|ing|ures?|s)?|errors?|ko|red|[ée]chou\w*|[ée]c
 const NO_FAILURE = /\b(?:0|no|zero|sans|aucune?)\s+(?:fail(?:ed|ing|ures?|s)?|errors?|[ée]checs?|[ée]chou\w*|rouges?)\b/gi;
 const FILLER = /^(?:faite|done)$/i;
 // Un mot d'état d'échec en tête de ligne : une ligne qui dit l'échec ne prouve rien (`V1: ko | npm test | abc1234`).
-const FAILED = /^(?:ko|fail(?:ed|ure)?|echec|échec|non\s+faite|not\s+done|pas\s+faite)$/i;
+const FAILED = /^(?:ko|fail(?:ed|ure)?|echec|échec)$/i;
+// Un mot d'état « jamais lancée » seul dans le champ d'état (le premier champ, accents et casse ignorés) : l'agent
+// dit qu'il n'a pas pu lancer la vérification. Ce n'est pas une faute de forme (rien ne revient à l'auteur) : la
+// ligne ne compte pas, et `notRunIn` en donne la raison. Le champ entier, jamais un mot libre du résultat (« 12 skipped »).
+const NOT_RUN = /^(?:not\s+run|skipped|n\/a|non\s+lancee|pas\s+lancee|non\s+faite|pas\s+faite|not\s+done)\s*[.!]?$/;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
@@ -115,13 +119,15 @@ export function requiredChecksIssues(spec: string | null): string[] {
 }
 
 // Une ligne de compte rendu lue : l'identifiant, ou ce qui l'empêche de compter.
-type DoneRead = { id: string; ok: true } | { id: string; ok: false; reason: string };
+type DoneRead = { id: string; ok: true } | { id: string; ok: false; reason: string } | { id: string; ok: false; notRun: string };
 function readDone(raw: string): DoneRead | null {
   const t = strip(raw);
   const start = DONE_START.exec(t);
   if (!start) return null;
   const id = start[1]!.toUpperCase();
   if (t.length > DONE_LINE_MAX) return { id, ok: false, reason: `the line is longer than ${DONE_LINE_MAX} characters: keep each check on one short line` };
+  const rest = t.slice(start[0].length).split("|").map((f) => f.trim());
+  if (NOT_RUN.test(fold(rest[0]!))) return { id, ok: false, notRun: rest.slice(1).filter((f) => !/^[0-9a-f]{7,40}$/i.test(f)).join(" | ") };
   const m = DONE_LINE.exec(t);
   if (m) {
     if (FILLER.test(m[3]!.trim()) || m[3]!.trim() === "") return { id, ok: false, reason: "no command" };
@@ -146,6 +152,17 @@ export function doneIn(report: string): Set<string> {
   return out;
 }
 
+// Les vérifications qu'un compte rendu dit non lancées (`not run`, `skipped`, `n/a`, `non faite`…), avec ce qu'il en dit :
+// pas une faute de forme, une vérification que l'agent n'a pas pu lancer.
+export function notRunIn(report: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of report.split(/\r?\n/)) {
+    const r = readDone(line.trim());
+    if (r && "notRun" in r && !out.has(r.id)) out.set(r.id, r.notRun);
+  }
+  return out;
+}
+
 // Les lignes qui commencent par `V<n>:` et ne se lisent pas : la ligne et la raison.
 // Un problème de forme revient à l'auteur du compte rendu, jamais à l'humain.
 export type DoneLineIssue = { id: string; line: string; reason: string };
@@ -153,7 +170,7 @@ export function doneLineIssues(report: string): DoneLineIssue[] {
   const out: DoneLineIssue[] = [];
   for (const line of report.split(/\r?\n/)) {
     const r = readDone(line.trim());
-    if (r && !r.ok) out.push({ id: r.id, line: line.trim(), reason: r.reason });
+    if (r && !r.ok && "reason" in r) out.push({ id: r.id, line: line.trim(), reason: r.reason });
   }
   return out;
 }
