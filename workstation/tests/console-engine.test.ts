@@ -850,3 +850,16 @@ test("the engine strips invisible and control characters from a ticket's title b
   const { issueOf } = await import("../console/engine/from-runtime.ts");
   assert.equal(issueOf({ id: "T-1", title: "Un​ ti‮tre\u0007", status: "in-dev", problems: [] } as any).title, "Un titre");
 });
+
+test("the proposal's addTo title reaches the screen without invisible characters, on one line, at most 40 long", async (t) => {
+  const r = runtime(t, ["forge-dev", "forge-local"]);
+  const bin = r.path("forge console");
+  renameSync(r.path("bin", "forge"), bin);
+  r.put("settings", { forge: bin });
+  const followUp = { comment: "c1", state: "pending", ticket: null, title: "Suite", why: "w", priority: null, addTo: "T-9", addToTitle: "Fix\u200B the\u202E\n list " + "x".repeat(60), points: [] };
+  r.put("forge-local/ticket-T-3", whole("human-review", { followUp }));
+  const { data } = await r.action("missions.show", { issueKey: "T-3", host: "forge-local" });
+  const title = data.followUp.addToTitle as string;
+  assert.ok(!/[\u200B\u202E\n]/.test(title), title);
+  assert.ok(title.startsWith("Fix the list x") && title.length <= 40, title);
+});

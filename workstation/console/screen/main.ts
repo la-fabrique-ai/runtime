@@ -6,7 +6,6 @@
 import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
-import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
 import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
@@ -10657,8 +10656,8 @@ export default class Console extends View {
       return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => act(cx));
     };
     const asking = this.refusingFollowUp === f.comment;
-    // The label comes from the agent's proposal: without its invisible characters, on one line.
-    const target = f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${stripHidden(f.addToTitle).replace(/\s+/g, " ").trim().slice(0, 40)}` : ""}`;
+    // addToTitle comes from the agent's proposal; the engine already cleaned it (from-runtime.ts).
+    const target = f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${f.addToTitle}` : ""}`;
     return [
       ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
       ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()

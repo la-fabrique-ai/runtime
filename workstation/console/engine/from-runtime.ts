@@ -7,6 +7,7 @@ import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
+import { stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
 import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
@@ -287,7 +288,8 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   }
   if (whole.followUp != null) {
     const f = whole.followUp;
-    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle ?? null, points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
+    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle == null ? null : stripHidden(f.addToTitle).replace(/\s+/g, " ").trim().slice(0, 40), // an agent's text: no invisible characters, one line, as the screen shows it (the screen file is installed alone and imports nothing outside its folder)
+       points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
   }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };

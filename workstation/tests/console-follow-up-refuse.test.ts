@@ -65,9 +65,3 @@ test("Refuser asks before refusing: the first press sends nothing, a no sends no
   press("follow-up-refuse-confirm");
   assert.deepEqual(decided.map((a) => a.slice(0, 4)), [["T-1", undefined, "c1", false]]);
 });
-
-test("the accept label drops the invisible characters of the proposal's ticket title", () => {
-  const { draw } = card("Fix\u200B the\u202E list");
-  const label = draw().find((d) => d.id === "follow-up-accept")!.label!;
-  assert.ok(!/[\u200B\u202E]/.test(label), label);
-});
