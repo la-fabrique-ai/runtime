@@ -422,6 +422,12 @@ rf $RM_SANDBOX/outside"
   expect_block_in "$C" "X=1 rm -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "git rm -rf $RM_SANDBOX/outside"
   expect_block_in "$C" "bash -c 'rm -rf \$HOME'"
+  # Une substitution sous un mot inerte lance quand même ce qu'elle contient.
+  expect_block_in "$C" "echo \$(rm -r $RM_SANDBOX/outside)"
+  expect_block_in "$C" "echo \`rm -r $RM_SANDBOX/outside\`"
+  expect_block_in "$C" "git commit -m \"\$(rm -r $RM_SANDBOX/outside)\""
+  expect_block_in "$C" "grep -r x <(rm -r $RM_SANDBOX/outside)"
+  expect_block_in "$C" "echo hi >(rm --recursive $RM_SANDBOX/outside)"
   expect_allow_in "$C" "FOO=1 ls -r src"
   # Un lien qui sort.
   expect_block_in "$C" "rm -rf $T/link-out"

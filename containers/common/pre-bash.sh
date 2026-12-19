@@ -336,6 +336,9 @@ while IFS= read -r SEGMENT; do
       case "$GSUB" in commit | log | show | diff | grep | tag | notes | add | status | branch) RM_INERT=1 ;; esac
       ;;
   esac
+  # Une substitution ou un remplacement de processus (`$(…)`, accents graves, `<(…)`, `>(…)`)
+  # lance ce qu'elle contient, quel que soit le mot de commande extérieur : plus d'inertie.
+  if printf '%s\n' "$SEGMENT" | grep -qE '[$]\(|`|[<>]\('; then RM_INERT=0; fi
   if printf '%s\n' "$NORM" | grep -qE "$RM_LEGACY_RE"; then
     RM_TRIGGER=1
   elif [ "$RM_INERT" = 0 ] && printf '%s\n' "$NORM" | grep -qE '(^|[^A-Za-z0-9_])rm([^A-Za-z0-9_]|$)' \
