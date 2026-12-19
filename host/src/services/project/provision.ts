@@ -1534,12 +1534,14 @@ async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, 
   setStep: (s: MigrationStep) => void): Promise<void> {
   const name = ORCHESTRATOR;
   const markdown = p.tickets.adapter === null;
-  const before = markdown ? baseFingerprint(ticketsBase(p)) : null;
   setStep("create");
   await createOrchestratorContainer(ctx, p, name);
   await mustSucceed("record the migration", configSet(ctx, name, MIGRATION_KEY, JSON.stringify(snapshot)));
   setStep("stop-old");
   await stopOrchestrator(ctx, CONTROL);
+  // L'empreinte se prend une fois l'ancien service arrêté : jusque-là il écrit encore (un statut, un commentaire,
+  // pendant la création du conteneur), et ces écritures ne sont pas un changement « pendant le déplacement ».
+  const before = markdown ? baseFingerprint(ticketsBase(p)) : null;
   setStep("move-base");
   for (const device of Object.keys(snapshot.devices)) {
     await mustSucceed(`unmount ${device} from ${CONTROL}`, ctx.exec(incus("config", "device", "remove", CONTROL, device)));

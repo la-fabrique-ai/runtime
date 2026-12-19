@@ -167,6 +167,20 @@ test("migration: a ticket rewritten while the base moves refuses the migration a
   assert.deepEqual(instance(fake, CONTROL)!.devices, before.devices);
 });
 
+test("migration: a ticket the old service writes while the container is created does not refuse the migration", async () => {
+  const { fake, ctx } = legacyHost();
+  // The old service still runs during the create step: it writes a ticket there.
+  const writing = {
+    ...ctx, exec: async (argv: string[], o?: Parameters<typeof ctx.exec>[1]) => {
+      if (argv.join(" ").includes("-c user.forge.role=orchestrator")) writeFileSync(join(BASE(), "T-2.md"), "# T-2\nwritten by the old service\n");
+      return ctx.exec(argv, o);
+    },
+  };
+  const result = await migrateOrchestrator(writing, cfg());
+  assert.equal(result.status, "migrated", JSON.stringify(result));
+  assert.equal(readFileSync(join(BASE(), "T-2.md"), "utf8"), "# T-2\nwritten by the old service\n");
+});
+
 test("migration: a base mounted in the control from another folder than project.tickets.base is refused before anything is created", async () => {
   const devices = LEGACY_DEVICES();
   devices.tickets.source = join(home, "elsewhere");
