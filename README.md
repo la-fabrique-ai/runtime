@@ -125,8 +125,7 @@ FORGE_INTEGRATION=1 pnpm run test:integration   # contre un vrai Incus jetable
 ```
 
 `host/ansible/tests/vm-test.sh` provisionne une machine neuve et la vérifie (voir
-[host/ansible/README.md](host/ansible/README.md)). Un agent peut aussi développer Runtime
-sur sa propre VM, comme [contributeur](docs/contributor-model.md). Les
+[host/ansible/README.md](host/ansible/README.md)). Les
 conceptions et les plans sont dans `docs/superpowers/`.
 
 ## Licence

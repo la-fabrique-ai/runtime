@@ -121,8 +121,7 @@ FORGE_INTEGRATION=1 pnpm run test:integration   # against a real, throwaway Incu
 ```
 
 `host/ansible/tests/vm-test.sh` provisions a fresh machine and verifies it (see
-[host/ansible/README.md](host/ansible/README.md)). An agent can also develop Runtime
-on its own VM, as a [contributor](docs/contributor-model.md). Designs and
+[host/ansible/README.md](host/ansible/README.md)). Designs and
 plans live in `docs/superpowers/`.
 
 ## License

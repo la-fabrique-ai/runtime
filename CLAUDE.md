@@ -13,12 +13,11 @@ Le dépôt est coupé en projets, un dossier par endroit où le code tourne (des
 - [`host/`](host/README.md) : Ansible (`host/ansible/` : playbooks, rôles, tests, template Lima dans `host/ansible/lima/`) et le programme `forge-host`, avec les deux API de l'hôte (`container-api/`, `workstation-api/`).
 - [`containers/common/`](containers/common/README.md) : ce que forge pousse dans chaque container (`forge-agent`, `forge-team`, les consignes `agent-instructions.md`, le kit de référence, les réglages) ; [`containers/control/`](containers/control/README.md) : l'orchestrateur, la base des tickets, le prompt du Pilote ; [`containers/executor/`](containers/executor/README.md) : le prompt de l'exécuteur.
 - [`shared/`](shared/README.md) : ce que plusieurs projets lisent (les contrats, le vocabulaire d'un ticket, le texte sûr) et le lanceur `shared/launcher.sh`.
-- [`contributor/`](contributor/README.md) : le relais (`forge-relay`), le client `forge relay` de la VM de dev et l'OpenTofu des VM cloud (`contributor/infra/aws`).
 - `tests/` à la racine : ce qui vérifie deux côtés ensemble, l'intégration (`tests/integration/`) et la trousse de test de tous les projets (`tests/lib/`). Les autres tests suivent leur code dans `<projet>/tests/`.
 - Specs, plans et spikes dans `docs/superpowers/` ; documentation utilisateur dans `README.md` et `README.en.md`, les pages de `docs/` (`install.md`, `project.md`, `briefs.md`, `tickets.md`, `commands.md`, `executors.md`, `updating.md`, `troubleshooting.md`, `reading.md`, `connector.md`, `preview.md`) et `host/ansible/README.md`.
 
 Les règles de la carte :
-- **Les imports** : un projet n'importe que lui-même et `shared/` ; `shared/` n'importe que `node:*` et zod, zod seulement sous `shared/src/workstation-api/` (le reste est copié dans le contrôle, sans `node_modules`) ; `containers/common/` n'importe rien. Une exception : `forge-host` charge la commande du relais (`contributor/src/commands/relay.ts`). `tests/import-rule.test.ts` le vérifie.
+- **Les imports** : un projet n'importe que lui-même et `shared/` ; `shared/` n'importe que `node:*` et zod, zod seulement sous `shared/src/workstation-api/` (le reste est copié dans le contrôle, sans `node_modules`) ; `containers/common/` n'importe rien. `tests/import-rule.test.ts` le vérifie.
 - **Un CLI** : une entrée, puis `commands/`, un fichier par sous-commande dans un dossier par sujet ; ce que les commandes partagent est dans `services/`, un dossier par ce à quoi elles parlent.
 - **Les fichiers critiques** (listés dans le README de chaque projet) tiennent une frontière de sécurité : un changement de l'un d'eux se dit dans le compte rendu et demande une revue humaine.
 
@@ -142,7 +141,7 @@ Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone
 - **Auth** : une clé SSH (une clé matérielle par exemple), transmise à l'hôte par l'agent SSH ; aucune credential GitHub dans les containers (l'hôte clone et fetch avec l'agent SSH transmis). Le token Claude (`claude setup-token`) vit sur l'hôte et dans chaque container, un fichier de mode 600 que le lanceur `forge-agent` exporte au seul processus de l'agent
 
 ## Ce que tu peux faire
-- Modifier le code des projets (`workstation/`, `host/src/`, `shared/`, `containers/control/`, `contributor/`) et leurs tests, dans la règle des imports
+- Modifier le code des projets (`workstation/`, `host/src/`, `shared/`, `containers/control/`) et leurs tests, dans la règle des imports
 - Mettre à jour les consignes `containers/common/agent-instructions.md`, les prompts des rôles et les fichiers de `containers/common/`
 - Modifier les playbooks, rôles, tests et le template Lima de `host/ansible/`
 - Mettre à jour `README.md`, `README.en.md`, les `README.md` et `CLAUDE.md` des projets, `host/ansible/README.md` et `docs/`
