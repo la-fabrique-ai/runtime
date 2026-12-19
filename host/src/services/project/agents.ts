@@ -111,7 +111,7 @@ export function resolveProfile(s: AgentSettings, role: Role, ticket: string | nu
 }
 
 // Un rebase ou un correctif est du développement.
-export const roleOfMission = (kind: "dev" | "rebase" | "qa"): TicketRole => (kind === "qa" ? "qa" : "dev");
+export const roleOfMission = (kind: "dev" | "rebase" | "qa" | "recheck"): TicketRole => (kind === "qa" || kind === "recheck" ? "qa" : "dev");
 
 // `profile` null : retire la surcharge d'un ticket, ou rend un rôle à Claude Code.
 export function applyChange(s: AgentSettings, target: Target, profile: AgentProfile | null): AgentSettings {
