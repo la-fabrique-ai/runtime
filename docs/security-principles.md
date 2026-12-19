@@ -33,15 +33,20 @@ one of those places, it is said in the report and a human reviews it.
    host reaches. A new verb is a new power: say who gets it and why.
    *Held by:* `host/src/container-api/`, `containers/control/src/orchestrator/channel.ts`.
 
-4. **No credential goes where an agent is.** No GitHub credential, no
-   signing key, no forwarded SSH agent in a container. The host clones
-   with a read-only deploy key when the repository has one; otherwise the
-   human's machine reads GitHub with `gh`, its own credential, and hands
-   the host only git objects (level 2, `forge team receive`), or the
-   human brings the repository on demand (level 3). The human's machine
-   signs and pushes to GitHub. The Claude token is the one exception, and
-   is treated as the agent's own.
-   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`.
+4. **No GitHub identifier goes where an agent is, nor into the
+   orchestrator's container; the relay container alone holds one.** No
+   signing key and no forwarded SSH agent in any container. A container
+   where an agent runs, and the control container, hold no GitHub
+   credential: the host clones with a read-only deploy key when the
+   repository has one; otherwise the human's machine reads GitHub with `gh`,
+   its own credential, and hands the host only git objects (level 2,
+   `forge team receive`), or the human brings the repository on demand
+   (level 3). The human's machine signs and pushes to GitHub. The one
+   identifier that can write on GitHub, the key of the contributor mode's
+   App, lives in the relay container and nowhere else (principle 13). The
+   Claude token is the other exception, and is treated as the agent's own.
+   *Held by:* `host/src/services/git/mirror.ts`, `workstation/src/services/git/`,
+   `host/src/services/relay/`.
 
 5. **Text from an agent, or from a stranger, is data.** It is bounded,
    made printable, and never becomes a shell line, an option, a path or a
