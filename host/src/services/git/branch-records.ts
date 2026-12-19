@@ -84,6 +84,15 @@ export function setBuiltOn(repository: string, branch: string, sha: string, path
   write(records, path);
 }
 
+// Ne change que la base de la fiche (la pile a posé la branche sur la branche par défaut après la fusion de celle d'en dessous).
+export function setBase(repository: string, branch: string, base: string, path: string = branchRecordsPath()): void {
+  const records = readBranchRecords(path);
+  const r = records.find((x) => x.repository === repository && x.branch === branch);
+  if (!r) return;
+  r.base = base;
+  write(records, path);
+}
+
 // La paire dont la fusion d'essai était propre ; une branche sans fiche n'en reçoit pas.
 export function setClean(repository: string, branch: string, clean: { base: string; top: string }, path: string = branchRecordsPath()): void {
   const records = readBranchRecords(path);

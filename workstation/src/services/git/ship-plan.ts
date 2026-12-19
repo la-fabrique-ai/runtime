@@ -124,7 +124,12 @@ export async function planTask(
     if (trailer.trim() !== spec.ticket) return false;
     return (await git("diff-tree", "--no-commit-id", "--name-only", "-r", c)) === spec.path;
   };
-  if (shipped && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase)) {
+  // The ancestry first: a branch that holds GitHub's own (the team aligned on the signed commits, then grew)
+  // was not rewritten, whatever moved under it; the comparison of changes below stays for the rest (a branch
+  // replaced since its delivery, a team that was not aligned). A branch below that changes this ship still
+  // makes this one a rewrite.
+  const grew = shipped && !below?.changes && await isAncestor(own, tip);
+  if (shipped && !grew && await needsRewrite(git, exists, { tip, own, limit, base, prBase, last, below }, isAncestor, forgeOwn, mergeBase)) {
     // Every own commit of the task, onto the branch below as this ship leaves
     // it (the bottom: onto the merge base of its base and its tip).
     const list = await git("rev-list", "--reverse", tip, `^${limit}`);
@@ -257,7 +262,12 @@ export async function notShipped(
   const upstream = (await refExists(ctx, root, own)) ? own : githubRef(prBaseFor(base, below));
   const limit = limitRef(remote, base);
   if (!(await refExists(ctx, root, upstream)) || !(await refExists(ctx, root, limit))) return null;
-  const r = await ctx.exec(["git", "cherry", upstream, agentRef(remote, task), limit], { cwd: root });
+  // Merged is read from the ancestry first: the tip of the team's branch is in the branch its PR went into.
+  const prBase = githubRef(prBaseFor(base, below));
+  const tip = agentRef(remote, task);
+  if ((await refExists(ctx, root, prBase)) &&
+    (await ctx.exec(["git", "merge-base", "--is-ancestor", tip, prBase], { cwd: root })).code === 0) return 0;
+  const r = await ctx.exec(["git", "cherry", upstream, tip, limit], { cwd: root });
   return r.code === 0 ? r.stdout.split("\n").filter((l) => l.startsWith("+ ")).length : null;
 }
 

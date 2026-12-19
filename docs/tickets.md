@@ -875,9 +875,26 @@ case.
   ticket that starts from it stops and says so. `undepend` does not help: the
   channel refuses it on a started ticket. Reopen the pull request, or cancel the
   ticket and create it again on the default branch.
+  **A merge is read from the ancestry first.** A branch whose tip is in its
+  base (the default branch) is merged: the program replaces nothing, no agent is
+  asked for, and the sub-task is closed without object, or, with a pull request,
+  waits for `forge sync` to note the merge. A replacement never plays again a
+  commit the base already holds under the same id, so the rest of a stack whose
+  bottom was merged by a merge commit is put on the default branch without a
+  conflict with the commits just merged. The comparison of changes stays as the
+  fallback: a squash merge, a branch replaced since its delivery, a team that was
+  not aligned (a repository whose mirror does not carry the signed branches).
+  The signature header `forge ship` wrote is dropped when a signed branch is
+  replayed: the replayed commit is unsigned, and `forge ship` signs it again.
   **The host decides for itself.** It refuses to replace a branch an executor
   holds, and a branch onto a base other than the one its record notes, whatever
-  the orchestrator asked (an unreadable mission key on an executor refuses too). A merge attribute an agent wrote (`.gitattributes`,
+  the orchestrator asked (an unreadable mission key on an executor refuses too).
+  One base change is accepted, on proof: the record notes the branch below, the
+  stack now puts the branch on `origin/<default>`, and the commit the record says
+  the branch stood on is an ancestor of that branch in the origin mirror (the
+  branch below is merged by ancestry); the record then follows the stack. A
+  squash merge has no such link: the refusal stands and the branch goes to an
+  agent. A merge attribute an agent wrote (`.gitattributes`,
   `merge=union`) never resolves a conflict: the program reads none, so a
   conflict stays a conflict and goes to an agent. The fetch of the base is
   bounded (30 s) and its failure says so; the branch then goes to an agent like
