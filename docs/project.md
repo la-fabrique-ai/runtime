@@ -768,9 +768,9 @@ before the old one goes, and carries the key and the App's id across in memory: 
 the old container back as it was. The proxy's relay port (3129) is open to the relay's own fixed address and to
 no other container.
 
-Removing when the relay container is stopped: forge starts it, then every repository goes back to delivery by
-you first, and the key is erased last. If the erase then fails, the repositories are already back (a repository
-never stays in contributor mode without a key), and running the removal again erases the key.
+Removing when the relay container is stopped: every repository goes back to delivery by you first (a repository
+never stays in contributor mode without a key), then forge starts the relay and erases the key. If the start or
+the erase fails, the repositories are already back and the key stays; run the removal again.
 
 ### The working clone
 

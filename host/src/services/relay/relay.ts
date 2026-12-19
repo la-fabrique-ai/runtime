@@ -130,7 +130,7 @@ export async function convergeRelay(
       await create(ctx, plan, carried, false);
     } catch (e) {
       // The new one failed: it goes, the old one (and its key) comes back as it was.
-      await deleteInstance(ctx, name);
+      await mustSucceed(`delete the incomplete ${name}`, deleteInstance(ctx, name));
       await mustSucceed(`put ${aside} back as ${name}`, ctx.exec(incus("rename", aside, name)));
       await mustSucceed(`start ${name}`, startInstance(ctx, name));
       if (!(e instanceof ForgeError)) throw e;
@@ -162,7 +162,7 @@ export async function requireRelay(ctx: Context): Promise<string> {
     await requireStrictIncus(ctx);
   } catch (e) {
     throw new ForgeError(`contributor mode needs forge-proxy, and this host cannot run it: ${(e as Error).message} ` +
-      "There is no open-egress fallback for the relay container: update Incus, then run forge setup.");
+      "There is no open-egress fallback for the relay container: update Incus, then run forge-host setup --relay.");
   }
   const instances = await listInstances(ctx);
   const proxy = instances.find((i) => i.name === proxyInstance());
