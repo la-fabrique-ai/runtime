@@ -124,8 +124,11 @@ function parseSynced(r: Obj): BriefSynced {
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
 export class HostError extends Error {}
-// Une requête restée sans réponse dans son délai : l'hôte a pu l'appliquer.
-export class HostTimeout extends HostError {}
+// Une requête dont la réponse ne s'est pas lue (délai, connexion fermée, ligne illisible ou invalide) :
+// l'hôte a pu l'appliquer. Un refus de l'hôte est une réponse, et n'en est pas une.
+export class HostLost extends HostError {}
+// Une requête restée sans réponse dans son délai.
+export class HostTimeout extends HostLost {}
 
 // `paused` : un exécuteur que l'humain a mis en pause (forge team pause) ; il garde sa mission.
 const SESSIONS: readonly string[] = ["none", "idle", "working", "done", "blocked", "exited", "lost", "unknown", "paused", "error"];
@@ -334,7 +337,7 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
       if (err) reject(err);
       else resolve(value as Obj);
     };
-    const fail = (why: string): void => finish(new HostError(`hôte, ${op} : ${why}`));
+    const fail = (why: string, replied = false): void => finish(new (replied ? HostError : HostLost)(`hôte, ${op} : ${why}`));
     const timer = setTimeout(() => {
       if (!done) finish(new HostTimeout(`hôte, ${op} : délai de ${timeoutMs} ms dépassé`));
     }, timeoutMs);
@@ -353,7 +356,7 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
         return fail("réponse illisible");
       }
       if (!isObj(parsed) || typeof parsed.ok !== "boolean") return fail("réponse invalide");
-      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message");
+      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message", true);
       finish(null, parsed);
     });
     socket.on("error", (e) => fail(e.message));
@@ -384,7 +387,8 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     try {
       return pick(reply);
     } catch (e) {
-      throw new HostError(`hôte, ${String(request.op)} : ${(e as Error).message}`);
+      // Une réponse ok que la forme refuse : l'hôte a agi, le résultat est perdu.
+      throw new HostLost(`hôte, ${String(request.op)} : ${(e as Error).message}`);
     }
   };
   return {

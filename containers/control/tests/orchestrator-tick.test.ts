@@ -10,7 +10,7 @@ import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import { mergedText } from "../../../shared/src/ticket/merged.ts";
 import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
-import { HostError, HostTimeout } from "../src/orchestrator/host-client.ts";
+import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
@@ -2088,6 +2088,69 @@ test("a second lost replacement on the same branch and base leaves a new mark, a
   await turn({ tickets, host, cursor });
   assert.equal(lost(), asked);
   assert.equal((await replayNotes(tickets)).length, 4);
+});
+
+test("any lost answer leaves the mark, not only a timeout; a refusal of the host is an answer and leaves none", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostLost("hôte, replace : connexion fermée sans réponse");
+  await turn({ tickets, host, cursor });
+  assert.equal((await replayNotes(tickets)).length, 1);
+  assert.deepEqual(missionKinds(host), []);
+
+  const other = await finished("qa");
+  other.host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  other.host.failReplace = new HostError("hôte, replace : refused");
+  await turn({ tickets: other.tickets, host: other.host, cursor: other.cursor });
+  assert.equal((await replayNotes(other.tickets)).length, 0);
+});
+
+test("a resumed replacement that goes to an agent keeps the QA from starting in that turn", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await turn({ tickets, host, cursor });
+  // The stack reads current, the resume asks the host again, which now needs an agent.
+  host.failReplace = null;
+  host.stackStates.clear();
+  host.replies.set("agent/T-2.1", { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(missionKinds(host).filter(([k]) => k === "qa"), []);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+});
+
+test("the loss marks of a ticket are read once per control process, and again after a lost answer", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  const settled = new Set<string>();
+  await turn({ tickets, host, cursor, settled });
+  assert.ok(settled.has("T-2"));
+  // The QA is held now: a lost answer on a later stale stack takes the ticket out of the set.
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.failReplace = new HostTimeout("hôte, replace : délai de 30000 ms dépassé");
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  host.executors[0]!.mission = null;
+  await turn({ tickets, host, cursor, settled });
+  assert.ok(!settled.has("T-2"));
+  host.failReplace = null;
+  host.stackStates.clear();
+  host.replies.set("agent/T-2.1", { kind: "current", onto: "a".repeat(40) });
+  await turn({ tickets, host, cursor, settled });
+  assert.ok(settled.has("T-2"));
+  assert.equal((await replayNotes(tickets)).filter((c) => c.text.includes("already stands")).length, 1);
+});
+
+test("a note is written once by its first line, even when the note has several lines, and per sub-task", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts\nwith 0123456789ab" });
+  await turn({ tickets, host, cursor });
+  assert.equal((await rebaseNotes(tickets)).length, 1);
+  // The same refusal comes back for the same sub-task: no second note.
+  await tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  host.executors[0]!.mission = null;
+  await turn({ tickets, host, cursor });
+  assert.equal((await rebaseNotes(tickets)).length, 1);
 });
 
 test("a branch already on its base is current: one note each, no mission, and the QA starts", async () => {
