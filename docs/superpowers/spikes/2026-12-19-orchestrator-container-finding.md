@@ -41,7 +41,7 @@ listen=unix:<host path> connect=unix:<container path> uid=<n> gid=<n> mode=0600`
   `0:0 644` (tried). `mode=0600` and the owner are mandatory, unlike what the
   Pilot's text suggests by saying the pattern is `api.sock`'s.
 - **`uid` and `gid` mean host ids in `bind=host`**, container ids in
-  `bind=instance` (`access.ts:38-40` gives 1001 / 1002 inside the container).
+  `bind=instance` (`access.ts:29-30` gives 1001 / 1002 inside the container).
   For the human's socket they must be the forge user's real ids
   (`process.getuid()`, as `apiRuntimeDir()` does,
   `host/src/services/config/paths.ts:98`), never a constant. With them set:
@@ -124,7 +124,7 @@ The proxy adds about **0.35 to 1.1 ms** a request and about 2 ms for a
 brief's figure, not measured again here). The cost of the link is gone; what
 is left of the 300 ms budget is the orchestrator's own reading and the SSH hop.
 The proxy does no size limit and no timeout of its own: both stay the host
-client's job (sub-task 3). Note that `human-client.ts` bounds its input
+client's job (sub-task 3). Note that `containers/control/src/human-client.ts` bounds its input
 (`INPUT_MAX`, `:12`) and its time (`TIMEOUT_MS`, `:11`) but not the reply.
 
 ## 2. What the extra container costs in memory
@@ -206,7 +206,7 @@ Facts the order rests on:
   the base is possible and wrong. Stop the old one before the new one starts.
 - What moves with the orchestrator, not only the base: the `briefs-orch`
   read-only device, `orch-state` (`provision.ts:1249`), the `forge-api`
-  device (its owner `ORCH_SOCKET`, `access.ts:38-40`), the code and the unit
+  device (its owner `ORCH_SOCKET`, `access.ts:30`), the code and the unit
   under `/opt/forge` and `/etc/systemd/system`, the adapter file and its
   credential (`provision.ts:198-213`), the Studio credential (`:176-193`). The
   last four are **pushed from the host** (nothing needs copying from the old
@@ -224,7 +224,7 @@ state (which container holds which device), so a converge that was cut resumes:
 
 1. **Look, change nothing.** Refuse when the base is mounted in both
    containers (as `ensureOrchestratorState` does for the state,
-   `provision.ts:1238`). Nothing to undo.
+   `provision.ts:1240-1243`). Nothing to undo.
 2. **Make the socket folder** (on disk, `0700`, forge's). *Back: remove it
    (empty).*
 3. **Create `agent-orchestrator`**, running, **without** the base, without
@@ -299,8 +299,8 @@ What the Pilot's text got wrong here:
    must be on disk, outside any mounted folder, and outside `/run/user`
    (sections 1 and 4); otherwise the container does not start after a reboot.
 2. **The new container's image.** The text does not say. `agent-base` has Claude,
-   the agent tools and rootless Docker, which the brief says the container must
-   not have; `images:ubuntu/…` has no Node and the relay's trick (no package)
+   the agent tools (and rootless Docker, my inference), which the spec says the
+   container must not have; `images:ubuntu/…` has no Node and the relay's trick (no package)
    does not work for it; `forge update` cannot build an image. **Open question
    for sub-task 2, with a recommendation**: launch from `agent-base` (already
    there, has Node, `setfacl`, `forge-orch`), push no token, no agent files, no
@@ -316,7 +316,7 @@ What the Pilot's text got wrong here:
    (`listeners()`, `server.ts:63-68`; `projectMembers`, `project.ts:34`). It
    moves to the new container, so the host API must serve that member's socket
    for the new container; the memory rule (`team-memory.ts`) and
-   `reads.ts:133` know two kinds of member only.
+   `host/src/workstation-api/reads.ts:133` know two kinds of member only.
 5. **"Le dossier de l'hôte déjà monté change de conteneur"**: the base is one of
    four devices and four files that move (section 4).
 6. **The new container's network.** The relay's container reaches GitHub only;
