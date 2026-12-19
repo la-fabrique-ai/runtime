@@ -16,6 +16,11 @@ export const PROFILE = "agent-forge";
 export const PROXY_INSTANCE = "forge-proxy";
 export const PROXY_PROFILE = "forge-proxy";
 export const PROXY_PORT = 3128;
+// The relay container (contributor mode, design 4.2 as amended by the maintainer): the only place
+// that holds the GitHub App's key. It reaches the proxy on its own port, never on PROXY_PORT.
+export const RELAY_INSTANCE = "forge-relay";
+export const RELAY_PROFILE = "forge-relay";
+export const RELAY_PORT = 3129;
 // VM executors (#347, spec 5.4): their profile, their ACL, and the TCP port of
 // the host's API on the bridge, the one port of the host their ACL lets through.
 export const VM_PROFILE = "agent-forge-vm";
@@ -197,18 +202,23 @@ export function proxyInstance(project: string = forgeProject()): string {
   return project === DEFAULT_PROJECT ? PROXY_INSTANCE : `${PROXY_INSTANCE}-${project}`;
 }
 
-export type EgressNames = { slot: number; proxyAcl: string; strictAcl: string };
+export type EgressNames = { slot: number; proxyAcl: string; strictAcl: string; relayAcl: string };
+
+// The relay container of `project`, named like the proxy and for the same reason.
+export function relayInstance(project: string = forgeProject()): string {
+  return project === DEFAULT_PROJECT ? RELAY_INSTANCE : `${RELAY_INSTANCE}-${project}`;
+}
 
 // agent-forge owns slot 0 and the plain ACL names. Any other project (the
 // disposable ones of the tests) takes FORGE_PROXY_SLOT (1-7, default 1) and
 // suffixed names, so it never collides with the real proxy. FORGE_PROXY_SLOT is
 // test-only and deliberately undocumented, like FORGE_INCUS_PROJECT.
 export function egressNames(project: string): EgressNames {
-  if (project === DEFAULT_PROJECT) return { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict" };
+  if (project === DEFAULT_PROJECT) return { slot: 0, proxyAcl: "forge-proxy", strictAcl: "forge-egress-strict", relayAcl: "forge-relay" };
   const raw = process.env.FORGE_PROXY_SLOT ?? "1";
   const slot = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
   if (!(slot >= 1 && slot <= 7)) throw new Error(`FORGE_PROXY_SLOT must be an integer from 1 to 7, got "${raw}"`);
-  return { slot, proxyAcl: `forge-proxy-${project}`, strictAcl: `forge-egress-strict-${project}` };
+  return { slot, proxyAcl: `forge-proxy-${project}`, strictAcl: `forge-egress-strict-${project}`, relayAcl: `forge-relay-${project}` };
 }
 
 // forge-proxy: attached to the proxy only. Lets the bridge subnet reach the
@@ -217,7 +227,9 @@ export function desiredProxyAcl(plan: ProxyPlan): DesiredAcl {
   return {
     description: "agent-forge: the proxy accepts the bridge subnet on its port only (managed by forge setup)",
     config: {},
-    ingress: [{ action: "allow", state: "enabled", protocol: "tcp", source: plan.subnet, destination_port: String(PROXY_PORT) }],
+    // PROXY_PORT for the containers; RELAY_PORT is the relay container's, and only its own ACL
+    // (desiredRelayAcl) lets a sender reach it: every other container's egress rules close it.
+    ingress: [{ action: "allow", state: "enabled", protocol: "tcp", source: plan.subnet, destination_port: `${PROXY_PORT},${RELAY_PORT}` }],
     egress: [],
   };
 }
@@ -233,6 +245,52 @@ export function desiredStrictAcl(plan: ProxyPlan): DesiredAcl {
       { action: "allow", state: "enabled", protocol: "tcp", destination: plan.proxyAddress, destination_port: String(PROXY_PORT) },
       { action: "allow", state: "enabled", protocol: "udp", destination: plan.bridgeAddress, destination_port: "67" },
     ],
+  };
+}
+
+// forge-relay: attached to the relay container alone, whose default egress is reject. It reaches the
+// proxy's relay port (the fixed GitHub-only rule of squidConfig) and DHCP renewals, nothing else: a
+// program in the relay that ignores the proxy reaches nothing. The strict ACL is not reused, so a
+// strict executor never holds the relay's port and the relay never holds the human's allowlist port.
+export function desiredRelayAcl(plan: ProxyPlan): DesiredAcl {
+  return {
+    description: "agent-forge: the relay container reaches the proxy's relay port and DHCP only (managed by forge setup)",
+    config: {},
+    ingress: [],
+    egress: [
+      { action: "allow", state: "enabled", protocol: "tcp", destination: plan.proxyAddress, destination_port: String(RELAY_PORT) },
+      { action: "allow", state: "enabled", protocol: "udp", destination: plan.bridgeAddress, destination_port: "67" },
+    ],
+  };
+}
+
+// forge-relay (profile): a small box without an agent, a Claude token or a tool. 256 MiB holds the
+// small service of the later parts; 2 GiB of disk holds the image and a key. No nesting, no swap.
+export function desiredRelayProfile(cfg: ForgeConfig, names: EgressNames, opts: { lowLevel: boolean }): DesiredProfile {
+  const config: Record<string, string> = {
+    "security.privileged": "false",
+    "security.nesting": "false",
+    "security.syscalls.deny_default": "true",
+    "limits.memory": "256MiB",
+    "limits.processes": "200",
+    "boot.autostart": "true",
+  };
+  if (opts.lowLevel) config["raw.lxc"] = RAW_LXC;
+  return {
+    description: "agent-forge: the relay container, holder of the GitHub App's key (managed by forge setup)",
+    config,
+    devices: {
+      eth0: {
+        type: "nic",
+        name: "eth0",
+        network: BRIDGE,
+        // Not forge-egress: the relay's only ACL, with everything else rejected.
+        "security.acls": names.relayAcl,
+        "security.acls.default.egress.action": "reject",
+        "security.acls.default.ingress.action": "reject",
+      },
+      root: { type: "disk", path: "/", pool: cfg.storagePool, size: "2GiB" },
+    },
   };
 }
 

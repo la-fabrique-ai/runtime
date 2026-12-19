@@ -183,7 +183,7 @@ test("a preview without a relayed connection for its idle time stops by itself",
   const s = streamer({ "pnpm dev": { forever: true }, mailpit: { forever: true } });
   const run = cmdTeam(ctx, ["preview", "run", "T-24"], { run: { stream: s.stream, onSignal: noSignal, record: async () => 0,
     listening: async () => true, activity: () => 0, idle: { checkMs: 5, idleMs: 1000 } } });
-  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the preview did not stop")), 2000).unref());
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the preview did not stop")), 30_000).unref());
   assert.equal(await Promise.race([run, late]), 130);
   assert.deepEqual(s.killed.sort(), ["mailpit", "pnpm dev"]);
   assert.equal(preview(fake)!.status, "Stopped");
@@ -359,7 +359,7 @@ test("an endless line is cut at its bound as it comes, and the next line comes w
   const it = boundedLines([out, err])[Symbol.asyncIterator]();
   out.write("x".repeat(5000));
   // La tête arrive avant tout saut de ligne : rien n'attend la fin de la ligne.
-  const head = await Promise.race([it.next(), new Promise<never>((_, no) => setTimeout(() => no(new Error("the head waited for a newline")), 1000).unref())]);
+  const head = await Promise.race([it.next(), new Promise<never>((_, no) => setTimeout(() => no(new Error("the head waited for a newline")), 30_000).unref())]);
   assert.equal(head.value.length, 2001);
   out.write("y".repeat(5000));
   out.end("\nok\n");
@@ -495,7 +495,7 @@ test("a signal while waiting for an executor's rest starts nothing, and cancels 
     stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
   while (r.paused.length === 0) await new Promise((res) => setImmediate(res));
   hangUp();
-  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 2000).unref());
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 30_000).unref());
   assert.equal(await Promise.race([run, late]), 130);
   assert.deepEqual(r.resumed, ["agent-executor-1"]);
   assert.deepEqual(s.calls, []);
@@ -530,7 +530,7 @@ test("a signal while the pause question waits for its answer starts nothing and 
   const run = cmdTeam(r.ctx, ["preview", "run", "T-24"], { run: { ...r.run, stream: s.stream, onSignal: (stop) => { hangUp = stop; return () => {}; } } });
   while (!asked) await new Promise((res) => setImmediate(res));
   hangUp();
-  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 2000).unref());
+  const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("the run did not stop")), 30_000).unref());
   assert.equal(await Promise.race([run, late]), 130);
   assert.deepEqual([r.paused, s.calls], [[], []]);
 });

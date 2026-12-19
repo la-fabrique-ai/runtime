@@ -465,7 +465,7 @@ export function restartInstance(ctx: Context, name: string): Promise<ExecResult>
 
 // Comme execAsAgentArgv mais en root, avec un environnement explicite.
 export function execArgv(
-  ctx: Context, name: string, argv: string[], env: Record<string, string> = {}, opts: { timeoutMs?: number } = {},
+  ctx: Context, name: string, argv: string[], env: Record<string, string> = {}, opts: { timeoutMs?: number; input?: string } = {},
 ): Promise<ExecResult> {
   return instanceCall(ctx, name, ["exec", name, ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), "--", ...argv], opts);
 }

@@ -48,9 +48,10 @@ test("a lock another live process holds is waited for, then taken once it is rel
 });
 
 test("a second process waits for the first one's change, then runs its own", async () => {
-  // Le premier : un vrai processus Node qui prend le verrou et le garde 600 ms.
+  // Le premier : un vrai processus Node qui prend le verrou et ne le rend que quand le test lui écrit (T-69 : pas de
+  // durée fixe, que la charge peut écouler avant que le second ait demandé le verrou).
   const script = `import { withMissionLock } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "container-api", "mission-lock.ts"))};
-await withMissionLock(async () => { console.log("held"); await new Promise((r) => setTimeout(r, 600)); }, { path: ${JSON.stringify(lock)} });`;
+await withMissionLock(async () => { console.log("held"); await new Promise((r) => process.stdin.once("data", r)); }, { path: ${JSON.stringify(lock)} });`;
   const first = spawn("node", ["--input-type=module", "-e", script]);
   // Les écouteurs d'abord : sous charge, le premier peut avoir fini (et son
   // évènement `close` être passé) avant que le second ait rendu le verrou.
@@ -60,9 +61,11 @@ await withMissionLock(async () => { console.log("held"); await new Promise((r) =
   const held = new Promise<void>((resolve) => first.stdout.on("data", () => resolve()));
   // Un premier qui meurt avant de tenir le verrou fait échouer le test, au lieu de le bloquer.
   await Promise.race([held, closed.then((code) => { throw new Error(`the first process ended (${code}) before holding the lock: ${stderr}`); })]);
-  const start = Date.now();
+  // Le premier rend le verrou après un délai quelconque ; le second ne doit entrer qu'après ce signal (l'ordre décide, pas la durée).
+  let released = false;
+  setTimeout(() => { released = true; first.stdin.end("go\n"); }, 100);
   await withMissionLock(async () => {
-    assert.ok(Date.now() - start >= 300, "the second one waited");
+    assert.equal(released, true, "the second one waited for the first one's release");
   }, { path: lock });
   assert.equal(await closed, 0, stderr);
 });

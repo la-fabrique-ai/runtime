@@ -101,7 +101,8 @@ test("more requests at once than the session allows are refused, not queued", as
   const lines: Array<Record<string, any>> = [];
   const done = serveSession(ctx, input([`${req({ id: "a", verb: "status" })}\n${req({ id: "b", verb: "status" })}\n`]), (l) => lines.push(JSON.parse(l)),
     { handlers: slow, project: () => ({}) as ProjectConfig, commit: () => null }, { ...LIMITS, inFlight: 1 });
-  await new Promise((r) => setTimeout(r, 50));
+  // La réponse de « b » se lit quand elle arrive (borne large), pas après un délai fixe que la charge dépasse.
+  for (let i = 0; i < 3000 && !lines.some((l) => l.id === "b"); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(byId(lines, "b").error.code, "refused");
   release();
   await done;

@@ -402,7 +402,7 @@ export async function readProjectVerb(ctx: Context): Promise<Result<"project.rea
   const r = await readProject(ctx, configPath());
   const project = r.project === null ? null : {
     repositories: Object.fromEntries(Object.entries(r.project.repositories).map(([n, x]) =>
-      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base }])),
+      [n, { repo: x.repo, deployKey: x.deployKey !== false, base: x.base, contributor: x.contributor === true }])),
     executors: { count: r.project.executors.count, memory: r.project.executors.memory, kind: r.project.executors.kind,
       cpu: r.project.executors.cpu, disk: r.project.executors.disk, packages: r.project.executors.packages },
     control: { memory: r.project.control.memory },

@@ -136,6 +136,9 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
        forge team project-read | project-write | project-waits | repo-check <repository>…   (called by forge project; project-write and project-waits read the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
+       forge team relay-key [check]   (called by forge project app-key: the GitHub App's key on stdin, into the relay container; check says whether one is there)
+       forge team relay-ready   (called by forge project app-check: {"repository":"<owner>/<name>"} on stdin; says whether the repository is ready for contributor mode, one JSON line)
+       forge team contributor   (called by forge project contributor / app-remove: {"action":"on"|"off","repository":"<name>"} or {"action":"remove"} on stdin; one JSON line)
        forge team studio-sync   (called by forge start: a pass of the Studio bridge now; one JSON line)
          (called by forge briefs: an archive on stdin or stdout, never a path on a command line)`;
 

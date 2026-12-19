@@ -69,8 +69,9 @@ time, before anything is embedded. In order:
    (`agents.json`, written through the protocol), so the first mission already
    runs it; with `opencode`, the model is asked once (`provider/model`, empty
    for OpenCode's own default).
-8. **Console** (macOS): after a yes, the [console](console.md) is set up in
-   a separate Herdr App (`~/.mc1`, a copy of your `Herdr.app`; yours is not
+8. **Console** (macOS, Linux): after a yes, the [console](console.md) is set
+   up in a separate Herdr App (`~/.mc1`, a copy of your Herdr App — the
+   `Herdr.app` bundle on macOS, the `herdr-app` binary on Linux; yours is not
    touched), then opened on the Pilot: you tell it there what you want to
    build, and step 9 is not asked. Asked again at the next run while it is not
    set up; once set up, `forge init` only opens it.
@@ -96,7 +97,7 @@ forge start
 It starts the local VM if it is stopped, runs `forge team up` only when the
 team is not up, syncs Le Studio when the project has a bridge (see
 [Import tasks from Le Studio](project.md#import-tasks-from-le-studio)), starts
-the Pilot, then opens the console on it (macOS, once
+the Pilot, then opens the console on it (macOS, Linux, once
 `forge init` has set it up; otherwise it says where the Pilot is in Herdr App).
 It installs nothing: a forge that is not fully installed sends you to
 `forge init`. `--host <name>` picks another installed host.
@@ -502,6 +503,14 @@ only when just remote hosts are listed.
 ## Updating
 
 `git pull`, then `forge update`: see [Updating](updating.md). `forge update` refuses a checkout that is behind the host, wherever it was installed from.
+
+## Contributor mode (optional)
+
+A repository can publish its own pull requests with a GitHub App of your
+organisation. The App's key lives in a *relay container* that `forge setup`
+creates on a host whose Incus can run `forge-proxy` (7.0.2 or later); an
+installed host gets it at its next `forge update`. See
+[Contributor mode](contributor.md).
 
 ## Uninstalling
 

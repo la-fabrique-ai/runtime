@@ -61,6 +61,12 @@ const INTERNAL = `The commands forge itself calls (a human seldom types them)
                                     would make wait for memory (stdin, nothing written), a repository read
   team studio-write                 Called by forge connect studio: the Studio bridge and its token from stdin,
                                     the token kept in a private file next to the configuration
+  team relay-key [check]            Called by forge project app-key: the contributor mode's GitHub App key on stdin,
+                                    into the relay container (never an argument; check: is a key there)
+  team relay-ready                  Called by forge project app-check: is this repository ready for contributor mode (request on stdin,
+                                    answered by the relay container; no key or token comes out)
+  team contributor                  Called by forge project contributor and app-remove: the per-repository setting (request on stdin;
+                                    on only when ready, off, or erase the key; one JSON line)
   relay publish [<task>]            On the contributor's dev VM, its agent publishes agent/<task> through the relay
   relay pr <task> --title <text> --body-file <file|->
   relay comment <pr> --body-file <file|->

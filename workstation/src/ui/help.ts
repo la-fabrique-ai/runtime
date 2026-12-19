@@ -9,7 +9,7 @@ const SHORT = `Usage: forge [<command>] [args]   (on your computer)
 Set up
   init                      From nothing to a Pilot that knows what to build
   start                     Back to your forge after closing everything
-  console                   Open the console (macOS, once forge init set it up)
+  console                   Open the console (macOS, Linux; once forge init set it up)
   install                   Install or update a forge host, its system included
   update                    Deploy this checkout's forge on an installed host
   project                   Declare the host's project, or change it
@@ -44,7 +44,7 @@ Start
                                     bring the team up if it is not, sync Le Studio (tickets and briefs, the
                                     briefs pulled here), start the Pilot, open the console on it
                                     (--fresh: the Pilot in a new session even if one runs; asks first when it works, --yes says yes)
-  console                           Open the console that forge init set up (macOS); not set up, says how
+  console                           Open the console that forge init set up (macOS, Linux); not set up, says how
   install [--remote <address>] [--host <name>] [--ssh-persist <duration>] [--ask-again] [--reinstall]
                                     Install or update a forge host, its system included: the local Lima VM
                                     by default, a new remote VM with --remote, an installed host with --host;
@@ -56,6 +56,13 @@ Start
                                     checkout that does not contain what the host runs, --force goes on after a yes
   project [--json] [--host <name>]  Declare the host's project, or change it: its repositories and their
                                     clones here, its size, where the briefs live (--json: the project as it is)
+  project app-link <organisation>   Contributor mode: the link that creates the GitHub App, filled in (creates nothing)
+  project app-key <key-file>        Contributor mode: send the App's key to the host over SSH, never shown or kept
+  project app-check <owner>/<name> [--branch <name>] [--app-id <number>]
+                                    Contributor mode: is this repository ready? Each refusal with its cause and remedy
+  project contributor <repository> on|off [--app-id <number>]
+                                    Contributor mode: set it for a repository of the project (on only when it is ready)
+  project app-remove [--yes]        Contributor mode: erase the App's key from the host and put every repository back to delivery by you
   connect studio [--host <name>]    Import a Studio epic's tasks as tickets: its URL and an API token, then
                                     pick the epic; run again to change the token, or to disconnect
   add codex [--host <name>]         Store this machine's Codex login (codex login) on the host, then converge

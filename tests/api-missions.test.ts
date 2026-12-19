@@ -351,6 +351,9 @@ test("a free VM that waits for a restart is restarted by the host, then receives
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
 });
 
+// T-69 : attendre un effet de fond par sa valeur (borne large, sans assertion sur la durée), pas par un délai fixe que la charge dépasse.
+const until = async (done: () => boolean) => { for (let i = 0; i < 3000 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+
 // forge team pause : une VM en pause qui attend un redémarrage n'est ni redémarrée ni
 // démarrée par l'hôte, ni à l'attribution ni à la libération ; resume seul la rend.
 test("a paused VM that waits for a restart is never restarted nor started by the host", async () => {
@@ -384,7 +387,7 @@ test("after the release of a marked VM, the next assign goes through without a c
   setup(absentBranch());
   const seen = restarter();
   assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
-  await new Promise((r) => setTimeout(r, 50));
+  await until(() => seen.calls.length > 0);
   assert.deepEqual(seen.calls, [E1]);
   assert.equal(keys(E1)[RESTART_KEY], undefined);
   assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ ticket: "T-2", subtask: "T-2.1", branch: "agent/T-2.1" }) }), { ok: true });
@@ -410,7 +413,7 @@ test("a restart that fails at the release keeps the mark, records the reason and
   setup(absentBranch());
   const seen = restarter("the VM did not come back");
   assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
-  await new Promise((r) => setTimeout(r, 50));
+  await until(() => keys(E1)[RESTART_FAILED_KEY] !== undefined);
   assert.match(keys(E1)[RESTART_FAILED_KEY], /did not come back/);
   refused(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), /did not come back/);
   assert.equal(seen.calls.length, 1);
@@ -863,7 +866,7 @@ test("with a project, the server opens one socket per project container and answ
   const stop = new AbortController();
   const served = serveApi(d, stop.signal);
   try {
-    for (let i = 0; i < 100 && !existsSync(hostSocketPath(E2)); i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 3000 && !existsSync(hostSocketPath(E2)); i++) await new Promise((r) => setTimeout(r, 10));
     assert.ok([CONTROL, E1, E2].every((n) => existsSync(hostSocketPath(n))));
     const reply = await new Promise<string>((resolve, reject) => {
       const s = connect(hostSocketPath(E1));
@@ -2194,12 +2197,25 @@ test("a git still running in the executor: no lock touched, nothing prepared, th
 // ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
 const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
 const QUICK = { looks: 4, everyMs: 1 };
+// T-69 : QUICK n'accorde que looks × everyMs × 1,5 = 6 ms d'horloge réelle avant la coupure par le temps de la garde ;
+// une machine lente la franchissait avant les regards. Ces tests éprouvent le nombre de regards, pas la borne en temps
+// (testée plus bas, avec son horloge) : l'horloge est figée, la coupure par le temps ne peut pas tomber, le nombre de regards décide.
+async function withFrozenClock<T>(run: () => Promise<T>): Promise<T> {
+  const realNow = Date.now;
+  const frozen = realNow();
+  Date.now = () => frozen;
+  try {
+    return await run();
+  } finally {
+    Date.now = realNow;
+  }
+}
 
 test("a read by forge running while the guard looks does not stop the preparation: it looks again, then clears", async () => {
   setup();
   psQueue[E1] = ["    1 bash\n    1 git\n", "    2 git\n", "    0 ps\n"];
   locksRemoved[E1] = [".git/index.lock"];
-  assert.deepEqual(await clearStaleLocks(ctx, E1, "web", QUICK), [".git/index.lock"]);
+  assert.deepEqual(await withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), [".git/index.lock"]);
   assert.equal(psCalls(), 3);
 });
 
@@ -2207,19 +2223,19 @@ test("a read by forge running while the guard looks does not stop the preparatio
 test("a young git still there at the last look: refused as probably a read, nothing cleared, bounded looks; an old one is refused at the first", async () => {
   setup();
   processes[E1] = "    1 git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => isReadRefusal(`cannot prepare the clone of web: ${e.message}`));
   assert.equal(psCalls(), QUICK.looks);
   assert.equal(lockScripts().length, 0);
   // Un git jeune au premier regard, vieux au suivant (l'agent en a un qui dure) : un vrai git.
   setup();
   psQueue[E1] = ["    1 git\n"];
   processes[E1] = "   99 git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => !isReadRefusal(`cannot prepare the clone of web: ${e.message}`) && /still running/.test(e.message));
   assert.equal(lockScripts().length, 0);
   // Un git sans âge lisible compte pour vieux.
   setup();
   processes[E1] = "git\n";
-  await assert.rejects(clearStaleLocks(ctx, E1, "web", QUICK), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
+  await assert.rejects(withFrozenClock(() => clearStaleLocks(ctx, E1, "web", QUICK)), (e: Error) => /still running/.test(e.message) && !e.message.includes(PROBABLY_A_READ));
   assert.equal(psCalls(), 1);
 });
 

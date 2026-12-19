@@ -9,9 +9,13 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then
   exit 2
 fi
 install="${CONSOLE_INSTALL:-$HOME/.mc1}"
-app="$install/Herdr.app/Contents/MacOS/Herdr"
+# macOS : le bundle Herdr.app copié ; Linux : le binaire herdr-app copié.
+case "$(uname -s)" in
+  Darwin) app="$install/Herdr.app/Contents/MacOS/Herdr" ;;
+  *) app="$install/herdr-app" ;;
+esac
 if [ ! -f "$install/env.sh" ] || [ ! -x "$app" ]; then
-  echo "No console installation in $install (env.sh and Herdr.app): forge init sets it up." >&2
+  echo "No console installation in $install (env.sh and the Herdr App binary): forge init sets it up." >&2
   exit 1
 fi
 page="$1"

@@ -15,7 +15,7 @@ function pushedFields(p: ProjectConfig, name: string): { pushed: boolean; pushed
 export function repositories(ctx: Context, p: ProjectConfig): number {
   ctx.out(JSON.stringify({
     version: 1,
-    repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null, lfs: r.lfs, base: repoBase(p, name), ...pushedFields(p, name) })),
+    repositories: Object.entries(p.repositories).map(([name, r]) => ({ name, repo: r.repo, deployKey: r.deployKey !== null, lfs: r.lfs, contributor: r.contributor, base: repoBase(p, name), ...pushedFields(p, name) })),
   }));
   return 0;
 }

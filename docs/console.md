@@ -6,17 +6,18 @@ console reads it through the forge CLI on your machine.
 
 ## Install and open the console
 
-Start with Node.js 24 or newer, an installed forge host and Herdr App on
-your Mac. `forge init` sets the console up at its end, after a yes, and opens
-it: a separate Herdr App installation, `~/.mc1` by default, with a copy of
-your `Herdr.app`, an `env.sh` that sets `HERDR_APP_HOME` to its `home`
-folder, and a regular file named `.mission-control` in that home, which
-identifies the separate installation (the installer writes nowhere else). Your
-own Herdr App is never touched. To come back to it later, after closing
-everything, run `forge start`: it starts the VM, the team and the Pilot when
-they are not running, syncs Le Studio when the project has a bridge, then opens
-the console. To open only the console, from
-the root of this checkout:
+Start with Node.js 24 or newer, an installed forge host and Herdr App on your
+machine (macOS or Linux). `forge init` sets the console up at its end, after a
+yes, and opens it: a separate Herdr App installation, `~/.mc1` by default,
+with a copy of your Herdr App — the `Herdr.app` bundle on macOS, the
+`herdr-app` binary (from `~/.local/bin` or your PATH) on Linux —, an `env.sh`
+that sets `HERDR_APP_HOME` to its `home` folder, and a regular file named
+`.mission-control` in that home, which identifies the separate installation
+(the installer writes nowhere else). Your own Herdr App is never touched. To
+come back to it later, after closing everything, run `forge start`: it
+starts the VM, the team and the Pilot when they are not running, syncs Le
+Studio when the project has a bridge, then opens the console. To open only the
+console, from the root of this checkout:
 
 ```sh
 ./workstation/console/launch.sh
@@ -312,6 +313,10 @@ of that repository ([Previewing a ticket](preview.md#the-launch-list)), and its
   variables' verbs: the tab then shows the reason and writes nothing, and never
   the list of another repository.
 
+**Dépôt** lines (the facts of a forge's page) add *mode contributeur* for a
+repository in [contributor mode](contributor.md). The console only shows it: it
+is set and removed with `forge project contributor` and `forge project app-remove`.
+
 There is no preview of the project's base branch: what is previewed is a ticket,
 with the launch list of its repository.
 
@@ -400,13 +405,13 @@ executable and check that the host and ID match the ticket on screen.
 
 **See the result** (everything about it: [Previewing a ticket](preview.md)). Before them, **Voir** opens a visible terminal running
 `forge preview <ticket> --yes --host <host>`. The code never runs on your
-Mac: the host runs it in the project's preview container, `agent-preview`,
+machine: the host runs it in the project's preview container, `agent-preview`,
 by the project's launch list (its **Paramètres** page, [above](#project-settings)), on the top of the
 ticket's stack as the agents pushed it. The click is your yes (run by hand,
 `forge preview` asks first; `--yes` skips the question; `forge preview`
 takes a ticket, never the base branch).
 
-Your Mac first opens, for each port the launch list forwards, a listener on
+Your machine first opens, for each port the launch list forwards, a listener on
 `127.0.0.1` at a port the system picks, so nothing of yours is in the way and
 two previews never collide. The host then runs the list's steps and services,
 their output in the terminal. Each connection of the browser to one of those
@@ -414,7 +419,7 @@ ports goes to the container through its own `ssh … forge-host team preview
 pipe <port>`, on an SSH connection apart from the console's. At most eight
 are open at once: one more waits for one to close, 30 seconds at most, and the
 terminal says so once. A connection silent for ten minutes is closed. Once
-every page of the list answers, the terminal prints which port of your Mac
+every page of the list answers, the terminal prints which port of your machine
 goes to which port of the container, and the first page opens in a browser
 of its own: Chrome (or Chromium, Brave, Edge) with a new, empty profile in a
 private temporary folder, deleted when the preview stops. The page shares no
@@ -425,9 +430,9 @@ deleted by the next `forge preview`. Without such a browser, the
 terminal gives the address to open in a private window. The terminal's window
 stays over the console: closing it stops the preview.
 
-A page runs in your browser, so an address it calls must be your Mac's port,
+A page runs in your browser, so an address it calls must be your machine's port,
 not the container's: each step and service gets
-`FORGE_PREVIEW_URL_<port>=http://127.0.0.1:<your Mac's port>` for each
+`FORGE_PREVIEW_URL_<port>=http://127.0.0.1:<your machine's port>` for each
 forwarded port, which the project reads at build time. Services reach each
 other inside the container on their own ports.
 

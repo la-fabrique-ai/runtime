@@ -212,3 +212,30 @@ test("a decoded invisible character in front of an at sign is read as a break: t
 test("an issue closed through a character reference inside code is announced", () => {
   assert.deepEqual(closedIssues({ title: "t", body: "`Fixes &#35;12`" }), ["#12"]);
 });
+
+// T-68 (security review of T-60): four forms the checks did not read. See docs/superpowers/spikes/2026-12-18-pr-text-github-readings.md.
+test("a reference behind a slash is another repository's, and is refused; one behind a letter is not read as a reference", () => {
+  for (const b of ["x/octocat/Hello-World#1", "/octocat/Hello-World#1", "a/octocat/Hello-World@1234567"]) {
+    assert.ok(problems("fix", b).some((p) => p.includes("another repository") && p.includes("octocat/Hello-World")), b);
+  }
+  assert.deepEqual(problems("fix", "see src/acme/widgets#1"), []);
+});
+test("user@sha is refused unless the user owns this repository; github.com blob, tree and compare addresses likewise", () => {
+  for (const b of ["octocat@1234567", "see (octocat@abcdef1234567890)", "https://github.com/octocat/Hello-World/blob/main/a.ts", "github.com/octocat/Hello-World/tree/main", "https://github.com/octocat/Hello-World/compare/a...b"]) {
+    assert.ok(problems("fix", b).some((p) => p.includes("another repository")), b);
+  }
+  for (const b of ["acme@1234567", "https://github.com/acme/widgets/blob/main/a.ts", "https://github.com/acme/widgets/compare/a...b", "mail a@b.example, fix@work", "acme@123456"]) {
+    assert.deepEqual(problems("fix", b), [], b);
+  }
+});
+test("Fixes GH-12 is announced as closing issue 12", () => {
+  assert.deepEqual(closedIssues({ title: "t", body: "Fixes GH-12" }), ["#12"]);
+  assert.deepEqual(closedIssues({ title: "t", body: "closes: gh-3 and see GH-4" }), ["#3"]);
+});
+test("&#9; and &#10; are read like the other character references for the announcement and the checks, and published as written", () => {
+  assert.deepEqual(closedIssues(published("t", "`Fixes&#9;#12`").text), ["#12"]);
+  assert.deepEqual(closedIssues(published("t", "`Fixes&#x9;#12`").text), ["#12"]);
+  assert.deepEqual(closedIssues(published("t", "Fixes&#9;#12").text), []);
+  assert.ok(problems("fix", "`x&#10;octocat/Hello-World#1`").some((p) => p.includes("another repository")));
+  assert.equal(published("t", "Fixes&#9;#12").text.body, "Fixes&amp;#9;#12");
+});

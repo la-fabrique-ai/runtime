@@ -25,6 +25,8 @@ test("http_access denies bad ports, non-443 CONNECT and IP literals, then allows
     "http_access deny CONNECT !SSL_ports",
     "http_access deny ftp",
     "http_access deny iplit",
+    "http_access allow relayport relay_hosts !privdst",
+    "http_access deny relayport",
     "http_access allow agents allowed !privdst",
     "http_access deny all",
   ]);
@@ -41,11 +43,14 @@ test("http_access denies bad ports, non-443 CONNECT and IP literals, then allows
 // ever looked up for a listed name: no DNS query for a refused one.
 test("the only rule that needs DNS (privdst) is reached for listed names only", () => {
   const usesPrivdst = access.filter((l) => l.split(" ").some((w) => w.replace(/^!/, "") === "privdst"));
-  assert.equal(usesPrivdst.length, 1);
-  const words = usesPrivdst[0].split(" ");
-  assert.ok(words.indexOf("allowed") >= 0 && words.indexOf("allowed") < words.indexOf("!privdst"), usesPrivdst[0]);
+  assert.equal(usesPrivdst.length, 2);
+  for (const l of usesPrivdst) {
+    const words = l.split(" ");
+    const gate = words.includes("allowed") ? "allowed" : "relay_hosts";
+    assert.ok(words.indexOf(gate) < words.indexOf("!privdst"), l);
+  }
   const empty = squidConfig(plan, { hasEntries: false }).split("\n").filter((l) => l.startsWith("http_access"));
-  assert.ok(!empty.some((l) => l.includes("privdst")), empty.join("\n"));
+  assert.ok(!empty.some((l) => l.includes("allowed")), empty.join("\n"));
 });
 
 test("an empty allowlist drops the allow rule and the allowlist ACL", () => {
@@ -55,10 +60,12 @@ test("an empty allowlist drops the allow rule and the allowlist ACL", () => {
     "http_access deny CONNECT !SSL_ports",
     "http_access deny ftp",
     "http_access deny iplit",
+    "http_access allow relayport relay_hosts !privdst",
+    "http_access deny relayport",
     "http_access deny all",
   ]);
   assert.ok(!empty.includes("allow agents"));
-  assert.ok(!empty.includes("dstdomain"));
+  assert.ok(!empty.includes("acl allowed dstdomain"));
 });
 
 test("allowlistText is one entry per line with a final newline, empty when empty", () => {
@@ -382,4 +389,24 @@ test("a fresh proxy whose squid never answers is left unstamped, without a hash"
   const config = fake.instances.get("agent-forge")!.get("forge-proxy")!.config;
   assert.equal(config["user.forge.proxy_config"], undefined);
   assert.equal(config["user.forge.proxy_recipe"], undefined);
+});
+
+// --- the relay container's fixed rule (contributor mode): boundary tests (rule 1) ---
+
+test("the relay port admits GitHub's two hosts and nothing else, before and apart from the human's allowlist", () => {
+  assert.ok(lines.includes("http_port 10.77.0.2:3129 name=relay"));
+  assert.ok(lines.includes("acl relay_hosts dstdomain github.com api.github.com"));
+  // Exact names, no leading dot: no subdomain, and the human's entries are a separate ACL.
+  assert.ok(!lines.find((l) => l.startsWith("acl relay_hosts"))!.includes(" ."));
+  const allowRelay = access.indexOf("http_access allow relayport relay_hosts !privdst");
+  const denyRelay = access.indexOf("http_access deny relayport");
+  const allowAgents = access.indexOf("http_access allow agents allowed !privdst");
+  assert.ok(allowRelay >= 0 && denyRelay === allowRelay + 1 && denyRelay < allowAgents);
+  // The human's list can neither widen nor break it: the same rules with any entries or none.
+  for (const hasEntries of [true, false]) {
+    const own = squidConfig(plan, { hasEntries }).split("\n").filter((l) => /relay/.test(l));
+    assert.deepEqual(own, squidConfig(plan, { hasEntries: true }).split("\n").filter((l) => /relay/.test(l)));
+  }
+  // No rule that matches the relay port lets the human's `allowed` ACL through.
+  assert.ok(!access.some((l) => l.includes("relayport") && l.includes("allowed")));
 });

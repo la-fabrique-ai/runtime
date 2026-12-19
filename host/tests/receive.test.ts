@@ -215,10 +215,9 @@ test("a read of the notes never waits for the lock: the clean-up of a stale note
   await receiveCommand(fakeContext(), project(), ["init", "web"], { now: NOW });
   mkdirSync(lockDir());
   writeFileSync(join(lockDir(), "owner"), "another-process");
-  const t = Date.now();
   // A deploy key makes the note stale: reading it would erase it, which takes the lock.
   assert.equal(pushedNote(project({ deployKey: "/k" }), "web"), null);
-  assert.ok(Date.now() - t < 2000, "the read waited for the lock");
+  // A read that waited for the lock would end with the lock stolen after its stale delay (10 s), so the holder below would change.
   assert.equal(readFileSync(join(lockDir(), "owner"), "utf8"), "another-process");
   // Once the lock is free, the next read does the clean-up.
   rmSync(lockDir(), { recursive: true });

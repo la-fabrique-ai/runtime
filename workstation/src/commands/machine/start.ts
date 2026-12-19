@@ -3,11 +3,11 @@
 // relancer. La VM locale démarrée si elle est arrêtée, l'équipe remise debout
 // si elle ne l'est pas (forge team up), le Studio synchronisé (une passe du
 // pont tout de suite, puis ses briefs rapatriés), le Pilote démarré, puis la
-// console ouverte sur lui (macOS). Rien ne s'installe ici : une forge qui n'est
+// console ouverte sur lui (macOS, Linux). Rien ne s'installe ici : une forge qui n'est
 // pas faite renvoie à forge init.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { limaInstance, LIMA_NAME } from "../../services/install/lima.ts";
-import { consoleReady as realConsoleReady, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
+import { consoleReady as realConsoleReady, consoleSupported, hasScreen as realHasScreen, openConsole as realOpenConsole } from "../../services/herdr/console.ts";
 import { machineName } from "../../services/herdr/machines.ts";
 import { loadHosts, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { stepsFor } from "./install.ts";
@@ -34,6 +34,8 @@ export type StartDeps = {
   pullBriefs(ctx: Context, host: LaptopHost): Promise<number>;
   consoleReady(): boolean;
   openConsole(): string;
+  // S'il y a un écran où ouvrir la console (Linux : DISPLAY ou WAYLAND_DISPLAY).
+  hasScreen(): boolean;
 };
 
 // `fresh`: the Pilot in a new session, as if nothing ran before (a demo, a clean start).
@@ -50,6 +52,7 @@ const realDeps: StartDeps = {
   pullBriefs: (ctx, host) => cmdBriefs(ctx, ["pull"], { host: host.name }),
   consoleReady: () => realConsoleReady(),
   openConsole: () => realOpenConsole(),
+  hasScreen: () => realHasScreen(),
 };
 
 async function studioSync(ctx: Context, host: LaptopHost): Promise<StudioSync | { error: string }> {
@@ -138,15 +141,22 @@ export async function cmdStart(ctx: Context, opts: StartOptions = {}): Promise<n
   // 3. Le Studio, tickets et briefs, avant que la console ne les montre.
   await syncStudio(ctx, deps, host);
 
-  // 4. Le Pilote, puis la console ouverte sur lui.
+  // 4. Le Pilote, puis la console ouverte sur lui — seulement avec un écran :
+  // sans session graphique (DISPLAY/WAYLAND_DISPLAY sur Linux), launch.sh
+  // s'arrête en 1, forge ne l'annonce pas comme ouvert.
   const code = await deps.pilot(ctx, host, { fresh: opts.fresh, yes: opts.yes, bypassPermissions: opts.bypassPermissions });
   if (code !== 0) return code;
-  if (platform === "darwin" && deps.consoleReady()) {
-    const log = deps.openConsole();
-    ctx.out(`Console: opening on the Pilot (the app's output: ${log}).`);
+  if (consoleSupported(platform) && deps.consoleReady()) {
+    if (deps.hasScreen()) {
+      const log = deps.openConsole();
+      ctx.out(`Console: opening on the Pilot (the app's output: ${log}).`);
+      return 0;
+    }
+    ctx.out("Console: set up, but not opened: no graphical session (DISPLAY or WAYLAND_DISPLAY).");
+    ctx.out(`Pilot: running. Talk to it in this terminal: forge pilot --host ${host.name}.`);
     return 0;
   }
   ctx.out(`Pilot: running. Open Herdr App, machine ${machineName(host.name, "agent-control")}, terminal agent.`);
-  if (platform === "darwin") ctx.out("No console set up yet: forge init sets it up.");
+  if (consoleSupported(platform)) ctx.out("No console set up yet: forge init sets it up.");
   return 0;
 }
