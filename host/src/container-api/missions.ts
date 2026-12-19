@@ -952,9 +952,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // les vérifie aussi, mais l'hôte ne s'y fie pas (fichier critique).
       const r = await exclusive(async () => {
         const instances = await listInstancesOrFail(bounded(d.ctx), { timeoutMs: INCUS_MS });
+        const record = branchRecord(req.repository, req.branch);
+        // La preuve que le socle noté a été fusionné dans la nouvelle base, lue seulement quand la base demandée
+        // n'est pas celle de la fiche (T-65) ; sans elle, ce changement de socle reste refusé.
+        const bottomMerged = record !== null && record.base !== req.base
+          ? await bottomInBase(d.ctx, req.repository, record.base, req.base) : false;
         refuseReplace(
           req, executors(p).map((m) => ({ name: m.name, held: readHeld(instances.find((i) => i.name === m.name)?.config[MISSION_KEY]) })),
-          branchRecord(req.repository, req.branch),
+          record, bottomMerged,
         );
         return replayBranch(d.ctx, req.repository, req.branch, req.base);
       });
@@ -1871,6 +1876,7 @@ export function refuseReplace(
   req: { repository: string; branch: string; base: string },
   holders: { name: string; held: HeldMission | null | "unreadable" }[],
   record: { base: string } | null,
+  bottomMerged = false,
 ): void {
   for (const { name, held } of holders) {
     if (held === "unreadable") throw new ForgeError(`replace ${req.branch}: ${name} has an unreadable mission key: release it first`);
@@ -1878,8 +1884,39 @@ export function refuseReplace(
       throw new ForgeError(`replace ${req.branch}: ${name} holds ${held.subtask}, on this branch`);
     }
   }
-  if (record !== null && record.base !== req.base) {
+  // Une base autre que la note n'est acceptée que si le socle noté (la branche du bas) est prouvé fusionné dans
+  // elle : le replacement de la suite sur `origin/<b>` après la fusion du bas (T-65).
+  if (record !== null && record.base !== req.base && !bottomMerged) {
     throw new ForgeError(`replace ${req.branch}: its base is ${record.base}, not ${req.base}`);
+  }
+}
+
+// La branche du bas (`agent/<x>`, la base notée d'une branche) est-elle fusionnée dans `origin/<b>` ? Vrai
+// seulement si les deux sont dans leurs miroirs et si la fusion de la branche du bas dans la pointe de `origin/<b>`
+// est propre et rend l'arbre de cette pointe : ses changements y sont déjà, que la fusion ait eu lieu par commit de
+// fusion, avance rapide, rebase ou écrasement (les commits d'origine n'y sont alors pas, d'où l'arbre et non
+// l'ascendance). Un conflit, un autre arbre, une réf absente ou un git en échec : faux, donc refusé. Lecture
+// seule : les objets de l'essai vont dans un dossier temporaire, aucune réf ne bouge.
+export async function bottomInBase(ctx: Context, repository: string, noted: string, base: string): Promise<boolean> {
+  if (!noted.startsWith("agent/") || !base.startsWith("origin/")) return false;
+  const origin = repoOriginMirror(repository);
+  const team = repoTeamMirror(repository);
+  const bottom = await mirrorTip(ctx, team, `refs/heads/${noted}`);
+  const onto = await mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`);
+  if (bottom === null || onto === null) return false;
+  const objects = mkdtempSync(join(tmpdir(), "forge-merged-"));
+  const env = {
+    GIT_TERMINAL_PROMPT: "0", GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${join(team, "objects")}:${join(origin, "objects")}`,
+  };
+  try {
+    const r = await ctx.exec(["git", `--git-dir=${team}`, "merge-tree", "--write-tree", "--no-messages", onto, bottom],
+      { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
+    if (r.timedOut || r.code !== 0) return false;
+    const t = await ctx.exec(["git", `--git-dir=${team}`, "rev-parse", `${onto}^{tree}`], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS, env });
+    return !t.timedOut && t.code === 0 && r.stdout.split("\n", 1)[0]!.trim() === t.stdout.trim();
+  } finally {
+    rmSync(objects, { recursive: true, force: true });
   }
 }
 
