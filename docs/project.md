@@ -100,7 +100,7 @@ can kill a mission under way. On a VM of this machine, a size that does not
 fit is refused with the `limactl` commands that make the VM bigger. A
 repository with tickets under way (neither `done` nor `cancelled`) is not
 removed: the guide names them, since their missions would be refused without
-it; when the tickets cannot be read (the control container stopped), it asks
+it; when the tickets cannot be read (the orchestrator's container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
@@ -558,7 +558,7 @@ from one ticket to the next, and no run bounds it.
 The host starts each Claude Code mission with a session id it chooses
 (`--session-id`) and keeps the last eight sessions of each executor in the
 instance key `user.forge.sessions`. When the orchestrator closes a run, it asks
-the host (`usage`, a verb of the control container) for the session started
+the host (`usage`, a verb of the orchestrator) for the session started
 before the run began. The host reads that session's transcript and its
 sub-agents' transcripts in the executor, as aiuser, and returns only totals per
 model: the model's answers (assistant messages carrying `message.usage`, each
