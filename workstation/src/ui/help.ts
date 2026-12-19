@@ -100,7 +100,7 @@ Work
                                     (--fresh: in a new session, asked first when it works); without a ticket, start the Pilot on none
                                     when its session is not running; --bypass-permissions: the new session
                                     runs without auto mode's checker, until its next restart
-  tickets [<status>…] [--json] [--host <name>]
+  tickets [<status>…] [--json | --watch] [--host <name>]
                                     The tickets under way, and what waits for you
   ticket <id> [--json] [--spec|--answers|--split] [--host <name>]
                                     One ticket whole: briefs, sub-tasks, requests, comments
@@ -112,7 +112,7 @@ Work
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine
-  team status [--json] [--host <name>]
+  team status [--json | --watch] [--host <name>]
                                     Each container: its mission, its session, the orchestrator's state
   team assign <executor> <sub-task> [--repository <name>] [--base <ref>] [--host <name>]
                                     Your hand on an executor, without the orchestrator: give it a sub-task

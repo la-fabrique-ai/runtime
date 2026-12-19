@@ -3,41 +3,61 @@
 // readable form, every text from the ticket base passed through printableText.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, readTickets, stuckLines, waitsFor, type ReadingOptions } from "../../services/host/reading.ts";
+import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, readTickets, stuckLines, waitsFor, Unreachable, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+import { requireTerminal, watch } from "../../services/host/watch.ts";
 
 const p = (s: string) => printableText(s);
 const rank = (t: { priority: number }) => (t.priority === 0 ? 5 : t.priority);
 const number = (t: { id: string }) => Number(t.id.replace(/\D+/g, "").replace(/^$/, "0"));
 
-export async function cmdTickets(ctx: Context, statuses: string[], opts: ReadingOptions = {}): Promise<number> {
+// `stop` and `tty`: for a test (the watch otherwise runs until killed, on standard output's own terminal).
+export type TicketsOptions = ReadingOptions & { watch?: boolean; stop?: AbortSignal; tty?: boolean };
+
+// The readable form: one string per line, and the tickets that wait for the human.
+function render(reply: { tickets: TicketLine[]; problems: string[] }): { lines: string[]; waiting: string[] } {
+  const lines: string[] = [];
+  if (reply.tickets.length === 0) lines.push("no ticket under way");
+  // In the order they will go: priority 1 to 4, then 0 (none), then the number (the connector's own order).
+  const ordered = [...reply.tickets].sort((a, b) => rank(a) - rank(b) || number(a) - number(b));
+  for (const t of ordered) {
+    const w = waitsFor(t);
+    const b = baseNote(t);
+    const dep = dependsNote(t);
+    const stopped = pausedNote(t);
+    const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
+    lines.push(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}`);
+    lines.push(...stuckLines(t.problems));
+  }
+  const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
+  const waiting = reply.tickets.filter((t) => waitsFor(t) !== null);
+  if (waiting.length > 0) lines.push(`${waiting.length} ${waiting.length === 1 ? "ticket waits" : "tickets wait"} for you.`);
+  for (const pr of reply.problems) if (!shown.has(pr)) lines.push(`problem: ${p(pr)}`);
+  return { lines, waiting: waiting.map((t) => t.id) };
+}
+
+export async function cmdTickets(ctx: Context, statuses: string[], opts: TicketsOptions = {}): Promise<number> {
+  if (opts.watch && opts.json) throw new ForgeError("--watch draws the readable form: it does not go with --json");
+  if (opts.watch) requireTerminal(opts);
   for (const s of statuses) {
     if (!(TICKET_STATUSES as readonly string[]).includes(s)) throw new ForgeError(`${p(s)} is not a ticket status (${TICKET_STATUSES.join(", ")})`);
   }
   const host = await selectHost(ctx, opts.host);
+  if (opts.watch) {
+    // The reading is the same call, over the shared connection; the watch only repeats it.
+    return guarded(ctx, false, () => watch(ctx, host, {
+      stop: opts.stop, tty: opts.tty, unreachable: (e) => e instanceof Unreachable,
+      read: async () => render((await readTickets(ctx, host, statuses)).reply),
+    }));
+  }
   return guarded(ctx, opts.json, async () => {
     const { raw, reply } = await readTickets(ctx, host, statuses);
     if (opts.json) {
       ctx.out(raw);
       return 0;
     }
-    if (reply.tickets.length === 0) ctx.out("no ticket under way");
-    // In the order they will go: priority 1 to 4, then 0 (none), then the number (the connector's own order).
-    const ordered = [...reply.tickets].sort((a, b) => rank(a) - rank(b) || number(a) - number(b));
-    for (const t of ordered) {
-      const w = waitsFor(t);
-      const b = baseNote(t);
-      const dep = dependsNote(t);
-      const stopped = pausedNote(t);
-      const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
-      ctx.out(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}`);
-      for (const l of stuckLines(t.problems)) ctx.out(l);
-    }
-    const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
-    const waiting = reply.tickets.filter((t) => waitsFor(t) !== null).length;
-    if (waiting > 0) ctx.out(`${waiting} ${waiting === 1 ? "ticket waits" : "tickets wait"} for you.`);
-    for (const pr of reply.problems) if (!shown.has(pr)) ctx.out(`problem: ${p(pr)}`);
+    for (const l of render(reply).lines) ctx.out(l);
     return 0;
   });
 }
