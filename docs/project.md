@@ -237,9 +237,10 @@ cursor) in a folder of the host, one per project:
 `~/.local/share/agent-forge/orchestrator/<project>` (mode 0700, yours),
 mounted in the orchestrator's container under the orchestrator's user's home. It
 survives that container: deleted and created again, the orchestrator
-resumes where it was and handles no event twice. The first `forge team
-converge` after an upgrade moves the state a control container already had
-into that folder, once; if both hold one, it stops and asks you to keep one.
+resumes where it was and handles no event twice. `forge team
+converge` does not move the state an older control container kept inside
+itself: the migration refuses it, and asks you to converge with the previous
+release first, or to move that state into this folder.
 The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
 `drwxrwx---+`: no one else on the host gets in. The cursor file itself belongs
 to a user of the container and is readable by all (`0644`): you read it, and
