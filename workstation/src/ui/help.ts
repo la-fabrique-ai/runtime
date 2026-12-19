@@ -141,6 +141,9 @@ Ship
                                     After a yes (--yes: no question), run a ticket's stack on the host in
                                     its preview container, by its repository's launch list; forward its ports to
                                     this Mac and show the first page in the console. Ctrl-C stops it
+  preview --main [--yes] [--host <name>]
+                                    Same, for the project's first repository at its base branch (origin/<base>),
+                                    noted on no ticket
   review <ticket> [--host <name>]   Fetch a ticket's stack, then run your review command on it (docs/commands.md)
   review setup                      Set your review command: a tool that takes a range, one run in the folder
                                     of the top of the stack, or your own words; a yes before replacing one

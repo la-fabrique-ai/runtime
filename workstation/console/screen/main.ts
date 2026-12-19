@@ -3540,6 +3540,8 @@ export default class Console extends View {
    */
   /** The window of the last Voir, open until the server's page reaches the browser. */
   deliveries = new Map<string, { starting?: Gesture; error?: string; terminals: { fetch?: string; ship?: string; preview?: string } }>();
+  /** Tickets whose Voir autoPreview already started (spec 2026-12-14 §3): once per ticket, never again. */
+  autoPreviewed = new Set<string>();
   /** The host of the ticket on screen, as its list gave it; none with a single host. */
   requestedHost: string | undefined = undefined;
   /** The agent's request the operator chose to look at; none: the first one still open. */
@@ -4145,6 +4147,12 @@ export default class Console extends View {
       if (!this.hosts().some((host) => !host) && this.hostLists.delete("")) this.rebuild();
       if (first) { // the hosts are known: read each of them now
         this.relist(cx);
+        // autoPreview (spec 2026-12-14 §3): the preview of main starts when the console opens.
+        const current = this.projects?.find((p) => p.host === this.serverNow());
+        if (current?.autoPreview === true && current.mainPreview !== undefined && !this.autoPreviewed.has("--main")) {
+          this.autoPreviewed.add("--main");
+          this.deliverMain(current.mainPreview, cx);
+        }
       }
       this.tellNow();
       cx.notify();
@@ -4192,6 +4200,21 @@ export default class Console extends View {
         lists.issuesProblems = reply.problems ?? [];
         lists.missionsAt = Date.now();
         lists.missionsProblems = reply.problems ?? [];
+        // autoPreview (spec 2026-12-14 §3): a ticket that reaches Validation gets its Voir started, once per ticket.
+        const project = this.projects?.find((p) => p.host === (host ?? ""));
+        if (project?.autoPreview === true) {
+          for (const issue of reply.data) {
+            if (issue.missionStage !== "validate") continue;
+            const id = ticketId(issue.host ?? host, issue.key);
+            if (this.autoPreviewed.has(id)) continue;
+            this.autoPreviewed.add(id);
+            cx.spawn(async (cx) => {
+              const shown = await call("issues.show", { key: issue.key, ...(host ? { host } : {}) });
+              if (!("data" in shown) || !shown.data.mission?.deliveryCommands?.preview) return;
+              this.deliver("preview", shown.data.mission, cx);
+            });
+          }
+        }
         // A mission whose stage was given by a later answer keeps it: this list was read before.
         lists.missions = lists.issues.flatMap((issue) => {
           if (!issue.missionStage) return [];
@@ -7255,8 +7278,15 @@ export default class Console extends View {
       .child(v_flex().id(id).flex_none().w_full().rounded(12).border_1().border_color("#262A33").bg("#1C2029")
         .children(list.error ? [this.note(list.error, "#F1C25B")] : !rows ? [this.note("Chargement…")] : rows.length === 0 ? [this.note(pending?.issues ? "Chargement…" : empty)]
           : rows.map((issue, index) => this.ticketRow(issue, index === 0))));
+    // Lancer main (spec 2026-12-14 §3): the project's base branch in its preview container, when it has a launch list.
+    const mainOf = this.scope === "project" ? this.projects?.find((p) => p.host === this.hostOnScreen()) : undefined;
+    const mainButton = mainOf?.mainPreview !== undefined
+      ? h_flex().id("launch-main").flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color("#C0C6CF").cursor_pointer().hover((s) => s.bg("#262B36"))
+        .on_click((_e, cx) => this.deliverMain(mainOf.mainPreview!, cx)).child("Lancer main")
+      : undefined;
     return [
-      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), undefined,
+      this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), mainButton,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
       v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
@@ -9649,6 +9679,36 @@ export default class Console extends View {
             // Voir: its window stays, the preview's terminal; its page opens in a browser of its own, outside the console.
             this.showTerminal(address, this.deliveryTitle(gesture, detail));
           }
+        } else delivery.error = failed;
+      } catch {
+        delivery.error = failed;
+      }
+      delivery.starting = undefined;
+      cx.notify();
+    });
+  }
+
+  /**
+   * Lancer main (spec 2026-12-14 §3): `forge preview --main --yes --host <host>` in a terminal over the console,
+   * like Voir. One main preview at a time: the key is fixed, a second click ends the first's terminal.
+   */
+  deliverMain(argv: string[], cx: Context) {
+    const id = "--main";
+    const delivery = this.deliveryOf(id);
+    if (delivery.starting) return;
+    delivery.starting = "preview";
+    delivery.error = undefined;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const failed = "Le terminal de l’aperçu n’a pas démarré : copiez la commande ci-dessous.";
+      try {
+        const previous = delivery.terminals.preview;
+        if (previous !== undefined && await this.endTerminal(previous)) delivery.terminals.preview = undefined;
+        const started = await hc(deliveryStart(argv, home()));
+        const address = started.code === 0 ? (JSON.parse(started.stdout) as { address?: unknown }).address : undefined;
+        if (typeof address === "string") {
+          delivery.terminals.preview = address;
+          this.showTerminal(address, `Lancer main · ${argv[argv.length - 1] ?? ""}`);
         } else delivery.error = failed;
       } catch {
         delivery.error = failed;
