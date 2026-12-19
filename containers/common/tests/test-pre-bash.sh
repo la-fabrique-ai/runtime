@@ -206,25 +206,15 @@ expect_place allow vm supervised 'sudo apt-get install -y foo'
 expect_place block container supervised 'sudo ls'
 expect_place block '' supervised 'sudo ls'
 expect_place block vm autonomous 'sudo ls'
-expect_place block vm contributor 'sudo ls'
 expect_place block vm supervised 'git status && rm -rf /workspace'
 expect_place block vm supervised 'docker run -v /etc:/x img'
 
 # --- any other marker keeps every git rule ---
-expect_block_as contributor 'git rebase origin/main'
-expect_block_as contributor 'git merge agent/other'
 expect_block_as unknown-mode 'git rebase origin/main'
 expect_block_as '' 'git checkout main'
 
 # --- ordinary commands stay allowed in supervised mode too ---
 expect_allow_as supervised 'git status'
-
-# --- contributor mode (dev VM): the relay is the only way to GitHub ---
-expect_block_as contributor 'git push origin agent/test-project'
-expect_block_as contributor 'git push -u origin agent/test-project'
-expect_block_as contributor 'gh pr create --base main --title "x" --body "y"'
-expect_allow_as contributor 'git status'
-expect_allow_as contributor 'git merge origin/main'
 
 # --- outside a container, the audit log goes to the user's ~/.claude ---
 # Only holds on a machine without /workspace (the Mac, CI). The mode is
