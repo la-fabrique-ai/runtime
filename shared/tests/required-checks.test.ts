@@ -231,9 +231,9 @@ test("la lecture tolère la forme, reste exigeante sur le fond, et rend l'illisi
   // gras, puce `*` ou aucune, accents graves, « done »
   assert.deepEqual([...doneIn("**V1:** `pnpm test` | 12 pass | abc1234 (all green)\n* V2: done | `x` | y | ABCDEF1234\nV3: faite | x | y | abc1234")].sort(), ["V1", "V2", "V3"]);
   // le fond : sans commit (ou trop court, ou trop long), résultat ou commande, rien ne compte
-  const bad = ["- V1: faite | pnpm test | ok", "- V2: faite | pnpm test | ok | abc12", "- V3: faite | pnpm test | | abc1234", "- V4: faite | | ok | abc1234", "- V5: faite | pnpm test | ok | " + "a".repeat(41), "- V6: faite | ok | abc1234"];
+  const bad = ["- V1: faite | pnpm test | ok", "- V2: faite | pnpm test | ok | abc12", "- V3: faite | pnpm test | | abc1234", "- V4: faite | | ok | abc1234", "- V5: faite | pnpm test | ok | " + "a".repeat(41), "- V6: faite | ok | abc1234", "- V7: ko | pnpm test | abc1234", "- V8: failed | pnpm test | 2 failing | abc1234"];
   assert.deepEqual([...doneIn(bad.join("\n"))], []);
-  assert.deepEqual(doneLineIssues(bad.join("\n")).map((i) => i.id), ["V1", "V2", "V3", "V4", "V5", "V6"]);
+  assert.deepEqual(doneLineIssues(bad.join("\n")).map((i) => i.id), ["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"]);
   // ce qui ne commence pas par V<n>: n'est pas un problème de forme
   assert.deepEqual(doneLineIssues("V1 est faite par la QA.\nUn texte libre\n- V2 [QA] texte"), []);
 });

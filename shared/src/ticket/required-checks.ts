@@ -47,6 +47,8 @@ const DONE_LINE_MAX = 2000;
 const FAILURE = /\b(?:fail(?:ed|ing|ures?|s)?|errors?|ko|red|[ée]chou\w*|[ée]checs?|rouges?)\b/i;
 const NO_FAILURE = /\b(?:0|no|zero|sans|aucune?)\s+(?:fail(?:ed|ing|ures?|s)?|errors?|[ée]checs?|[ée]chou\w*|rouges?)\b/gi;
 const FILLER = /^(?:faite|done)$/i;
+// Un mot d'état d'échec en tête de ligne : une ligne qui dit l'échec ne prouve rien (`V1: ko | npm test | abc1234`).
+const FAILED = /^(?:ko|fail(?:ed|ure)?|echec|échec|non\s+faite|not\s+done|pas\s+faite)$/i;
 
 const titleOf = (line: string): string | null => (HEADING.test(line) ? fold(strip(line.replace(/^#+/, ""))) : null);
 const levelOf = (line: string): number => /^#+/.exec(line.trim())?.[0].length ?? 0;
@@ -123,6 +125,7 @@ function readDone(raw: string): DoneRead | null {
   const m = DONE_LINE.exec(t);
   if (m) {
     if (FILLER.test(m[3]!.trim()) || m[3]!.trim() === "") return { id, ok: false, reason: "no command" };
+    if (m[2] === undefined && FAILED.test(m[3]!.trim())) return { id, ok: false, reason: "the line says the check failed: a failed check is not a done line" };
     if (m[4]!.trim() === "") return { id, ok: false, reason: "no result" };
     // Sans « faite » ni « done », un résultat qui dit l'échec ne vaut pas preuve : « faite » est ce qui affirme.
     if (m[2] === undefined && FAILURE.test(m[4]!.replace(NO_FAILURE, " "))) return { id, ok: false, reason: "the result reports a failure: a failed check is not done, fix it or say so; write `faite` only for a check that passed" };
