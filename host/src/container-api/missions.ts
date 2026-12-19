@@ -779,7 +779,11 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     // A word the shell ate (an unquoted heredoc turns `word` into nothing): refused with the reason, so the QA rewrites the file without redoing its work.
     for (const [field, text] of [["title", clean.title], ["body", clean.body]] as const) {
       const sign = eatenWordSign(text);
-      if (sign !== null) throw new ForgeError(`done: ${where}.${field} has ${sign}: a shell probably ate the words between backticks; write the file with the file-writing tool or a quoted heredoc (<<'EOF'), then give it again`);
+      if (sign === null) continue;
+      // A double space is mended by hand; a hole or an empty item means the shell ate words.
+      if (sign.kind === "double-space") throw new ForgeError(`done: ${where}.${field} has a double space between words (${sign.fragment}): remove the extra space in the file, with a small edit, not a rewrite of the whole text, then give it again`);
+      const what = sign.kind === "empty-item" ? `an empty list item (${sign.fragment})` : `a hole where a word was (${sign.fragment})`;
+      throw new ForgeError(`done: ${where}.${field} has ${what}: a shell probably ate the words between backticks; write the file with the file-writing tool or a quoted heredoc (<<'EOF'), then give it again`);
     }
     return { subtask, title: clean.title, body: clean.body };
   });
