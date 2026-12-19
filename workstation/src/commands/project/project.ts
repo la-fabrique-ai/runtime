@@ -25,6 +25,7 @@ import { callHost } from "../../services/host/rpc-client.ts";
 import { Answered, answerLine, exitOf } from "../../services/host/answered.ts";
 import { prepareMirrors } from "../../services/git/mirror-levels.ts";
 import { hostLine } from "../../services/host/host-line.ts";
+import { contributorJourney } from "./contributor-journey.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -689,10 +690,11 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
-      "nothing",
+      "contributor mode (the GitHub App)", "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
+    if (i === items.length - 1) { await contributorJourney(ctx, host); continue; }
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
       const executors = await askKind(ctx, p.executors, read.host.cpus, read.host.rootDisk);

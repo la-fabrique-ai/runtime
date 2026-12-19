@@ -749,6 +749,16 @@ key and puts every repository back, after asking. The setting is the repository'
 false, written only by that command); `forge team status` names the repositories that have it. See
 [Contributor mode](contributor.md).
 
+The same steps run as one guided path in `forge project` itself, under "contributor mode (the GitHub App)":
+it reads where the host is (`contributor.state`) and resumes at the first step not done, so a run again
+redoes nothing that is done: the creation link and the key's path are asked only while the host has no key,
+the App's id only while the host holds none, a repository already in contributor mode is not set again. It
+checks that the repository is ready (and, when it is not, says why and waits for you to fix it), then sets it.
+Removing goes through the same place: it says what goes, asks, and a no changes nothing. The key is read from
+the file you name, sent to the host in the verb's parameters, and never shown. Each step is a protocol verb
+announced by a capability (`contributor.state`, `.link`, `.key`, `.check`, `.set`, `.remove`; see
+[reading](reading.md)), so the console can walk the same path; the scripted commands stay the non-interactive form.
+
 ### The working clone
 
 `forge ship`, `forge fetch <ticket>` and `forge comments` work in your clone of
