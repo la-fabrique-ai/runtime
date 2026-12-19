@@ -1364,6 +1364,8 @@ export interface PendingSend {
   /** The host and the conversation it was sent to: shown pending only in that conversation. */
   host?: string;
   conversation?: string | null;
+  /** `pilot.send` was called for it. Before that, a reading says nothing of it: never « unconfirmed » yet. */
+  onWay?: true;
 }
 
 /**
@@ -1698,6 +1700,8 @@ export function resolvePending(messages: readonly ChatMessage[], pending: readon
   const left: PendingSend[] = [];
   const unconfirmed: string[] = [];
   for (const one of pending) {
+    // Shown at once, at the gesture, before forge was asked: the reading cannot say anything of it yet.
+    if (!one.onWay) { left.push(one); continue; }
     const at = one.marker ? messages.findLastIndex((message) => message.who === one.marker!.who && message.at === one.marker!.at && message.text === one.marker!.text) : -1;
     const from = at; // -1: an empty conversation at the send, or the marker has left the window: any message counts
     const found = messages.findIndex((message, index) => index > from && !used.has(index) && message.who === "human" && sameText(message.text, one.text));
@@ -2029,7 +2033,7 @@ export function pilotSendOutcome(reply: Reply<"pilot.send">): { kind: "sent" | "
 
 /** Whether a conversation read after an unconfirmed send holds the operator's text after the tail marker it was sent behind. */
 export function deliveredIn(messages: readonly ChatMessage[], text: string, marker: PendingSend["marker"]): boolean {
-  const resolved = resolvePending(messages, [{ text, marker, sentAt: Number.MAX_SAFE_INTEGER }], Number.MAX_SAFE_INTEGER);
+  const resolved = resolvePending(messages, [{ text, marker, sentAt: Number.MAX_SAFE_INTEGER, onWay: true }], Number.MAX_SAFE_INTEGER);
   return resolved.pending.length === 0 && resolved.unconfirmed.length === 0;
 }
 
@@ -3578,8 +3582,6 @@ export default class Console extends View {
   changeOpen: PreparedFile | null = null;
   /** A gesture on the preparation on its way, for the ticket it was sent for: no second one until its answer. */
   prepSending: string | null = null;
-  /** What the Pilot prompt was last drawn for, while its arrow sends: Enter in the field sends for that. */
-  pilotDrawn: { host: string | undefined; conversation: unknown } | undefined;
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
   confirmFresh = "";
   /** What the Pilot field last held as this copy knows it (typed, or put back by the screen); undefined: not known. */
@@ -3602,6 +3604,10 @@ export default class Console extends View {
   chatActions = new Map<string, PilotAction[]>();
   conversationError = "";
   chatScroll: ScrollHandle | null = null;
+  /** The conversation whose bubbles were drawn (`chatKnown`); one drawn for the first time fades in (`chatArriving`). */
+  chatThreadId = "";
+  chatKnown: Set<string> | null = null;
+  chatArriving = new Set<string>();
   /** The Plan's columns (its steps, then Valider's three): the column the arrows last showed, and the ticket and step the page last brought into view by itself. */
   planScroll: ScrollHandle | null = null;
   planAt = 0;
@@ -3717,6 +3723,8 @@ export default class Console extends View {
           if (shared("console.tab") !== "pilot") return;
           if (--this.pollWait <= 0) this.readPilot(cx);
         });
+        // A bubble drawn for the first time is drawn once at opacity 0, then woken to its own: the transition moves it.
+        cx.timer.every(120, (cx) => { if (this.chatArriving.size) { this.chatArriving.clear(); cx.notify(); } });
         this.readPilot(cx);
       }
       return;
@@ -3823,7 +3831,7 @@ export default class Console extends View {
       }
       // Enter (or Cmd+Enter): sends as the arrow does, without the new line the field may have put in.
       if (inserted) input.set_value(last.before);
-      if (this.pilotDrawn) this.sendPilotField(this.pilotDrawn, cx);
+      this.pilotSendNow(cx);
     });
   }
 
@@ -5926,12 +5934,6 @@ export default class Console extends View {
     const button = h_flex().id("pilot-send").flex_none().w(38).h(38).rounded_full().items_center().justify_center().bg("#EAEDF1")
       .text_size(19).font_bold().text_color("#0F1115").opacity(action === "send" ? 1 : 0.4).child("↑");
     // Unsettled: the text stays readable, and Relire replaces the arrow until a reading says whether it arrived.
-    // What this drawing shows: the host and the conversation the arrow is drawn for.
-    const drawnHost = this.pilotTarget();
-    const drawnConversation = this.latestConversation(drawnHost);
-    const drawn = { host: drawnHost, conversation: drawnConversation };
-    // Enter in the field sends as the arrow does, only while the arrow is drawn as send.
-    this.pilotDrawn = action === "send" ? drawn : undefined;
     const recheck = h_flex().id("pilot-recheck").flex_none().h(38).px(16).rounded_full().items_center().border_1().border_color("#6B6CF5")
       .text_size(14).font_semibold().text_color("#B7B8FF").cursor_pointer().on_click((_event, cx) => this.recheckPilot(cx)).child("Relire");
     return v_flex()
@@ -5949,7 +5951,8 @@ export default class Console extends View {
       .child(h_flex().items_center()
         .child(this.pilotPlus())
         .child(div().flex_1())
-        .child(action === "recheck" ? recheck : action === "send" ? button.cursor_pointer().on_click((_event, cx) => this.sendPilotField(drawn, cx)) : button)))
+        // The click is decided at the gesture, not by this drawing: a reading or a keystroke may not have been drawn yet.
+        .child(action === "recheck" ? recheck : action === "send" ? button.cursor_pointer().on_click((_event, cx) => this.pilotSendNow(cx)) : button)))
       // The operator's own gesture, apart from the prompt's button, while the result stays unknown.
       .children(phase === "unsettled" ? (() => {
         const key = this.pilotKey();
@@ -5967,13 +5970,27 @@ export default class Console extends View {
     const input = this.inputs.pilot;
     const now = Date.now();
     // Only the bubbles sent to the conversation drawn: one sent to an earlier conversation never shows in this one.
-    const messages = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now).shown;
+    const resolved = resolvePending(this.pilotTalk?.messages ?? [], this.pendingOf(this.pilotTalk), now);
+    const messages = resolved.shown;
+    // A message sent from here, not read back yet: Pilot is answering it.
+    const waiting = resolved.pending.length > 0;
     const line = sessionLine(this.pilotTalk?.session);
     const doing = activity(this.pilotTalk?.session, this.pilotTalk?.messages.length ?? 0, this.pilotTalk?.actions);
     const toTerminal = (label: string) => div().id("pilot-to-terminal").flex_none().text_color("#B7B8FF").cursor_pointer()
       .on_click(() => this.setPilotMode(host, "terminal")).child(label);
     const keys = messageKeys(messages);
+    // A bubble of this conversation drawn for the first time fades in; the history of a conversation just opened does not.
+    const thread = `${this.pilotTalk?.host ?? ""}|${this.pilotTalk?.conversation ?? ""}`;
+    if (this.chatThreadId !== thread) { this.chatThreadId = thread; this.chatKnown = new Set(keys); this.chatArriving.clear(); }
+    const arriving = (key: string) => {
+      if (this.chatKnown!.has(key)) return this.chatArriving.has(key);
+      this.chatKnown!.add(key);
+      this.chatArriving.add(key);
+      return true;
+    };
     const centred = (text: string) => h_flex().justify_center().child(div().max_w(620).text_size(12.5).text_color("#6F7883").child(text));
+    // A live loader while Pilot answers: the frames turn natively, only while drawn.
+    const spin = () => div().id("pilot-spin").flex_none().text_size(14).text_color("#B7B8FF").frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90);
     // What came while the operator was away starts under a line in the accent colour (mockup "retour après une absence", B).
     const rule = () => div().flex_1().h(1).bg("#6B6CF5");
     const fresh = (text: string) => h_flex().items_center().gap(12).child(rule()).child(div().flex_none().text_size(12.5).font_semibold().text_color("#B7B8FF").child(text)).child(rule());
@@ -5989,11 +6006,14 @@ export default class Console extends View {
           .child(div().flex_none().text_color("#B7B8FF").child(open ? "▾" : "▸")).child(actionsSummary(actions)))
         .children(open ? [v_flex().gap(6).pl(14).border_l_2().border_color("#262A33").children(actions.map(row))] : []);
     };
-    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown(), this.did()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind === "actions") return done(entry.actions, keys[entry.after]!); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; return message.pending
-      ? v_flex().items_end().opacity(0.75).child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#9AA2AD").child("envoyé · en attente de Pilote"))
+    const items = threadEntries(messages, this.pilotTalk?.truncated, now, this.backShown(), this.did()).map((entry) => { if (entry.kind === "new") return fresh(entry.text); if (entry.kind === "actions") return done(entry.actions, keys[entry.after]!); if (entry.kind !== "message") return centred(entry.text); const { message, index } = entry; const key = keys[index]!; const body = message.pending
+      ? v_flex().items_end().child(this.myMessage(message.text)).child(div().mt(4).text_size(12).text_color("#9AA2AD").child("envoyé · en attente de Pilote"))
       : message.who === "human" ? this.myMessage(message.text)
       : message.who === "forge" ? centred(message.text)
-      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${keys[index]}`, message.text)); });
+      : this.pilotMessage(relativeTime(message.at, now), this.reply(`pilot-message-${key}`, message.text));
+      // A stable id, so the opacity transition keeps the bubble across drawings; 0 while it fades in.
+      return v_flex().id(`pilot-msg-${key}`).transition("opacity", { duration: 240, easing: "ease-out" })
+        .opacity(arriving(key) ? 0 : message.pending ? 0.75 : 1).child(body); });
     const state = chatState(this.pilotTalk !== null, messages.length, this.pilotTalk?.truncated, this.pilotTalk?.session);
     const reading = this.chatAway > AWAY_PX && state === "messages";
     // Where the thread is as it is drawn, before the layout that follows: what a change of its height goes by.
@@ -6027,14 +6047,16 @@ export default class Console extends View {
             .items_center().justify_center().text_size(17).font_bold().text_color("#ffffff").cursor_pointer().shadow_md()
             .on_click((_event, cx) => { this.chatGestureAt = Date.now(); this.toNewest(); cx.notify(); }).child("↓")))))
       .child(v_flex().px(12).pb(10)
-        .when(line.text !== "" && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#C0C6CF")
+        // While Pilot answers — a message of ours not read back yet, or its session working — a live loader says so.
+        .when((line.text !== "" || waiting) && state !== "blocked", (el) => el.child(h_flex().mb(8).gap(10).items_center().text_size(13.5).text_color("#C0C6CF")
           // While Pilot works, the one line that says so also says its last tool call and how many so far.
           .children(doing ? [h_flex().id("pilot-activity").flex_1().min_w_0().gap(6).items_center()
+            .child(spin())
             .child(div().flex_none().text_color("#B7B8FF").child("Pilote travaille"))
             .child(div().flex_none().text_color("#9AA2AD").child(`· ${counted("any", doing.count)} · Dernier appel — ${lastCall(doing.last)}`))
             // One line whatever the path: it comes last and is cut to the room left.
             .children(doing.last.path === undefined ? [] : [div().min_w_0().truncate().font_family("Menlo").text_size(12).text_color("#EAEDF1").child(doing.last.path)])]
-            : [div().flex_1().min_w_0().child(line.text)])
+            : [...(waiting || this.pilotTalk?.session === "working" ? [spin()] : []), div().flex_1().min_w_0().child(line.text || "Pilote répond…")])
           .when(line.terminal, (el) => el.child(toTerminal("Répondre dans le terminal")))))
         // Forge's reason for a refusal can run long (a markup refusal says how to write it): wrapped, never cut.
         .when(this.pilotLine() !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F1C25B").child(this.pilotLine())))
@@ -6750,6 +6772,22 @@ export default class Console extends View {
    * reading proves it arrived, or the operator's own gesture gives it up.
    */
   /**
+   * The arrow, or Enter in the field, at the moment of the gesture: the action is computed from what is now — the last
+   * drawing may be a keystroke behind — and sends only while it is "send" (never while a send is on its way, or an
+   * unconfirmed one is being checked).
+   */
+  pilotSendNow(cx: Context) {
+    const host = this.pilotTarget();
+    const drawn = { host, conversation: this.latestConversation(host) };
+    const phase = writeState(writes(), this.pilotKey(), Date.now());
+    const stale = phase === "free" && this.staleDraft();
+    const closed = this.chatClosed();
+    const action = promptAction({ text: sentText(this.inputs.pilot?.value() ?? ""), phase, accepts: stale || closed ? false : this.pilotTalk?.accepts, rechecking: this.rechecking });
+    if (action === "send") this.sendPilotField(drawn, cx);
+    else cx.notify();
+  }
+
+  /**
    * The arrow, or Enter in the field: the field as it is now, for the host and conversation drawn. A reading since that
    * names another one, or a text erased, sends nothing; the text stays, and the next drawing says why.
    */
@@ -6826,9 +6864,27 @@ export default class Console extends View {
     this.fieldFrom.pilot = attempt;
     keepTyped(pilotOwner(host, target.object), this.inputs.pilot?.value() || text, attempt);
     this.requestError = "";
+    // Optimistic: the bubble shows at once, as pending, until a reading gives it back. The field keeps the text until
+    // the arrival is confirmed (only it empties the field); the reading and the send follow, in the background.
+    if (this.part === "pilot-chat") {
+      const lastKnown = this.pilotTalk?.messages.at(-1);
+      const marker = lastKnown ? { who: lastKnown.who, at: lastKnown.at, text: lastKnown.text } : null;
+      this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
+      // The operator's own bubble comes on screen, unless they wheeled up while it was on its way and are
+      // still up there (the scroll bar is not heard of: the thread's height changes under it, and a distance
+      // alone does not tell a gesture). Sending is their move: the line of a return no longer takes the thread.
+      const away = distanceFromEnd(this.chatScroll);
+      const up = away === undefined ? this.chatAway > AWAY_PX : away > AT_END_PX;
+      // A wheel up from before the last move to the end (the button to it, pressed since) no longer counts.
+      if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt && up)) this.toNewest();
+      this.chatToLine = 0;
+      this.pollEvery = 1;
+    }
     cx.notify();
     cx.spawn(async (cx) => {
       let sent = false;
+      // The bubble was shown at once; a path that never reaches forge takes it back down.
+      const giveUp = () => this.dropPendingSend(host, conversation, text);
       try {
         // Asked of forge right before sending, of the draft's host: is the session Pilot's, can it take a message now?
         // (Made already, and applied, when it named the conversation of a text typed before any reading.)
@@ -6843,6 +6899,7 @@ export default class Console extends View {
         const named = "data" in reading ? readConversation(reading.data) : conversation;
         if (named !== conversation) {
           editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: named === null ? NO_IDENTITY : CONVERSATION_CHANGED }));
+          giveUp();
           return;
         }
         if ("error" in reading && fresh && this.part === "pilot-chat") this.setFallback(host, true); // the terminal, as after a poll that fails
@@ -6855,6 +6912,7 @@ export default class Console extends View {
             const { earlier: _known, retyped: _again, ...draft } = next.drafts[key] ?? {};
             return next.drafts[key] ? { ...next, drafts: { ...next.drafts, [key]: draft as DraftEntry } } : next;
           });
+          giveUp();
           return;
         }
         if (fresh && "data" in reading && earlier && sameText(earlier.text, text) && messageVerdict({ host, ...earlier }, reading.data) === "arrived") {
@@ -6866,26 +6924,32 @@ export default class Console extends View {
             return one && earlier.attempt ? { ...next, arrived: { ...next.arrived, [key]: { ...one, attempt: earlier.attempt } } } : next;
           });
           this.clearPilotField(host, text, target.object, attempt);
+          giveUp();
           return;
         }
         if (!fresh) {
           editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: STALE_READING }));
+          giveUp();
           return;
         }
         const decision = sendDecision(reading, host);
         if (!decision.send || !("data" in reading)) {
           editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: decision.why }));
+          giveUp();
           return;
         }
         if (reading.data.truncated && reading.data.messages.length === 0) {
           editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: "La conversation ne se lit pas assez pour suivre cet envoi : rien n’est envoyé. Écrivez-lui en mode Terminal." }));
+          giveUp();
           return;
         }
         const last = reading.data.messages.at(-1);
         const marker = last ? { who: last.who, at: last.at, text: last.text } : null;
         editWrites((ledger) => patchWrite(ledger, key, attempt, { marker }));
-        if (writes().writes[key]?.attempt !== attempt) return; // the entry was lifted meanwhile: nothing goes
+        if (writes().writes[key]?.attempt !== attempt) { giveUp(); return; } // the entry was lifted meanwhile: nothing goes
         sent = true;
+        // On its way to forge now: from here, a reading can confirm it.
+        this.pendingSends = this.pendingSends.map((one) => one.host === host && one.conversation === conversation && sameText(one.text, text) ? { ...one, marker, onWay: true } : one);
         // Forge delivers only to the conversation named: another session verified there is a refusal, never a delivery.
         const reply = await call("pilot.send", { host, text, conversation });
         const outcome = pilotSendOutcome(reply);
@@ -6895,22 +6959,14 @@ export default class Console extends View {
           if (mine) {
             this.clearPilotField(host, text, target.object, attempt);
             if (this.part === "pilot-chat") {
-              // Shown at once as a pending bubble, until a reading gives it back; then read at once.
-              this.pendingSends = [...this.pendingSends, { text, marker, sentAt: Date.now(), host, conversation }];
-              // The operator's own bubble comes on screen, unless they wheeled up while it was on its way and are
-              // still up there (the scroll bar is not heard of: the thread's height changes under it, and a distance
-              // alone does not tell a gesture). Sending is their move: the line of a return no longer takes the thread.
-              const away = distanceFromEnd(this.chatScroll);
-              const up = away === undefined ? this.chatAway > AWAY_PX : away > AT_END_PX;
-              // A wheel up from before the last move to the end (the button to it, pressed since) no longer counts.
-              if (!(this.chatWheelUpAt >= (this.sendClick?.at ?? Date.now()) && this.chatWheelUpAt > this.chatEndAt && up)) this.toNewest();
-              this.chatToLine = 0;
+              // The bubble was shown at once, at the gesture; a reading gives it back at once.
               this.pollEvery = 1;
               this.readPilot(cx, true);
             }
           }
         } else if (outcome.kind === "refused") {
           editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: outcome.text }));
+          giveUp();
           // Forge cannot take the condition: nothing more goes through the chat to that host, the terminal is the way.
           if ("error" in reply && (reply.error.code === "pilot_conversation_unavailable" || reply.error.code === "pilot_deadline_unavailable")) this.unconditional.set(host, outcome.text);
           // The session changed under the send: newer than any reading on its way, then read again.
@@ -6921,8 +6977,11 @@ export default class Console extends View {
         }
       } catch {
         // Past the reading before the send, it may have gone: unknown; before it, nothing was sent.
-        editWrites((ledger) => sent ? patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("message") })
-          : concludeWrite(ledger, key, attempt, { kind: "returned", why: "La console n’a pas pu préparer l’envoi : rien n’est parti." }));
+        if (sent) editWrites((ledger) => patchWrite(ledger, key, attempt, { phase: "unknown", since: Date.now(), why: unconfirmedLine("message") }));
+        else {
+          editWrites((ledger) => concludeWrite(ledger, key, attempt, { kind: "returned", why: "La console n’a pas pu préparer l’envoi : rien n’est parti." }));
+          giveUp();
+        }
       }
       this.syncFields();
       cx.notify();
@@ -6941,6 +7000,11 @@ export default class Console extends View {
    * The text an attempt sent arrived on that host: it leaves the store (unless typed again since), and the field that
    * still holds it untouched since that attempt; a field of another host or conversation, or typed since, keeps its text.
    */
+  /** The optimistic bubble of a send that never reached forge comes down; the text comes back through the ledger. */
+  dropPendingSend(host: string, conversation: string | null, text: string) {
+    this.pendingSends = this.pendingSends.filter((one) => !(one.host === host && one.conversation === conversation && sameText(one.text, text)));
+  }
+
   clearPilotField(host: string, text: string, object: string, attempt: string) {
     const kept = typedDrafts()[pilotOwner(host, object)];
     if (kept && sameText(text, sentText(kept.text))) forgetTyped(pilotOwner(host, object), attempt);
