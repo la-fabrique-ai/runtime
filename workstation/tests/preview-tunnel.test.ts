@@ -183,7 +183,7 @@ test("forge preview --main runs the project's first repository's launch list, wi
   } });
   await until(() => browsed.length > 0);
   const line = runs[0]!.join(" ");
-  assert.ok(line.includes("'preview' 'run' '--main'"), line);
+  assert.ok(line.includes("'preview' 'run' '--' '--main'"), line);
   // The list asked for is the project's first repository's.
   assert.deepEqual(requests(ctx).filter((r) => r.verb === "launch.read").map((r) => r.params), [{ repository: "web" }]);
   finish(0);

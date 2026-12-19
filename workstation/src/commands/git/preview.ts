@@ -120,7 +120,8 @@ async function runPreview(ctx: Context, host: LaptopHost, target: string, launch
   const pipeSay = (line: string) => { if (shown) ctx.err(line); };
   const tunnel = await openTunnel(forwarded.map((f) => f.port), deps.pipe ?? sshPipe(host, pipeSay), ctx.err);
   const ports = [...tunnel.mac].map(([c, m]) => `${c}=${m}`).join(",");
-  const argv = ["forge-host", "team", "preview", "run", target, ...(ports === "" ? [] : ["--ports", ports])];
+  // `--main` starts with a dash: a `--` before the target keeps the host's parser from reading it as an option.
+  const argv = ["forge-host", "team", "preview", "run", ...(target.startsWith("-") ? ["--", target] : [target]), ...(ports === "" ? [] : ["--ports", ports])];
   const run = (deps.run ?? attached)(previewSsh(host, argv, { tty: process.stdin.isTTY === true }));
   let over = false;
   const finished = run.done.finally(() => { over = true; });
