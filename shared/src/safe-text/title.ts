@@ -1,6 +1,7 @@
 // Without control characters (an escape sequence could rewrite the terminal
-// lines forge printed), and without the invisible characters that hide a
-// mention or a reference from the checks below while GitHub still reads it.
+// lines forge printed), and without the invisible characters, so that nothing
+// is hidden from the human who reads the text or from GitHub (T-85 removed the
+// mention and reference checks: this is no longer about hiding from them).
 // A rule by Unicode category, not a list: format characters (Cf: zero-width,
 // bidirectional marks, soft hyphen, Arabic letter mark, tags U+E0000-E007F,
 // the byte order mark), unassigned code points (Cn: U+2065 and the ones a later
