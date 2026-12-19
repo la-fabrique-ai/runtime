@@ -91,6 +91,17 @@ export async function cmdShip(
     for (const l of list.slice(0, SAID_LINES)) ctx.out(`  ${printable(l).slice(0, SAID_WIDTH)}`);
     if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more`);
   }
+  // T-56: what is shipped may be behind its base: forge left it where it was because what arrived does not touch it, or an
+  // agent read it and found nothing to do. Said, with the reasons noted since the last QA; nothing is refused (GitHub
+  // merges a pull request without a text conflict, and its CI tests the merged result).
+  if (t.behind !== null && t.behind > 0) {
+    ctx.out(`${t.id} is ${commits(t.behind)} behind ${printable(t.base)} since its last QA${t.nothingToDo.length === 0 ? "" : `; nothing to do was found for it (${t.nothingToDo.length}):`}`);
+  } else if (t.nothingToDo.length > 0) {
+    ctx.out(`Nothing to do was found for ${t.id} since its last QA (${t.nothingToDo.length}):`);
+  }
+  // The reasons are an agent's words: their number and length are bounded, and no control character reaches the terminal.
+  for (const n of t.nothingToDo.slice(0, SAID_LINES)) ctx.out(`  ${printable(n.tip)}: ${printable(n.reason).slice(0, SAID_WIDTH)}`);
+  if (t.nothingToDo.length > SAID_LINES) ctx.out(`  ... and ${t.nothingToDo.length - SAID_LINES} more`);
   // The bound of the QA loop: a ticket held for the human after two failed
   // QAs ships only once the human says so.
   if (t.lastQa === "ko") {

@@ -609,6 +609,7 @@ and never checked; the loop sends none). One name is reserved: `orchestrator`, t
 | `ticket.priority` `{id, priority}` | any status but `done` and `cancelled` | sets the priority, an integer from 0 (none) to 4 (1 the most urgent); it counts at the next distribution, a mission under way is never taken back. Refused with `phase` on a `done` or `cancelled` ticket, with `refused` for a value outside 0 to 4 or when the connector's adapter does not take priority changes |
 | `ticket.follow-up-accept` `{id, proposal, title?, priority?, text?}` | the ticket has a QA follow-up proposal not yet decided (`ticket.read`'s `followUp`) | the human's yes to the proposal the QA wrote for its minor points: creates a `todo` ticket of the same repositories that waits for this one (so it starts from it), or, when the proposal names a `todo` ticket not yet started (`addTo`), adds the points to it as a note of the author `qa-proposal` (never the human's: its first line, `[forge follow-up] added <origin> <proposal>`, says the text is the QA's, in a proposal the human accepted, and the Pilot's `inbox` lists it apart, as `qaPoints`, information and not an instruction). A target with no repository, or one outside the origin's repositories, is refused with `refused`; the target is not required to wait for the origin. `proposal` is the comment the human saw: another one is refused with `stale`; a refused proposal with `refused`; an `addTo` ticket already started with `phase`. `title`, `priority`, `text` are the human's changes. Sent again, `already` and nothing more is created. Needs a connector that keeps what a ticket waits for (`setTicketDependsOn`): otherwise refused, nothing created |
 | `ticket.follow-up-refuse` `{id, proposal}` | same | the human's no: nothing is created, the points stay in the review report. Refused with `refused` once accepted; on a proposal the QA withdrew, nothing happens (`already`) |
+| `ticket.replace` `{id}` | `human-review`, `pr-review` (T-56) | the human asks for a reviewed ticket to go back on the path forge keeps for a stack that moved: the orchestrator writes its replay note (`[forge replay] … goes back to QA: the human asked …`), then sets the ticket to `qa`; the next turn replaces the stack on its base before the QA runs again. Reserved to the human: the Pilot's channel has no such verb. Any other status is refused with `phase`; a ticket already in `qa` answers `already` and writes nothing |
 | `ticket.retry` `{id}` | any | the orchestrator forgets its waits for the ticket and tries again at its next turn |
 
 `ticket.read` lists, in `actions`, the gestures a ticket accepts now, their
@@ -650,6 +651,7 @@ preparation or `forge pilot`):
 {"ticket": "T-7", "already": false, "phase": null, "wake": false, "pilot": null, "warnings": []}
 ```
 
+`ticket.replace` answers the same `data` (`already`: the ticket was in `qa`).
 `ticket.cancel` and `ticket.retry` answer the same `data` (`by` is taken
 and not kept), and never wake the Pilot: `already` is `true` for a ticket
 already cancelled, or when nothing was waiting; `ticket.retry` adds

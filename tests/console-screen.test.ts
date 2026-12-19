@@ -310,7 +310,7 @@ test("no delay of the screen is under what the engine may take for the action, t
     "projects.list": c("status"), "issues.list": c("tickets.list"), "missions.list": c("tickets.list"), "issues.show": c("ticket.read"),
     "missions.show": mission, "develop.start": mission, "missions.create": c("pilot.open") + mission,
     "requests.answer": answer, "questions.reply": answer, "questions.validate": answer,
-    "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"),
+    "tickets.retry": c("ticket.retry"), "tickets.cancel": c("ticket.cancel"), "tickets.replace": c("ticket.replace"),
     "pilot.messages": c("pilot.messages"), "pilot.send": c("pilot.send"), "agents.restartPilot": c("pilot.start"),
     "agents.read": c("agents.read"), "agents.set": c("agents.write"), "launch.read": c("launch.read"), "launch.write": c("launch.write"), "preview-env.read": c("preview-env.read"), "preview-env.write": c("preview-env.write"), "briefs.list": c("brief.read"), "briefs.push": 180_000 + c("brief.read"),
   };
@@ -5379,6 +5379,29 @@ test("Close stays with the project of its first click: void when a later reading
   view.closeTicket("T-8", undefined, h.cx);
   await flush();
   assert.deepEqual(sent, []);
+});
+
+// T-56, rule 4 (a gesture that sets the QA going again): Replace asks first; without the confirmation, or after a no, nothing is sent.
+test("Replace sends ticket.replace only once confirmed, to the project of its first click; a ticket not in review has no such control", async () => {
+  const h = harness();
+  const sent: any[] = [];
+  h.state.engine = (action: string, payload: any) => { if (action === "tickets.replace") sent.push(payload); return new Promise(() => {}); };
+  const view = h.view({}) as any;
+  view.open("T-8", h.cx);
+  view.detail = { issueKey: "T-8", host: "forge-a" };
+  view.replaceTicket("T-8", undefined, h.cx); // not asked: nothing
+  view.replacing = { key: "T-8", host: "forge-a", phase: "confirm" };
+  view.replacing = null; // a no
+  view.replaceTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, []);
+  // Offered for a ticket in review, not for one in development.
+  assert.equal(view.replaceControl("T-8", undefined, { key: "T-8", status: "En développement" }), undefined);
+  assert.notEqual(view.replaceControl("T-8", undefined, { key: "T-8", status: "À relire" }), undefined);
+  view.replacing = { key: "T-8", host: "forge-a", phase: "confirm" };
+  view.replaceTicket("T-8", undefined, h.cx);
+  await flush();
+  assert.deepEqual(sent, [{ issueKey: "T-8", host: "forge-a" }]);
 });
 
 test("no gesture on a ticket whose readings name two projects, whose project is unknown by alias, or without a host after an empty inventory", async () => {

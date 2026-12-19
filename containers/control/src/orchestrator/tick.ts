@@ -29,7 +29,8 @@ import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, humanProofs, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
-import { examOf, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
+import { sharedLine } from "./overlap.ts";
+import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, replaceText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -961,7 +962,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // dont la pile entre en conflit avec sa base repart en développement, par la
   // même cascade, et repassera par la QA. Une base qui a seulement bougé ne
   // change rien.
-  await settleRechecks(tickets, host, executors, report, now());
+  await settleRechecks(tickets, host, executors, report, now(), held);
   await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams);
 
   // Une QA « ok » retenue pour une vérification exigée manquante (#380) : la
@@ -990,7 +991,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         if ((await missingOf(tickets, ticket.id)).length > 0) continue;
       }
       const lastQa = comments.filter((c) => c.kind === "qa-report").at(-1);
-      await enterHumanReview(tickets, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
+      await enterHumanReview(tickets, host, ticket.id, lastQa === undefined ? null : { subtask: lastQa.subtask ?? null, text: lastQa.text }, last.outcome === "held for the human" ? [heldNote(last.verdict)] : []);
       ticket.status = "human-review";
     } catch (e) {
       if (!local(e)) throw e;
@@ -1017,7 +1018,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
       continue;
     }
-    const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
+    const holdFirst = q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket));
+    let stale = staleIndex(states, holdFirst);
+    // Renvoyé en QA par une note de retour (geste de l'humain, examen « à replacer », arrêt entre le statut et le
+    // replacement) : la première branche en retard est replacée même si l'hôte la dit `current` (elle se rejoue
+    // sans conflit), sinon la QA repartirait sur les mêmes commits.
+    if (stale < 0 && !holdFirst && states[0]?.behind === true && replayPending((await tickets.listComments({ ticket: q.ticket.id })).comments)) stale = 0;
     // Un replacement dont la réponse s'est perdue est repris avant tout : s'il va à un agent, ne tient
     // pas ou attend, la QA ne part pas sur cette pile ce tour-ci.
     if (stale < 0 && !settled.has(q.ticket.id)) {
@@ -1673,7 +1679,7 @@ async function onQaDone(
       if (!open.some((r) => r.text === request)) await tickets.openRequest({ ticket: ev.ticket, subtask: ev.subtask, text: request, context: CHECKS_CONTEXT });
     } else {
       const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
-      await enterHumanReview(tickets, ev.ticket, { subtask: ev.subtask, text }, notes);
+      await enterHumanReview(tickets, host, ev.ticket, { subtask: ev.subtask, text }, notes);
       entered = true;
     }
   }
@@ -1741,7 +1747,7 @@ async function missingOf(tickets: Connector, ticket: string): Promise<RequiredCh
 // relecture (T-24), preuves en tête, puis le statut. Rien n'est écrit deux fois
 // (un tour rejoué) ; le statut change en dernier.
 async function enterHumanReview(
-  tickets: Connector, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
+  tickets: Connector, host: HostApi, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
 ): Promise<void> {
   const spec = (await tickets.readMission({ ticket })).spec;
   // Les preuves de l'humain : une note, qui ne rouvre pas ce que l'humain a noté fait
@@ -1759,7 +1765,9 @@ async function enterHumanReview(
   // Le titre du ticket où la proposition ajoute ses points : le rapport le nomme, pas seulement son numéro.
   const proposal = followUpOf(comments);
   const target = proposal?.addTo == null ? null : await tickets.getTicket({ id: proposal.addTo }).then((t) => t.title, () => null);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
+  // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
+  const shared = await sharedLine(tickets, host, ticket);
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(shared === null ? [] : [shared]), ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
@@ -2373,7 +2381,7 @@ async function onRecheckDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
 // ticket qui en est sorti (correctifs, annulation), ou un agent qui ne rend rien, libère l'exécuteur ; sans
 // verdict, « à replacer ».
 export const RECHECK_MAX_MS = 20 * 60_000;
-async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number): Promise<void> {
+async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number, held: Set<string>): Promise<void> {
   for (const ex of executors) {
     const m = ex.mission;
     if (!m || m.kind !== "recheck") continue;
@@ -2382,6 +2390,7 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
       if (status !== "human-review" && status !== "pr-review") {
         await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
+        held.delete(m.subtask);
         continue;
       }
       // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
@@ -2397,6 +2406,8 @@ async function settleRechecks(tickets: Connector, host: HostApi, executors: Exec
         await noteResult(tickets, m.ticket, ex.name, "none", "");
         await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
+        // Libérée avant `watchStacks` : le replacement de ce tour ne la trouve plus tenue.
+        held.delete(m.subtask);
       }
     } catch (e) {
       if (e instanceof HostError) { say(report, "host-error", `${m.ticket}: recheck on ${ex.name}: ${e.message}`); continue; }

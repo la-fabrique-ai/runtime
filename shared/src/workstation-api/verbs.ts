@@ -107,6 +107,8 @@ export const VERBS = {
   }), r.gestureResult, GESTURE),
   "ticket.follow-up-refuse": write(30_000, z.strictObject({ id: ticketId, proposal: z.string().min(1) }), r.gestureResult, GESTURE),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // T-56 : l'humain demande le replacement d'un ticket relu que forge a laissé où il était (replacement, puis QA) ; refusé hors revue (`phase`).
+  "ticket.replace": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une demande d'un développeur (`text`), ou une question du Pilote (`revision`, et
   // `accept` ou `text`) : les deux formes d'une réponse en un verbe.
   "request.answer": write(30_000, z.strictObject({

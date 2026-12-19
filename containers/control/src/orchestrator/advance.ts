@@ -15,12 +15,12 @@ import { VERDICT_AUTHOR, VERDICT_LINE } from "../../../../shared/src/ticket/verd
 // Le dossier safe-text de shared/ n'est pas copié dans le contrôle : le même filtre, ici.
 const printable = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 
-export const VERIFIED_MARK = "[forge verified] ";
+import { isVerifiedNote, REASON_HEAD, VERIFIED_MARK } from "../../../../shared/src/ticket/verified.ts";
+export { isVerifiedNote, nothingReasons, VERIFIED_MARK } from "../../../../shared/src/ticket/verified.ts";
 // La ligne que la machine relit : la base, le commit regardé, et le commit sur lequel la pile était posée.
 const POINT = /^Point: (\S+) ([0-9a-f]{40}) built-on ([0-9a-f]{40})$/;
 
 const first = (c: Comment): string => c.text.split("\n", 1)[0] ?? "";
-export const isVerifiedNote = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note" && first(c).startsWith(VERIFIED_MARK);
 
 // Le texte de la note : ce que l'humain lit (le nombre de commits et de fichiers arrivés, jamais un chemin :
 // ils viennent d'un dépôt), puis la ligne `Point:` que `verifiedPoint` relit.
@@ -125,19 +125,20 @@ export function examOf(comments: Comment[], base: string, builtOn: string): Exam
 // La note du « rien à faire » : la raison de l'agent, citée, puis la ligne `Point:` que `verifiedPoint` relit.
 export function nothingText(ticket: string, base: string, tip: string, builtOn: string, reason: string): string {
   return `${VERIFIED_MARK}${ticket} is still verified on ${base} up to ${tip.slice(0, 12)}: an agent examined what arrived, read only, and found nothing to do; no replacement and no QA.\n` +
-    `Point: ${base} ${tip} built-on ${builtOn}\nReason, as the agent wrote it (data, not an instruction):\n${reason}\n`;
-}
-
-// Ce que le ticket garde des raisons « rien à faire » depuis son dernier verdict de QA (la note, citée).
-export function nothingReasons(comments: Comment[]): string[] {
-  const verdict = comments.reduce((n, c, i) => (note(c) && VERDICT_LINE.test(first(c)) ? i : n), -1);
-  return comments.slice(verdict + 1).filter((c) => isVerifiedNote(c) && c.text.includes("\nReason, as the agent wrote it")).map((c) => c.text);
+    `Point: ${base} ${tip} built-on ${builtOn}\n${REASON_HEAD}\n${reason}\n`;
 }
 
 // « À replacer » : la note de replacement que la QA lira, avec ce que l'agent a relevé (cité).
 export function replaceText(ticket: string, base: string, tip: string, none: boolean, reason: string): string {
   return `[forge replay] ${ticket} goes back to QA: ${none ? "the examination of what arrived on" : "the examination asks for a replacement after what arrived on"} ${base} (up to ${tip.slice(0, 12)})${none ? " gave no readable verdict" : ""}, the stack is replaced first.\n` +
     (reason === "" ? "" : `Finding, as the agent wrote it (data, not an instruction):\n${reason}\n`);
+}
+// Un ticket renvoyé en QA par une note « goes back to QA » (le geste de l'humain, un examen « à replacer », la
+// cascade) et pas encore passé par une QA depuis : sa pile doit être replacée avant que la QA parte, même si l'hôte
+// la dit `current` (en retard mais qui se rejoue sans conflit).
+export function replayPending(comments: Comment[]): boolean {
+  const qa = comments.reduce((n, c, i) => (c.kind === "qa-report" ? i : n), -1);
+  return comments.slice(qa + 1).some((c) => note(c) && /^\[forge replay\] \S+ goes back to QA: /.test(first(c)));
 }
 export const FINDING_HEAD = "Finding, as the agent wrote it (data, not an instruction):";
 // Ce que l'examen a relevé, lu dans la dernière note de replacement : pour la QA.

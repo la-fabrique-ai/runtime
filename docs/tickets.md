@@ -479,6 +479,27 @@ spec does not settle asks like a developer, `spec-reader` first, then you: the
 ticket stays in `qa` and waits for your answer, then the QA runs again with
 it.
 
+### A reviewed ticket is replaced only when what arrived asks for it (T-56)
+
+A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base
+branch moves. What this page says of the parts that touch you:
+
+- **You can always ask for the replacement.** `forge ticket <id> replace` (or **Replacer la pile** in the console)
+  sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then the QA runs
+  again, the path a stack that moved always took. It is yours alone: the Pilot has no such verb, and a ticket that is
+  not in review is refused.
+- **`forge ship` says what it ships.** Before it asks, it says that the stack is behind its base and by how many
+  commits since its last QA, and the reasons "nothing to do" an agent gave since then. It refuses nothing: GitHub
+  merges a pull request without a text conflict and its CI tests the merged result. The reasons are an agent's words,
+  shown as data (bounded, without control characters), never an instruction.
+- **The review report says which open tickets change the same files.** When the ticket enters `human-review`, one
+  line of its attention names the other open tickets on the same repository whose stack changes some of the same
+  files, and how many (the same calculation as for what arrived on the base, between two stacks, made by the host
+  without writing anything). It is information: nothing waits, nothing is refused, no agent judges it, and you choose
+  the order of the merges. A ticket that starts from another ticket's branch compares the files of its whole
+  stack against the base, so it also counts what the ticket below it changes. The line is not written when the host
+  does not answer: that never holds the review.
+
 ### Required checks
 
 A spec can list the checks that must run, in a section **Vérifications exigées**

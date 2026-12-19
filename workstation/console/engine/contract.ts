@@ -447,6 +447,8 @@ export interface Payloads {
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
+  /** Put a ticket in review back on the QA path (ticket.replace): its stack is replaced on its base, then the QA runs again. */
+  "tickets.replace": OfMission;
   /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
@@ -533,6 +535,8 @@ export interface Results {
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
+  /** forge put the ticket back on the QA path (replacement, then QA). Its new status is read again. */
+  "tickets.replace": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
   /** forge cancelled the sub-task. The ticket is read again. */

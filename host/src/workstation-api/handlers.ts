@@ -55,6 +55,7 @@ export const HANDLERS: Handlers = {
   "ticket.follow-up-accept": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "follow-up-accept", params, by, { deadline }),
   "ticket.follow-up-refuse": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "follow-up-refuse", params, by, { deadline }),
   "ticket.priority": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "priority", params, by, { deadline }),
+  "ticket.replace": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "replace", params, by, { deadline }),
   "ticket.retry": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "retry", params, by, { deadline }),
   "request.answer": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "answer", params, by, { deadline }),
   // Le Pilote : son délai sur l'horloge de l'hôte, 5 s avant la fin du budget, pour

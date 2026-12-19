@@ -14,6 +14,8 @@ import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-st
 import { hasLaunch } from "../../services/project/launch.ts";
 import { ticketComments } from "../../workstation-api/reads.ts";
 import { requireTicketId, TICKET_MS } from "../../workstation-api/control.ts";
+import { commitsBehind } from "../../container-api/missions.ts";
+import { nothingReasons } from "../../../../shared/src/ticket/verified.ts";
 
 // `forge team ticket <ticket>` : une ligne JSON, la pile de chaque dépôt du
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
@@ -68,7 +70,11 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   const mission = m as { spec: string | null; answers: string | null };
   const comments = ticketComments(id, t);
   // Le dernier commit vu en aperçu de chaque pile, dans son dépôt (null : aucun).
-  const stacks = ticketStacks(id, p, ticket, subtasks, startsFrom).map((s) => ({ ...s, previewed: lastPreviewed(comments, id, s.repository), launch: hasLaunch(p, s.repository) }));
+  // Le retard de chaque pile sur sa base, en commits (T-56) : null quand rien ne se dit (forge ship le dit, ne refuse rien).
+  const stacks = await Promise.all(ticketStacks(id, p, ticket, subtasks, startsFrom).map(async (s) => ({
+    ...s, previewed: lastPreviewed(comments, id, s.repository), launch: hasLaunch(p, s.repository),
+    behind: await commitsBehind(ctx, s.repository, s.base, s.subtasks[0]!.branch),
+  })));
   const requests = requestsOf(id, t);
   const runs = runsOf(id, t);
   ctx.out(JSON.stringify({
@@ -84,6 +90,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
     proofsLeft: proofsLeft(comments),
     dispensed: dispensedChecks(mission.spec, comments, requests, runs),
+    // Les raisons « rien à faire » notées depuis la dernière QA (T-56) : des textes d'agent, cités ; forge ship les dit, sans rien refuser.
+    nothingToDo: nothingReasons(comments),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     followUp: followUpOf(comments),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
