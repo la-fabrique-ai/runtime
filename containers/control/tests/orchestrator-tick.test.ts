@@ -934,8 +934,9 @@ test("the replacement without agent: a branch whose commits are all in its base 
   assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
 });
 
-// T-48.7, règle 3 : une PR fusionnée que `forge sync` n'a pas encore notée ne finit pas annulée sans objet.
-test("the replacement: a branch with a pull request whose commits are all in its base is not closed without object, it waits for forge sync", async () => {
+// T-48.7, règle 3 : une PR fusionnée ne finit pas annulée sans objet. T-72 : elle n'attend plus `forge sync` non plus,
+// l'orchestrateur la note fusionnée (les cas sont plus bas).
+test("the replacement: a branch with a pull request whose commits are all in its base is not closed without object, it is noted merged", async () => {
   const { tickets, host, cursor } = await finished("qa");
   await tickets.setSubtaskLinks({ id: "T-2.1", branch: "agent/T-2.1", pr: "https://github.com/o/web/pull/1" });
   host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
@@ -945,8 +946,7 @@ test("the replacement: a branch with a pull request whose commits are all in its
     assert.deepEqual(r.closedWithoutObject, []);
   }
   assert.notEqual((await sub2(tickets, "T-2.1")).status, "cancelled");
-  const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge replay] agent/T-2.1 has a pull request"));
-  assert.equal(notes.length, 1);
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge pr] merged: T-2.1")).length, 1);
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 0);
 });
 
@@ -4486,4 +4486,96 @@ test("alignement : un hôte qui ne sait pas aligner est un problème du tour, ri
   const r = await turn({ tickets, host, cursor: memCursor() });
   assert.ok(texts(r).some((t) => t.includes("align web")), texts(r).join("\n"));
   assert.ok(!(await tickets.listComments({ ticket: "T-1" })).comments.some((c) => c.text.startsWith("[forge align] done")));
+});
+
+// ------------------------------------------------- une fusion se reconnaît dans tout état (T-72.2)
+
+const withPrs = async (tickets: Connector) => {
+  for (const [id, n] of [["T-2.1", 1], ["T-2.2", 2]] as const) await tickets.setSubtaskLinks({ id, branch: `agent/${id}`, pr: `https://github.com/o/web/pull/${n}` });
+};
+const mergedNotes = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge pr] merged:")).map((c) => c.text.split("\n", 1)[0]);
+const empty = { kind: "no-object", onto: "a".repeat(40), commits: 1 } as const;
+
+// T-31 et T-53 (18 décembre) : toutes leurs pull requests fusionnées, le ticket en `qa`, aucun passage qui lise cet état :
+// aucune QA ne partait jamais. Le dépôt de l'hôte le dit (rejeu vide) ; le ticket finit `done`, sans QA ni exécuteur.
+test("a ticket in qa whose pull requests are all merged ends done, with no QA and no executor", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await withPrs(tickets);
+  for (const b of ["agent/T-2.1", "agent/T-2.2"]) {
+    host.stackStates.set(b, { current: false, builtOn: "old", behind: true });
+    host.replies.set(b, empty);
+  }
+  await turn({ tickets, host, cursor });
+  // The branch above is read on the next turn, on its new base.
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), ["[forge pr] merged: T-2.1", "[forge pr] merged: T-2.2"]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
+  assert.deepEqual(host.assigned, []);
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge no-object]")).length, 0);
+  assert.notEqual((await sub2(tickets, "T-2.1")).status, "cancelled");
+});
+
+// T-50 : trois commits du bas déjà fusionnés par la PR 551, la pile en conflit avec `main` ; le conflit venait de sa propre fusion.
+// La branche du bas est tenue pour fusionnée, jamais envoyée à un agent ; celle du dessus est replacée par le programme.
+test("a ticket in human-review whose bottom branch is already merged: it is noted merged, the rest is replaced by the program", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  await withPrs(tickets);
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", empty);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), ["[forge pr] merged: T-2.1"]);
+  assert.deepEqual(host.assigned, []);
+  assert.equal((await rebaseNotes(tickets)).length, 0);
+  host.stackStates.clear();
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.2", replayedOut(1));
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.replacedBranches, ["agent/T-2.2"]);
+  assert.equal(host.calls.filter((c) => c === "replace agent/T-2.1").length, 1);
+  assert.equal((await sub2(tickets, "T-2.2")).reason, null);
+  assert.deepEqual(missionKinds(host), [["qa", "T-2.2"]]);
+});
+
+// La course vécue : la fusion du bas est notée par le passage du poste, celle du haut arrive une seconde après, un tour
+// de l'orchestrateur entre les deux lectures. Avant : le haut allait à un agent et le ticket restait en développement.
+test("two merges a second apart, a turn between the two reads: the ticket ends done and no executor is mobilised", async () => {
+  const { tickets, host, cursor } = await finished("pr-review");
+  await withPrs(tickets);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: "T-2.1", text: "[forge pr] merged: T-2.1\n" });
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.2", empty);
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
+  assert.deepEqual(host.assigned, []);
+  assert.equal((await rebaseNotes(tickets)).length, 0);
+  // The poste's later read of the same merge changes nothing.
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), ["[forge pr] merged: T-2.1", "[forge pr] merged: T-2.2"]);
+});
+
+// Le garde-fou : un rejeu vide sur une branche sans pull request reste sans objet (annulée), jamais fusionnée sur parole.
+test("an empty replay of a branch without a pull request is still closed without object, never noted merged", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", empty);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), []);
+  assert.equal((await sub2(tickets, "T-2.1")).status, "cancelled");
+});
+
+// Défaut du relecteur de sécurité : un rejeu vide sur une base `agent/<dessous>` dit que la branche du dessous porte
+// déjà les commits, pas qu'ils sont fusionnés. Seul un `no-object` sur `origin/<base du ticket>` fait une fusion.
+test("a stacked sub-task whose base branch carries its commits is not declared merged: no merged note, not done, no executor released, ticket not done", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await withPrs(tickets);
+  // The sub-task below stays current; the one above (based on agent/T-2.1) replays to nothing.
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: "old", behind: false });
+  host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.2", empty);
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(await mergedNotes(tickets), []);
+  assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
+  assert.ok(host.calls.some((c) => c === "replace agent/T-2.2"));
+  assert.deepEqual(host.assigned, []);
 });

@@ -16,8 +16,9 @@ import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type No
 import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
-import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { alignSettledText, pendingAlignments, signedTipOf } from "../../../../shared/src/ticket/aligned.ts";
+import { allMerged, retireMerged } from "./merge-learned.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
 import { inTurn, settleAcceptance } from "./channel.ts";
@@ -2080,14 +2081,13 @@ async function replaceFrom(
       // le tour suivant la relit, et replace ce qui est au-dessus.
       const s = q.subtasks[i]!;
       // Une sous-tâche déjà livrée (elle a une PR) dont tous les commits sont dans sa base est
-      // fusionnée, pas sans objet : `forge sync` ne l'a pas encore notée (`pr-states`). La fermer
-      // la ferait annuler au lieu de fusionnée, et la sortirait de la pile sans que le ticket
-      // puisse passer `done`. Rien ne s'écrit ici : la note dit qu'on attend, sans fin de relance.
-      if (s.pr !== null) {
-        await noteOnce(tickets, q, i, report,
-          `[forge replay] ${b.branch} has a pull request and every commit of it is already in ${b.base}: it looks merged, not without object; it waits for forge sync to note the merge.`);
-        return "failed";
-      }
+      // fusionnée, pas sans objet (T-72) : le dépôt de l'hôte le dit (le rejeu vide couvre la fusion
+      // simple, le sommet dans le socle et l'écrasement), et `forge sync` ne lit pas tous les états
+      // ni ne passe toujours avant ce tour. La fermer sans objet la ferait annuler ; l'attendre
+      // laisserait un ticket `qa` ou `dev` coincé. L'orchestrateur la note fusionnée lui-même.
+      // Seulement sur `origin/<base du ticket>` : sur une base `agent/<dessous>`, un rejeu vide dit que la
+      // branche du dessous porte ses commits, pas qu'ils sont fusionnés ; cette sous-tâche reste sans objet.
+      if (s.pr !== null && b.base.startsWith("origin/")) return await noteMergedByHost(tickets, host, q, i, report);
       try {
         await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
       } catch (e) {
@@ -2115,6 +2115,33 @@ async function replaceFrom(
     }
   }
   return "all";
+}
+
+// La fusion que le dépôt de l'hôte a prouvée (T-72) : la note `[forge pr] merged:` que `pr-states` écrit,
+// la sous-tâche `done`, son passage clos et son exécuteur libéré ; le ticket `done` sans QA quand toutes
+// ses sous-tâches le sont. Rien d'une parole d'agent ni du poste : le rejeu est celui du programme de l'hôte.
+// Le reste de la pile n'est pas touché ici : le tour suivant la relit sur sa nouvelle base (`closed`).
+async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaCandidate, i: number, report: TickReport): Promise<Replaced> {
+  const s = q.subtasks[i]!;
+  try {
+    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+    const known = mergedOf(comments);
+    if (!known.has(s.id)) {
+      await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: mergedText([s.id]) });
+      known.add(s.id);
+    }
+    const all = await tickets.listSubtasks({ ticket: q.ticket.id });
+    await retireMerged(tickets, host, q.ticket.id, all, [s.id]);
+    if (allMerged(all, known)) {
+      await tickets.setTicketStatus({ id: q.ticket.id, status: "done" });
+      q.ticket.status = "done";
+    }
+  } catch (e) {
+    if (!local(e) && !(e instanceof HostError)) throw e;
+    say(report, e instanceof HostError ? "host-error" : codeOf(e), `${q.ticket.id}: ${s.id} merged: ${message(e)}`);
+    return "failed";
+  }
+  return "closed";
 }
 
 const lostReplayNote = (b: StackBranch) =>

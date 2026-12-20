@@ -8,7 +8,8 @@
 //      `forge team sync <name>` with the agent forwarded in a connection of its own
 //      (level 3, only a pass the human asks for: `--watch` never forwards the
 //      agent). It says which repositories it leaves, why, and the remedy;
-//   2. the tickets in `pr-review`, and the state of each of their pull
+//   2. the tickets that have pull requests, whatever their state (T-72: a merge
+//      is recognised in any state), and the state of each of those pull
 //      requests, read with gh (no key of the human's reaches the host);
 //   3. `forge team pr-states <ticket>` for a ticket with a merged sub-task.
 // `--watch [<minutes>|<seconds>s]` repeats 2 and 3 (and says what 1 leaves)
@@ -39,6 +40,8 @@ type TicketPass = { id: string; merged: number; total: number; done: boolean };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 export { ghReady };
+// The states a pass reads (T-72): a merged pull request is recognised in any of them, not in pr-review alone.
+const READ_STATES = ["pr-review", "human-review", "qa", "dev"];
 const p = (s: string) => printableText(s);
 // Why a watch leaves a repository without a deploy key, and what to do (the console says the same).
 export const MANUAL_WHY = "no deploy key, and no gh login with a known clone to refresh it from your machine, so only your SSH agent can fetch it, and nothing in the background uses that";
@@ -183,11 +186,12 @@ async function run(
     say(`pull requests not read: ${gh}`);
     return { version: 1, at, repositories, tickets: null, ticketsError: gh };
   }
-  const { reply } = await readTickets(ctx, host, ["pr-review"]);
+  const { reply } = await readTickets(ctx, host, READ_STATES);
   // The state of each sub-task's pull request, kept for the console.
   const notes: Record<string, PrLine[]> = {};
   for (const t of reply.tickets) {
-    if (t.status !== "pr-review") continue;
+    // A ticket outside pr-review is read only once it has a pull request: one without has nothing to merge.
+    if (!READ_STATES.includes(t.status) || (t.status !== "pr-review" && t.prs.length === 0)) continue;
     if (typeof t.repository !== "string") {
       say(`${t.id}: the host does not say its repository: update forge on ${host.name}`);
       todo.push({ todo: "update forge on the host", command: `forge update --host ${host.name}`, why: [`${t.id}: the host does not say its repository`], canWait: true });
@@ -197,9 +201,9 @@ async function run(
     const live = whole.subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
     const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
+    let done = false;
     // The merge commit of each merged pull request: what proves the host's mirror holds it, whether it
     // was merged, squashed or rebased (T-28).
-    const commits: Record<string, string[]> = {};
     const lines: PrLine[] = (notes[t.id] = []);
     for (const s of live) {
       const branch = s.branch ?? `agent/${s.id}`;
@@ -209,6 +213,7 @@ async function run(
         note("none", null);
         continue;
       }
+      let fresh: { id: string; commits: Record<string, string[]> } | null = null;
       try {
         // forge ship's rule: merged, and no newer pull request open on the branch;
         // merged into the repository's base, not into the branch below it.
@@ -218,8 +223,10 @@ async function run(
         else if (await reachedBase(ctx, homedir(), t.repository, pr, base)) {
           merged.push(s.id);
           const inBase = await baseCommits(ctx, homedir(), t.repository, pr, base);
-          if (inBase.length > 0) commits[s.id] = inBase;
           note("merged", pr.mergedUrl ?? s.pr);
+          // Sent as soon as it is read, not after the whole ticket: two merges a second apart are two
+          // short messages, and the orchestrator's turn between them finds the first already noted (T-72).
+          fresh = { id: s.id, commits: inBase.length > 0 ? { [s.id]: inBase } : {} };
         } else {
           say(`${t.id}: ${s.id}: ${mergedElsewhere(pr, base)}`);
           note("elsewhere", pr.mergedUrl ?? s.pr, pr.mergedInto);
@@ -228,9 +235,9 @@ async function run(
         if (!(e instanceof ForgeError)) throw e;
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
       }
+      // `done` is the host's answer to the last send: merged ids accumulate there, so the last one says whether the ticket is done.
+      if (fresh !== null) done = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
     }
-    let done = false;
-    if (merged.length > 0) done = await sendMerged(ctx, host, t.id, merged, commits);
     tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
     say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
