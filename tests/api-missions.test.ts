@@ -2232,7 +2232,7 @@ test("a git still running in the executor: no lock touched, nothing prepared, th
 // ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
 const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
 // T-92 : la pause entre deux regards est injectée (rien n'attend le temps réel : ni setTimeout, ni charge de la machine) ;
-// elle ne fait que compter, et le test garde ses assertions sur le nombre de regards.
+// elle rend aussitôt, et le test garde ses assertions sur le nombre de regards.
 const noPause = async (): Promise<void> => {};
 const QUICK = { looks: 4, everyMs: 1, pause: noPause };
 // T-69 : QUICK n'accorde que looks × everyMs × 1,5 = 6 ms d'horloge réelle avant la coupure par le temps de la garde ;
