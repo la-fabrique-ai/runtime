@@ -15,7 +15,7 @@ import { execAdapter } from "./tickets/adapter-protocol.ts";
 import { spawnExec } from "./tickets/spawn.ts";
 import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
-import { clearWaits, fileCursor, tick, type ErrorRun, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
+import { clearWaits, fileCursor, tick, type ErrorRun, type IdleRun, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
 
 export type Args = {
   // La base Markdown (`base`), ou un adaptateur de tickets (`adapter`, son
@@ -153,6 +153,7 @@ async function main(): Promise<number> {
     const restarts = new Map<string, number>();
     const unreturned = new Map<string, Unreturned>();
     const errors = new Map<string, ErrorRun>();
+    const idle = new Map<string, IdleRun>();
     const qaStopping = new Map<string, number>();
     const settled = new Set<string>();
     const prep = new Map<string, PrepareFault>();
@@ -204,7 +205,7 @@ async function main(): Promise<number> {
     // ni la lecture d'une session ni le Studio ne retardent le tour suivant.
     let reporting: Promise<void> = Promise.resolve();
     while (!stopping) {
-      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, unreturned, errors, qaStopping, settled, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);

@@ -141,7 +141,7 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "idle" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -496,10 +496,10 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
-      if (what !== "qa-stopped" && what !== "unreturned" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
-        throw new ForgeError("tell: what must be qa-stopped, unreturned, fixes-created, fixes-refused or returned");
+      if (what !== "qa-stopped" && what !== "unreturned" && what !== "idle" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
+        throw new ForgeError("tell: what must be qa-stopped, unreturned, idle, fixes-created, fixes-refused or returned");
       }
-      const toExecutor = what === "qa-stopped" || what === "unreturned";
+      const toExecutor = what === "qa-stopped" || what === "unreturned" || what === "idle";
       if (toExecutor ? typeof target !== "string" || !EXECUTOR.test(target) : target !== "pilot") {
         throw new ForgeError(`tell: ${what} goes to ${toExecutor ? "an executor (agent-executor-<n>)" : "the pilot"}`);
       }
@@ -892,6 +892,11 @@ export const unreturnedNotice = (ticket: string, qa = false): string => qa
     "or forge-team ask if a doubt the spec does not settle blocks you (your clone must be clean). A QA commits nothing and has no no-object. Nothing else ends the mission."
   : `[forge] mission ${ticket}: your turn ended and your mission is not handed in. Call forge-team done (your work is committed), forge-team ask (a question for the human), ` +
   "or, if the sub-task has nothing left to change, forge-team no-object with the reason. Nothing else ends the mission.";
+// Une session occupée sans rien consommer (T-109) : écrite ici, sans aucun texte d'agent.
+export const idleNotice = (ticket: string): string =>
+  `[forge] mission ${ticket}: your session has been busy for a long time without producing anything. Look at your background commands now: stop any that is waiting ` +
+  "(one that reads input nobody gives it, such as cat > file without a heredoc), then finish your mission (hand it in with forge-team done, or forge-team ask if a doubt blocks you). " +
+  "If you do not move, forge will release this executor.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
   `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
@@ -976,7 +981,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           if (held === "unreadable" || held === null || held.kind === "recheck" || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
             throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a mission"} of ${req.ticket}`);
           }
-          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
+          await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : req.what === "idle" ? idleNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
           told = true;
         }
       } catch (e) {

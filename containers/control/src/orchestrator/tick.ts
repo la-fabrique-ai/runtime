@@ -414,12 +414,25 @@ export const ERROR_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000,
 export const MAX_ERROR_RETRIES = ERROR_RETRY_DELAYS_MS.length;
 export type ErrorRun = { since: number | null; retries: number };
 
+// Une session `working` qui ne consomme rien (T-109) : le total de jetons (verbe `usage`) n'a pas bougé
+// depuis IDLE_SESSION_MS. X = 3 × 10 minutes, le plafond d'une commande au premier plan, et un tiers de
+// STALLED_SESSION_MS : la consommation ne bouge pas non plus pendant qu'un outil tourne. forge tape alors
+// une ligne fixe à l'agent (une fois par épisode) ; si le total n'a toujours pas bougé IDLE_RELEASE_AFTER_MS
+// après (N : le temps d'arrêter une commande d'arrière-plan et de finir un tour), la mission est libérée par
+// le chemin d'erreur de T-78 (travail commité publié, reprise « mission resumes », une fois ; la seconde,
+// mise de côté). Le total est lu au plus toutes les IDLE_SAMPLE_MS par exécuteur (un `exec` chaque fois).
+// Un épisode finit dès que le total bouge. En mémoire, comme `working` : un redémarrage l'oublie.
+export const IDLE_SESSION_MS = 30 * 60_000;
+export const IDLE_RELEASE_AFTER_MS = 15 * 60_000;
+export const IDLE_SAMPLE_MS = 5 * 60_000;
+export type IdleRun = { since: number; total: number | null; sampledAt: number | null; movedAt: number; warnedAt: number | null; out: boolean };
+
 // `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
 // mission n'en porte.
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>;
+  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>; idle?: Map<string, IdleRun>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
   prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
@@ -636,6 +649,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const working = d.working ?? new Map<string, number>();
   const unreturned = d.unreturned ?? new Map<string, Unreturned>();
   const errors = d.errors ?? new Map<string, ErrorRun>();
+  const idle = d.idle ?? new Map<string, IdleRun>();
   const qaStopping = d.qaStopping ?? new Map<string, number>();
   const settled = d.settled ?? new Set<string>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
@@ -830,7 +844,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const key of [...errors.keys()]) if (!executors.some((e) => e.mission && (e.mission.kind === "qa" ? `${e.mission.ticket} qa` : e.mission.subtask) === key)) errors.delete(key);
   await retryErrored(tickets, host, executors, picture, waiting, unreadable, failed, report, d.briefs ?? null, errors, now());
   watchSessions(executors, silent, working, now(), report);
-  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, errors, now(), report);
+  await watchIdle(host, executors, waiting, idle, now(), report);
+  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, errors, idle, now(), report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.
@@ -1229,6 +1244,56 @@ function watchSessions(
   for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
 }
 
+// Les sessions `working` dont la consommation de jetons ne bouge plus (T-109) : voir IDLE_SESSION_MS.
+// Ce qui est lu ici (le total) ne décide que de l'avertissement et du drapeau `out`, que `watchUnreturned`
+// lit pour libérer. Un exécuteur en pause (`paused`) ou en `error` n'est jamais ici.
+async function watchIdle(
+  host: HostApi, executors: ExecutorStatus[], waiting: Set<string>, idle: Map<string, IdleRun>, t: number, report: TickReport,
+): Promise<void> {
+  const seen = new Set<string>();
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m || m.kind === "recheck" || ex.session !== "working" || waiting.has(m.ticket)) continue;
+    const key = m.kind === "qa" ? `${m.ticket} qa` : m.subtask;
+    seen.add(key);
+    const run = idle.get(key) ?? { since: t, total: null, sampledAt: null, movedAt: t, warnedAt: null, out: false };
+    idle.set(key, run);
+    if (run.sampledAt !== null && t - run.sampledAt < IDLE_SAMPLE_MS) continue;
+    const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
+    let total: number;
+    try {
+      const u = await host.usage(ex.name, new Date(run.since).toISOString());
+      total = (u?.models ?? []).reduce((n, x) => n + x.requests + x.inputTokens + x.outputTokens + x.cacheReadInputTokens + x.cacheCreationInputTokens, 0);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, codeOf(e), `${where}: the session's consumption could not be read: ${message(e)}`);
+      continue;
+    }
+    run.sampledAt = t;
+    if (run.total === null || total !== run.total) {
+      // Elle a bougé : l'épisode est clos (ou n'a jamais commencé).
+      run.total = total;
+      run.movedAt = t;
+      run.warnedAt = null;
+      run.out = false;
+      continue;
+    }
+    if (run.warnedAt === null) {
+      if (t - run.movedAt < IDLE_SESSION_MS) continue;
+      try {
+        // Une ligne non tapée n'est pas un avertissement : on réessaie à l'échantillon suivant.
+        if (await host.notify(ex.name, "idle", m.ticket)) run.warnedAt = t;
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        say(report, codeOf(e), `${where}: the line to a session consuming nothing was not typed: ${message(e)}`);
+      }
+    } else if (t - run.warnedAt >= IDLE_RELEASE_AFTER_MS) {
+      run.out = true;
+    }
+  }
+  for (const key of idle.keys()) if (!seen.has(key)) idle.delete(key);
+}
+
 // Les missions dont la session s'est arrêtée sur une erreur (état `error`, T-78) : relancées sur le
 // même exécuteur, par la reprise de `recover`, avec la ligne « reprise après une erreur ». Voir
 // ERROR_RETRY_DELAYS_MS. Une session qui n'est plus en erreur efface l'instant de départ (le compte
@@ -1278,7 +1343,7 @@ const errorProblem = (ticket: string, subtask: string | null, text: string): Pro
 // la dit. Le compte d'une QA est celui de son ticket (`<ticket> qa`, la clé de `refusals`).
 async function watchUnreturned(
   tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
-  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, errors: Map<string, ErrorRun>, t: number, report: TickReport,
+  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, errors: Map<string, ErrorRun>, idle: Map<string, IdleRun>, t: number, report: TickReport,
 ): Promise<void> {
   const holding = new Set<string>();
   for (const ex of executors) {
@@ -1301,8 +1366,10 @@ async function watchUnreturned(
     // Une session en erreur (T-78) : relancée par `retryErrored` ; ici seulement quand les relances sont
     // faites (ou, pour une QA, après le premier délai), par le même retrait que le tour fini sans rendre.
     const run = errors.get(key);
-    const errored = ex.session === "error" && run?.since != null &&
-      (qa ? t - run.since >= ERROR_RETRY_DELAYS_MS[0]! : run.retries >= MAX_ERROR_RETRIES);
+    // Une session occupée sans rien consommer, avertie sans effet (T-109) : retirée par le même chemin.
+    const stall = ex.session === "working" && idle.get(key)?.out ? idle.get(key)! : null;
+    const errored = stall !== null || (ex.session === "error" && run?.since != null &&
+      (qa ? t - run.since >= ERROR_RETRY_DELAYS_MS[0]! : run.retries >= MAX_ERROR_RETRIES));
     if (!errored && ex.session !== "done" && ex.session !== "idle") {
       u.since = null;
       u.failures = 0;
@@ -1325,7 +1392,7 @@ async function watchUnreturned(
       if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
     }
-    const sinceMs = errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
+    const sinceMs = stall ? stall.movedAt : errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
     // Le retrait refusé ou resté sans réponse MAX_RELEASE_FAILURES fois de suite : la mission reste tenue,
     // forge ne le retente plus (la copie du travail n'aboutit pas : une main doit le lire), et le dit.
     if (u.failures >= MAX_RELEASE_FAILURES) {
@@ -1343,7 +1410,9 @@ async function watchUnreturned(
     // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
     const since = new Date(sinceMs).toISOString();
     const first = u.handovers === 0;
-    const facts = errored
+    const facts = stall
+      ? `the agent's session on ${ex.name} consumed nothing since ${since} and the line forge typed to it got no answer`
+      : errored
       ? `the agent's session on ${ex.name} stopped on an error (since ${since}) and ${qa ? "a QA is not relaunched" : `${run!.retries} of ${MAX_ERROR_RETRIES} relaunches did not bring it back`}`
       : `the agent's turn on ${ex.name} ended without handing in ${label} (since ${since}) and forge's one reminder got no answer`;
     try {
@@ -1370,12 +1439,15 @@ async function watchUnreturned(
     }
     ex.mission = null;
     errors.delete(key);
+    idle.delete(key);
     u.handovers += 1;
     u.failures = 0;
     u.since = null;
     u.nudgedAt = null;
     holding.delete(key);
-    const p = setAside(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since);
+    const p = stall
+      ? idleReleased(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since)
+      : setAside(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since);
     report.problems.push(p);
     if (!first) {
       refusals.set(key, Number.POSITIVE_INFINITY);
@@ -1423,6 +1495,15 @@ async function watchUnreturned(
 const silentWaiting = (ticket: string, subtask: string | null, where: string, executor: string): Problem => ({
   ticket, subtask, code: "agent-silent", retryAt: null,
   text: `${where}: its turn ended without handing in the mission and forge's reminder got no answer yet; if nothing changes it is released (read the screen with hc read ${executor}/agent)`,
+});
+
+// La libération d'une session qui ne consommait rien (T-109) : la première fois la sous-tâche est redonnée,
+// la seconde elle est mise de côté (`agent-silent`, que « Retry what is stuck » lève).
+const idleReleased = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({
+  ticket, subtask, code: first ? "session-idle" : "agent-silent", retryAt: null,
+  text: first
+    ? `${ticket}: ${label} on ${executor}: ${facts}; the session was released and the mission is given again once`
+    : `${ticket}: ${label}: a second session consumed nothing and was released (last on ${executor}, since ${since}); forge no longer gives it out: read the screen with hc read ${executor}/agent, then open ${ticket} in forge and choose Retry what is stuck`,
 });
 
 const setAside = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({

@@ -16,6 +16,7 @@ export const PROBLEM_CODES = [
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
   "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
+  "session-idle", // une session working qui ne consomme rien depuis 30 minutes, avertie sans effet 15 minutes : libérée, la sous-tâche est redonnée une fois ; lire son écran
   "agent-silent", // un tour fini sans rendre la mission, relancé une fois : lire son écran, puis Retry what is stuck dans la boucle de forge
   "agent-crashing", // la session d'une sous-tâche a fini trois reprises de suite : lire son écran, puis Retry what is stuck dans la boucle de forge
   "no-object-repeated", // une sous-tâche qui porte des correctifs ou une PR, rendue sans objet malgré deux renvois de l'humain : mise de côté ; l'annuler, ou Retry what is stuck

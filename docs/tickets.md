@@ -429,6 +429,10 @@ request, which then waits for `forge sync` to note the merge.
 
 A session that hc reports in `error` while it holds a development or rebase mission is relaunched by forge on the same executor and the same mission, with a line saying it resumes after an error: after 2, then 5, then 10 minutes of error, three times at most. The ticket shows `agent-silent` meanwhile (since when, relaunches made). An error after the third relaunch releases the mission like a turn ended without a hand-in (below). A QA is released after 2 minutes of error and started again by the ticket. A paused executor is never relaunched. No connector or protocol change.
 
+### A session busy without producing anything
+
+A session that stays `working` while its token consumption does not move for 30 minutes (forge reads it at most every 5 minutes; a foreground command is capped at 10 minutes, so a legitimate one does not reach it) gets one fixed line from forge: look at your background commands, stop those that wait (one that reads input nobody gives it, such as `cat > file` without a heredoc), then finish the mission. The agent keeps its context. If the consumption has not moved 15 minutes after the line, forge releases the executor as for a session in error: the committed work is published and the sub-task is given again once, with the line that the mission resumes; the ticket shows `session-idle`. A second time, the sub-task is set aside (`agent-silent`) until **Retry what is stuck**. A consumption that moves at any point closes the episode with no release. A paused executor is never touched, and the "working for over 90 minutes" line (`session-stalled`) is unchanged.
+
 ### A turn ended without handing in
 
 An agent whose turn ended while it still holds a development, rebase or QA mission,
