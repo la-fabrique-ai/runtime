@@ -38,13 +38,19 @@ const SECRETS: [string, RegExp][] = [
 
 // The text as GitHub displays it, for the secret check only (what is published
 // is never this reading): HTML comments removed, character references decoded
-// (the basic named ones, decimal and hexadecimal), a backslash before a
+// (the named ones of the table, decimal and hexadecimal), a backslash before a
 // punctuation character removed, invisible and control characters removed.
-const REFERENCE = /\\[!-/:-@[-`{-~]|&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});|&(?:amp|lt|gt|quot|apos);/g;
-const BASIC: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
+const REFERENCE = /\\[!-/:-@[-`{-~]|&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});|&[A-Za-z][A-Za-z0-9]*;/g;
+const BASIC: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", commat: "@", sol: "/", bsol: "\\", period: ".", num: "#",
+  lpar: "(", rpar: ")", lsqb: "[", rsqb: "]", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}", ast: "*", lowbar: "_",
+  colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
+  grave: "`", vert: "|", verbar: "|", Hat: "^", UnderBar: "_", lowline: "_", midast: "*", lbrack: "[", rbrack: "]",
+  Tab: "\t", NewLine: "\n", hyphen: "-", dash: "-",
+};
 function decodeOne(m: string): string {
   if (m.startsWith("\\")) return m.slice(1);
-  if (!m.startsWith("&#")) return BASIC[m] ?? m;
+  if (!m.startsWith("&#")) return BASIC[m.slice(1, -1)] ?? m;
   const hex = m[2] === "x" || m[2] === "X";
   const cp = Number.parseInt(m.slice(hex ? 3 : 2, -1), hex ? 16 : 10);
   return (cp === 9 || cp === 10 || cp >= 0x20) && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;

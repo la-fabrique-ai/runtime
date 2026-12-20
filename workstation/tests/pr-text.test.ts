@@ -33,6 +33,7 @@ test("a token written with a reference, an escape or a comment is refused; the s
     "github" + "\\_pat_" + "a".repeat(20) + "\\_" + "a".repeat(20),
     tok.slice(0, 20) + "<!-- x -->" + tok.slice(20),
     "sk" + "&#45;" + "a".repeat(24),
+    "pass" + "word&equals;" + "x".repeat(10),
   ];
   for (const core of withToken) assert.equal(problems("fix", dressed(core)).length, 1, core);
   const clean = cleanPrText({ title: "fix", body: dressed("plain words &amp; a\\*b <!-- c --> done") });
