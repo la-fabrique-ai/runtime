@@ -24,6 +24,22 @@ test("a secret is refused", () => {
   assert.equal(problems("fix", "password: hunter2hunter2").length, 1);
   assert.equal(problems(`ghp_${"a".repeat(36)}`).length, 1);
 });
+// Rule 1: the secret check also reads the text as GitHub displays it; what is published stays as written.
+test("a token written with a reference, an escape or a comment is refused; the same text without a token passes as written", () => {
+  const tok = "gh" + "p_" + "a".repeat(36);
+  const dressed = (core: string) => `see &#45; and \\_ and <!-- note --> then ${core}`;
+  const withToken = [
+    tok.slice(0, 10) + "&#x61;" + tok.slice(11),
+    "github" + "\\_pat_" + "a".repeat(20) + "\\_" + "a".repeat(20),
+    tok.slice(0, 20) + "<!-- x -->" + tok.slice(20),
+    "sk" + "&#45;" + "a".repeat(24),
+  ];
+  for (const core of withToken) assert.equal(problems("fix", dressed(core)).length, 1, core);
+  const clean = cleanPrText({ title: "fix", body: dressed("plain words &amp; a\\*b <!-- c --> done") });
+  assert.deepEqual(prTextProblems(clean), []);
+  assert.equal(clean.body, dressed("plain words &amp; a\\*b <!-- c --> done"));
+  assert.equal(problems("fix", tok).length, 1);
+});
 test("a title or body out of bounds is refused, empty title and a title on two lines too", () => {
   assert.equal(problems("x".repeat(PR_TITLE_MAX + 1)).length, 1);
   assert.equal(problems("fix", "x".repeat(PR_BODY_MAX + 1)).length, 1);
