@@ -16,7 +16,7 @@ import { markPilotInstructionsStale, restartPilotForUpdate } from "../../service
 import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, TEAM_USAGE, type TeamOptions, missionLabel, printTable } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { migrateLaunch } from "../../services/project/launch.ts";
-import { executorsEnvNotice, convergeControl, ensureOrchestrator, holdsOrchestrator, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
+import { executorsEnvNotice, convergeControl, convergeOrchestrator, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
@@ -66,13 +66,11 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   const byName = new Map(wanted.map((m) => [m.name, m]));
 
   // L'orchestrateur, dans son conteneur (T-75), avant le contrôle : le Pilote y trouve son canal. Un contrôle
-  // d'avant, qui tient encore l'orchestrateur, le garde jusqu'à la migration (T-75.4) : aucun second écrivain
-  // sur la base des tickets. Il ne compte pas dans la règle de la mémoire comme membre : sa limite est posée.
-  const oldControl = existing.get(CONTROL);
-  if (oldControl !== undefined && !existing.has(ORCHESTRATOR) && await holdsOrchestrator(ctx, CONTROL)) {
-    ctx.out(`NOTE: ${CONTROL} still runs the orchestrator: ${ORCHESTRATOR} is created by the migration, not yet.`);
-  } else {
-    await ensureOrchestrator(ctx, cfg);
+  // d'avant, qui le tient encore, le migre (T-75.4) ; une migration qui échoue est défaite, et le contrôle le garde
+  // jusqu'au converge suivant : aucun second écrivain sur la base des tickets. Il ne compte pas dans la règle de
+  // la mémoire comme membre : sa limite est posée.
+  if (await convergeOrchestrator(ctx, cfg) === "legacy") {
+    ctx.out(`NOTE: ${CONTROL} still runs the orchestrator: ${ORCHESTRATOR} could not be created, the next converge tries again.`);
   }
 
   // Le contrôle, prêt pour la session du Pilote ; ses instructions ont-elles changé ?

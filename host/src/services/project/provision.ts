@@ -7,7 +7,7 @@ import { HUMAN_SOCKET as HUMAN_SOCKET_PATH } from "../../../../shared/src/contai
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { defaultVmCpus, hostCpuRange } from "../../../../shared/src/config/vm-cpus.ts";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
@@ -28,7 +28,7 @@ import {
 } from "./provision-parts.ts";
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
-import { ensureRepoMirrors, ORCHESTRATOR, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
+import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import { missingMessage, vmFit } from "./team-memory.ts";
 import { readStudioCredential } from "../../../../shared/src/studio-http.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -37,8 +37,9 @@ import type { OrchestratorState } from "../../../../shared/src/workstation-api/r
 import { cloneDir, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
-import { AIUSER_SOCKET, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
-import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, orchestratorSocketDir, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
+import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
+import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
+import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, humanSocketPath, orchestratorSocketDir, pilotSocketPath, requireSocketDirUnshared } from "../../container-api/orchestrator-access.ts";
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
@@ -1364,19 +1365,8 @@ export async function ensureOrchestrator(ctx: Context, cfg: ForgeConfig): Promis
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === name);
   let created = false;
   if (found === undefined) {
-    await requireRuntime(ctx);
-    await launch(ctx, name, ["-c", `${PROVISIONING_KEY}=${name}`, "-c", "user.forge.role=orchestrator", "-c", `${BOOT_KEY}=true`,
-      "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], []);
+    await createOrchestratorContainer(ctx, p, name);
     created = true;
-    // Ce que le conteneur ne peut pas tenir, ou un montage qui ne convient pas : il est retiré, rien n'y est monté.
-    try {
-      await requireOrchestratorImage(ctx, name);
-      await checkStudioMounts(ctx, p, name);
-    } catch (e) {
-      await deleteInstance(ctx, name);
-      dropSocketFiles();
-      throw e;
-    }
   } else {
     if (found.config[PROVISIONING_KEY] !== undefined && (await provisioningMarker(ctx, name)) !== null) {
       ctx.err(`WARNING: ${name} is half-provisioned: left as is. Delete it (incus --project ${forgeProject()} delete ${name} --force) and run converge again.`);
@@ -1388,6 +1378,31 @@ export async function ensureOrchestrator(ctx: Context, cfg: ForgeConfig): Promis
     await applyBoot(ctx, name, true);
     await requireOrchestratorImage(ctx, name);
   }
+  await fillOrchestratorData(ctx, p, name, studioToken);
+  await startOrchestrator(ctx, cfg, name);
+  if (created) await sealOrchestrator(ctx, name);
+  return created ? "created" : "updated";
+}
+
+// Le conteneur, lancé de l'image de base avec sa limite et son marqueur de provisionnement. Ce qu'il ne peut pas
+// tenir, ou un montage qui ne convient pas : il est retiré, rien n'y est monté.
+async function createOrchestratorContainer(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  await requireRuntime(ctx);
+  await launch(ctx, name, ["-c", `${PROVISIONING_KEY}=${name}`, "-c", "user.forge.role=orchestrator", "-c", `${BOOT_KEY}=true`,
+    "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], []);
+  try {
+    await requireOrchestratorImage(ctx, name);
+    await checkStudioMounts(ctx, p, name);
+  } catch (e) {
+    await deleteInstance(ctx, name);
+    dropSocketFiles();
+    throw e;
+  }
+}
+
+// Ce que le service lit et écrit, avant qu'il tourne : le compte, la base ou l'adaptateur, les identifiants du
+// Studio, les briefs, l'état, le canal de l'API.
+async function fillOrchestratorData(ctx: Context, p: ProjectConfig, name: string, studioToken: string | null): Promise<void> {
   await ensureOrchUser(ctx, name);
   if (p.tickets.adapter !== null) await ensureAdapter(ctx, p, name);
   else await dropAdapter(ctx, name).then(() => ensureTicketBase(ctx, p, name));
@@ -1395,14 +1410,271 @@ export async function ensureOrchestrator(ctx: Context, cfg: ForgeConfig): Promis
   await ensureBriefStore(ctx, p, name, "orchestrator");
   await ensureOrchestratorState(ctx, name);
   await ensureApiChannel(ctx, name, ORCH_SOCKET);
+}
+
+// Le service, puis les deux sockets de l'hôte (elles n'existent qu'une fois le service posé).
+async function startOrchestrator(ctx: Context, cfg: ForgeConfig, name: string): Promise<void> {
   await installOrchestrator(ctx, cfg, name);
   await ensureOrchestratorSockets(ctx, name);
-  if (created) {
-    await mustSucceed("stamp image commit", configSet(ctx, name, "user.forge.image_commit", await latestImageCommit(ctx, "container")));
-    await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
-    ctx.out(`Container ${name} provisioned.`);
+}
+
+// Le conteneur est prêt : le commit d'image, puis le marqueur de provisionnement retiré en dernier.
+async function sealOrchestrator(ctx: Context, name: string): Promise<void> {
+  await mustSucceed("stamp image commit", configSet(ctx, name, "user.forge.image_commit", await latestImageCommit(ctx, "container")));
+  await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
+  ctx.out(`Container ${name} provisioned.`);
+}
+
+// ---------------------------------------------------------------- la migration d'un hôte installé (T-75.4)
+
+// Un hôte d'avant T-75 tient l'orchestrateur dans le contrôle : son service, sa base des tickets, son état, ses
+// briefs, son canal d'API et ses identifiants sous la maison de forge-orch. À la mise à jour (forge update, forge
+// setup, forge team up : tous passent par converge), sans geste, il passe dans son conteneur, dans cet ordre :
+//   1. le conteneur est créé (rien n'y est monté, rien n'y tourne) ;
+//   2. l'ancien service est arrêté : plus aucun écrivain sur la base ;
+//   3. les montages (la base, l'état, les briefs) quittent le contrôle et sont posés dans le conteneur ;
+//      la base est lue avant et après (noms, tailles, dates) : un ticket perdu ou réécrit refuse la migration ;
+//   4. le nouveau service démarre, ses deux sockets sont posées, une vraie lecture y passe : le marqueur de provisionnement
+//      est retiré en dernier, c'est le point de non-retour ;
+//   5. le contrôle est nettoyé (l'ancienne unité, le code copié, la maison de forge-orch, le compte, le canal
+//      d'API), et le canal du Pilote lui vient du converge, comme sur une installation neuve.
+// Une étape qui échoue avant le point de non-retour remet l'hôte dans son état d'avant : le conteneur supprimé,
+// les montages rendus au contrôle (les dossiers de l'hôte n'ont jamais bougé), l'ancien service relancé s'il
+// tournait. La migration suivante repart de zéro. Un converge interrompu (le programme tué) laisse le conteneur
+// marqué et ce qu'il faut pour revenir en arrière dans sa config (MIGRATION_KEY) : le converge suivant le fait.
+export type MigrationStep = "check" | "create" | "stop-old" | "move-base" | "start-new";
+export type MigrationResult = { status: "migrated" } | { status: "rolled-back"; step: MigrationStep; reason: string };
+export const MIGRATION_KEY = "user.forge.migration";
+// Les montages que l'orchestrateur d'avant tenait dans le contrôle, et qui passent dans son conteneur.
+const MOVED_DEVICES = [TICKETS_DEVICE, STATE_DEVICE, "briefs-orch"];
+type Snapshot = { devices: Record<string, Record<string, string>>; wasActive: boolean };
+
+// L'état de la base, sans en lire les fichiers : chemins, tailles et dates de modification. Ce que chgrp, chmod
+// et setfacl changent (le groupe, le mode, l'ACL) n'y entre pas ; un ticket ajouté, retiré ou réécrit, si.
+function baseFingerprint(dir: string): string {
+  const hash = createHash("sha256");
+  if (!existsSync(dir)) return hash.digest("hex");
+  const walk = (folder: string, rel: string): void => {
+    for (const e of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(folder, e.name);
+      if (e.isDirectory()) {
+        hash.update(`d ${rel}/${e.name}\0`);
+        walk(path, `${rel}/${e.name}`);
+      } else {
+        const st = lstatSync(path);
+        hash.update(`f ${rel}/${e.name} ${st.size} ${st.mtimeMs}\0`);
+      }
+    }
+  };
+  walk(dir, "");
+  return hash.digest("hex");
+}
+
+// Ce qui remet l'hôte dans son état d'avant, dans cet ordre et sans sauter d'étape : le conteneur de
+// l'orchestrateur supprimé (plus d'écrivain), ses fichiers de socket retirés, les montages rendus au contrôle,
+// l'ancien service relancé s'il tournait. Un geste qui échoue arrête tout : relancer l'ancien service sans sa
+// base, ou rendre la base à deux conteneurs, serait pire que de le dire.
+async function rollbackMigration(ctx: Context, snapshot: Snapshot): Promise<void> {
+  const fail = (what: string, e: unknown) => new ForgeError(
+    `the migration of the orchestrator failed and could not be undone (${what}: ${e instanceof Error ? e.message : String(e)}). ` +
+    `Nothing of the ticket base was touched on the host. Put ${CONTROL} back by hand: remove ${ORCHESTRATOR} ` +
+    `(incus --project ${forgeProject()} delete ${ORCHESTRATOR} --force), mount ${MOVED_DEVICES.join(", ")} again, start ${ORCH_SERVICE}.`);
+  try {
+    if ((await listInstancesOrFail(ctx)).some((i) => i.name === ORCHESTRATOR)) {
+      await mustSucceed(`delete ${ORCHESTRATOR}`, deleteInstance(ctx, ORCHESTRATOR));
+    }
+    dropSocketFiles();
+  } catch (e) {
+    throw fail(`delete ${ORCHESTRATOR}`, e);
   }
-  return created ? "created" : "updated";
+  try {
+    const present = await deviceNames(ctx, CONTROL);
+    for (const [device, props] of Object.entries(snapshot.devices)) {
+      if (present.includes(device)) continue;
+      const { type, ...rest } = props;
+      await mustSucceed(`mount ${device} in ${CONTROL} again`, ctx.exec(incus("config", "device", "add", CONTROL, device, type ?? "disk",
+        ...Object.entries(rest).map(([k, v]) => `${k}=${v}`))));
+    }
+  } catch (e) {
+    throw fail(`mount the devices in ${CONTROL}`, e);
+  }
+  if (snapshot.wasActive) {
+    try {
+      await mustSucceed(`start ${ORCH_SERVICE} in ${CONTROL}`,
+        execArgv(ctx, CONTROL, ["systemctl", "start", ORCH_SERVICE], {}, { timeoutMs: SERVICE_STOP_MS }));
+    } catch (e) {
+      throw fail(`start the old service in ${CONTROL}`, e);
+    }
+  }
+}
+
+// Réglages de la sonde (le service peut redémarrer : Restart=always, RestartSec=5) ; les tests les raccourcissent.
+export const probeTiming = { attempts: 8, delayMs: 2_000, askMs: 5_000 };
+
+// Une demande sur une socket de l'hôte, réessayée un temps borné ; sans réponse valable, lève (la migration est défaite).
+async function probeSocket(path: string, line: string, valid: (reply: Record<string, unknown>) => boolean, what: string): Promise<void> {
+  let last = "no answer";
+  for (let i = 0; i < probeTiming.attempts; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, probeTiming.delayMs));
+    try {
+      const reply: unknown = JSON.parse(await askSocket(path, line, { timeoutMs: probeTiming.askMs }));
+      if (typeof reply === "object" && reply !== null && valid(reply as Record<string, unknown>)) return;
+      last = "its answer is not the one expected";
+    } catch (e) {
+      last = e instanceof SocketError ? `${e.why}: ${e.message}` : "its answer is not JSON";
+    }
+  }
+  throw new ForgeError(`${ORCH_SERVICE} runs in ${ORCHESTRATOR} but its ${what} does not answer (${last})`);
+}
+
+// Les deux sockets de l'hôte avant le sceau. Le Pilote : une vraie lecture (la liste des tickets), `ok` avec ses
+// tickets. Le canal réservé (human.sock, par où passent les gestes de l'humain) : un verbe qu'il ne connaît pas,
+// que seul ce canal-là refuse sans rien changer (`ok: false`) : une réponse JSON prouve le chemin, le device et le service.
+async function probeOrchestratorSocket(): Promise<void> {
+  await probeSocket(pilotSocketPath(), JSON.stringify({ op: "tickets" }),
+    (r) => r.ok === true && Array.isArray(r.tickets), "Pilot socket (a tickets read)");
+  await probeSocket(humanSocketPath(), JSON.stringify({ op: "probe" }),
+    (r) => r.ok === false, "reserved socket (human.sock)");
+}
+
+// Le travail des étapes, après les vérifications. Lève à la première qui échoue, en disant laquelle.
+async function migrationSteps(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, snapshot: Snapshot, studioToken: string | null,
+  setStep: (s: MigrationStep) => void): Promise<void> {
+  const name = ORCHESTRATOR;
+  const markdown = p.tickets.adapter === null;
+  setStep("create");
+  await createOrchestratorContainer(ctx, p, name);
+  await mustSucceed("record the migration", configSet(ctx, name, MIGRATION_KEY, JSON.stringify(snapshot)));
+  setStep("stop-old");
+  await stopOrchestrator(ctx, CONTROL);
+  // L'empreinte se prend une fois l'ancien service arrêté : jusque-là il écrit encore (un statut, un commentaire,
+  // pendant la création du conteneur), et ces écritures ne sont pas un changement « pendant le déplacement ».
+  const before = markdown ? baseFingerprint(ticketsBase(p)) : null;
+  setStep("move-base");
+  for (const device of Object.keys(snapshot.devices)) {
+    await mustSucceed(`unmount ${device} from ${CONTROL}`, ctx.exec(incus("config", "device", "remove", CONTROL, device)));
+  }
+  await fillOrchestratorData(ctx, p, name, studioToken);
+  if (before !== null && baseFingerprint(ticketsBase(p)) !== before) {
+    throw new ForgeError("the ticket base changed while it moved (a ticket was added, removed or rewritten)");
+  }
+  setStep("start-new");
+  await startOrchestrator(ctx, cfg, name);
+  if ((await orchestratorState(ctx, name)) !== "active") throw new ForgeError(`${ORCH_SERVICE} does not run in ${name}`);
+  // « active » ne prouve pas que le service lit sa base : une vraie lecture passe par la socket avant le sceau.
+  await probeOrchestratorSocket();
+  // Le point de non-retour : le marqueur de provisionnement part en dernier.
+  await sealOrchestrator(ctx, name);
+  // Le point de non-retour est passé : la trace du retour en arrière part après lui, et son échec n'annule rien
+  // (un converge tué avant elle trouverait un conteneur déjà migré, sans marqueur).
+  await configUnset(ctx, name, MIGRATION_KEY);
+}
+
+// Migre l'orchestrateur d'un contrôle d'avant. Une étape qui échoue : l'hôte est remis dans son état d'avant
+// (rolled-back, avec l'étape et la raison) ; si même cela échoue, la migration lève, avec ce qu'il reste à faire.
+export async function migrateOrchestrator(ctx: Context, cfg: ForgeConfig): Promise<MigrationResult> {
+  const p = requireProject(cfg);
+  let step: MigrationStep = "check";
+  let snapshot: Snapshot | null = null;
+  try {
+    // Avant tout geste : ce qui peut refuser la migration, et ce qu'il faut pour revenir en arrière.
+    const studioToken = requireTickets(p);
+    briefsDir(p);
+    ensureSocketDir();
+    await requireSocketDirUnshared(ctx);
+    await ensureRunning(ctx, CONTROL);
+    const control = (await listInstancesOrFail(ctx)).find((i) => i.name === CONTROL);
+    if (control === undefined) throw new ForgeError(`${CONTROL} is not there`);
+    const devices: Snapshot["devices"] = {};
+    for (const d of MOVED_DEVICES) if (control.devices[d] !== undefined) devices[d] = { ...control.devices[d] };
+    const tickets = devices[TICKETS_DEVICE];
+    if (p.tickets.adapter === null && tickets !== undefined &&
+        (tickets.source === undefined || realPath(tickets.source) !== ticketsBase(p) || tickets.path !== TICKETS_MOUNT)) {
+      throw new ForgeError(`the ticket base mounted in ${CONTROL} (${tickets.source ?? "?"}) is not project.tickets.base (${p.tickets.base}): ` +
+        "reconcile the mount, then converge again");
+    }
+    snapshot = { devices, wasActive: (await orchestratorState(ctx, CONTROL)) === "active" };
+    await migrationSteps(ctx, cfg, p, snapshot, studioToken, (s) => { step = s; });
+    return { status: "migrated" };
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    if (snapshot !== null) await rollbackMigration(ctx, snapshot);
+    ctx.err(`WARNING: the orchestrator's migration to ${ORCHESTRATOR} failed at "${step}" and was undone: ${e.message}. ` +
+      `${CONTROL} keeps the orchestrator; the next converge tries again.`);
+    return { status: "rolled-back", step, reason: e.message };
+  }
+}
+
+// Le contrôle une fois l'orchestrateur ailleurs : son ancienne unité, le code copié, la maison de forge-orch
+// (ses identifiants d'adaptateur et de Studio avec elle), le compte, puis le canal d'API, dernier à partir : tant
+// qu'il est là, le prochain converge reprend. Jamais avant que les montages aient quitté le contrôle : retirer
+// la maison de forge-orch sous un montage encore là effacerait la base des tickets.
+export async function dropLegacyOrchestrator(ctx: Context): Promise<void> {
+  const present = await deviceNames(ctx, CONTROL);
+  if (MOVED_DEVICES.some((d) => present.includes(d))) {
+    throw new ForgeError(`${CONTROL} still mounts ${MOVED_DEVICES.filter((d) => present.includes(d)).join(", ")}: nothing of its old orchestrator is removed`);
+  }
+  const run = (what: string, argv: string[]) => mustSucceed(what, execArgv(ctx, CONTROL, argv, {}, { timeoutMs: SERVICE_STOP_MS }));
+  if ((await execArgv(ctx, CONTROL, ["test", "-e", ORCH_UNIT])).code === 0) {
+    await run("stop the old orchestrator service", ["systemctl", "disable", "--now", ORCH_SERVICE]);
+    await run("remove the old unit", ["rm", "-f", ORCH_UNIT]);
+    await run("reload systemd", ["systemctl", "daemon-reload"]);
+  }
+  await run("remove the old orchestrator's files", ["rm", "-rf", "--one-file-system", ORCH_DIR, ORCH_HOME]);
+  if ((await execArgv(ctx, CONTROL, ["getent", "passwd", ORCH_USER])).code === 0) await run(`remove ${ORCH_USER}`, ["userdel", ORCH_USER]);
+  if (present.includes(API_DEVICE)) {
+    await mustSucceed("remove the old API channel", ctx.exec(incus("config", "device", "remove", CONTROL, API_DEVICE)));
+  }
+  ctx.out(`${CONTROL} no longer holds the orchestrator.`);
+}
+
+// L'orchestrateur d'un converge : migré s'il tient encore dans le contrôle, mis à jour sinon. Un converge
+// interrompu en pleine migration (le conteneur porte son marqueur et MIGRATION_KEY) revient d'abord en arrière.
+// Rend "legacy" quand le contrôle tient encore l'orchestrateur (migration défaite, ou impossible).
+export async function convergeOrchestrator(ctx: Context, cfg: ForgeConfig): Promise<"updated" | "migrated" | "legacy"> {
+  const instances = await listInstancesOrFail(ctx);
+  const control = instances.find((i) => i.name === CONTROL);
+  if (control === undefined || !(await holdsOrchestrator(ctx, CONTROL))) {
+    await ensureOrchestrator(ctx, cfg);
+    return "updated";
+  }
+  const orchestrator = instances.find((i) => i.name === ORCHESTRATOR);
+  if (orchestrator !== undefined && orchestrator.config[PROVISIONING_KEY] === undefined) {
+    // Migré, nettoyage resté à moitié : il se reprend, puis l'orchestrateur se met à jour.
+    try {
+      await ensureRunning(ctx, CONTROL);
+      await dropLegacyOrchestrator(ctx);
+    } catch (e) {
+      if (!(e instanceof ForgeError)) throw e;
+      ctx.err(`WARNING: ${CONTROL} still holds the old orchestrator's files: ${e.message}. The next converge tries again.`);
+    }
+    await ensureOrchestrator(ctx, cfg);
+    return "updated";
+  }
+  if (orchestrator !== undefined) {
+    // Une migration interrompue : de quoi revenir en arrière est dans sa config. Sans cette trace, rien n'avait encore bougé.
+    const recorded = orchestrator.config[MIGRATION_KEY];
+    let snapshot: Snapshot = { devices: {}, wasActive: false };
+    if (recorded !== undefined) {
+      try {
+        snapshot = JSON.parse(recorded) as Snapshot;
+      } catch {
+        throw new ForgeError(`${ORCHESTRATOR} holds an unreadable migration record (${MIGRATION_KEY}): delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
+      }
+    }
+    ctx.out(`An earlier migration of the orchestrator did not finish: undoing it.`);
+    await rollbackMigration(ctx, snapshot);
+  }
+  const result = await migrateOrchestrator(ctx, cfg);
+  if (result.status === "rolled-back") return "legacy";
+  // Le nettoyage du contrôle : un échec n'est pas la migration, il se reprend au converge suivant.
+  try {
+    await dropLegacyOrchestrator(ctx);
+  } catch (e) {
+    if (!(e instanceof ForgeError)) throw e;
+    ctx.err(`WARNING: ${CONTROL} still holds the old orchestrator's files: ${e.message}. The next converge tries again.`);
+  }
+  return "migrated";
 }
 
 const ORCH_STATES: readonly string[] = ["active", "failed", "inactive"];

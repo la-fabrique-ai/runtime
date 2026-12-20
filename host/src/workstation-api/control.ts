@@ -3,6 +3,7 @@
 import type { Context } from "../../../shared/src/system/context.ts";
 import { execAsAgentArgv, incus, listInstances } from "../services/incus/incus.ts";
 import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../services/project/provision.ts";
+import { PROVISIONING_KEY } from "../services/incus/containers.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, ORCHESTRATOR, TEAM_USAGE } from "../services/project/project.ts";
 import { humanSocketPath, pilotSocketPath } from "../container-api/orchestrator-access.ts";
@@ -130,7 +131,8 @@ async function readControlExec(ctx: Context, argv: string[], timeoutMs: number):
 // Où tourne l'orchestrateur sans socket de l'hôte : son conteneur, ou le contrôle d'avant la migration. Le repli
 // d'un hôte pas encore migré (T-75.4) : avec la socket, rien n'est lancé ici.
 async function orchestratorHolder(ctx: Context): Promise<string> {
-  return (await listInstances(ctx)).some((i) => i.name === ORCHESTRATOR) ? ORCHESTRATOR : CONTROL;
+  // Un conteneur encore marqué « en provisionnement » est celui d'une migration en cours : le contrôle sert encore.
+  return (await listInstances(ctx)).some((i) => i.name === ORCHESTRATOR && i.config[PROVISIONING_KEY] === undefined) ? ORCHESTRATOR : CONTROL;
 }
 
 async function readOrchIds(ctx: Context, holder: string, timeoutMs: number): Promise<string[]> {
