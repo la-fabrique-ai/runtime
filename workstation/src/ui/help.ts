@@ -112,6 +112,10 @@ Work
   ticket <id> merged [--host <name>]
                                     Say a ticket is merged, in any state: the host checks each branch is in its
                                     base, says what it undoes, and asks before it does
+  ticket <id> replace [--json] [--host <name>]
+                                    Put a ticket in review back on the QA path: its stack is replaced on its
+                                    base, then the QA runs again (forge leaves a ticket where it is when what
+                                    arrived on the base does not touch it)
   ticket <id> prs [--json] [--host <name>]
                                     Each pull request of a ticket: its state, its checks, its review and its
                                     merge, read with gh on this machine

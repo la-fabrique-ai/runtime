@@ -56,6 +56,6 @@ test("the QA gets only the finding written since its last verdict, and the reaso
   assert.deepEqual(findingOf([replay, VERDICT]), []);
   assert.deepEqual(findingOf([VERDICT, note(replaceText("T-2", "origin/main", T, true, ""))]), []);
   const ok = note(nothingText("T-2", "origin/main", T, B, "> unrelated"));
-  assert.equal(nothingReasons([VERDICT, ok]).length, 1);
+  assert.deepEqual(nothingReasons([VERDICT, ok]), [{ tip: T.slice(0, 12), reason: "unrelated" }]);
   assert.equal(nothingReasons([ok, VERDICT]).length, 0);
 });

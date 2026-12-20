@@ -21,7 +21,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
   "request-change": "ticket.request-change", approve: "ticket.approve", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
-  retry: "ticket.retry", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
+  retry: "ticket.retry", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
   "follow-up-accept": "ticket.follow-up-accept", "follow-up-refuse": "ticket.follow-up-refuse",
 };
 
@@ -86,6 +86,9 @@ test("every gesture's real answer from the channel, through the host's code, pas
   const two = await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: proposedText("2", f) });
   await play("follow-up-refuse", { id: "T-1", proposal: two.id });
   await play("cancel", { id: "T-2" });
+  // T-56: a ticket in review goes back to the QA path on the human's request.
+  await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
+  await play("replace", { id: "T-1" });
 
   assert.deepEqual([...seen].sort(), [...GESTURE_OPS].sort());
 });
