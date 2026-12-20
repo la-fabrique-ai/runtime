@@ -29,8 +29,10 @@ export function useHome(): void {
     });
     after(() => { mock.restoreAll(); syncBuiltinESMExports(); });
   }
+  // The orchestrator's sockets live under home and a Unix socket path holds 107 bytes:
+  // a long TMPDIR falls back to /tmp.
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), "forge-team-cmd-"));
+    home = mkdtempSync(join(tmpdir().length <= 16 ? tmpdir() : "/tmp", "ftc-"));
     mkdirSync(join(home, "agent-forge"), { recursive: true });
     writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
       project: { repositories: { web: { repo: "o/web" }, api: { repo: "o/API" } }, executors: { count: 2 } },

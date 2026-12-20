@@ -10,7 +10,7 @@ import { dropSocketFiles, ensureSocketDir, humanSocketPath, orchestratorSocketDi
 
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "fo-")));
+  home = realpathSync(mkdtempSync(join(tmpdir().length <= 16 ? tmpdir() : "/tmp", "fo-")));
   delete process.env.XDG_DATA_HOME;
   process.env.FORGE_HOME = home;
 });

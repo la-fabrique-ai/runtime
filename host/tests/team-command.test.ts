@@ -382,7 +382,7 @@ test("assign to a busy executor is refused by the host and journaled refused; re
 
 test("converge: a Pilot whose instructions changed restarts at rest, is never cut mid-turn, and with none it is started", async () => {
   // The stale marker lives in the data dir: a dir of its own, never the developer's.
-  const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
+  const data = mkdtempSync(join(tmpdir().length <= 16 ? tmpdir() : "/tmp", "fps-"));
   const before = process.env.XDG_DATA_HOME;
   process.env.XDG_DATA_HOME = data;
   try {

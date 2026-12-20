@@ -16,9 +16,16 @@ import {
 // The repository's root, whatever the folder the tests run from.
 const REPO = join(import.meta.dirname, "..", "..");
 
+// A Unix socket path holds 107 bytes: the orchestrator's sockets live under the
+// home, so a long TMPDIR (macOS, a mission folder) falls back to /tmp.
+function shortTmp(): string {
+  const t = tmpdir();
+  return t.length <= 16 ? t : "/tmp";
+}
+
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-project-prov-")));
+  home = realpathSync(mkdtempSync(join(shortTmp(), "fp-")));
   mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-test\n");
   // Les XDG_* de la machine (la CI définit XDG_CONFIG_HOME) l'emporteraient sur FORGE_HOME.
