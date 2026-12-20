@@ -230,10 +230,10 @@ export async function humanClient(ctx: Context, req: object, timeoutMs: number =
 async function humanClientSocket(ctx: Context, sock: string, req: object, timeoutMs: number = TICKET_MS): Promise<{ code: number; reply: string }> {
   let line: string;
   try {
-    line = await askSocket(sock, JSON.stringify(req), { timeoutMs: TICKET_MS });
+    line = await askSocket(sock, JSON.stringify(req), { timeoutMs });
   } catch (e) {
     if (!(e instanceof SocketError)) throw e;
-    ctx.err(e.why === "timeout" ? `${ORCHESTRATOR} did not answer in ${TICKET_MS / 1000} s`
+    ctx.err(e.why === "timeout" ? `${ORCHESTRATOR} did not answer in ${timeoutMs / 1000} s`
       : e.why === "no-answer" ? `${ORCHESTRATOR} closed the connection without an answer: check what the request changed before sending it again`
         : `the orchestrator's reserved channel does not answer (${e.why})`);
     return { code: 2, reply: "" };
