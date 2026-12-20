@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
-import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ensureApiAccessVm, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
+import { AIUSER_SOCKET, API_DEVICE, ensureApiAccess, ensureApiAccessVm, ensureApiChannel, ORCH_SOCKET, restartApiService } from "../src/container-api/access.ts";
 
 beforeEach(() => {
   process.env.FORGE_API_RUNTIME = "/run/user/1000/forge-api";
@@ -46,10 +46,12 @@ test("a second call adds no second device but refreshes forge-team", async () =>
   assert.equal(ctx.calls.filter((c) => c.includes("push")).length, 2);
 });
 
-test("the control container's socket belongs to the orchestrator's user", async () => {
-  const { ctx, device } = setup("agent-control");
-  await ensureApiAccess(ctx, "agent-control", ORCH_SOCKET);
+test("the orchestrator's container socket belongs to the orchestrator's user, and the container gets no forge-team", async () => {
+  const { fake, ctx, device } = setup("agent-orchestrator");
+  await ensureApiChannel(ctx, "agent-orchestrator", ORCH_SOCKET);
   assert.deepEqual([device().uid, device().gid], ["1002", "1002"]);
+  assert.equal(device().connect, "unix:/run/user/1000/forge-api/agent-orchestrator.sock");
+  assert.equal(fake.files.has("agent-forge/agent-orchestrator/usr/local/bin/forge-team"), false);
 });
 
 test("restartApiService try-restarts the user service; a failure is a warning", async () => {

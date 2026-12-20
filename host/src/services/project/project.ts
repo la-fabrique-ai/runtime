@@ -21,6 +21,9 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 export const CONTROL = "agent-control";
+// Le conteneur de l'orchestrateur (T-75) : sans agent, sans jeton Claude, sans clone. Il n'est pas
+// un membre du projet (ni un exécuteur ni le contrôle) : le contrôle le réclame, converge le tient.
+export const ORCHESTRATOR = "agent-orchestrator";
 
 export function executorName(n: number): string {
   const name = `agent-executor-${n}`;

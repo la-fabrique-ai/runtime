@@ -41,8 +41,8 @@ test("forge rpc: hello, tickets.list, and a gesture on an unknown ticket is not-
   if (!h!.prepareImage()) return t.skip("no agent-base in project agent-forge (run 'forge image build')");
   const cfg = h!.seed();
   const converged = h!.forge(["team", "converge"]);
-  if (converged.status !== 0 && /the image has no forge-orch user/.test(converged.stderr)) {
-    return t.skip("agent-base has no forge-orch user: run 'forge image build' with this branch");
+  if (converged.status !== 0 && /the image has no setfacl or node/.test(converged.stderr)) {
+    return t.skip("agent-base has no setfacl or node: run 'forge image build' with this branch");
   }
   must("team converge", converged);
   await h!.waitOrchestratorActive();

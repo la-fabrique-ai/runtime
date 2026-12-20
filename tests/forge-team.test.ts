@@ -91,6 +91,15 @@ test("a connection closed without an answer says the request may have gone throu
   assert.match(r.stderr, /may have been carried out/);
 });
 
+// In the control, the Pilot's socket (relayed from the orchestrator's container) exists whenever the control runs:
+// a connection closed at once is an orchestrator that does not answer, and the message says so, not "the API".
+test("in the control, a connection closed without an answer says the orchestrator does not answer", async () => {
+  answer = null;
+  const r = await run(["tickets"], "", join(dir, "absent.sock"), join(dir, "api.sock"));
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /the orchestrator does not answer/);
+});
+
 test("any other verb, or a bad argument, prints the usage and exits 64, without a request", async () => {
   for (const args of [["message", "agent-x", "Salut"], ["assign", "x", "t"], ["release", "x"], ["ask", "Quoi ?"], ["ask", "--recommended-file"], ["bogus"], [], ["done", "extra"], ["status", "x"]]) {
     const r = await run(args, "texte");

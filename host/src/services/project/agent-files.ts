@@ -11,6 +11,7 @@ import { pushFile } from "./provision-parts.ts";
 import { repoRoot } from "../config/paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 import { ensureApiAccess, ensureApiAccessVm, type SocketOwner, type VmAccess } from "../../container-api/access.ts";
+import { ensurePilotChannel } from "../../container-api/orchestrator-access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { CODEX_HOME } from "./provision-parts.ts";
 
@@ -90,8 +91,8 @@ export function placeSection(place: Place = { role: "executor", kind: "container
 // de confiance dans config.toml). Les trois outils reçoivent leurs fichiers :
 // lequel tourne se choisit au lancement de chaque session (agent-settings.ts).
 // `owner` : le propriétaire de la socket de l'API, ou, pour une VM d'exécuteur,
-// l'écoute TCP et son secret.
-export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner | VmAccess, trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
+// l'écoute TCP et son secret, ou `"pilot"` : le contrôle, qui reçoit le canal du Pilote à la place.
+export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: SocketOwner | VmAccess | "pilot", trusted: string[] = []): Promise<{ instructionsChanged: boolean }> {
   ctx.out("Installing the agents' instructions...");
   const rolePrompt = m.prompt === null ? "" : readPrompt(m);
   const instructions = readFileSync(join(repoRoot(), "containers", "common", "agent-instructions.md"), "utf8");
@@ -112,7 +113,9 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const envChanged = await installEnv(ctx, m, env);
   await pushFile(ctx, "push forge-agent", join(repoRoot(), "containers", "common", "forge-agent"),
     m.name, "/usr/local/bin/forge-agent", 0, "755");
-  if ("secret" in owner) await ensureApiAccessVm(ctx, m.name, owner.endpoint, owner.secret);
+  // Le contrôle n'a pas l'API des exécuteurs : il a le canal du Pilote, relayé depuis l'orchestrateur (T-75).
+  if (owner === "pilot") await ensurePilotChannel(ctx, m.name);
+  else if ("secret" in owner) await ensureApiAccessVm(ctx, m.name, owner.endpoint, owner.secret);
   else await ensureApiAccess(ctx, m.name, owner);
 
   // Les réglages de Claude Code appartiennent à root : l'agent ne peut pas les

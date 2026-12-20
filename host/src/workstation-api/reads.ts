@@ -26,7 +26,7 @@ import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import { CONTROL, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
+import { CONTROL, ORCHESTRATOR, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { orchestratorState } from "../services/project/provision.ts";
 import { RpcError } from "../../../shared/src/workstation-api/envelope.ts";
@@ -132,7 +132,9 @@ export async function memberStatuses(
     const row: ProjectMemberStatus = { name: m.name, kind: m.kind, present: inst !== undefined, mission: held === "unreadable" ? null : held, session };
     let text = label(m, held);
     if (m.kind === "control") {
-      row.orchestrator = inst?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, m.name);
+      // L'orchestrateur est dans son conteneur (T-75), ou, avant la migration, dans le contrôle.
+      const holder = instances.get(ORCHESTRATOR) ?? inst;
+      row.orchestrator = holder?.status !== "Running" ? "inactive" : opts.marks ? "unknown" : await orchestratorState(ctx, holder.name);
       text = `orchestrator ${row.orchestrator}`;
     }
     // Une VM d'exécuteur se dit dans KIND ; une VM qui attend un redémarrage, dans MISSION.

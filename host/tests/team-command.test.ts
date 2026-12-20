@@ -37,12 +37,13 @@ useHome();
 const NO_CLONE: ExecRule[] = [{ match: "-- test -d /workspace/", code: 1 }, { match: "remote get-url team", code: 2 }];
 
 
-test("converge of a fresh project creates both mirrors of each repository, then the control and two executors, then restarts the API", async () => {
+test("converge of a fresh project creates both mirrors of each repository, then the orchestrator, the control and two executors, then restarts the API", async () => {
   const { fake, ctx } = project(undefined, NO_CLONE);
   assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   const calls = ctx.calls.map((c) => c.join(" "));
   const launches = ctx.calls.filter((c) => c.includes("launch")).map((c) => c[c.indexOf("launch") + 2]);
-  assert.deepEqual(launches, ["agent-control", "agent-executor-1", "agent-executor-2"]);
+  // The orchestrator's container first: the Pilot finds its channel when its session starts.
+  assert.deepEqual(launches, ["agent-orchestrator", "agent-control", "agent-executor-1", "agent-executor-2"]);
   for (const repo of ["web", "api"]) {
     const origin = calls.findIndex((c) => c.includes("clone --bare") && c.endsWith(`/repo-${repo}.git`));
     const team = calls.findIndex((c) => c.includes("init --bare") && c.endsWith(`/repo-${repo}.agents.git`));
@@ -57,10 +58,24 @@ test("converge of a fresh project creates both mirrors of each repository, then 
 test("converge of a project converges the present members, never deletes a stray executor, and takes no team", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  fake.addInstance("agent-forge", "agent-orchestrator", { status: "Running", config: { "user.forge.role": "orchestrator", "limits.memory": "1GiB" } });
   for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
   const { ctx } = project(fake);
   assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.ok(!ctx.calls.some((c) => c.includes("launch") || c.includes("delete")), ctx.calls.map((c) => c.join(" ")).join("\n"));
+});
+
+// An installation of before T-75: the control still runs the orchestrator and holds the base. converge does not
+// create a second orchestrator on the same base (the migration is its own step), and says so.
+test("converge of a host whose control still runs the orchestrator creates no orchestrator container", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: "/x/tickets", path: "/var/lib/forge-orch/tickets" } } });
+  for (const n of [1, 2]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
+  const { ctx } = project(fake);
+  assert.equal(await cmdTeam(ctx, ["converge"], { hostMemory: 2 ** 40 }), 0);
+  assert.equal(fake.instances.get("agent-forge")!.has("agent-orchestrator"), false);
+  assert.ok(ctx.out_lines.some((l) => l.includes("still runs the orchestrator")), ctx.out_lines.join("\n"));
 });
 
 // forge team pause : converge ne démarre pas un exécuteur en pause, ni ne le touche ; il converge une fois repris.
@@ -367,7 +382,7 @@ test("assign to a busy executor is refused by the host and journaled refused; re
 
 test("converge: a Pilot whose instructions changed restarts at rest, is never cut mid-turn, and with none it is started", async () => {
   // The stale marker lives in the data dir: a dir of its own, never the developer's.
-  const data = mkdtempSync(join(tmpdir(), "forge-pilot-stale-"));
+  const data = mkdtempSync(join(tmpdir().length <= 16 ? tmpdir() : "/tmp", "fps-"));
   const before = process.env.XDG_DATA_HOME;
   process.env.XDG_DATA_HOME = data;
   try {

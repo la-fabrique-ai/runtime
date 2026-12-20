@@ -8,17 +8,24 @@ import { join } from "node:path";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig, type ForgeConfig } from "../src/services/config/config.ts";
-import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
+import { CONTROL, executorName, ORCHESTRATOR, projectMembers, repoOriginMirror, repoTeamMirror } from "../src/services/project/project.ts";
 import {
-  CLAUDE_JSON, convergeControl, convergeExecutor, provisionControl, provisionExecutor, ticketsBase, TICKETS_MOUNT, TRUST_SCRIPT,
+  CLAUDE_JSON, convergeControl, convergeExecutor, ensureOrchestrator, provisionControl, provisionExecutor, ticketsBase, TICKETS_MOUNT, TRUST_SCRIPT,
 } from "../src/services/project/provision.ts";
 
 // The repository's root, whatever the folder the tests run from.
 const REPO = join(import.meta.dirname, "..", "..");
 
+// A Unix socket path holds 107 bytes: the orchestrator's sockets live under the
+// home, so a long TMPDIR (macOS, a mission folder) falls back to /tmp.
+function shortTmp(): string {
+  const t = tmpdir();
+  return t.length <= 16 ? t : "/tmp";
+}
+
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-project-prov-")));
+  home = realpathSync(mkdtempSync(join(shortTmp(), "fp-")));
   mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-test\n");
   // Les XDG_* de la machine (la CI définit XDG_CONFIG_HOME) l'emporteraient sur FORGE_HOME.
@@ -211,10 +218,43 @@ test("a clone whose team remote is missing (an interrupted provisioning) gets it
   assert.ok(calls.some((c) => c.includes("git -C /workspace/web remote add team /forge/teams/web.git")), calls.join("\n"));
 });
 
-test("the control: the ticket base mounted under forge-orch's home, group 1001 and setgid, the ACL, a socket for uid 1002, the Pilot's workspace and clones", async () => {
+test("the control keeps the Pilot only: its workspace and clones, the Pilot's channel relayed from the orchestrator, and nothing of the ticket base", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
+
+  const calls = flat(ctx);
+  const launch = calls.find((l) => l.includes(" launch "))!;
+  assert.ok(launch.includes("-c user.forge.role=control"), launch);
+  const devices = fake.expandedDevices("agent-forge", CONTROL);
+  // Neither the base, nor the orchestrator's state, nor its briefs, nor the API channel of the orchestrator.
+  for (const gone of ["tickets", "orch-state", "briefs-orch", "forge-api"]) assert.equal(devices[gone], undefined, gone);
+  assert.ok(!calls.some((c) => c.includes("forge-orch") || c.includes("forge-orchestrator") || c.includes("setfacl")), calls.join("\n"));
+  assert.equal(existsSync(join(home, "tickets")), false);
+  // The Pilot's channel: instance side, aiuser only, on a persistent folder; the host's pilot.sock is its source.
+  assert.deepEqual(devices["orch-channel"], {
+    type: "proxy", bind: "instance", listen: "unix:/var/lib/forge/orch.sock",
+    connect: `unix:${pilotSocket()}`, uid: "1001", gid: "1001", mode: "0600",
+  });
+  const folder = calls.findIndex((c) => c.endsWith(`exec ${CONTROL} -- mkdir -p /var/lib/forge`));
+  assert.ok(folder >= 0 && folder < calls.findIndex((c) => c.includes("config device add agent-control orch-channel")), calls.join("\n"));
+  assert.ok(fake.files.get(`agent-forge/${CONTROL}/usr/local/bin/forge-team`));
+  for (const repo of ["web", "api"]) {
+    assert.ok(calls.some((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.includes(`git clone --no-local /forge/origins/${repo}.git /workspace/${repo}`)), repo);
+  }
+  assert.deepEqual(devices.workspace, { type: "disk", source: join(home, "workspaces", CONTROL), path: "/workspace" });
+  assert.deepEqual(devices.briefs, { type: "disk", source: join(home, ".local", "share", "agent-forge", "briefs"), path: "/workspace/briefs", readonly: "true" });
+  assert.ok(fake.files.get(`agent-forge/${CONTROL}/home/aiuser/.claude/skills/split/SKILL.md`));
+  assert.ok(!calls.some((c) => c.includes("hc run")));
+  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL)!.config["user.forge.provisioning"], undefined);
+});
+
+const ORCH = `incus --project agent-forge exec ${ORCHESTRATOR} -- `;
+
+test("the orchestrator's container: the ticket base under forge-orch's home, group 1001 and setgid, the ACL, the API channel for uid 1002, and no agent, token or clone", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup([{ match: "getent passwd forge-orch", code: 2 }]);
+  assert.equal(await ensureOrchestrator(ctx, cfg), "created");
 
   const base = join(home, "tickets");
   assert.ok(existsSync(base));
@@ -222,56 +262,75 @@ test("the control: the ticket base mounted under forge-orch's home, group 1001 a
 
   const calls = flat(ctx);
   const launch = calls.find((l) => l.includes(" launch "))!;
-  assert.ok(launch.includes("-c user.forge.role=control"), launch);
-  const devices = fake.expandedDevices("agent-forge", CONTROL);
+  for (const part of ["-c user.forge.role=orchestrator", "-c limits.memory=1GiB", "-c boot.autostart=true", "--profile agent-forge"]) {
+    assert.ok(launch.includes(part), `${part}\n${launch}`);
+  }
+  const devices = fake.expandedDevices("agent-forge", ORCHESTRATOR);
   assert.deepEqual(devices.tickets, { type: "disk", source: base, path: TICKETS_MOUNT });
-  assert.equal(TICKETS_MOUNT, "/var/lib/forge-orch/tickets");
-  const mount = calls.findIndex((c) => c.includes("config device add agent-control tickets"));
+  const mount = calls.findIndex((c) => c.includes(`config device add ${ORCHESTRATOR} tickets`));
   const home0700 = calls.findIndex((c) => c.includes("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch"));
   assert.ok(home0700 >= 0 && home0700 < mount, calls.join("\n"));
-  const root = `incus --project agent-forge exec ${CONTROL} -- `;
   for (const cmd of ["chgrp -R 1001 /var/lib/forge-orch/tickets", "chmod 2770 /var/lib/forge-orch/tickets",
     "setfacl -R -m g:1001:rwX -m d:g:1001:rwX /var/lib/forge-orch/tickets"]) {
-    const at = calls.indexOf(`${root}${cmd}`);
-    assert.ok(at > mount, `${cmd}\n${calls.join("\n")}`);
+    assert.ok(calls.indexOf(`${ORCH}${cmd}`) > mount, `${cmd}\n${calls.join("\n")}`);
   }
+  // Its own account, made in the container (the image has none), before anything is owned by it.
+  const user = calls.findIndex((c) => c.includes("-- useradd --system --uid 1002 --user-group --groups aiuser"));
+  assert.ok(user >= 0 && user < home0700, calls.join("\n"));
   assert.deepEqual(devices["forge-api"], {
     type: "proxy", bind: "instance", listen: "unix:/var/lib/forge/api.sock",
-    connect: `unix:/run/user/1000/forge-api/${CONTROL}.sock`, uid: "1002", gid: "1002", mode: "0600",
+    connect: `unix:/run/user/1000/forge-api/${ORCHESTRATOR}.sock`, uid: "1002", gid: "1002", mode: "0600",
   });
-  for (const repo of ["web", "api"]) {
-    assert.ok(calls.some((c) => c.includes(`exec ${CONTROL} --user 1001`) && c.includes(`git clone --no-local /forge/origins/${repo}.git /workspace/${repo}`)), repo);
-  }
-  assert.deepEqual(devices.workspace, { type: "disk", source: join(home, "workspaces", CONTROL), path: "/workspace" });
-  assert.ok(fake.files.get(`agent-forge/${CONTROL}/home/aiuser/.claude/skills/split/SKILL.md`));
-  assert.ok(!calls.some((c) => c.includes("hc run")));
-  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL)!.config["user.forge.provisioning"], undefined);
+  // No agent: no workspace, no mirror, no clone, no token, no Claude files, no forge-team.
+  assert.deepEqual(Object.keys(devices).filter((d) => !["tickets", "orch-state", "briefs-orch", "forge-api", "orch-human", "orch-pilot", "root", "eth0"].includes(d)), []);
+  assert.ok(!calls.some((c) => c.includes("git clone") || c.includes("/home/aiuser") || c.includes("claude") || c.includes("forge-team")), calls.join("\n"));
+  assert.ok([...fake.files.keys()].every((k) => !k.startsWith(`agent-forge/${ORCHESTRATOR}/home/`) && !k.endsWith("/forge-team") && !k.endsWith("claude-token")));
+  const conf = fake.instances.get("agent-forge")!.get(ORCHESTRATOR)!.config;
+  assert.equal(conf["user.forge.provisioning"], undefined);
+  assert.equal(conf["user.forge.image_commit"], "IMGSHA");
 });
 
-for (const [missing, rule] of [["forge-orch", "getent passwd forge-orch"], ["setfacl", "which setfacl"]]) {
-  test(`an image without ${missing} refuses the control before anything is mounted or pushed, and leaves no container`, async () => {
+test("an account the image already has (an image of before) is not created again", async () => {
+  const cfg = config();
+  const { ctx } = setup();
+  await ensureOrchestrator(ctx, cfg);
+  assert.ok(!flat(ctx).some((c) => c.includes("useradd")), flat(ctx).join("\n"));
+});
+
+for (const [missing, rule] of [["setfacl", "which setfacl"], ["node", "test -x /usr/bin/node"]]) {
+  test(`an image without ${missing} refuses the orchestrator before anything is mounted or pushed, and leaves no container`, async () => {
     const cfg = config();
     const { fake, ctx } = setup([{ match: rule, code: 1 }]);
-    await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
-      /the image has no forge-orch user/);
+    await assert.rejects(ensureOrchestrator(ctx, cfg), /the image has no setfacl or node/);
     const calls = flat(ctx);
     assert.ok(!calls.some((c) => c.includes("config device add") || c.includes("file push")), calls.join("\n"));
-    assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+    assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
   });
 }
 
-test("converging the control re-applies the ACL without mounting the base twice", async () => {
+const existingOrchestrator = (fake: FakeIncus, devices: Record<string, Record<string, string>> = {}, config: Record<string, string> = {}) =>
+  fake.addInstance("agent-forge", ORCHESTRATOR, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "orchestrator", "limits.memory": "1GiB", ...config },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT }, ...devices },
+  });
+
+test("converging the orchestrator's container re-applies the ACL without mounting the base twice, and does not launch again", async () => {
   const cfg = config();
   const { fake, ctx } = setup();
-  fake.addInstance("agent-forge", CONTROL, {
-    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
-  });
-  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  existingOrchestrator(fake);
+  assert.equal(await ensureOrchestrator(ctx, cfg), "updated");
   const calls = flat(ctx);
-  assert.ok(!calls.some((c) => c.includes("config device add agent-control tickets")), calls.join("\n"));
+  assert.ok(!calls.some((c) => c.includes(`config device add ${ORCHESTRATOR} tickets`) || c.includes(" launch ")), calls.join("\n"));
   assert.ok(calls.some((c) => c.endsWith("-- setfacl -R -m g:1001:rwX -m d:g:1001:rwX /var/lib/forge-orch/tickets")));
-  assert.ok(calls.some((c) => c.includes("getent passwd forge-orch")));
+});
+
+test("a half-provisioned orchestrator container is left as it is, and said", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  existingOrchestrator(fake, {}, { "user.forge.provisioning": ORCHESTRATOR });
+  assert.equal(await ensureOrchestrator(ctx, cfg), "half-provisioned");
+  assert.ok(ctx.err_lines.some((l) => l.includes("half-provisioned")), ctx.err_lines.join("\n"));
+  assert.ok(!flat(ctx).some((c) => c.includes("config device add") || c.includes("file push")));
 });
 
 const withBase = (base: string) => parseConfig("/c.json", {
@@ -292,16 +351,104 @@ test("the ticket base: the default is accepted; the home, the root, a link to th
   }
   assert.throws(() => ticketsBase(withBase("~/.local/share/agent-forge")), /holds forge's API data/);
   assert.throws(() => ticketsBase(withBase("~/mirrors/tickets")), /lies inside forge's mirrors/);
+  // A base that holds the orchestrator's socket folder would let the container reach the sockets.
+  assert.throws(() => ticketsBase(withBase("~/.local/share/agent-forge/orchestrator-run")), /holds the orchestrator's sockets/);
 });
 
-test("a refused ticket base stops the control before anything is launched", async () => {
+test("a brief store that holds the orchestrator's socket folder is refused: the Pilot would see the sockets", async () => {
+  const cfg = parseConfig("/c.json", {
+    project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets" }, briefs: { dir: "~/.local/share" } },
+  });
+  const { fake, ctx } = setup();
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /holds the orchestrator's sockets/);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
+});
+
+test("a refused ticket base stops the orchestrator before anything is launched", async () => {
   const cfg = parseConfig("/c.json", {
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/" } },
   });
   const { fake, ctx } = setup();
-  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.base/);
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /project\.tickets\.base/);
   assert.ok(!flat(ctx).some((c) => c.includes(" launch ")));
-  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
+});
+
+// ---------------------------------------------------------------- les sockets de l'hôte (T-75)
+
+const socketDir = () => join(home, ".local", "share", "agent-forge", "orchestrator-run", "agent-forge");
+const pilotSocket = () => join(socketDir(), "pilot.sock");
+
+test("the host's sockets: a folder 0700 of the forge user outside every mount, two bind=host devices owned by the forge user, 0600", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  await ensureOrchestrator(ctx, cfg);
+  const dir = socketDir();
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(dir).uid, process.getuid!());
+  const devices = fake.expandedDevices("agent-forge", ORCHESTRATOR);
+  const owner = { uid: String(process.getuid!()), gid: String(process.getgid!()), mode: "0600" };
+  assert.deepEqual(devices["orch-human"], {
+    type: "proxy", bind: "host", listen: `unix:${join(dir, "human.sock")}`, connect: "unix:/run/forge-orch/human.sock", ...owner,
+  });
+  assert.deepEqual(devices["orch-pilot"], {
+    type: "proxy", bind: "host", listen: `unix:${join(dir, "pilot.sock")}`, connect: "unix:/run/forge-orch/channel.sock", ...owner,
+  });
+  // No device of any instance mounts the folder, its parent or a folder inside it.
+  for (const i of fake.instances.get("agent-forge")!.values()) {
+    for (const d of Object.values(i.devices)) {
+      if (d.type === "disk") assert.ok(!d.source!.startsWith(dir) && !dir.startsWith(d.source!), `${i.name}: ${d.source}`);
+    }
+  }
+  // Only the orchestrator carries them: an executor gets neither socket.
+  const calls = flat(ctx);
+  assert.ok(!calls.some((c) => /device add agent-executor/.test(c) && c.includes("orch-")), calls.join("\n"));
+});
+
+test("a folder of the sockets that a device mounts is refused before any socket device is added", async () => {
+  const cfg = config();
+  for (const source of [socketDir(), join(socketDir(), "inner"), join(home, ".local", "share", "agent-forge")]) {
+    const { fake, ctx } = setup();
+    mkdirSync(socketDir(), { recursive: true, mode: 0o700 });
+    fake.addInstance("agent-forge", "agent-executor-1", {
+      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "executor" },
+      devices: { stray: { type: "disk", source, path: "/mnt/stray" } },
+    });
+    await assert.rejects(ensureOrchestrator(ctx, cfg), /mounts the orchestrator's socket folder/, source);
+    assert.ok(!flat(ctx).some((c) => c.includes(" launch ") || c.includes("device add agent-orchestrator")), flat(ctx).join("\n"));
+  }
+});
+
+test("a socket device with another owner or a wider mode is replaced, never kept; a right one is left alone", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  existingOrchestrator(fake, {
+    "orch-human": { type: "proxy", bind: "host", listen: `unix:${join(socketDir(), "human.sock")}`, connect: "unix:/run/forge-orch/human.sock", uid: "0", gid: "0", mode: "0666" },
+  });
+  await ensureOrchestrator(ctx, cfg);
+  assert.equal(fake.expandedDevices("agent-forge", ORCHESTRATOR)["orch-human"]!.mode, "0600");
+  assert.equal(fake.expandedDevices("agent-forge", ORCHESTRATOR)["orch-human"]!.uid, String(process.getuid!()));
+  const again = fakeContext({ incus: fake, rules: [...IDENTITY, NO_OLD_ADAPTER] });
+  await ensureOrchestrator(again, cfg);
+  assert.ok(!flat(again).some((c) => c.includes("device remove") || c.includes("orch-human proxy")), flat(again).join("\n"));
+});
+
+test("a socket folder that is a link is refused", async () => {
+  const cfg = config();
+  mkdirSync(join(home, ".local", "share", "agent-forge", "orchestrator-run"), { recursive: true });
+  mkdirSync(join(home, "elsewhere"));
+  symlinkSync(join(home, "elsewhere"), socketDir());
+  const { ctx } = setup();
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /is not a folder/);
+});
+
+test("a container that cannot be made leaves no socket file of the host behind", async () => {
+  const cfg = config();
+  mkdirSync(socketDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(socketDir(), "human.sock"), "");
+  const { ctx } = setup([{ match: "which setfacl", code: 1 }]);
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /the image has no setfacl/);
+  assert.equal(existsSync(join(socketDir(), "human.sock")), false);
 });
 
 // ---------------------------------------------------------------- l'orchestrateur en service
@@ -319,12 +466,12 @@ const COPIED = () => ["/opt/forge/containers/control/src/orchestrator.ts", "/opt
     .flatMap((dir) => sources(dir).map((f) => `/opt/forge/${dir}/${f}`))];
 const ACTIVE: ExecRule[] = [{ match: "systemctl is-active forge-orchestrator", stdout: "active\n" }];
 
-test("the control's first provisioning pushes the orchestrator (root, 0644), its unit and manifest, then enables and restarts it", async () => {
+test("the orchestrator's first provisioning pushes the code (root, 0644), its unit and manifest, then enables and restarts it", async () => {
   const cfg = controlConfig("Q");
   const { fake, ctx } = setup();
-  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(ctx, cfg);
 
-  const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
+  const file = (p: string) => fake.files.get(`agent-forge/${ORCHESTRATOR}${p}`);
   const pushed = COPIED();
   assert.ok(pushed.includes("/opt/forge/containers/control/src/orchestrator/tick.ts") && pushed.includes("/opt/forge/containers/control/src/tickets/markdown-base.ts"));
   for (const p of [...pushed, UNIT, MANIFEST]) {
@@ -334,9 +481,9 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   }
   const unit = file(UNIT)!.content;
   for (const line of ["User=forge-orch", "SupplementaryGroups=1001", "Restart=always", "RestartSec=5", "UMask=0007",
-    "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0755",
+    "RuntimeDirectory=forge-orch", "RuntimeDirectoryMode=0750",
     "ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts --base /var/lib/forge-orch/tickets --prefix Q --socket /var/lib/forge/api.sock --state /var/lib/forge-orch/state" +
-      " --channel /run/forge-orch/channel.sock --channel-group 1001 --human /run/forge-orch/human.sock --briefs /var/lib/forge-orch/briefs"]) {
+      " --channel /run/forge-orch/channel.sock --human /run/forge-orch/human.sock --briefs /var/lib/forge-orch/briefs"]) {
     assert.ok(unit.split("\n").includes(line), `${line}\n${unit}`);
   }
   const calls = flat(ctx);
@@ -348,49 +495,49 @@ test("the control's first provisioning pushes the orchestrator (root, 0644), its
   const restart = at("systemctl restart forge-orchestrator");
   assert.ok(reload >= 0 && reload < enable && enable < restart, calls.join("\n"));
   // Le socket de l'API existe avant que le service ne démarre.
-  assert.ok(calls.findIndex((c) => c.includes("config device add agent-control forge-api")) < restart, calls.join("\n"));
+  assert.ok(calls.findIndex((c) => c.includes(`config device add ${ORCHESTRATOR} forge-api`)) < restart, calls.join("\n"));
 });
 
-// Plan des sous-projets, tâche 3b.2 : the control's copy follows the repository's paths (/opt/forge/cli/…).
+// Plan des sous-projets, tâche 3b.2 : the orchestrator's copy follows the repository's paths (/opt/forge/cli/…).
 // Whatever layout an older release left (lib/… and orchestrator.ts before, cli/… after), a changed
 // manifest clears /opt/forge before any push, then pushes the copied set, studio.json with the Studio,
 // and the manifest last.
-test("a control left by an older layout is cleared, then gets exactly the copied set and the manifest last", async () => {
+test("an orchestrator left by an older layout is cleared, then gets exactly the copied set and the manifest last", async () => {
   const layouts = [["/opt/forge/orchestrator.ts", "/opt/forge/lib/orchestrator/tick.ts"], ["/opt/forge/cli/orchestrator.ts", "/opt/forge/cli/lib/orchestrator/tick.ts"]];
   for (const [withStudio, old] of [[false, layouts[0]!], [true, layouts[1]!]] as const) {
     if (withStudio) writeFileSync(join(home, "studio-token"), "test-value", { mode: 0o600 });
     const cfg = withStudio ? studioConfig() : controlConfig("T");
     const { fake, ctx } = setup(NO_CLONE);
-    await provisionControl(ctx, cfg, member(cfg, CONTROL));
-    for (const p of [...old, MANIFEST]) fake.files.set(`agent-forge/${CONTROL}${p}`, { content: "old\n", uid: "0", gid: "0", mode: "644" });
+    await ensureOrchestrator(ctx, cfg);
+    for (const p of [...old, MANIFEST]) fake.files.set(`agent-forge/${ORCHESTRATOR}${p}`, { content: "old\n", uid: "0", gid: "0", mode: "644" });
     const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY, NO_OLD_ADAPTER] });
-    await convergeControl(again, cfg, member(cfg, CONTROL));
+    await ensureOrchestrator(again, cfg);
     const calls = flat(again);
-    const pushes = calls.map((c, i) => ({ i, dest: /file push \S+ agent-control(\/opt\/forge\/\S+)/.exec(c)?.[1] })).filter((x) => x.dest !== undefined);
+    const pushes = calls.map((c, i) => ({ i, dest: /file push \S+ agent-orchestrator(\/opt\/forge\/\S+)/.exec(c)?.[1] })).filter((x) => x.dest !== undefined);
     const clear = calls.findIndex((c) => c.endsWith("-- rm -rf /opt/forge"));
     assert.ok(clear >= 0 && pushes.length > 0 && clear < pushes[0]!.i, calls.join("\n"));
     const expected = [...COPIED(),
       ...(withStudio ? ["/opt/forge/studio.json"] : []), MANIFEST];
     assert.deepEqual(pushes.map((x) => x.dest).sort(), expected.sort());
     assert.equal(pushes.at(-1)!.dest, MANIFEST);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes("ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts "));
+    assert.ok(fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content.includes("ExecStart=/usr/bin/node /opt/forge/containers/control/src/orchestrator.ts "));
   }
 });
 
-test("converging an unchanged control restarts nothing; a stopped service is only started", async () => {
+test("converging an unchanged orchestrator restarts nothing; a stopped service is only started", async () => {
   const cfg = controlConfig("T");
   const { fake, ctx } = setup();
-  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(ctx, cfg);
 
   const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
-  await convergeControl(again, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(again, cfg);
   assert.deepEqual(restarts(again), []);
   assert.ok(!flat(again).some((c) => c.includes("forge-orchestrator.service") || c.endsWith("systemctl start forge-orchestrator")),
     flat(again).join("\n"));
 
   const stopped = fakeContext({ incus: fake, rules: [{ match: "systemctl is-active forge-orchestrator", code: 3, stdout: "inactive\n" },
     ...IDENTITY] });
-  await convergeControl(stopped, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(stopped, cfg);
   assert.deepEqual(restarts(stopped), []);
   assert.ok(flat(stopped).some((c) => c.endsWith("-- systemctl start forge-orchestrator")), flat(stopped).join("\n"));
 });
@@ -402,22 +549,23 @@ test("a changed orchestrator source, or a changed prefix, restarts the service a
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();
-    await provisionControl(ctx, cfg, member(cfg, CONTROL));
+    await ensureOrchestrator(ctx, cfg);
     assert.equal(restarts(ctx).length, 1);
 
     appendFileSync(join(repo, "containers", "control", "src", "orchestrator", "tick.ts"), "\n// changé\n");
     const changed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
-    await convergeControl(changed, cfg, member(cfg, CONTROL));
+    await ensureOrchestrator(changed, cfg);
     assert.equal(restarts(changed).length, 1);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}/opt/forge/containers/control/src/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
+    assert.ok(fake.files.get(`agent-forge/${ORCHESTRATOR}/opt/forge/containers/control/src/orchestrator/tick.ts`)!.content.endsWith("// changé\n"));
 
     const renamed = controlConfig("R");
     const prefixed = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
-    await convergeControl(prefixed, renamed, member(renamed, CONTROL));
+    await ensureOrchestrator(prefixed, renamed);
     assert.equal(restarts(prefixed).length, 1);
-    assert.ok(fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content.includes("--prefix R "));
+    assert.ok(fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content.includes("--prefix R "));
   } finally {
     rmSync(repo, { recursive: true, force: true });
+    delete process.env.FORGE_REPO_DIR;
   }
 });
 
@@ -441,7 +589,7 @@ test("Review Focus 3: converging a control of part 1 adds its workspace, its clo
   const { fake, ctx } = setup(NO_CLONE);
   fake.addInstance("agent-forge", CONTROL, {
     status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+    devices: {},
   });
   await convergeControl(ctx, cfg, member(cfg, CONTROL));
   const calls = flat(ctx);
@@ -459,6 +607,23 @@ test("Review Focus 3: converging a control of part 1 adds its workspace, its clo
   assert.ok(!second.some((c) => c.includes("git clone")), second.join("\n"));
 });
 
+// Un contrôle d'avant T-75 tient encore l'orchestrateur : converge n'y touche pas (la migration est une autre
+// étape), et ne lui pose pas le canal relayé d'un orchestrateur qui n'existe pas encore.
+test("a control that still runs the orchestrator is left as it is: no relay, its API channel kept, its service untouched", async () => {
+  const cfg = config();
+  const { fake, ctx } = setup();
+  fake.addInstance("agent-forge", CONTROL, {
+    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
+  });
+  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  const calls = flat(ctx);
+  assert.ok(!calls.some((c) => c.includes("orch-channel") || c.includes("systemctl") || c.includes("setfacl") || c.includes("file push agent-control/opt/forge")), calls.join("\n"));
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL)["orch-channel"], undefined);
+  assert.equal(fake.expandedDevices("agent-forge", CONTROL)["forge-api"]!.uid, "1002");
+  assert.ok(ctx.out_lines.some((l) => l.includes("still runs the orchestrator")), ctx.out_lines.join("\n"));
+});
+
 // ---------------------------------------------------------------- un adaptateur de tickets
 
 const adapterConfig = (credential: boolean) => {
@@ -472,13 +637,13 @@ const adapterConfig = (credential: boolean) => {
   });
 };
 
-test("with an adapter, the control gets its executable and credential, forge-orch's, 0700 and 0600; no ticket base is created or mounted", async () => {
+test("with an adapter, the orchestrator gets its executable and credential, forge-orch's, 0700 and 0600; no ticket base is created or mounted", async () => {
   const cfg = adapterConfig(true);
   const { fake, ctx } = setup(NO_CLONE);
-  await provisionControl(ctx, cfg, member(cfg, CONTROL));
-  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  await ensureOrchestrator(ctx, cfg);
+  assert.equal(fake.expandedDevices("agent-forge", ORCHESTRATOR).tickets, undefined);
   assert.equal(existsSync(join(home, ".local", "share", "agent-forge", "tickets")), false);
-  const file = (p: string) => fake.files.get(`agent-forge/${CONTROL}${p}`);
+  const file = (p: string) => fake.files.get(`agent-forge/${ORCHESTRATOR}${p}`);
   const exe = file("/var/lib/forge-orch/adapter/adapter")!;
   const cred = file("/var/lib/forge-orch/adapter/credential")!;
   assert.deepEqual([exe.uid, exe.gid, exe.mode, exe.content], ["1002", "1002", "700", "#!/bin/sh\necho '{}'\n"]);
@@ -487,60 +652,52 @@ test("with an adapter, the control gets its executable and credential, forge-orc
   const exec = file(UNIT)!.content.split("\n").find((l) => l.startsWith("ExecStart="))!;
   assert.ok(exec.includes(" --adapter /var/lib/forge-orch/adapter/adapter --adapter-credential /var/lib/forge-orch/adapter/credential "), exec);
   assert.ok(!exec.includes("--base"), exec);
+  // The connector's credential is in the orchestrator's container, never in the control (the Pilot's).
+  assert.ok(![...fake.files.keys()].some((k) => k.startsWith(`agent-forge/${CONTROL}/`) && k.includes("credential")));
 });
 
-test("an adapter whose command is not a readable file on the host is refused before the control is launched", async () => {
+test("an adapter whose command is not a readable file on the host is refused before the container is launched", async () => {
   const cfg = adapterConfig(false);
   rmSync(join(home, "linear-adapter"));
   const { fake, ctx } = setup(NO_CLONE);
-  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.command .* is not a readable file on the host/);
-  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /project\.tickets\.adapter\.command .* is not a readable file on the host/);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
 });
 
-// Relecture de la PR 211 : un contrôle qui change de source de tickets ne garde
+// Relecture de la PR 211 : un orchestrateur qui change de source de tickets ne garde
 // rien de l'autre.
-test("converging to an adapter removes the ticket base's device from the control, keeps the host folder, and says so", async () => {
+test("converging to an adapter removes the ticket base's device from the orchestrator, keeps the host folder, and says so", async () => {
   const cfg = adapterConfig(true);
   const { fake, ctx } = setup();
   const base = join(home, "tickets");
   mkdirSync(base, { recursive: true });
-  fake.addInstance("agent-forge", CONTROL, {
-    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: base, path: TICKETS_MOUNT } },
-  });
-  await convergeControl(ctx, cfg, member(cfg, CONTROL));
-  assert.equal(fake.expandedDevices("agent-forge", CONTROL).tickets, undefined);
+  existingOrchestrator(fake);
+  await ensureOrchestrator(ctx, cfg);
+  assert.equal(fake.expandedDevices("agent-forge", ORCHESTRATOR).tickets, undefined);
   assert.ok(existsSync(base), "the host folder stays");
   // The orchestrator running on the old base stops before the base goes; the new unit restarts it.
   const calls = flat(ctx);
   const stop = calls.findIndex((c) => c.endsWith("-- systemctl stop forge-orchestrator"));
-  const unmount = calls.findIndex((c) => c.includes("config device remove agent-control tickets"));
+  const unmount = calls.findIndex((c) => c.includes(`config device remove ${ORCHESTRATOR} tickets`));
   assert.ok(stop >= 0 && stop < unmount, calls.join("\n"));
   assert.ok(calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")) > unmount);
-  assert.ok(ctx.out_lines.some((l) => l.startsWith("The Markdown ticket base is no longer mounted in agent-control") && l.includes(base)),
+  assert.ok(ctx.out_lines.some((l) => l.startsWith(`The Markdown ticket base is no longer mounted in ${ORCHESTRATOR}`) && l.includes(base)),
     ctx.out_lines.join("\n"));
 });
 
-test("converging without an adapter removes the adapter's folder from the control, its credential with it", async () => {
+test("converging without an adapter removes the adapter's folder from the orchestrator, its credential with it", async () => {
   const cfg = config();
   const { fake, ctx } = setup([{ match: "test -d /var/lib/forge-orch/adapter", code: 0 }]);
-  fake.addInstance("agent-forge", CONTROL, {
-    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
-  });
-  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  existingOrchestrator(fake);
+  await ensureOrchestrator(ctx, cfg);
   const calls = flat(ctx);
-  const rm = calls.findIndex((c) => c.endsWith(`exec ${CONTROL} -- rm -r -f /var/lib/forge-orch/adapter`));
+  const rm = calls.findIndex((c) => c.endsWith(`exec ${ORCHESTRATOR} -- rm -r -f /var/lib/forge-orch/adapter`));
   const stop = calls.findIndex((c) => c.endsWith("-- systemctl stop forge-orchestrator"));
   assert.ok(rm >= 0 && stop >= 0 && stop < rm, calls.join("\n"));
   // Nothing to remove: the service is left alone.
   const again = setup();
-  fake.instances.get("agent-forge")!.get(CONTROL)!.status = "Running";
-  again.fake.addInstance("agent-forge", CONTROL, {
-    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT } },
-  });
-  await convergeControl(again.ctx, cfg, member(cfg, CONTROL));
+  existingOrchestrator(again.fake);
+  await ensureOrchestrator(again.ctx, cfg);
   assert.ok(!flat(again.ctx).some((c) => c.endsWith("-- systemctl stop forge-orchestrator") || c.includes("rm -r -f /var/lib/forge-orch/adapter")));
 });
 
@@ -548,29 +705,32 @@ test("an adapter credential that the forge user cannot read is refused before an
   const cfg = adapterConfig(true);
   chmodSync(join(home, "linear-token"), 0o000);
   const { fake, ctx } = setup(NO_CLONE);
-  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /project\.tickets\.adapter\.credential .* is not a readable file on the host/);
-  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /project\.tickets\.adapter\.credential .* is not a readable file on the host/);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
   chmodSync(join(home, "linear-token"), 0o600);
 });
 
-// Plan a des briefs, tâche 4 : le dossier des briefs dans le contrôle, en
-// lecture seule pour le Pilote, inscriptible pour l'orchestrateur.
-// Relecture de la PR 215, point 1 : l'hôte est le seul à écrire dans le
-// dossier des briefs ; le contrôle le monte en lecture seule, deux fois.
-test("the control mounts the brief store read-only twice, for the Pilot and for the orchestrator; an executor mounts neither", async () => {
+// Plan a des briefs, tâche 4 : le dossier des briefs, en lecture seule pour le Pilote (dans le contrôle)
+// et pour l'orchestrateur (dans le sien). Relecture de la PR 215, point 1 : l'hôte est le seul à écrire
+// dans le dossier des briefs.
+test("each of the control and the orchestrator mounts the brief store read-only, once; an executor mounts neither", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);
   await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(ctx, cfg);
   const store = join(home, ".local", "share", "agent-forge", "briefs");
-  const devices = fake.expandedDevices("agent-forge", CONTROL);
-  assert.deepEqual(devices.briefs, { type: "disk", source: store, path: "/workspace/briefs", readonly: "true" });
-  assert.deepEqual(devices["briefs-orch"], { type: "disk", source: store, path: "/var/lib/forge-orch/briefs", readonly: "true" });
-  assert.equal(devices["briefs-rw"], undefined);
+  const control = fake.expandedDevices("agent-forge", CONTROL);
+  const orch = fake.expandedDevices("agent-forge", ORCHESTRATOR);
+  assert.deepEqual(control.briefs, { type: "disk", source: store, path: "/workspace/briefs", readonly: "true" });
+  assert.equal(control["briefs-orch"], undefined);
+  assert.deepEqual(orch["briefs-orch"], { type: "disk", source: store, path: "/var/lib/forge-orch/briefs", readonly: "true" });
+  assert.equal(orch.briefs, undefined);
+  assert.equal(control["briefs-rw"], undefined);
   // No group, mode or ACL is set from the container: the host alone writes the store, 0750, its group reads it.
   const calls = flat(ctx);
   assert.ok(!calls.some((c) => c.includes("/var/lib/forge-orch/briefs") && /-- (chgrp|chmod|setfacl) /.test(c)), calls.join("\n"));
   assert.equal(statSync(store).mode & 0o777, 0o750);
-  const unit = fake.files.get(`agent-forge/${CONTROL}/etc/systemd/system/forge-orchestrator.service`)?.content ?? "";
+  const unit = fake.files.get(`agent-forge/${ORCHESTRATOR}/etc/systemd/system/forge-orchestrator.service`)?.content ?? "";
   assert.ok(unit.includes("--briefs /var/lib/forge-orch/briefs"), unit);
 
   const name = executorName(1);
@@ -581,110 +741,51 @@ test("the control mounts the brief store read-only twice, for the Pilot and for 
   assert.equal(exDevices["briefs-orch"], undefined);
 });
 
-test("a control of before gets the brief store read-only at its next converge, its writable device removed", async () => {
+test("a control of before has its writable brief device removed, and the store mounted read-only for the Pilot", async () => {
   const cfg = config();
   const { fake, ctx } = setup();
   const store = join(home, ".local", "share", "agent-forge", "briefs");
   fake.addInstance("agent-forge", CONTROL, {
     status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: {
-      tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT },
-      "briefs-rw": { type: "disk", source: store, path: "/var/lib/forge-orch/briefs" },
-    },
+    devices: { "briefs-rw": { type: "disk", source: store, path: "/var/lib/forge-orch/briefs" } },
   });
   await convergeControl(ctx, cfg, member(cfg, CONTROL));
   const devices = fake.expandedDevices("agent-forge", CONTROL);
   assert.equal(devices.briefs?.readonly, "true");
-  assert.equal(devices["briefs-orch"]?.readonly, "true");
   assert.equal(devices["briefs-rw"], undefined);
 });
 
 // Issue 201 : l'état de l'orchestrateur (son curseur) vit dans un dossier de
-// l'hôte, monté dans le contrôle : il survit à la recréation du container.
+// l'hôte, monté dans son conteneur : il survit à la recréation du container.
 const STATE = "/var/lib/forge-orch/state";
 const stateDir = () => join(home, ".local", "share", "agent-forge", "orchestrator", "agent-forge");
-const ROOT = `incus --project agent-forge exec ${CONTROL} -- `;
-// Ce que le contrôle a déjà dans son dossier d'état local, ou rien.
-const localState = (files: string): ExecRule => ({ match: `find ${STATE} -mindepth 1 -maxdepth 1`, stdout: files });
-const settingAside = (found: boolean): ExecRule => ({ match: `find ${STATE}.moving -maxdepth 0`, stdout: found ? `${STATE}.moving\n` : "" });
-const existingControl = (fake: FakeIncus, devices: Record<string, Record<string, string>> = {}) =>
-  fake.addInstance("agent-forge", CONTROL, {
-    status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
-    devices: { tickets: { type: "disk", source: join(home, "tickets"), path: TICKETS_MOUNT }, ...devices },
-  });
 
-test("the control: the orchestrator's state is a host folder of the project, 0700, mounted under forge-orch's home, open to forge-orch by an ACL", async () => {
+test("the orchestrator's state is a host folder of the project, 0700, mounted under forge-orch's home, open to forge-orch by an ACL", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);
-  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(ctx, cfg);
   const dir = stateDir();
   assert.equal(statSync(dir).mode & 0o777, 0o700);
-  assert.deepEqual(fake.expandedDevices("agent-forge", CONTROL)["orch-state"], { type: "disk", source: dir, path: STATE });
+  assert.deepEqual(fake.expandedDevices("agent-forge", ORCHESTRATOR)["orch-state"], { type: "disk", source: dir, path: STATE });
   const calls = flat(ctx);
-  const mount = calls.findIndex((c) => c.includes("config device add agent-control orch-state"));
-  const acl = calls.indexOf(`${ROOT}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`);
+  const mount = calls.findIndex((c) => c.includes(`config device add ${ORCHESTRATOR} orch-state`));
+  const acl = calls.indexOf(`${ORCH}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`);
   assert.ok(mount >= 0 && acl > mount, calls.join("\n"));
   // Never chowned to forge-orch: the host folder stays the forge user's.
   assert.ok(!calls.some((c) => c.includes(`-o forge-orch -g forge-orch -m 0700 ${STATE}`)), calls.join("\n"));
   assert.ok(calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")) > acl);
 });
 
-test("converging a control of before: its local state is set aside, the service stopped, the folder mounted, the state copied in, then the copy removed", async () => {
-  const cfg = config();
-  const { fake, ctx } = setup([localState(`${STATE}/cursor\n`), settingAside(true)]);
-  existingControl(fake);
-  await convergeControl(ctx, cfg, member(cfg, CONTROL));
-  const calls = flat(ctx);
-  const at = (cmd: string) => calls.indexOf(`${ROOT}${cmd}`);
-  const steps = [
-    at("systemctl stop forge-orchestrator"),
-    at(`mv -T ${STATE} ${STATE}.moving`),
-    calls.findIndex((c) => c.includes("config device add agent-control orch-state")),
-    at(`find ${STATE}.moving -mindepth 1 -maxdepth 1 -exec cp -a -t ${STATE} {} +`),
-    at(`rm -r -f ${STATE}.moving`),
-    calls.findIndex((c) => c.endsWith("-- systemctl restart forge-orchestrator")),
-  ];
-  assert.ok(steps.every((s, i) => s >= 0 && (i === 0 || s > steps[i - 1])), `${steps}\n${calls.join("\n")}`);
-});
-
-test("a control whose state was set aside by an interrupted converge gets it back, mounted or not yet", async () => {
-  const cfg = config();
-  for (const mounted of [false, true]) {
-    const { fake, ctx } = setup([settingAside(true)]);
-    mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-    existingControl(fake, mounted ? { "orch-state": { type: "disk", source: stateDir(), path: STATE } } : {});
-    await convergeControl(ctx, cfg, member(cfg, CONTROL));
-    const calls = flat(ctx);
-    assert.ok(calls.includes(`${ROOT}find ${STATE}.moving -mindepth 1 -maxdepth 1 -exec cp -a -t ${STATE} {} +`), calls.join("\n"));
-    assert.ok(!calls.includes(`${ROOT}mv -T ${STATE} ${STATE}.moving`));
-    assert.equal(fake.expandedDevices("agent-forge", CONTROL)["orch-state"]?.source, stateDir());
-    rmSync(stateDir(), { recursive: true, force: true });
-  }
-});
-
-test("a control with its own state while the host folder holds one too: refused, nothing moved nor mounted", async () => {
-  const cfg = config();
-  const { fake, ctx } = setup([localState(`${STATE}/cursor\n`)]);
-  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  writeFileSync(join(stateDir(), "cursor"), "12\n");
-  existingControl(fake);
-  await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)),
-    /agent-control keeps an orchestrator state in \/var\/lib\/forge-orch\/state, and .* holds one too/);
-  const calls = flat(ctx);
-  assert.ok(!calls.some((c) => c.includes(`mv -T ${STATE}`) || c.includes("device add agent-control orch-state")), calls.join("\n"));
-  assert.equal(readFileSync(join(stateDir(), "cursor"), "utf8"), "12\n");
-});
-
-test("a control already mounted: nothing moved, the service not stopped, the ACL set again", async () => {
+test("an orchestrator whose state is already mounted: nothing moved, the service not stopped, the ACL set again", async () => {
   const cfg = config();
   const { fake, ctx } = setup();
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  existingControl(fake, { "orch-state": { type: "disk", source: stateDir(), path: STATE } });
-  await convergeControl(ctx, cfg, member(cfg, CONTROL));
+  existingOrchestrator(fake, { "orch-state": { type: "disk", source: stateDir(), path: STATE } });
+  await ensureOrchestrator(ctx, cfg);
   const calls = flat(ctx);
-  assert.ok(!calls.some((c) => c.endsWith("-- systemctl stop forge-orchestrator") || c.includes(`mv -T ${STATE}`) || c.includes("device add agent-control orch-state")),
+  assert.ok(!calls.some((c) => c.endsWith("-- systemctl stop forge-orchestrator") || c.includes(`config device add ${ORCHESTRATOR} orch-state`)),
     calls.join("\n"));
-  assert.ok(calls.includes(`${ROOT}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`));
+  assert.ok(calls.includes(`${ORCH}setfacl -R -m u:forge-orch:rwX -m d:u:forge-orch:rwX ${STATE}`));
 });
 
 test("a ticket base that holds the orchestrator's state is refused", () => {
@@ -732,12 +833,12 @@ test("a restart that fails leaves the old manifest: the next converge installs a
     process.env.FORGE_REPO_DIR = repo;
     const cfg = controlConfig("T");
     const { fake, ctx } = setup();
-    await provisionControl(ctx, cfg, member(cfg, CONTROL));
+    await ensureOrchestrator(ctx, cfg);
     appendFileSync(join(repo, "containers", "control", "src", "orchestrator", "tick.ts"), "\n// changé\n");
     const failing = fakeContext({ incus: fake, rules: [{ match: "-- systemctl restart forge-orchestrator", code: 1, stderr: "failed" }, ...ACTIVE, ...IDENTITY] });
-    await assert.rejects(convergeControl(failing, cfg, member(cfg, CONTROL)));
+    await assert.rejects(ensureOrchestrator(failing, cfg));
     const again = fakeContext({ incus: fake, rules: [...ACTIVE, ...IDENTITY] });
-    await convergeControl(again, cfg, member(cfg, CONTROL));
+    await ensureOrchestrator(again, cfg);
     assert.equal(restarts(again).length, 1);
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -772,12 +873,12 @@ function studioConfig() {
   } });
 }
 
-test("Studio installs a private origin-bound credential only in the control; removal clears the old copy", async () => {
+test("Studio installs a private origin-bound credential only in the orchestrator's container; removal clears the old copy", async () => {
   const cfg = studioConfig();
   const sample = "test-value-generated-for-provisioning";
   writeFileSync(join(home, "studio-token"), sample, { mode: 0o600 });
   const { fake, ctx } = setup(NO_CLONE);
-  await provisionControl(ctx, cfg, member(cfg, CONTROL));
+  await ensureOrchestrator(ctx, cfg);
   const transfers = ctx.calls.filter((_, i) => ctx.execOptions[i]?.input === sample);
   assert.equal(transfers.length, 1);
   const transfer = transfers[0]!;
@@ -788,11 +889,11 @@ test("Studio installs a private origin-bound credential only in the control; rem
   const calls = flat(ctx);
   assert.ok(calls.some(c => c.endsWith(`-m 0700 ${studioDir}`)));
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
-  const unit = fake.files.get(`agent-forge/${CONTROL}${UNIT}`)!.content;
+  const unit = fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content;
   assert.ok(unit.includes("--base ") && unit.includes("--studio "));
   const clean = config();
   const again = fakeContext({ incus: fake, rules: [{ match: `test -d ${studioDir}`, code: 0 }, ...IDENTITY, NO_OLD_ADAPTER] });
-  await convergeControl(again, clean, member(clean, CONTROL));
+  await ensureOrchestrator(again, clean);
   assert.ok(flat(again).some(c => c.endsWith(`rm -rf ${studioDir}`)));
 });
 
@@ -801,7 +902,7 @@ test("Studio refuses public credentials and symlinks before provisioning", async
   const token = join(home, "studio-token");
   writeFileSync(token, "private-sample", { mode: 0o644 });
   const cfg = studioConfig();
-  const refused = () => assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /studio.credential/);
+  const refused = () => assert.rejects(ensureOrchestrator(ctx, cfg), /studio.credential/);
   await refused();
   rmSync(token);
   writeFileSync(join(home, "other"), "private-sample", { mode: 0o600 });
@@ -813,7 +914,7 @@ test("Studio refuses public credentials and symlinks before provisioning", async
   linkSync(join(home, "other"), join(home, "tickets", "alias"));
   cfg.project!.tickets.studio!.credential = "~/other";
   await refused();
-  assert.equal(fake.instances.get("agent-forge")!.get(CONTROL), undefined);
+  assert.equal(fake.instances.get("agent-forge")!.get(ORCHESTRATOR), undefined);
 });
 
 test("Studio refuses a host token inside a mounted directory before sharing files or changing permissions", async () => {
@@ -827,7 +928,7 @@ test("Studio refuses a host token inside a mounted directory before sharing file
     writeFileSync(join(path, "sample"), "test-file", { mode: 0o600 });
     cfg.project!.tickets.studio!.credential = join(alias, "sample");
     const { ctx } = setup(NO_CLONE);
-    await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /studio.credential.*mounted/);
+    await assert.rejects(ensureOrchestrator(ctx, cfg), /studio.credential.*mounted/);
     assert.equal(ctx.calls.length, 0);
     rmSync(alias);
   }
@@ -841,16 +942,16 @@ test("Studio checks the existing control mounts before updating ACLs or installi
   writeFileSync(join(home, "studio-token"), "test-file", { mode: 0o600 });
   for (const [device, mount, credential, reason] of [
     ["tickets", TICKETS_MOUNT, join(previous, "sample"), /studio.credential.*mounted/],
-    ["briefs", "/workspace/briefs", join(previous, "sample"), /studio.credential.*mounted/],
+    ["briefs-orch", "/var/lib/forge-orch/briefs", join(previous, "sample"), /studio.credential.*mounted/],
     ["tickets", TICKETS_MOUNT, "~/studio-token", /mounted ticket base.*project.tickets.base/],
   ] as const) {
     const { fake, ctx } = setup();
     cfg.project!.tickets.studio!.credential = credential;
-    fake.addInstance("agent-forge", CONTROL, {
-      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" },
+    fake.addInstance("agent-forge", ORCHESTRATOR, {
+      status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "orchestrator" },
       devices: { [device]: { type: "disk", source: previous, path: mount } },
     });
-    await assert.rejects(convergeControl(ctx, cfg, member(cfg, CONTROL)), reason);
+    await assert.rejects(ensureOrchestrator(ctx, cfg), reason);
     assert.ok(!flat(ctx).some(call => call.includes("setfacl") || call.includes("chgrp -R") || call.includes("file push")));
   }
 });
@@ -863,7 +964,7 @@ test("Studio refuses a private token in a group-readable folder before provision
   const cfg = studioConfig();
   cfg.project!.tickets.studio!.credential = join(folder, "token");
   const { ctx } = setup(NO_CLONE);
-  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)), /credential.*directory.*0700/);
+  await assert.rejects(ensureOrchestrator(ctx, cfg), /credential.*directory.*0700/);
   assert.equal(ctx.calls.length, 0);
 });
 
@@ -871,7 +972,7 @@ test("a missing Studio credential directory gives a public diagnostic", async ()
   const cfg = studioConfig();
   cfg.project!.tickets.studio!.credential = join(home, "PRIVATE-PATH", "token");
   const { ctx } = setup(NO_CLONE);
-  await assert.rejects(provisionControl(ctx, cfg, member(cfg, CONTROL)),
+  await assert.rejects(ensureOrchestrator(ctx, cfg),
     (e: Error) => /studio.credential/.test(e.message) && !e.message.includes("PRIVATE-PATH"));
 });
 
