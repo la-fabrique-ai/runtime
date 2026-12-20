@@ -19,7 +19,7 @@ A finding is proven: it names the file and the line, and the scenario that fails
 
 Return exactly these sections, short, the most important first, nothing else:
 - **Findings**: `<sub-task or null> <file>:<line> — <the failing scenario>` (read), one per problem; the sub-task is the one whose commits introduced it, `null` when it comes from how they fit together. "None" is a valid answer.
-- **Minor**: real but not worth holding the ticket (a leftover, a missing harmless test, a doc to align): `<file> — <what it asks>`.
+- **Minor**: only a real bug that does not hold the ticket (a scenario with a wrong result, with its file, line and input) or a security hole: `<file> — <what it asks>`. A doc to align, a missing test, a label, a wording, a cleanup, a refactor, an edge case with no wrong result are not minor: at most one line under Attention. "None" is the normal answer.
 - **Attention**: for the human (a choice left open and what was kept, a known limit, an accepted cost, a sensitive file touched, what remains to check): one line each.
 - **Deduced**: what you suspect without having proven it.
 - **Not read**: what you did not read, and why.
