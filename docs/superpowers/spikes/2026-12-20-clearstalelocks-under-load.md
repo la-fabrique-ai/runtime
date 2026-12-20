@@ -1,6 +1,6 @@
 # T-92 — the clearStaleLocks guard tests under load
 
-Tests: `tests/api-missions.test.ts`, "a read by forge running while the guard looks…" and "a young git still there at the last look…". Code: `clearStaleLocks`, `host/src/container-api/missions.ts` (not changed).
+Tests: `tests/api-missions.test.ts`, "a read by forge running while the guard looks…" and "a young git still there at the last look…". Code: `clearStaleLocks`, `host/src/container-api/missions.ts` (critical file; changed by this stack, see "What the stack changes").
 
 ## Replaying under load
 
@@ -16,14 +16,20 @@ Load: 14 busy loops (`sh -c 'while :; do :; done'`) on 7 CPUs, then the two test
 
 The failure seen by the QA of T-65 was not reproduced.
 
-## What still depends on real time in the two tests' path
+## What the stack changes
 
-- `host/src/container-api/missions.ts` (`await new Promise((res) => setTimeout(res, look.everyMs))` in `clearStaleLocks`): a real sleep of `QUICK.everyMs` = 1 ms between looks. It only delays; neither the number of looks nor the outcome depends on how long it takes.
+- `host/src/container-api/missions.ts` (critical file): the `look` bound of `clearStaleLocks` takes an optional `pause?: (ms: number) => Promise<void>`. It is used where the real `setTimeout` slept between two looks (around line 1361); without it the production code keeps its `setTimeout`, so production behaviour is unchanged. The tests pass `noPause` through `QUICK` (`tests/api-missions.test.ts`), so the sleep is no longer in their path.
+- `tests/api-missions.test.ts`, `setup()`: the fake `exec` is bound to its own `ctx` (`own`) and to the `ps` queue, `processes` and removed-locks state taken at that call (`myPs`, `myProcesses`, `myLocks`), instead of the module's `ctx`, `psQueue` and `processes`. A task left by an earlier test can no longer push calls into, or shift answers from, the next test's state.
+- Rules 1 and 3 keep their assertions: no lock is removed under a git that was seen (rule 1), and the number of looks is still counted (rule 3, `psCalls`). Only what the guard waits on changed, not what the tests check.
+
+## What still depends on real time
+
 - `Date.now()` in `clearStaleLocks` (`started`, `until`, `byTime`): frozen by `withFrozenClock` (`tests/api-missions.test.ts`, T-69), so the time cut (`until` = `started` + 6 ms) cannot fire; the number of looks decides.
-- The fake `ctx.exec` of `setup()` (`tests/api-missions.test.ts`, the `comm=` branch) has no timer; `instanceCall` (`host/src/services/incus/incus.ts`) adds none. The `ps` answers come from `psQueue` then `processes`, in call order, so the order of the `ps` calls is the order of the looks.
+- The real sleep between two looks is no longer in the path of the two tests: `QUICK.pause` returns at once. `look.everyMs` stays in `QUICK` (1 ms) but nothing waits for it.
+- The fake `exec` has no timer; `instanceCall` (`host/src/services/incus/incus.ts`) adds none. The `ps` answers come from the test's own queue then its `processes`, in call order, so the order of the `ps` calls is the order of the looks.
 
-Nothing else in the path reads the clock or sleeps. Other tests of the same file use real time (not changed here): `until()` polling and `setTimeout` waits (`tests/api-missions.test.ts` around lines 355, 366, 428, 442, 445, 869), and the time-bound test of the guard, which replaces `Date.now` with a counter instead of freezing it.
+Other tests of the same file use real time (not changed here): `until()` polling and `setTimeout` waits (`tests/api-missions.test.ts` around lines 355, 366, 428, 442, 445, 869), and the time-bound test of the guard, which replaces `Date.now` with a counter instead of freezing it.
 
 ## Result
 
-No test or code change: no remaining dependence on real time that can change the outcome was found.
+The failure is still not reproduced. The stack removes the two dependencies that could still change the outcome under load, the real sleep between looks and the state shared through the module-level `ctx`, `psQueue` and `processes`, and it proves the two tests under load: 56 runs (8 processes in parallel x 7 rounds, 14 busy loops on 7 CPUs), 56 exits 0, each run 2 passed 0 failed.
