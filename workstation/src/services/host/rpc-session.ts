@@ -4,6 +4,7 @@
 // une session coupée, ou un hôte qui ne la connaît pas, ne perd rien (la lecture repart seule, sur une demande
 // par appel) ; un geste ne passe jamais par ici, et un verbe qui veut l'agent SSH non plus.
 import type { Context, ExecResult, Stream } from "../../../../shared/src/system/context.ts";
+import { passGate } from "./gate.ts";
 import { remoteSessionArgv } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
@@ -100,7 +101,10 @@ export async function sessionExec(ctx: Context, host: LaptopHost, request: Recor
     s = null;
   }
   if (s === null) {
-    s = open(ctx, host);
+    // No connection of its own: when the shared one is gone the session waits for it, and the read goes on a request
+    // of its own, which meets the same door (remote.ts).
+    if (await passGate(ctx, host) !== null) return null;
+    s = sessions.get(host.name) ?? open(ctx, host);
     if (s === null) return null;
     sessions.set(host.name, s);
   }

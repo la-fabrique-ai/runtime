@@ -33,6 +33,7 @@ const ticket = { id: "T-1", title: "Cart", status: "human-review", priority: 1, 
 const stop = new AbortController();
 // A rule that ends the watch after the reading it answers.
 const once = (rule: ExecRule): ExecRule => ({ ...rule, respond: () => stop.abort() });
+const shut = (ctx: ReturnType<typeof fakeContext>) => ctx.exec(["ssh", "-O", "exit", "forge-local"]);
 const open = (ctx: ReturnType<typeof fakeContext>) => ctx.exec(["ssh", "-fN", "forge-local"]);
 
 test("--watch is refused without a terminal, and nothing reaches the host", async () => {
@@ -51,6 +52,7 @@ test("forge tickets --watch draws the reading over the open connection", async (
 
 test("forge tickets --watch stops, and does not reopen, when the shared connection is closed", async () => {
   const ctx = fakeContext({ rules: [rpcAnswers("tickets.list", { tickets: [ticket], problems: [] })] });
+  await shut(ctx);
   assert.equal(await cmdTickets(ctx, [], { host: "forge-local", watch: true, tty: true }), 1);
   assert.match(ctx.err_lines.join("\n"), /connection .* is closed/);
   assert.ok(!ctx.calls.some((c) => c.join(" ").includes(RPC) || c.includes("-fN")));
@@ -63,6 +65,7 @@ test("forge team status --watch draws the host's reading, and stops when the con
   assert.equal(await cmdTeamLaptop(ctx, ["status"], { host: "forge-local", watch: true, tty: true, stop: stopStatus.signal }), 0);
   assert.match(ctx.out_lines.join("\n"), /agent-executor-1/);
   const closed = fakeContext();
+  await shut(closed);
   assert.equal(await cmdTeamLaptop(closed, ["status"], { host: "forge-local", watch: true, tty: true }), 1);
   assert.ok(!closed.calls.some((c) => c.join(" ").includes("'status'")));
 });

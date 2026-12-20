@@ -16,11 +16,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { answerText, ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { sshDir } from "../install/paths.ts";
-import { agentRefused, agentRefusedSentence } from "./remote.ts";
+import { ConnectionLadder } from "./connection-ladder.ts";
+import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 import type { LaptopHost } from "./state.ts";
 
 // A touch can take a while to come: another forge waits this long for the one that opens.
-const LOCK_WAIT_MS = 120_000;
+export const LOCK_WAIT_MS = 120_000;
 const POLL_MS = 200;
 
 const opening = new Map<string, Promise<void>>();
@@ -73,8 +74,15 @@ export async function spawnMaster(ctx: Context, argv: string[], name: string, fa
   if (r.code !== 0) throw failure(r.code);
 }
 
-async function open(ctx: Context, host: LaptopHost): Promise<void> {
+// An open that the ladder forbids for now: the previous one failed, and ssh is not asked again before its rung.
+export class ConnectionBlocked extends ForgeError {}
+
+export type OpenOptions = { now?: () => number; interactive?: boolean };
+
+// One open under the lock: the master is checked, the ladder consulted, then ssh asked, once.
+export async function openMaster(ctx: Context, host: LaptopHost, o: OpenOptions = {}): Promise<void> {
   const lock = lockPath(host);
+  const ladder = new ConnectionLadder(host, o.now);
   mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (!tryLock(lock)) {
@@ -83,25 +91,38 @@ async function open(ctx: Context, host: LaptopHost): Promise<void> {
     await sleep(POLL_MS);
   }
   try {
-    if (await connectionOpen(ctx, host)) return;
-    // The terminal is inherited: a PIN or a touch is asked there. -fN: authenticated, then
-    // in the background (the alias's ControlPersist says for how long); -M: this one is the master.
-    // With no terminal on stdin (the console's engine) nothing can be typed: BatchMode.
-    const batch = process.stdin.isTTY ? [] : ["-o", "BatchMode=yes"];
-    await spawnMaster(ctx, ["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name], host.name,
-      (code) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})`));
-    if (!(await connectionOpen(ctx, host))) throw new ForgeError(`the connection to ${host.name} opened but does not answer: ssh -O check ${host.name} fails`);
+    if (await connectionOpen(ctx, host)) { ladder.succeeded(); return; }
+    // The previous open failed (maybe in another process): not before its rung. Each connection counts
+    // against this machine's address on a public host.
+    const wait = ladder.blockedFor();
+    if (wait > 0) throw new ConnectionBlocked(`the last try to open the connection to ${host.name} failed: forge does not try again for ${Math.ceil(wait / 1000)} s`);
+    try {
+      // The terminal is inherited: a PIN or a touch is asked there. -fN: authenticated, then
+      // in the background (the alias's ControlPersist says for how long); -M: this one is the master.
+      // With no terminal on stdin (the console's engine) nothing can be typed: BatchMode.
+      const batch = (o.interactive ?? process.stdin.isTTY) ? [] : ["-o", "BatchMode=yes"];
+      await spawnMaster(ctx, ["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name], host.name,
+        (code) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})`));
+      if (!(await connectionOpen(ctx, host))) throw new ForgeError(`the connection to ${host.name} opened but does not answer: ssh -O check ${host.name} fails`);
+    } catch (e) {
+      ladder.failed();
+      throw e;
+    }
+    ladder.succeeded();
   } finally {
     rmSync(lock, { recursive: true, force: true });
   }
 }
+
+/** Milliseconds the ladder still forbids an open of `host`'s connection (0: allowed). */
+export const connectionBlockedFor = (host: LaptopHost, now?: () => number): number => new ConnectionLadder(host, now).blockedFor();
 
 // The connection to `host`, open when this returns; one open per host and process, and
 // one across processes (the lock). An open that failed is tried again by the next call.
 export function ensureConnection(ctx: Context, host: LaptopHost): Promise<void> {
   const known = opening.get(host.name);
   if (known) return known;
-  const p = open(ctx, host).catch((e) => { opening.delete(host.name); throw e; });
+  const p = openMaster(ctx, host).catch((e) => { opening.delete(host.name); throw e; });
   opening.set(host.name, p);
   return p;
 }

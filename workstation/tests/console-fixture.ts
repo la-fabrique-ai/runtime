@@ -33,6 +33,8 @@ import { text } from "node:stream/consumers";
 const home = ${JSON.stringify(home)};
 const hosts = ${JSON.stringify(hosts)};
 const args = process.argv.slice(2);
+// The shared connection is always there (the door asks, src/services/host/gate.ts).
+if (args.includes("-O")) process.exit(0);
 const dash = args.indexOf("--");
 const host = args[dash - 1];
 const session = args.some((a) => /rpc.*--session/.test(a));
