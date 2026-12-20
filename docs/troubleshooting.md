@@ -216,6 +216,19 @@ fail2ban-client unban <address>
 `status sshd` lists the banned addresses; `unban` takes this machine's. Both
 need root on the host (the admin account's `sudo`).
 
+### The host does not answer the connection
+
+`ssh` says `Connection timed out` (or `Operation timed out`), not `Connection refused`, and forge adds a line
+to its message. On a host exposed publicly (`public`), the host's firewall drops, without answering, the new
+connections of an address beyond 10 a minute, and keeps dropping them until a minute after the last try:
+a client that retries keeps itself out. Stop retrying (close the console, so that its engine and the bar stop
+trying; Herdr App's machines of this host too) and wait a minute: the block lifts by itself. On any other
+host the line only says the connection expired: the host is down, or the network does not reach it.
+
+forge itself spaces its tries after a failure: one connection reopens the shared one, the others wait and
+reuse it, and the next tries follow 2 s, 5 s, 15 s, then 60 s, shared by every forge process of the machine
+(`~/.ssh/forge-cm/<host>.ladder`). A command typed at the keyboard is not held back by it.
+
 ### `Host key verification failed` after the host's certificate expired
 
 A host's SSH certificate lasts 52 weeks, and `forge update` signs a new one when fewer than 90

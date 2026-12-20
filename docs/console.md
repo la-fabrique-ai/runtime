@@ -113,6 +113,14 @@ every turn of three seconds; and the alias `forge` writes (`ServerAliveInterval 
 `ServerAliveCountMax 3`) makes a dead shared connection fail in fifteen seconds
 instead of forty-five.
 
+When that shared connection falls, the engine, the bar, `forge hc-via` (Herdr App's machines) and the commands do
+not all reconnect at once: a door in front of every `ssh` by the alias lets one connection reopen it, the others wait
+and reuse it, and after a failure the next tries follow the ladder of 2 s, 5 s, 15 s, 60 s, kept in a file next to
+the sockets so that separate processes share it. On a public host the firewall refuses new connections beyond 10 a
+minute; a connection that times out says so (see "The host does not answer the connection" in
+[troubleshooting](troubleshooting.md)). Nothing in the background asks for a touch of a hardware key: the open
+that needs one waits for a command at the keyboard.
+
 **What it reads, and when.** One list per host (`tickets.list`, one git command on
 the host for every ticket) answers the menu, the counters and the missions. It is
 read every six seconds while the console page is in front, every fifteen while
