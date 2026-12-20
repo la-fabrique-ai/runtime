@@ -10,7 +10,7 @@ import { dropSocketFiles, ensureSocketDir, humanSocketPath, orchestratorSocketDi
 
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-orch-access-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "fo-")));
   delete process.env.XDG_DATA_HOME;
   process.env.FORGE_HOME = home;
 });
