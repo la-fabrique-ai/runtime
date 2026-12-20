@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Request, Run } from "../src/ticket/model.ts";
 import { createdText } from "../src/ticket/deposit.ts";
-import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, doneLineIssues, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
+import { CHECKS_CONTEXT, CHECKS_LINE, CLOSED_LINE, dispensedBy, dispensedChecks, doneIn, doneLineIssues, notRunIn, checksBack, missingChecks, proofsLeft, proofsNote, proofsPlan, requiredChecks, requiredChecksIssues, weakenedChecks } from "../src/ticket/required-checks.ts";
 
 const SPEC = "## Vérifications exigées\n- V1 [équipe] a\n- V2 [QA] b\n- V3 [humain] c — à essayer : d\n- V4 [humain] e\n## Suite\n- V9 [équipe] hors section\n";
 const asked = (answer: string | null, over: Partial<Request> = {}): Request => ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: `${CHECKS_LINE}\n- V1`, recommended: null, answer, at: "2026-01-02T00:00:00Z", context: CHECKS_CONTEXT, revision: 0, answeredAt: null, answeredBy: null, ...over });
@@ -244,6 +244,37 @@ test("une ligne sans « faite » dont le résultat dit l'échec ne compte pas", 
   assert.deepEqual([...doneIn(failing.join("\n"))], []);
   assert.deepEqual(doneLineIssues(failing.join("\n")).map((i) => i.id), ["V1", "V2", "V3"]);
   assert.deepEqual([...doneIn("- V1: `pnpm test` | 216 pass, 0 fail | abc1234\n- V2: faite | `x` | 1 fail before, fixed | abc1234")].sort(), ["V1", "V2"]);
+});
+
+// Règle 7 : une ligne qui dit « jamais lancée » en tête du champ d'état ne compte pas, sans être une faute de forme.
+test("une ligne non lancée ne compte pas, ne revient pas à son auteur, et garde sa raison", () => {
+  const lines: [string, string][] = [
+    ["- V1: not run | no KVM | abc1234", "no KVM"],
+    ["- V2: n/a | skipped | abc1234", "skipped"],
+    ["- V3: Skipped | no device | abc1234", "no device"],
+    ["- V4: non lancée | pas de KVM | abc1234", "pas de KVM"],
+    ["- V5: pas lancee | x | abc1234", "x"],
+    ["- V6: non faite | ce qui manque", "ce qui manque"],
+    ["- V7: **Non faite** | ce qui manque | abc1234", "ce qui manque"],
+    ["- V8: not done | x | y", "x | y"],
+    ["- V1: not run (no KVM) | npm test | abc1234", "(no kvm) | npm test"],
+    ["- V2: skipped, no KVM | x | abc1234", "no kvm | x"],
+    ["- V3: n/a: no device | x | abc1234", "no device | x"],
+    ["- V4: non lancée - pas de KVM | x | abc1234", "pas de kvm | x"],
+    ["- V5: pas faite. | x | abc1234", "x"],
+  ];
+  for (const [line, why] of lines) {
+    const id = /V\d/.exec(line)![0]!;
+    assert.deepEqual([...doneIn(line)], [], line);
+    assert.deepEqual(doneLineIssues(line), [], line);
+    assert.equal(notRunIn(line).get(id), why, line);
+  }
+  // un mot libre dans le résultat n'est pas une ligne non faite : elle compte comme avant
+  assert.deepEqual([...doneIn("- V1: `pnpm test` | 12 passed, 3 skipped | abc1234\n- V2: faite | `x` | n/a for this part | abc1234\n- V3: `not run.sh` | ok | abc1234")].sort(), ["V1", "V2", "V3"]);
+  assert.equal(notRunIn("- V1: `pnpm test` | 12 passed, 3 skipped | abc1234").size, 0);
+  // `ko` et `failed` restent des fautes de forme, pas des lignes non lancées
+  assert.deepEqual(doneLineIssues("- V1: ko | x | abc1234").map((i) => i.id), ["V1"]);
+  assert.equal(notRunIn("- V1: ko | x | abc1234").size, 0);
 });
 
 test("une longue ligne d'espaces ne bloque pas la lecture (l'orchestrateur relit chaque compte rendu)", () => {
