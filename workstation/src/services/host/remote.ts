@@ -10,7 +10,7 @@ import { sshOption } from "../install/ssh-config.ts";
 import { sshDir } from "../install/paths.ts";
 import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 import { passGate } from "./gate.ts";
-import { connectionFailureKind } from "./ssh-failure.ts";
+import { banHint } from "./ssh-failure.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
 // A host that does not answer (ssh's 255, ansible-playbook's 4): the laptop
@@ -27,25 +27,7 @@ export function answered<T extends { code: number; stderr?: string }>(host: { na
 
 export { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 
-// What a host that does not answer the connection may mean, by what ssh said, so that a healthy host
-// does not pass for down and nobody keeps retrying into a block. Empty for any other failure.
-// - refused, on a public host: fail2ban may have banned this machine's address (docs/troubleshooting.md).
-// - timed out: the host's firewall drops, without answering, the new connections of an address beyond
-//   10 a minute (public exposure only: the rate is not there otherwise), and keeps dropping them for a
-//   minute after the last try. The line says to stop trying; elsewhere it only says the connection expired.
-export function banHint(host: { name: string; exposure?: string }, stderr: string): string {
-  const kind = connectionFailureKind(host, stderr);
-  if (kind === "timeout-public") {
-    return `\nThe connection to ${host.name} timed out: its firewall may be blocking this machine's address for too many connections. `
-      + "The block lifts a minute after the last try: stop retrying (close the console, for one) and wait. "
-      + "(see docs/troubleshooting.md, \"The host does not answer the connection\").";
-  }
-  if (kind === "timeout") return `\nThe connection to ${host.name} timed out.`;
-  if (kind !== "refused-public") return "";
-  return `\n${host.name} is public and refused the connection: this machine's address may be banned by fail2ban. `
-    + "From another address, as the admin account, run `fail2ban-client status sshd` as root to see the banned addresses, "
-    + "then `fail2ban-client unban <address>` (see docs/troubleshooting.md, \"The host refuses the connection\").";
-}
+export { banHint } from "./ssh-failure.ts";
 
 // ssh joins its arguments with spaces and hands them to the remote shell: each
 // word is quoted so it arrives as one.

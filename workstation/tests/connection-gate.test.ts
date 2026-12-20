@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { connectionFailureKind } from "../src/services/host/ssh-failure.ts";
 import { cmdHcVia } from "../src/commands/team/hc-via.ts";
 import { passGate } from "../src/services/host/gate.ts";
+import { openMaster } from "../src/services/host/connection.ts";
 import { banHint, remoteExec } from "../src/services/host/remote.ts";
 import { resetSessions, sessionExec } from "../src/services/host/rpc-session.ts";
 import { ladderPath } from "../src/services/host/connection-ladder.ts";
@@ -168,3 +169,12 @@ test("a connection that timed out is told from a refusal, and the firewall only 
   // The line is built from that value: no hint for another failure.
   assert.equal(banHint({ name: "h", exposure: "public" }, "Permission denied"), "");
 });
+
+// Rule 6 (forge connection open on a public host whose port 22 is dropped said nothing of the firewall).
+test("an open that times out says the firewall may block this address, on a public host only", () => withSshDir(async () => {
+  const pub = { ...host("h-open-pub"), exposure: "public" } as LaptopHost;
+  await assert.rejects(openMaster(machine({ failOpens: true }).ctx, pub, { interactive: true }), /firewall may be blocking/);
+  const lan = { ...host("h-open-lan"), exposure: "lan" } as LaptopHost;
+  await assert.rejects(openMaster(machine({ failOpens: true }).ctx, lan, { interactive: true }),
+    (e: Error) => /timed out/.test(e.message) && !/firewall/.test(e.message));
+}));
