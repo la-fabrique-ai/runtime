@@ -30,6 +30,13 @@ reason, is a line of `~/.local/share/agent-forge/api/journal.jsonl` (readable
 by the forge user only), and so are `forge team assign` and `release`, under
 the caller `human`. A mission that holds the Claude token is refused.
 
+Each mission has its own temporary folder, `/tmp/forge-mission/<sub-task>`: forge
+creates it when it assigns the mission, points the session's `TMPDIR` (and `TMP`, `TEMP`) at it, and removes it
+whenever the mission comes back (done, question, no object, release, cancel, lost executor; a paused executor's
+folder goes at its next assign). The first assign after this change also removes, once, the test folders older missions left
+in `/tmp` (more than an hour old). `forge team status` lists, under PROBLEMS, an executor whose disk or inodes are
+90 % full or more, with the figure.
+
 The project's preview container, `agent-preview`, is not an executor: it runs
 the agents' code for a human to see it, with the executors' image, network
 rules (not their environment file), and no way to call the host ([Previewing a

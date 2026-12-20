@@ -14,7 +14,7 @@ import { parseConfig } from "../host/src/services/config/config.ts";
 import type { ApiDeps } from "../host/src/container-api/missions.ts";
 import { Journal } from "../host/src/container-api/journal.ts";
 import { hostSocketPath, serveApi } from "../host/src/container-api/server.ts";
-import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
+import { clearStaleLocks, cloneStates, forgetCloneStates, handleMission, humanRelease, MISSION_FILES_DIR, MISSION_KEY, QA_SHIPS_KEY, parseMissionRequest, parseQaReport, SESSIONS_KEY, stackStates } from "../host/src/container-api/missions.ts";
 import { createContext, ForgeError } from "../shared/src/system/context.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
 import { branchRecord, readBranchRecords, recordBranch, setBuiltOn } from "../host/src/services/git/branch-records.ts";
@@ -2361,4 +2361,53 @@ test("the names of cleared locks come from the agent's clone: only simple paths,
   assert.ok(r.cleared.every((n) => !/[\n\r]/.test(n)));
   assert.equal(r.cleared.at(-1), "12 more");
   assert.ok(!(d.journal.entries()[0].summary ?? "").includes("\n"));
+});
+
+// --------------------------------------------------------------- T-77 : le dossier temporaire de la mission
+
+const TMP_ROOT = "/tmp/forge-mission";
+const tmpCreate = (c: string) => c.includes(" -- sh -c ") && c.includes(`install -d -o 1001 -g 1001 -m 700 -- "$0"`) && c.endsWith(`${TMP_ROOT}/T-1.1`);
+const tmpRemove = (c: string) => c.endsWith(`-- rm -rf -- ${TMP_ROOT}`);
+
+// Règle 3 (machine à états) : créé avant la session, que TMPDIR vise ; ce qui reste d'avant est balayé une fois (la marque).
+test("assign creates the mission's temp folder before the session starts it in, and sweeps the old test folders once, never the mission folder", async () => {
+  setup(FRESH);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec() }), { ok: true });
+  const calls = joined();
+  const sweep = calls.findIndex((c) => c.includes("-mmin +60") && c.includes("tmp-swept"));
+  const create = calls.findIndex(tmpCreate);
+  const run = calls.findIndex((c) => c.includes("-- hc run "));
+  assert.ok(sweep >= 0 && create > sweep && run > create, calls.join("\n"));
+  for (const family of ["forge-tick-", "forge-channel-", "forge-conformance-", "tickets-", "inv-"]) assert.ok(calls[sweep].includes(`-name '${family}*'`), family);
+  assert.ok(!calls[sweep].includes("forge-mission"), calls[sweep]);
+  assert.ok(calls[run].includes(`--forge-tmpdir ${TMP_ROOT}/T-1.1 `), calls[run]);
+});
+
+// Règle 3 : chaque façon de revenir retire le dossier — la libération de l'orchestrateur (fait, question, sans objet,
+// annulée, exécuteur perdu y passent), avec ou sans publication, celle de l'humain, et un démarrage qui échoue.
+test("the mission's temp folder is removed by every way back: release, release with publication, the human's release, a failed start", async () => {
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1 }), { ok: true });
+  assert.ok(joined().some(tmpRemove), "release");
+
+  setup();
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "release", to: E1, publish: true }), { ok: true });
+  assert.ok(joined().some(tmpRemove), "release with publish");
+
+  setup();
+  hold(E1, held());
+  await humanRelease(ctx, cfg.project!, d.journal, E1);
+  assert.ok(joined().some(tmpRemove), "human release");
+
+  setup([...FRESH, { match: "hc run", code: 1, stderr: "boom" }]);
+  assert.equal((await call(CONTROL, { op: "assign", to: E1, mission: spec() })).ok, false);
+  assert.ok(joined().some(tmpRemove), "failed start");
+});
+
+test("a folder that cannot be created refuses the assign and leaves the executor free", async () => {
+  setup([...FRESH, { match: "-m 700", code: 1, stderr: "no space left" }]);
+  assert.equal((await call(CONTROL, { op: "assign", to: E1, mission: spec() })).ok, false);
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
+  assert.ok(!joined().some((c) => c.includes("-- hc run ")));
 });

@@ -5,7 +5,7 @@
 # l'environnement d'Incus ou du core hc : seul ce processus et son enfant le voient.
 # Usage : forge-agent [--forge-task <nom>] [--instruction-file <fichier>]
 #   [--forge-agent claude|codex|opencode] [--forge-model <nom>] [--forge-effort <niveau>]
-#   [--forge-mission] [arguments de claude…]
+#   [--forge-mission] [--forge-tmpdir <dossier>] [arguments de claude…]
 # `--instruction-file` : le contenu du fichier, s'il est non vide, est le premier
 # message de claude (dernier argument). Un texte d'agent ne passe jamais par un
 # argv de l'hôte : il arrive en fichier, et c'est ce lanceur qui le lit.
@@ -51,15 +51,30 @@ AGENT=claude
 MODEL=""
 EFFORT=""
 MISSION=""
+TMPDIR_MISSION=""
 while :; do
   case "${1:-}" in
     --forge-agent) AGENT="${2:-}"; shift 2 || shift ;;
     --forge-model) MODEL="${2:-}"; shift 2 || shift ;;
     --forge-effort) EFFORT="${2:-}"; shift 2 || shift ;;
     --forge-mission) MISSION=1; shift ;;
+    --forge-tmpdir) TMPDIR_MISSION="${2:-}"; shift 2 || shift ;;
     *) break ;;
   esac
 done
+# `--forge-tmpdir <dossier>` : le dossier temporaire de la mission, créé par l'hôte
+# (T-77). Seule la forme /tmp/forge-mission/<nom> passe ; un dossier absent est ignoré.
+# TMPDIR, TMP, TEMP et le dossier de Claude Code y pointent : l'hôte le retire au retour de la mission.
+if [ -n "$TMPDIR_MISSION" ]; then
+  if ! [[ "$TMPDIR_MISSION" =~ ^/tmp/forge-mission/[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+    echo "forge-agent: dossier temporaire invalide." >&2; exit 1
+  fi
+  if [ -d "$TMPDIR_MISSION" ]; then
+    export TMPDIR="$TMPDIR_MISSION" TMP="$TMPDIR_MISSION" TEMP="$TMPDIR_MISSION" CLAUDE_CODE_TMPDIR="$TMPDIR_MISSION"
+  else
+    echo "forge-agent: $TMPDIR_MISSION n'existe pas : /tmp reste le dossier temporaire." >&2
+  fi
+fi
 # Les mêmes motifs que l'hôte (agent-settings.ts) : une valeur ne devient
 # jamais une option de l'outil.
 case "$AGENT" in claude | codex | opencode) ;; *) echo "forge-agent: outil inconnu (claude, codex ou opencode)." >&2; exit 1 ;; esac

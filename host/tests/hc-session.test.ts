@@ -277,3 +277,33 @@ test("a clean clone state is served again with its age; fresh reads, forgetting 
   await Promise.all([cloneStates(ctx, X, p), cloneStates(ctx, X, p), cloneStates(ctx, X, p)]);
   assert.equal(reads, 6);
 });
+
+// T-77, règle 1 (frontière) : le dossier temporaire de la mission va à une session d'exécuteur (une tâche) et jamais au Pilote.
+test("startSession gives an executor's session its mission temp folder and the Pilot's none", async () => {
+  const { ctx } = setup();
+  await startSession(ctx, { name: DEV }, "T-77.2", "Fais");
+  await startSession(ctx, { name: DEV }, null, "Relis");
+  const runs = ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("-- hc run "));
+  assert.ok(runs[0]!.includes("--forge-tmpdir /tmp/forge-mission/T-77.2 "), runs[0]);
+  assert.ok(!runs[1]!.includes("--forge-tmpdir"), runs[1]);
+});
+
+// Le lien entre les deux côtés : le vrai lanceur exporte le dossier à claude, et refuse une forme hors de /tmp/forge-mission.
+test("the launcher exports the mission temp folder to the agent, and refuses one outside /tmp/forge-mission", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-agent-"));
+  const mission = `/tmp/forge-mission/test-${process.pid}`;
+  try {
+    mkdirSync(mission, { recursive: true });
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "claude"), '#!/bin/bash\necho "$TMPDIR $CLAUDE_CODE_TMPDIR"\n', { mode: 0o755 });
+    writeFileSync(join(dir, "token"), "tok\n");
+    const launch = (folder: string) => spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), "--forge-tmpdir", folder], {
+      encoding: "utf8", env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") },
+    });
+    assert.equal(launch(mission).stdout.trim(), `${mission} ${mission}`);
+    for (const bad of ["/etc", "/tmp/forge-mission/../x", "/tmp/forge-mission/a/b", "/tmp"]) assert.equal(launch(bad).status, 1, bad);
+  } finally {
+    rmSync(dir, { recursive: true });
+    rmSync(mission, { recursive: true, force: true });
+  }
+});
