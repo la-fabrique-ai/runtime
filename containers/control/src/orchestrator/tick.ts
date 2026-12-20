@@ -1569,7 +1569,8 @@ async function onNoObject(
   tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
 ): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
-  if (ticket.status === "cancelled") return;
+  // Consommé, mais dit (T-109) : un `ok` donné à l'agent ne se perd plus sans trace ; l'exécuteur d'un ticket annulé est libéré par la règle des sous-tâches annulées.
+  if (ticket.status === "cancelled") return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${ev.ticket} is cancelled; the no-object of ${ev.subtask} is ignored`);
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
   const s = subtasks.find((x) => x.id === ev.subtask);
   if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
@@ -1584,7 +1585,9 @@ async function onNoObject(
     return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
   }
   // La garde de `onAsk` : un évènement journalisé par A avant sa libération n'annule pas la sous-tâche passée à B.
-  if (!holds && (await host.status()).some((e) => e.mission?.subtask === s.id)) return;
+  if (!holds && (await host.status()).some((e) => e.mission?.subtask === s.id)) {
+    return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is held by another executor than ${ev.executor}; the no-object is ignored`);
+  }
   // Des correctifs vivants ou une pull request : `live()` les écarterait avec la sous-tâche, sans que l'humain
   // les ait vus. Rien ne s'annule seul : la question est celle d'un `ask`, l'humain annule (`confirm`) ou répond.
   const carried = carriedBy(subtasks, s);
