@@ -16,7 +16,7 @@ import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { sshOption } from "../install/ssh-config.ts";
 import { spawnMaster } from "./connection.ts";
-import { adminControlPath, adminSsh, HostUnreachable } from "./remote.ts";
+import { adminControlPath, adminSsh, banHint, HostUnreachable } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
 const PERSIST = "1h";
@@ -47,8 +47,8 @@ async function open(ctx: Context, host: LaptopHost, address: string): Promise<vo
     ctx,
     adminSsh(host, address, ["-o", "ControlMaster=yes", "-o", sshOption("ControlPath", control), "-o", `ControlPersist=${PERSIST}`, "-fN"], []),
     host.name,
-    (code) => code === 255
-      ? new HostUnreachable(`ssh ${host.admin}@${address} failed (exit code 255): ${address} did not answer, or refused the admin's key; check the address, the admin account and its key`)
+    (code, stderr) => code === 255
+      ? new HostUnreachable(`ssh ${host.admin}@${address} failed (exit code 255): ${address} did not answer, or refused the admin's key; check the address, the admin account and its key${banHint(host, stderr)}`)
       : new ForgeError(`ssh ${host.admin}@${address} failed (exit code ${code}): check the address, the admin account and its key`),
   );
   if (!(await masterAnswers(ctx, host, address))) {
