@@ -103,7 +103,7 @@ export async function sessionExec(ctx: Context, host: LaptopHost, request: Recor
   if (s === null) {
     // No connection of its own: when the shared one is gone the session waits for it, and the read goes on a request
     // of its own, which meets the same door (remote.ts).
-    if (await passGate(ctx, host) !== null) return null;
+    if (await passGate(ctx, host, { waitMs: timeoutMs }) !== null) return null;
     s = sessions.get(host.name) ?? open(ctx, host);
     if (s === null) return null;
     sessions.set(host.name, s);

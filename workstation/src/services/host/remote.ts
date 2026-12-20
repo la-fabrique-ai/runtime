@@ -62,7 +62,7 @@ function olderHost(host: { name: string }, argv: string[], r: ExecResult): ExecR
 // `timeoutMs`: a display that polls the host never waits for it longer than that
 // (the result then has code 124 and `timedOut`).
 export async function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
-  const shut = await passGate(ctx, host);
+  const shut = await passGate(ctx, host, { waitMs: timeoutMs });
   if (shut !== null) return shut;
   const cmd = ["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)];
   // Stdin, never argv: a secret must not show in a process list.

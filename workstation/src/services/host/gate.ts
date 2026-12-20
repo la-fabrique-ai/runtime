@@ -32,14 +32,14 @@ export async function agentAsksGesture(ctx: Context, host: LaptopHost): Promise<
 /** null: the connection is there, go on with ssh. Otherwise the result to give instead of running ssh. */
 export async function passGate(ctx: Context, host: LaptopHost, o: OpenOptions = {}): Promise<ExecResult | null> {
   if (await connectionOpen(ctx, host)) return null;
-  const wait = connectionBlockedFor(host, o.now);
+  const interactive = o.interactive ?? Boolean(process.stdin.isTTY);
+  const wait = interactive ? 0 : connectionBlockedFor(host, o.now);
   if (wait > 0) {
     return failedGate(`the shared connection to ${host.name} is closed and the last try to open it failed: forge does not try again for ${Math.ceil(wait / 1000)} s`);
   }
-  const interactive = o.interactive ?? Boolean(process.stdin.isTTY);
   if (!interactive && await agentAsksGesture(ctx, host)) {
     // Someone at the keyboard opens it (a touch is asked there); a lock says it is on its way.
-    const deadline = Date.now() + LOCK_WAIT_MS;
+    const deadline = Date.now() + Math.min(o.waitMs ?? LOCK_WAIT_MS, LOCK_WAIT_MS);
     while (connectionLockExists(host) && Date.now() < deadline) {
       await sleep(POLL_MS);
       if (await connectionOpen(ctx, host)) return null;

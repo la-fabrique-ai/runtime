@@ -123,3 +123,15 @@ test("a background session opens the connection itself when the agent holds no k
   assert.equal(await passGate(ctx, host("h-soft"), { interactive: false }), null);
   assert.equal(state.opens, 1);
 }));
+
+// The reviewer's case: a person's `forge connection open` right after a failed try is not held back by the ladder.
+test("a command at the keyboard opens right after a failed try; a background session is held back", () => withSshDir(async () => {
+  const h = host("h-human");
+  const now = () => 9_000_000;
+  await passGate(machine({ failOpens: true }).ctx, h, { now, interactive: false });
+  const bg = machine();
+  assert.equal((await passGate(bg.ctx, h, { now, interactive: false }))?.code, 255);
+  assert.equal(bg.state.opens, 0);
+  assert.equal(await passGate(bg.ctx, h, { now, interactive: true }), null);
+  assert.equal(bg.state.opens, 1);
+}));

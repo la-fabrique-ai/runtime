@@ -77,24 +77,26 @@ export async function spawnMaster(ctx: Context, argv: string[], name: string, fa
 // An open that the ladder forbids for now: the previous one failed, and ssh is not asked again before its rung.
 export class ConnectionBlocked extends ForgeError {}
 
-export type OpenOptions = { now?: () => number; interactive?: boolean };
+// `waitMs`: the longest this call waits for another process's open (a caller with a timeout of its own).
+export type OpenOptions = { now?: () => number; interactive?: boolean; waitMs?: number };
 
 // One open under the lock: the master is checked, the ladder consulted, then ssh asked, once.
 export async function openMaster(ctx: Context, host: LaptopHost, o: OpenOptions = {}): Promise<void> {
   const lock = lockPath(host);
   const ladder = new ConnectionLadder(host, o.now);
   mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + Math.min(o.waitMs ?? LOCK_WAIT_MS, LOCK_WAIT_MS);
   while (!tryLock(lock)) {
     // The other forge opens it: when it lets go, the master is there.
-    if (Date.now() > deadline) throw new ForgeError(`another forge has been opening the connection to ${host.name} for more than two minutes: check that its prompt (a PIN, a touch) was answered.`);
+    if (Date.now() > deadline) throw new ForgeError(`another forge has been opening the connection to ${host.name} for longer than this call may wait: check that its prompt (a PIN, a touch) was answered.`);
     await sleep(POLL_MS);
   }
   try {
     if (await connectionOpen(ctx, host)) { ladder.succeeded(); return; }
     // The previous open failed (maybe in another process): not before its rung. Each connection counts
     // against this machine's address on a public host.
-    const wait = ladder.blockedFor();
+    // A person at the keyboard (forge connection open, after a PIN or a touch missed) is not held back by it.
+    const wait = (o.interactive ?? process.stdin.isTTY) ? 0 : ladder.blockedFor();
     if (wait > 0) throw new ConnectionBlocked(`the last try to open the connection to ${host.name} failed: forge does not try again for ${Math.ceil(wait / 1000)} s`);
     try {
       // The terminal is inherited: a PIN or a touch is asked there. -fN: authenticated, then
