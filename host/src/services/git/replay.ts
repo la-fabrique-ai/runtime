@@ -109,8 +109,9 @@ function parseCommit(text: string): Commit | "encoding" | null {
 // branche sont ceux de `builtOn` (la pointe de la base sur laquelle sa fiche dit
 // qu'elle était posée) à sa pointe. Une base qui n'est pas dans son miroir, ou
 // un git qui échoue autrement que par un conflit, est une ForgeError : rien n'a bougé.
+// `dryRun` (T-72) : la même lecture sans rien écrire (ni réf, ni fiche) ; `replaced` y dit « pas dans le socle ».
 export async function replayBranch(
-  ctx: Context, repository: string, branch: string, base: string,
+  ctx: Context, repository: string, branch: string, base: string, opts: { dryRun?: boolean } = {},
 ): Promise<ReplayOutcome> {
   const team = repoTeamMirror(repository);
   const git = gitIn(ctx, team);
@@ -143,7 +144,7 @@ export async function replayBranch(
   // Déjà posée sur la base (un rejeu interrompu entre `update-ref` et la fiche,
   // ou une base qui n'a pas bougé) : rien à rejouer, la fiche est mise à jour.
   if ((await git(GIT_MS, ["merge-base", "--is-ancestor", onto, oldTip])).code === 0) {
-    if (record !== null && record.builtOn !== onto) setBuiltOn(repository, branch, onto);
+    if (record !== null && record.builtOn !== onto && opts.dryRun !== true) setBuiltOn(repository, branch, onto);
     return { kind: "current", onto };
   }
   // Une fusion se reconnaît par l'ascendance : la pointe de la branche est dans sa base, il n'y a rien à
@@ -234,6 +235,8 @@ export async function replayBranch(
   }
 
   if (emptied === listed.length) return { kind: "no-object", onto, commits: emptied };
+  // Une lecture (T-72, le geste « ce ticket est fusionné ») : la branche n'est pas dans le socle, rien ne bouge.
+  if (opts.dryRun === true) return { kind: "replaced", onto, oldTip, tip: parent, commits: listed.length };
 
   // Le seul geste qui change quelque chose : la réf avance si, et seulement si,
   // elle est encore à `oldTip` (un `done` qui l'a copiée entre-temps l'emporte).

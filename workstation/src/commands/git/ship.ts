@@ -85,8 +85,11 @@ export async function cmdShip(
   const t = await readTicket(ctx, host, ticket, team);
 
   // 2. A stack that still moves is not shipped.
-  if ((t.status !== "human-review" && t.status !== "pr-review") || t.unfinished.length > 0) {
-    throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped`);
+  // A ticket the replacement sent back to dev or qa, half delivered (the bottom merged, a branch never pushed), is shipped
+  // too while what the review saw has not changed: the host reads that in the ticket (T-72). Otherwise it says what changed.
+  if (!t.review.unchanged && ((t.status !== "human-review" && t.status !== "pr-review") || t.unfinished.length > 0)) {
+    const moved = t.review.changed.length > 0 ? `; since the review: ${t.review.changed.map((c) => printable(c)).join("; ")}` : "";
+    throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped${moved}`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
   // #380: what the human still owes the ticket, and what was waived, said before anything is asked. Nothing is refused.

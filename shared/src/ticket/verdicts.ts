@@ -156,6 +156,24 @@ export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {
   return last !== undefined && last.text.split("\n").includes(NO_DEFECT) ? "no-defect" : "two-kos";
 }
 
+// Ce que la revue a vu et que forge ship relit (T-72) : un ticket que le replacement a renvoyé en `dev` ou en `qa`
+// porte encore le contenu de son dernier verdict ok. `unchanged` : ce verdict est un ok qui a envoyé le ticket à la
+// revue, aucune sous-tâche n'est en cours, et le nombre de sous-tâches finies est celui que le verdict a noté (un
+// correctif ou une sous-tâche finis depuis le changeraient). Un replacement refait les commits sans changer ce
+// qu'ils font : il ne change pas ce compte. `changed` : ce qui a bougé, nommé. Un verdict sans ce nombre, ou aucun
+// verdict ok : rien n'est tenu pour vu. Un ticket qui n'est pas en `dev` ou `qa` n'est pas concerné : `unchanged` y est faux.
+export type ReviewSeen = { unchanged: boolean; changed: string[] };
+export function reviewSeen(t: { status: string }, subtasks: { id: string; status: string }[], comments: Comment[]): ReviewSeen {
+  const last = lastVerdict(comments);
+  if (last === null || last.verdict !== "ok" || last.outcome !== "to human review" || last.done === null) {
+    return { unchanged: false, changed: [] };
+  }
+  const changed = subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => `${s.id} is not done`);
+  const done = subtasks.filter((s) => s.status === "done").length;
+  if (done !== last.done) changed.push(`${done} sub-tasks are done, ${last.done} when the review decided`);
+  return { unchanged: changed.length === 0 && (t.status === "dev" || t.status === "qa"), changed };
+}
+
 // Un ticket déjà passé par la revue de l'humain : un verdict l'a envoyé en
 // human-review (ok, ou ko retenu). Repassé en `dev` par ses corrections, il
 // passe avant un ticket jamais revu, à priorité égale.

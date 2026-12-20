@@ -319,6 +319,21 @@ test("a stack whose bottom pull request is merged ships only the branch above, o
   assert.ok(!ran(ctx, "link"));
 });
 
+// T-72 point 5 (rule 3): the bottom is merged and the branch above never pushed, and the replacement sent the ticket
+// back to qa. What the review saw has not changed (the host says so, reading the ticket): the ticket is still shipped.
+test("a half-delivered ticket the replacement sent back to qa is shipped while what the review saw is unchanged; else it says what changed", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  squashMerged("T-1.1");
+  const rules = [prs("agent/T-1.1", [url(1), "MERGED"]), creates("main", "agent/T-1.2", url(2))];
+  const moved = plainContext({ rules: [ticket({ status: "qa", review: { unchanged: false, changed: ["T-1.3 is not done"] } }), ...rules], answers: [1] });
+  await assert.rejects(ship(moved), (e: unknown) => e instanceof ForgeError && /its stack still moves, nothing shipped; since the review: T-1\.3 is not done$/.test(e.message));
+  assert.ok(!ran(moved, "cherry-pick") && !ran(moved, "create") && !shippedSent(moved), JSON.stringify(moved.calls));
+  const ctx = plainContext({ rules: [ticket({ status: "qa", review: { unchanged: true, changed: [] } }), ...rules], answers: [1] });
+  assert.equal(await shipNow(ctx), 0);
+  assert.deepEqual(pushes(ctx), ["refs/heads/agent/T-1.2"]);
+  assert.deepEqual(JSON.parse(shippedSent(ctx)!), [{ subtask: "T-1.1", url: url(1) }, { subtask: "T-1.2", url: url(2) }]);
+});
+
 test("ship lists every commit it will sign, oldest first, and signs only after a yes", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b1.txt", "b2.txt"]);
   const ctx = plainContext({ rules: [ticket()], answers: [2] });

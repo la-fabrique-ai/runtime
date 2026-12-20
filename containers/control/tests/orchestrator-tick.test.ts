@@ -199,6 +199,12 @@ class FakeHost implements HostApi {
     if (this.alignReply instanceof HostError) throw this.alignReply;
     return this.alignReply;
   }
+  // T-72 : ce que dit la lecture « dans le socle » ; par défaut, la branche n'y est pas.
+  inBaseReplies = new Map<string, ReplaceOutcome>();
+  async inBase(b: StackBranch): Promise<ReplaceOutcome> {
+    this.calls.push(`in-base ${b.branch}`);
+    return this.inBaseReplies.get(b.branch) ?? { kind: "replaced", onto: "abc", oldTip: "def", tip: "ghi", commits: 1 };
+  }
   stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
     this.stackCalls.push(...branches);

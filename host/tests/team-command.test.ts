@@ -493,7 +493,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "Spec T-1 (/etc/forge/mission/spec.md): the API", title: "Serve the API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", title: "The list", pr: null, carries: 1 },
     ], previewed: null, launch: false }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, launch: false, proofsLeft: [], dispensed: [], followUp: null, prProposals: [],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, review: { unchanged: false, changed: [] }, launch: false, proofsLeft: [], dispensed: [], followUp: null, prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
@@ -580,6 +580,23 @@ test("team shipped passes the alignments of a {prs, alignments} payload to the c
     await assert.rejects(cmdTeam(refused, ["shipped", "T-1"], { stdin: async () => JSON.stringify(bad) }), /reads a JSON array/);
     assert.ok(!refused.calls.some((c) => c.includes(client)));
   }
+});
+
+// T-72 : « ce ticket est fusionné » passe par le canal réservé (jamais le Pilote), la lecture sans `confirm`, le oui avec ;
+// la ligne du canal sort sur stdout, un refus garde son code et son message.
+test("team merge-ticket sends the reading, then confirm only when told; the channel's line is printed, a refusal relayed", async () => {
+  const client = "/opt/forge/containers/control/src/human-client.ts";
+  const read = '{"ok":true,"already":false,"confirmed":false,"merged":["T-1.1"],"undoes":[]}';
+  const { ctx } = project(inControl(), [...ORCH_IDS, { match: client, stdout: `${read}\n` }]);
+  assert.equal(await cmdTeam(ctx, ["merge-ticket", "T-1"]), 0);
+  assert.deepEqual(ctx.out_lines, [read]);
+  assert.equal(await cmdTeam(ctx, ["merge-ticket", "T-1", "confirm"]), 0);
+  const inputs = ctx.calls.flatMap((c, i) => (c.includes(client) ? [JSON.parse(ctx.execOptions[i]!.input!)] : []));
+  assert.deepEqual(inputs, [{ op: "merge-ticket", id: "T-1" }, { op: "merge-ticket", id: "T-1", confirm: true }]);
+  await assert.rejects(() => cmdTeam(ctx, ["merge-ticket", "T-1", "yes"]), /confirm/);
+  const refused = project(inControl(), [...ORCH_IDS, { match: client, code: 1, stdout: '{"ok":false,"error":"x"}\n', stderr: "merge-ticket: agent/T-1.2 is not in origin/main\n" }]).ctx;
+  assert.equal(await cmdTeam(refused, ["merge-ticket", "T-1", "confirm"]), 1);
+  assert.ok(refused.err_lines.some((l) => l.includes("agent/T-1.2")), refused.err_lines.join("\n"));
 });
 
 // ------------------------------------------- les commentaires des pairs, côté hôte (plan 3e, tâche 2)

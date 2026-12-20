@@ -5,9 +5,9 @@
 // note), son passage ouvert est clos, et l'exécuteur qui la tient (un replacement en cours sur du code déjà
 // fusionné) est libéré. Chaque étape est sans effet quand on la rejoue : un envoi répété finit le travail.
 import type { Connector } from "../tickets/connector.ts";
-import type { Subtask } from "../../../../shared/src/ticket/model.ts";
+import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { live } from "../../../../shared/src/ticket/model.ts";
-import type { HostApi } from "./host-client.ts";
+import { HostError, type HostApi } from "./host-client.ts";
 
 // Les exécuteurs libérés. Une erreur de l'hôte ou de la base remonte : la note est déjà écrite, l'appelant
 // la dit et la reprise (le tour suivant, ou le même envoi) refait ce qui manque.
@@ -44,4 +44,28 @@ export async function retireMerged(
 export function allMerged(subtasks: Subtask[], merged: Set<string>): boolean {
   const impl = subtasks.filter((s) => s.kind === "implementation" && s.status !== "cancelled");
   return impl.length > 0 && impl.every((s) => merged.has(s.id));
+}
+
+// La QA d'un ticket dont tout le code est fusionné n'a plus d'objet (T-72) : l'exécuteur qui la tient est libéré.
+export async function releaseQa(host: HostApi | null | undefined, ticket: string): Promise<string[]> {
+  const released: string[] = [];
+  if (!host) return released;
+  for (const e of await host.status()) {
+    if (e.mission?.kind === "qa" && e.mission.ticket === ticket) {
+      await host.release(e.name);
+      released.push(e.name);
+    }
+  }
+  return released;
+}
+
+// Une branche de sous-tâche est-elle dans le socle de son dépôt ? Lue par le programme de l'hôte, jamais sur la
+// parole d'un agent ni du poste : le sommet est dans le socle, ou son rejeu sur lui est vide (la fusion par
+// écrasement). Une erreur de l'hôte remonte : « je ne sais pas » n'est jamais « fusionnée ».
+export async function branchInBase(host: HostApi, ticket: Ticket, s: Subtask): Promise<{ merged: boolean; base: string }> {
+  const repo = ticket.repositories.find((r) => r.name === s.repository);
+  if (!repo || repo.base.startsWith("stack:")) throw new HostError(`${s.id}: the base of ${s.repository} is not a branch of the repository`);
+  const base = `origin/${repo.base}`;
+  const out = await host.inBase({ repository: s.repository, branch: `agent/${s.id}`, base });
+  return { merged: out.kind === "no-object", base };
 }

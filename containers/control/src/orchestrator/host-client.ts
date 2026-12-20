@@ -62,6 +62,10 @@ export interface HostApi {
   // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
   // répond par une erreur (HostError) : rien n'a bougé.
   align(repository: string, branches: { branch: string; pairs: [string, string][] }[]): Promise<AlignOutcome>;
+  // T-72 : la même lecture, sans rien déplacer : `no-object` dit que la branche est dans le socle (sommet dans
+  // `base`, ou rejeu vide : la fusion par écrasement) ; tout autre résultat dit qu'elle n'y est pas. Absent d'un
+  // hôte plus ancien : une HostError (« unknown field check »), jamais « fusionnée ».
+  inBase(branch: StackBranch): Promise<ReplaceOutcome>;
   // Décision 51 : l'hôte rafraîchit les miroirs des dépôts qui ont une clé de
   // déploiement, au plus toutes les cinq minutes ; un échec n'échoue pas le verbe.
   refresh(): Promise<Refreshed>;
@@ -424,6 +428,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
+    inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
     base: async (repository, branch, contains) => {
       const ask = async (withContains: boolean, ids = contains) => run({
