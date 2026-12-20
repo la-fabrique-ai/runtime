@@ -199,6 +199,22 @@ export function formIssues(spec: string | null, comments: Comment[], requests: R
   return out;
 }
 
+// Les vérifications exigées qui manquent et qu'un compte rendu d'un exécuteur du ticket (même filtre que `formIssues`)
+// dit non lancées : l'id et ce que l'agent en dit. Elles vont à l'humain (la question dit que l'agent n'a pas pu les
+// lancer), jamais à leur auteur : ce n'est pas une faute de forme.
+export function notRunChecks(spec: string | null, comments: Comment[], requests: Request[], runs: Run[]): Map<string, string> {
+  const missing = new Set(missingChecks(spec, comments, requests, runs).map((c) => c.id));
+  const out = new Map<string, string>();
+  if (missing.size === 0) return out;
+  const devs = new Set(runs.filter((r) => r.kind === "dev" || r.kind === "rebase").map((r) => r.executor));
+  const qas = new Set(runs.filter((r) => r.kind === "qa").map((r) => r.executor));
+  for (const c of comments) {
+    if (!((c.kind === "note" && devs.has(c.author)) || (c.kind === "qa-report" && (devs.has(c.author) || qas.has(c.author))))) continue;
+    for (const [id, why] of notRunIn(c.text)) if (missing.has(id) && !out.has(id)) out.set(id, why);
+  }
+  return out;
+}
+
 // La demande des vérifications est celle que l'orchestrateur ouvre : première
 // ligne fixe ET `context` fixe, que ni un exécuteur (`forge-team ask` n'en
 // donne pas) ni le Pilote n'écrivent. Le canal du Pilote refuse de la répondre.
@@ -322,8 +338,9 @@ export function dispensedChecks(spec: string | null, comments: Comment[], reques
 // La demande que l'orchestrateur ouvre : première ligne fixe, puis une ligne par manque,
 // et, quand le code a changé depuis une dispense ou une preuve, pourquoi elles reviennent.
 // `unreadable` : les ids dont une ligne existe mais ne se lit pas, revenue à son auteur sans effet ; les autres n'ont aucune ligne (pas tournée).
-export function checksRequestText(missing: RequiredCheck[], back: { ids: string[]; why: string } | null = null, unreadable: ReadonlySet<string> = new Set()): string {
-  return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}${unreadable.has(c.id) ? " (its report line is unreadable, even after being sent back: not proved)" : " (could not run, or no report line names it)"}`).join("\n")}\n\n` +
+export function checksRequestText(missing: RequiredCheck[], back: { ids: string[]; why: string } | null = null, unreadable: ReadonlySet<string> = new Set(), notRun: ReadonlyMap<string, string> = new Map()): string {
+  const ran = (id: string): string => { const why = notRun.get(id); return why === undefined ? "" : why === "" ? " (the agent could not run it)" : ` (the agent could not run it: ${why.replace(/\s+/g, " ").slice(0, 300)})`; };
+  return `${CHECKS_LINE}\n${missing.map((c) => `- ${c.id} [${c.who}] ${c.text}${notRun.has(c.id) ? ran(c.id) : unreadable.has(c.id) ? " (its report line is unreadable, even after being sent back: not proved)" : " (could not run, or no report line names it)"}`).join("\n")}\n\n` +
     (back === null ? "" : `Back: ${back.ids.join(", ")} was dispensed or proved before the code changed (${back.why}), so it is asked again.\n\n`) +
     "Answer `Dispense: V1` (the ids, or `Dispense: all`) to go on without them; the dispense holds until an agent next runs a dev or rebase mission on the ticket (a replay by the program without conflict does not end it); any other answer runs the QA again with it.";
 }
