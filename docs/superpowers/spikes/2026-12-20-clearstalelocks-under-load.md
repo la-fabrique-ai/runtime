@@ -14,7 +14,7 @@ Load: 14 busy loops (`sh -c 'while :; do :; done'`) on 7 CPUs, then the two test
 | whole file, 3 times, 14 busy loops, with a probe that flags any fake `exec` call made after the test's `ctx` was replaced | 3 | 0 (no stray call) |
 | two tests, 8 processes in parallel x 7 rounds, 14 busy loops | 56 | 0 |
 
-The first three rows were measured on the code before the stack's fix (c91863fe and earlier). The 56-run row was measured after 5241f2a8 (the injected pause and the own-`ctx` fake `exec`); see "The 56-run proof" below.
+The first three rows were measured on the code before the stack's fix (c91863fe and earlier). The 56-run row was measured after 5241f2a8 (the injected pause and the own-`ctx` fake `exec`): measured on `efc90438` with `timeout 300 node --test --test-name-pattern="a read by forge running|a young git still" tests/api-missions.test.ts </dev/null`, 8 at a time, 7 rounds; the full launcher script and the result (`runs: 56  exit0: 56`) are in "The 56-run proof" below.
 
 The failure seen by the QA of T-65 was not reproduced.
 
