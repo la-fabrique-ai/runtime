@@ -263,7 +263,7 @@ is said in the report.
   what cannot be taken back: a secret of the eight recognized shapes, invisible
   and control characters (removed), a title or body out of bounds. The
   neutralization refused legitimate texts and cost more than it protected.
-  The contributor relay publishes under another account's name and keeps its
-  own neutralization of mentions.
+  The contributor relay publishes under another account's name; this change
+  does not touch it.
 
 The full list is in [the security model](executors.md#security-model).
