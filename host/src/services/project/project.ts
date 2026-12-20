@@ -173,6 +173,7 @@ export function missionLabel(m: ProjectMember, held: HeldMission | null | "unrea
   // Une mission dev se lit comme avant ; une autre dit son genre (une QA, son
   // ticket ; un correctif, la sous-tâche dont il prend la branche).
   if (held.kind === "qa") return `qa ${held.ticket} (${held.repository})`;
+  if (held.kind === "recheck") return `recheck ${held.ticket} (${held.repository})`;
   if (held.kind === "dev" && held.branch !== `agent/${held.subtask}`) {
     return `fix ${held.subtask} of ${held.branch.replace(/^agent\//, "")} (${held.repository})`;
   }

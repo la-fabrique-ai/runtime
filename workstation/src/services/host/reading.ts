@@ -28,7 +28,7 @@ export type TicketLine = {
   refusedFixes?: number;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
   awaits?: string | null;
-  working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" }[];
+  working?: { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }[];
   // Its repositories, by their name in the project (first install, the maintainer's review of #234).
   repositories?: string[];
   // Its last change, and since when it waits for the human (#240, lot 3): absent from an older host.
@@ -119,7 +119,7 @@ export type TicketWhole = {
   actions?: HostAction[];
 };
 export type RunLine = {
-  id: string; executor: string; kind: "dev" | "rebase" | "qa"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
+  id: string; executor: string; kind: "dev" | "rebase" | "qa" | "recheck"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
 };
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: "fixes" | "held for the human" | "to human review"; at: string;
@@ -172,7 +172,7 @@ function unlike(host: LaptopHost, what: string): HostAnswered {
 const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
 const subtaskId = isSubtaskId;
 const working = (w: unknown) => isObj(w) && subtaskId(w.subtask) && (w.executor === null || (str(w.executor) && EXECUTOR.test(w.executor))) &&
-  (w.kind === "dev" || w.kind === "rebase" || w.kind === "qa");
+  (w.kind === "dev" || w.kind === "rebase" || w.kind === "qa" || w.kind === "recheck");
 const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p.verdict === "ko") && int(p.event) &&
   (p.outcome === "fixes" || p.outcome === "held for the human" || p.outcome === "to human review") && str(p.at) &&
   (p.subtask === null || subtaskId(p.subtask)) && list(p.ran, str) && list(p.fixes, subtaskId) &&

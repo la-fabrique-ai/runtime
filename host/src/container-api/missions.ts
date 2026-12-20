@@ -37,7 +37,7 @@ import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
-import { ARRIVED_SHARED_MAX } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX, readsOnly } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -155,7 +155,7 @@ const FIELDS: Record<MissionVerb, readonly string[]> = {
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
-const KINDS = ["dev", "rebase", "qa"] as const;
+const KINDS = ["dev", "rebase", "qa", "recheck"] as const;
 const HELD_FIELDS = MISSION_FIELDS.filter((k) => k !== "instruction");
 
 const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
@@ -240,7 +240,7 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   const m = v as Record<(typeof MISSION_FIELDS)[number], string>;
   // Un secret n'a rien à faire dans un nom de branche ni dans une consigne.
   if (HELD_FIELDS.some((k) => hasSecret(m[k], secrets))) throw new ForgeError("assign: the mission holds a secret forge handed out: remove it");
-  if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase" or "qa"');
+  if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase", "qa" or "recheck"');
   if (!isTicketId(m.ticket)) throw new ForgeError("assign: mission.ticket is not a ticket id");
   if (!isSubtaskId(m.subtask)) throw new ForgeError("assign: mission.subtask is not a sub-task id");
   if (m.subtask.slice(0, m.subtask.indexOf(".")) !== m.ticket) {
@@ -958,7 +958,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
           // tient une mission de ce ticket (développement, replacement ou QA), de ce qu'elle ne l'a pas rendue.
           const held = readHeld(await configRead(d.ctx, req.to, MISSION_KEY, { timeoutMs: STATUS_MS }));
           const stop = req.what === "qa-stopped";
-          if (held === "unreadable" || held === null || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
+          if (held === "unreadable" || held === null || held.kind === "recheck" || (stop && held.kind !== "qa") || held.ticket !== req.ticket) {
             throw new ForgeError(`${req.to} does not hold ${stop ? "the QA" : "a mission"} of ${req.ticket}`);
           }
           await typeNotice(bounded(d.ctx), req.to, stop ? qaStoppedNotice(req.ticket) : unreturnedNotice(req.ticket, held.kind === "qa"));
@@ -1220,8 +1220,8 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   let cleared: string[] = [];
   try {
     cleared = await clearStaleLocks(ctx, to, m.repository);
-    if (m.kind === "qa") {
-      // Une QA ne commite rien : aucune fiche de branche.
+    if (readsOnly(m.kind)) {
+      // Une QA ou un examen ne commite rien : aucune fiche de branche.
       await prepareQa(ctx, to, m);
     } else {
       await prepareBranch(ctx, to, m);
@@ -1235,7 +1235,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     const lifted = cleared.length > 0 ? ` (before that, removed stale git lock${cleared.length === 1 ? "" : "s"}: ${boundedNames(cleared).join(", ")})` : "";
     throw new ForgeError(`${to}: ${prepareFailed(m.repository, `${e.message.startsWith(`${to}: `) ? e.message.slice(to.length + 2) : e.message}${lifted}`)}`);
   }
-  if (m.kind !== "qa") {
+  if (!readsOnly(m.kind)) {
     // La fiche porte la sous-tâche dont la branche a le nom (pas l'id d'un correctif).
     recordBranch({
       branch: m.branch, repository: m.repository, ticket: m.ticket, subtask: m.branch.slice("agent/".length), base: m.base, executor: to,
@@ -1907,7 +1907,7 @@ async function refuseIfPausedAndStopped(ctx: Context, to: string): Promise<void>
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
-  if (m === null || m.kind === "qa") return;
+  if (m === null || readsOnly(m.kind)) return;
   const git = gitIn(ctx, to, m.repository);
   const stacked = m.base.startsWith("agent/");
   // Le fetch ne sert qu'à compter ; son échec ne fait pas renoncer à la copie, qui est la protection.
@@ -2271,6 +2271,8 @@ async function handBack(
   if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
   // Une QA n'a pas de sous-tâche à rendre sans objet : son doute passe par `ask`, son verdict par `done`.
   if (req.op === "no-object" && m.kind === "qa") throw new ForgeError("a QA mission is not returned as without object: end it with forge-team done --qa-report-file");
+  // Un examen (T-56) rend un verdict, jamais une question ni un « sans objet » : un doute y est « à replacer ».
+  if (m.kind === "recheck" && req.op !== "done") throw new ForgeError("a recheck mission ends with forge-team done (a doubt is a verdict: replace), never ask or no-object");
   // Le compte rendu d'une QA, validé contre la mission tenue avant tout git.
   let qa: QaReport | undefined;
   if (req.op === "done" && m.kind === "qa") {
@@ -2300,7 +2302,7 @@ async function handBack(
   for (const c of await cloneStates(ctx, caller.name, requireProject(d), STATUS_MS, { fresh: true })) {
     if (c.state === "dirty") {
       // Une QA ne commite rien : elle ne peut que les défaire.
-      const fix = m.kind === "qa" ? "discard them" : "commit or discard them";
+      const fix = readsOnly(m.kind) ? "discard them" : "commit or discard them";
       throw new ForgeError(`${caller.name}: ${cloneDir(c.repository)} has uncommitted changes: ${fix}, then ${again}`);
     }
     if (c.state === "unreadable") {
@@ -2313,8 +2315,8 @@ async function handBack(
       throw new ForgeError(`${caller.name}: git status in ${cloneDir(c.repository)} did not answer: try ${req.op} again`);
     }
   }
-  if (m.kind === "qa") {
-    // Une QA ne commite rien : ni son done ni son ask ne copient quoi que ce soit.
+  if (readsOnly(m.kind)) {
+    // Une QA ou un examen ne commite rien : ni son done ni son ask ne copient quoi que ce soit.
     const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa), d.now());
     return { entry, reply: (id) => ({ ok: true, id }) };
   }

@@ -47,7 +47,7 @@ import type {
 // `exited` déclenchent une reprise ; un exécuteur `unknown` n'est pas libre
 // (aucune mission ne lui est donnée) et la reprise ne le libère jamais.
 
-const KINDS: readonly string[] = ["dev", "rebase", "qa"];
+const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck"];
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
