@@ -210,7 +210,7 @@ export function assembleReview(a: {
   ];
   const droppedAll = droppedLines(a.dropped ?? []);
   if (droppedAll.length > 0) {
-    attention.push("- The QA found minor points that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
+    attention.push("- The QA found bugs or security holes that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");
     for (const l of droppedAll) attention.push(`  - ${indent(l)}`);
   }
   const done: string[] = [];
