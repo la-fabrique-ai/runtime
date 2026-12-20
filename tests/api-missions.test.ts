@@ -2274,6 +2274,11 @@ test("tell unreturned: only the session that holds a mission of that ticket gets
   assert.ok(qaSent !== undefined && qaSent.includes("--qa-report-file") && !qaSent.includes("forge-team no-object"), String(qaSent));
   // Ni le Pilote ni un exécuteur n'ont ce verbe.
   assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "unreturned", ticket: "T-2", subtasks: [] })).ok, false);
+  assert.equal((await call(CONTROL, { op: "tell", to: "pilot", what: "idle", ticket: "T-2", subtasks: [] })).ok, false);
+  setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
+  hold(E1, held());
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "idle", ticket: "T-99", subtasks: [] }), { ok: true, told: false });
+  assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what: "idle", ticket: held().ticket, subtasks: [] }), { ok: true, told: true });
   assert.equal((await call(E1, { op: "tell", to: E1, what: "unreturned", ticket: held().ticket, subtasks: [] })).ok, false);
 });
 
@@ -2282,7 +2287,7 @@ test("tell unreturned: only the session that holds a mission of that ticket gets
 test("tell: a session that holds a recheck is never typed into, whatever the line and the ticket", async () => {
   setup([{ match: "send --json", stdout: JSON.stringify({ turn: 1 }) }]);
   hold(E1, recheckHeld());
-  for (const what of ["qa-stopped", "unreturned"] as const) {
+  for (const what of ["qa-stopped", "unreturned", "idle"] as const) {
     assert.deepEqual(await call(CONTROL, { op: "tell", to: E1, what, ticket: recheckHeld().ticket, subtasks: [] }), { ok: true, told: false });
   }
   assert.equal(joined().some((c) => c.includes("send --json")), false);

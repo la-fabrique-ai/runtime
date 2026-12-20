@@ -13,8 +13,8 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
-import type { Arrived, AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, Overlap, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, closedSinceVerdict, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import type { Arrived, AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, Overlap, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import { clearWaits, closedSinceVerdict, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, IDLE_RELEASE_AFTER_MS, IDLE_SAMPLE_MS, IDLE_SESSION_MS, type IdleRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
@@ -131,15 +131,20 @@ class FakeHost implements HostApi {
     return { outcome: "same", hash: null, change: null };
   }
   // Aucune session lue, par défaut (les passages d'agents du Studio).
-  async usage(): Promise<null> {
-    return null;
+  // T-109 : le total de jetons que la session « a consommé » ; `null` : aucune session lue.
+  consumed: number | null = null;
+  usageReads = 0;
+  async usage(): Promise<SessionUsage | null> {
+    this.usageReads++;
+    if (this.consumed === null) return null;
+    return { sessionId: "s", models: [{ model: "m", requests: 0, inputTokens: this.consumed, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }] };
   }
   // Les lignes que forge a fait taper (T-26) : à qui, quoi, quel ticket, quelles sous-tâches.
   failNotify: HostError | null = null;
   notices: { to: string; what: string; ticket: string; subtasks: string[] }[] = [];
   // Faux : la ligne n'est pas tapée (`told` faux) tant que `typed` est faux.
   typed = true;
-  async notify(to: string, what: "qa-stopped" | "unreturned" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
+  async notify(to: string, what: "qa-stopped" | "unreturned" | "idle" | "fixes-created" | "returned", ticket: string, subtasks: string[] = []): Promise<boolean> {
     // Comme l'hôte : au plus 50 identifiants par ligne, refusés sinon (HostError).
     if (subtasks.length > 50) throw new HostError("tell: subtasks must be up to 50 sub-task ids");
     if (this.failNotify) throw this.failNotify;
@@ -4882,4 +4887,115 @@ test("the verified-point note after the closing note does not cancel the dispens
   assert.equal(closedSinceVerdict(base), true);
   assert.equal(closedSinceVerdict([...base, note(`[forge verified] T-2 is still verified\nPoint: origin/main ${TIP1} built-on ${BUILT}\n`, 3)]), true);
   assert.equal(closedSinceVerdict([...base, note("[forge replay] T-2 goes back to QA: x\n", 3)]), false);
+});
+
+// T-109 : une session `working` dont la consommation ne bouge pas (règle 3, machine à états).
+async function idleSetup() {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a"]);
+  const cursor = memCursor();
+  const idle = new Map<string, IdleRun>();
+  const unreturned = new Map<string, Unreturned>();
+  const refusals = new Map<string, number>();
+  const why = new Map<string, Problem>();
+  let t = 0;
+  const go = () => turn({ tickets, host, cursor, idle, unreturned, refusals, why, now: () => t });
+  host.consumed = 100;
+  await go();
+  host.executors[0].session = "working";
+  const idleNotices = () => host.notices.filter((n) => n.what === "idle").length;
+  const releases = () => host.calls.filter((c) => c.startsWith("release a")).length;
+  return { host, go, idleNotices, releases, tick: (ms: number) => { t += ms; return go(); }, tickets, unreturned, refusals };
+}
+
+test("T-109: no movement for IDLE_SESSION_MS gets one line, and no release before IDLE_RELEASE_AFTER_MS", async () => {
+  const { host, go, idleNotices, releases, tick } = await idleSetup();
+  await go();
+  await tick(IDLE_SAMPLE_MS);
+  for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS - 2; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 0);
+  await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 1);
+  assert.deepEqual(host.notices.at(-1), { to: "a", what: "idle", ticket: "T-2", subtasks: [] });
+  for (let i = 0; i < IDLE_RELEASE_AFTER_MS / IDLE_SAMPLE_MS - 1; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 1, "one line per episode");
+  assert.equal(releases(), 0);
+});
+
+test("T-109: still nothing IDLE_RELEASE_AFTER_MS after the line: published release, problem line, the sub-task given again; the second time it is set aside", async () => {
+  const { host, go, idleNotices, releases, tick, tickets, refusals } = await idleSetup();
+  const given = () => host.assigned.filter((x) => x.mission.subtask === "T-2.1").length;
+  for (let round = 1; round <= 2; round++) {
+    await go();
+    host.executors[0].session = "working";
+    let released = false;
+    for (let i = 0; i < 40 && !released; i++) {
+      const r = await tick(IDLE_SAMPLE_MS);
+      released = releases() === round;
+      if (released) assert.ok(r.problems.some((p) => p.ticket === "T-2" && p.code === (round === 1 ? "session-idle" : "agent-silent")), JSON.stringify(r.problems));
+    }
+    assert.ok(released, `round ${round}`);
+    assert.ok(host.calls.includes("release a publish"), "the committed work is published");
+    assert.equal(idleNotices(), round);
+    const r = await tick(IDLE_SAMPLE_MS);
+    void r;
+    if (round === 1) assert.equal(given(), 2, "given again once");
+  }
+  assert.equal(given(), 2);
+  assert.equal(refusals.get("T-2.1"), Number.POSITIVE_INFINITY);
+  void tickets;
+});
+
+test("T-109: consumption that moves between the line and the release closes the episode, and a new one starts from zero", async () => {
+  const { host, go, idleNotices, releases, tick } = await idleSetup();
+  await go();
+  for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS + 1; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 1);
+  host.consumed = 500;
+  for (let i = 0; i < 2 * IDLE_RELEASE_AFTER_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(releases(), 0);
+  assert.equal(idleNotices(), 1, "a new episode needs its own IDLE_SESSION_MS");
+  for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 2);
+});
+
+test("T-109: consumption is read at most every IDLE_SAMPLE_MS per executor", async () => {
+  const { host, go, tick } = await idleSetup();
+  await go();
+  const before = host.usageReads;
+  await tick(60_000);
+  await tick(60_000);
+  await tick(60_000);
+  assert.equal(host.usageReads, before);
+  await tick(IDLE_SAMPLE_MS);
+  assert.equal(host.usageReads, before + 1);
+});
+
+test("T-109: a paused or errored session is outside the rule, and a session that stops working forgets the episode", async () => {
+  const { host, go, idleNotices, releases, tick } = await idleSetup();
+  for (const session of ["paused", "error"] as const) {
+    host.executors[0].session = session;
+    const reads = host.usageReads;
+    for (let i = 0; i < 2 * IDLE_SESSION_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
+    assert.equal(host.usageReads, reads);
+    assert.equal(idleNotices(), 0);
+  }
+  assert.equal(releases(), 0);
+  // Elle quitte `working` : l'épisode est oublié, le suivant repart de zéro.
+  host.executors[0].session = "working";
+  for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS - 1; i++) await tick(IDLE_SAMPLE_MS);
+  host.executors[0].session = "idle";
+  await go();
+  host.executors[0].session = "working";
+  for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS - 1; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 0);
+});
+
+test("T-109: a session whose consumption cannot be read is never warned nor released", async () => {
+  const { host, go, idleNotices, releases, tick } = await idleSetup();
+  host.consumed = null;
+  await go();
+  for (let i = 0; i < 3 * IDLE_SESSION_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 0);
+  assert.equal(releases(), 0);
 });
