@@ -80,31 +80,35 @@ let locksRemoved: Record<string, string[]>;
 function setup(rules: ExecRule[] = []): void {
   // L'état gardé d'un clone vit dans le module : un test ne lit pas celui du précédent.
   forgetCloneStates(E1); forgetCloneStates(E2);
-  ctx = fakeContext({ incus: fake, rules });
-  const inner = ctx.exec;
-  ctx.exec = async (argv, opts) => {
+  const own = fakeContext({ incus: fake, rules });
+  ctx = own;
+  // T-92 : ce faux exec est lié à son propre ctx et à ses propres files `ps` (celles de ce test, prises ici) ;
+  // une tâche qu'un test précédent a laissée ne peut pas écrire dans les appels ou les files du suivant.
+  const myPs = psQueue, myProcesses = processes, myLocks = locksRemoved;
+  const inner = own.exec;
+  own.exec = async (argv, opts) => {
     if (hangs.some((h) => argv.join(" ").includes(h))) {
-      ctx.calls.push(argv);
+      own.calls.push(argv);
       return opts?.timeoutMs === undefined
         ? { code: 99, stdout: "", stderr: "no timeout: this call would hang the queue" }
         : { code: 124, stdout: "", stderr: "", timedOut: true };
     }
     const container = argv[0] === "incus" ? argv[argv.indexOf("exec") + 1] : "";
     if (argv.includes("comm=")) {
-      ctx.calls.push(argv);
-      const out = psQueue[container]?.shift() ?? processes[container];
+      own.calls.push(argv);
+      const out = myPs[container]?.shift() ?? myProcesses[container];
       return out === "FAIL" ? { code: 1, stdout: "", stderr: "ps: boom" } : { code: 0, stdout: out ?? "bash\nps\n", stderr: "" };
     }
     if (argv[argv.indexOf("--") + 1] === "node" && argv.includes("-e") && argv.some((a) => a.includes("index.lock"))) {
-      ctx.calls.push(argv);
-      return { code: 0, stdout: JSON.stringify(locksRemoved[container] ?? []), stderr: "" };
+      own.calls.push(argv);
+      return { code: 0, stdout: JSON.stringify(myLocks[container] ?? []), stderr: "" };
     }
     const hc = argv.indexOf("hc");
     if (hc > 0 && argv[0] === "incus") {
       const container = argv[argv.indexOf("exec") + 1];
       const verb = argv[hc + 1];
       if (verb === "get") {
-        ctx.calls.push(argv);
+        own.calls.push(argv);
         const state = sessions[container] ?? "none";
         if (state === "none") return { code: 3, stdout: "", stderr: '{"error":{"kind":"not_found"}}' };
         return { code: 0, stdout: JSON.stringify(
@@ -113,7 +117,7 @@ function setup(rules: ExecRule[] = []): void {
               : { argv: ["/usr/local/bin/forge-agent"], state: "live", status: { state } }), stderr: "" };
       }
       if (verb === "ls") {
-        ctx.calls.push(argv);
+        own.calls.push(argv);
         return hcDown.has(container) ? { code: 1, stdout: "", stderr: "cannot reach the core" } : { code: 0, stdout: lsOut[container] ?? NO_TERMINAL, stderr: "" };
       }
       if (verb === "kill") sessions[container] = "exited";
@@ -2364,7 +2368,10 @@ test("a git still running in the executor: no lock touched, nothing prepared, th
 // T-58.2 : le bug arrivé. Un `git status` de forge (jeune, court) en cours au moment de la préparation
 // ne la fait plus refuser : le garde regarde de nouveau et conclut à un instant sans git.
 const psCalls = () => ctx.calls.filter((c) => c.includes("comm=")).length;
-const QUICK = { looks: 4, everyMs: 1 };
+// T-92 : la pause entre deux regards est injectée (rien n'attend le temps réel : ni setTimeout, ni charge de la machine) ;
+// elle rend aussitôt, et le test garde ses assertions sur le nombre de regards.
+const noPause = async (): Promise<void> => {};
+const QUICK = { looks: 4, everyMs: 1, pause: noPause };
 // T-69 : QUICK n'accorde que looks × everyMs × 1,5 = 6 ms d'horloge réelle avant la coupure par le temps de la garde ;
 // une machine lente la franchissait avant les regards. Ces tests éprouvent le nombre de regards, pas la borne en temps
 // (testée plus bas, avec son horloge) : l'horloge est figée, la coupure par le temps ne peut pas tomber, le nombre de regards décide.
