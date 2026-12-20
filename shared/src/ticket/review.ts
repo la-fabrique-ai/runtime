@@ -174,6 +174,27 @@ function reportsOf(comments: Comment[]): { id: string; subtask: string; text: st
 
 const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
 
+const FOLLOW_UP_HEAD = "## Follow-up proposal";
+const followUpSection = (f: StoredFollowUp): string[] => [
+  FOLLOW_UP_HEAD,
+  "",
+  f.state === "pending"
+    ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
+    : "Written by the QA; its state is in the first line below.",
+  "",
+  ...followUpLines(f),
+  "",
+];
+
+// Le compte rendu stocké porte l'état de la proposition au moment où il a été écrit ; une décision (acceptée, refusée,
+// retirée) vient après. Celui qui le relit en montre l'état courant : la section de la proposition (la dernière du
+// texte) est refaite de la proposition lue maintenant. Le texte stocké, lui, n'est pas réécrit.
+export function withCurrentFollowUp(review: string, current: StoredFollowUp | null): string {
+  const at = review.lastIndexOf(`\n${FOLLOW_UP_HEAD}\n`);
+  if (at < 0 || current === null) return review;
+  return `${review.slice(0, at + 1)}${followUpSection(current).join("\n")}`;
+}
+
 // Le compte rendu de relecture, à l'entrée en `human-review` : ce qui demande
 // l'attention de l'humain d'abord, puis ce qui a été fait, puis ce qui a été
 // vérifié. Il est assemblé des sections que les agents ont écrites, sans rien
@@ -245,16 +266,7 @@ export function assembleReview(a: {
     block("What was verified", verified, "Nothing was reported."),
     "",
     // La proposition est montrée avec son état (en attente, acceptée, refusée, retirée) : une retirée reste lisible, avec ses points.
-    ...(a.followUp == null ? [] : [
-      "## Follow-up proposal",
-      "",
-      a.followUp.state === "pending"
-        ? "Written by the QA, waiting for you: nothing is created until you accept it (forge ticket, the console)."
-        : "Written by the QA; its state is in the first line below.",
-      "",
-      ...followUpLines(a.followUp),
-      "",
-    ]),
+    ...(a.followUp == null ? [] : followUpSection(a.followUp)),
   ].join("\n");
 }
 

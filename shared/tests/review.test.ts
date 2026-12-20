@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Comment, Subtask } from "../src/ticket/model.ts";
-import { assembleReview, missingTexts, noObjectText, withAttention, proposalsOf, qaTextsToWrite, reviewOf, toShip, sectionsOf } from "../src/ticket/review.ts";
+import { assembleReview, missingTexts, noObjectText, withAttention, withCurrentFollowUp, proposalsOf, qaTextsToWrite, reviewOf, toShip, sectionsOf } from "../src/ticket/review.ts";
 
 const c = (id: string, author: string, text: string): Comment => ({ id, ticket: "T-1", author, kind: "note", subtask: null, at: "2026-01-01T00:00:00Z", text, gesture: null, by: null });
 const sub = (id: string, kind: "implementation" | "fix", fixes: string | null): Subtask => ({
@@ -106,4 +106,21 @@ test("the review report keeps a withdrawn follow-up proposal and its points", ()
   const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
   const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
   assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
+});
+
+// T-67 (règle 3) : le rapport stocké garde l'état d'écriture ; relu, il montre l'état courant de la proposition.
+test("the stored review read later shows the proposal's current state, not the one it was written with", () => {
+  const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
+  const stored = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "pending" } });
+  assert.ok(stored.includes("(waiting for the human)"));
+  for (const [state, ticket, said] of [["accepted", "T-9", "accepted: T-9"], ["refused", null, "refused:"], ["withdrawn", null, "withdrawn by the QA"]] as const) {
+    const now = withCurrentFollowUp(stored, { ...f, state, ticket });
+    assert.ok(now.includes(said) && !now.includes("waiting for the human"), state);
+    // Everything above the proposal is the stored text, untouched.
+    assert.equal(now.slice(0, now.lastIndexOf("## Follow-up proposal")), stored.slice(0, stored.lastIndexOf("## Follow-up proposal")));
+  }
+  // No proposal section stored, or no proposal now: the stored text as it is.
+  const bare = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
+  assert.equal(withCurrentFollowUp(bare, { ...f, state: "refused", ticket: null }), bare);
+  assert.equal(withCurrentFollowUp(stored, null), stored);
 });

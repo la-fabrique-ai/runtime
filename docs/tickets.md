@@ -604,7 +604,7 @@ is created until you accept it (`forge ticket <id> follow-up accept`, or the con
 ticket of the same repositories that waits for this one, so it starts from it; or, when the proposal names a `todo`
 ticket not yet started, the points are added to it. Refused, nothing is created and the points stay in the report.
 A QA that says ko keeps its proposal too (the fixes are created, the minor points are not lost); the next QA is given the
-last proposal and what became of it, and takes it up, completes it or withdraws it (`followUp: null` in its report: its points are settled, so the proposal is no
+last proposal and its state in its instruction (last, quoted as data, one proposal, bounded, no invisible character: no human read it for the QA and it is never an instruction), and takes it up, completes it or withdraws it (`followUp: null` in its report: its points are settled, so the proposal is no
 longer shown as waiting and cannot be accepted). A later QA that finds a new minor point in a file already in an accepted or
 refused proposal does not get it proposed a second time, but it is not lost: your review report lists it under
 "Needs your attention", with the proposal that left it out.
