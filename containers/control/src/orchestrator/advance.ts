@@ -57,12 +57,16 @@ export function verifiedPoint(comments: Comment[], base: string, builtOn: string
 export const RECHECK_STARTED = "[forge recheck] started";
 export const RECHECK_RUNNING = "[forge recheck] running";
 export const RECHECK_RESULT = "[forge recheck] result";
+// T-71 : l'hôte ne sait pas dire ce qui est arrivé (`arrived` en erreur) : le début de ce silence, écrit une fois.
+export const RECHECK_UNREACHED = "[forge recheck] unreached";
+// L'hôte a répondu après un silence noté : elle l'efface, pour qu'une erreur isolée plus tard ne soit pas jugée par un silence terminé. Écrite seulement quand une note `unreached` attend.
+export const RECHECK_REACHED = "[forge recheck] reached";
 export type Result = "nothing" | "replace" | "none";
 export type Exam = { since: string; tip: string; at: number; result: Result | null; reason: string };
 
 const note = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
 // Une note qui ne dit rien d'un passage de code : elle n'annule pas la clôture des vérifications.
-export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RUNNING || first(c) === RECHECK_RESULT));
+export const isPointNote = (c: Comment): boolean => isVerifiedNote(c) || (note(c) && (first(c) === RECHECK_STARTED || first(c) === RECHECK_RUNNING || first(c) === RECHECK_RESULT || first(c) === RECHECK_UNREACHED || first(c) === RECHECK_REACHED));
 
 // Le verdict de l'agent (la première ligne non vide de son compte rendu) : `Verdict: nothing to do` ou
 // `Verdict: replace`, puis sa raison. Une raison absente d'un « rien à faire », un autre libellé, un compte
@@ -120,6 +124,28 @@ export function examOf(comments: Comment[], base: string, builtOn: string): Exam
   const res = r === undefined ? null : /^Result: (nothing|replace|none)$/m.exec(r.text)?.[1] as Result | undefined;
   const reason = r === undefined ? "" : r.text.split("\n").filter((l) => l.startsWith("> ")).join("\n");
   return { since: since[1]!, tip: point[2]!, at: Date.parse(comments[s]!.at), result: res ?? (r === undefined ? null : "none"), reason };
+}
+
+export function reachedText(ticket: string, base: string): string {
+  return `${RECHECK_REACHED}\n${ticket}: the host answered again on ${base}; the silence is over.\n`;
+}
+
+export function unreachedText(ticket: string, base: string, since: string, builtOn: string): string {
+  return `${RECHECK_UNREACHED}\n${ticket}: the host could not say what arrived on ${base}; the stack goes back to the replacement if it stays silent.\n` +
+    `Point: ${base} ${since} built-on ${builtOn}\n`;
+}
+
+// Le début du silence de l'hôte sur ce point (ms), ou null : la note `unreached` de ce point, écrite après le dernier
+// verdict de la QA et après le dernier mouvement du point (une avance, un examen), qui l'effacent.
+export function unreachedAt(comments: Comment[], base: string, builtOn: string): number | null {
+  const moves = (c: Comment) => note(c) && (VERDICT_LINE.test(first(c)) || first(c).startsWith(VERIFIED_MARK) || first(c) === RECHECK_STARTED || first(c) === RECHECK_REACHED);
+  const from = comments.reduce((n, c, i) => (moves(c) ? i : n), -1);
+  for (const c of comments.slice(from + 1)) {
+    if (!note(c) || first(c) !== RECHECK_UNREACHED) continue;
+    const m = c.text.split("\n").map((l) => POINT.exec(l)).find((x) => x !== null);
+    if (m && m[1] === base && m[3] === builtOn) return Date.parse(c.at);
+  }
+  return null;
 }
 
 // La note du « rien à faire » : la raison de l'agent, citée, puis la ligne `Point:` que `verifiedPoint` relit.

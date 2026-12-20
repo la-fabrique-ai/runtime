@@ -37,7 +37,7 @@ import { isChecksRequest, proofsLeft, requiredChecksIssues, specChangedNote, wea
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
-import { activeSubtask, askedByLive, finished, RuleError } from "./rule.ts";
+import { activeSubtask, askedByLive, finished, RuleError, stacksToWatch } from "./rule.ts";
 import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
@@ -513,6 +513,24 @@ async function answerCancelledQuestions(d: ChannelDeps, ticket: Ticket, had: str
     const id = removed.find((x) => head === `[forge wait] cancelled ${x}`);
     if (id === undefined || q.subtask === null) continue;
     await d.tickets.answerRequest({ ticket: ticket.id, id: q.id, text: `${id} is no longer waited for: ${left.length === 0 ? "start from the default branch" : `waits for ${left.join(", ")}`}.\n`, by: FORGE_ANSWERER });
+  }
+}
+
+// T-71 : vrai quand l'hôte dit la pile du ticket à jour sur sa base. Un hôte qui ne répond pas, une pile qu'on ne
+// lit pas : faux (le geste ne dit rien qu'il ne sache).
+async function notBehind(d: ChannelDeps, ticket: Ticket): Promise<boolean> {
+  if (!d.host) return false;
+  try {
+    const subtasks = await d.tickets.listSubtasks({ ticket: ticket.id });
+    const comments = (await d.tickets.listComments({ ticket: ticket.id })).comments;
+    const from = await stackedOn(d.tickets, ticket, true);
+    const q = stacksToWatch([{ ticket, subtasks, merged: mergedOf(comments), from }]).candidates[0];
+    if (q === undefined) return false;
+    const states = await d.host.stack(q.stack);
+    return states.length > 0 && states.every((x) => x.current) && states[0]!.behind === false;
+  } catch (e) {
+    if (e instanceof HostError || e instanceof ConnectorError || e instanceof RuleError) return false;
+    throw e;
   }
 }
 
@@ -1100,13 +1118,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       }
       const phase = await phaseOf(tickets, id);
       if (t.status === "qa") return { ok: true, already: true, phase, wake: false };
+      // T-71 : un ticket à jour (sa base n'a rien gagné depuis le point de sa pile) n'a rien à replacer : le geste
+      // reste ce qu'il était (il relance la QA), mais l'humain le sait, par un avertissement de la réponse.
+      const warnings = (await notBehind(d, t)) ? [{ code: "not-behind", message: `${id} is not behind its base: nothing is replaced, only its QA and review run again` }] : [];
       await tickets.addComment({
         ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
         text: `[forge replay] ${id} goes back to QA: the human asked for the stack to be replaced on its base, the stack is replaced first.\n`,
       });
       await tickets.setTicketStatus({ id, status: "qa" });
-      d.log(`replace ${id}: back to QA on the human's request`);
-      return { ok: true, already: false, phase, wake: false };
+      d.log(`replace ${id}: back to QA on the human's request${warnings.length > 0 ? " (not behind its base)" : ""}`);
+      return { ok: true, already: false, phase, wake: false, ...(warnings.length > 0 ? { warnings } : {}) };
     }
     case "studio-sync": {
       if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };
