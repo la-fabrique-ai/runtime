@@ -911,6 +911,53 @@ test("an agent's ask that imitates forge's no-object question is kept as a quest
 });
 
 // T-55, règle 3 : la garde de `onAsk`, pour le sans objet.
+test("no-object accepted: the sub-task is closed and the executor released although the host session stays working (T-109)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.noObject("a", "Already enforced.");
+  // Un `cat` sans entrée tient la session : l'hôte l'a rendue `working` après l'accord.
+  host.executors.find((e) => e.name === "a")!.session = "working";
+  const r = await turn({ tickets, host, cursor });
+  assert.deepEqual(r.closedWithoutObject, ["T-2.1"]);
+  assert.equal(await status(tickets, "T-2.1"), "cancelled");
+  assert.ok(host.calls.includes("release a"));
+});
+
+test("no-object of a fix of a done sub-task, in a ticket back in dev: the fix is closed, the executor released (T-109)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.finish("a");
+  await turn({ tickets, host, cursor });
+  host.finish("a");
+  await turn({ tickets, host, cursor });
+  const fix = (await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", title: "fix", text: "from the review" })).id;
+  await turn({ tickets, host, cursor });
+  const holder = host.executors.find((e) => e.mission?.subtask === fix)!.name;
+  host.noObject(holder, "One line of doc, already there.");
+  host.executors.find((e) => e.name === holder)!.session = "working";
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(r.closedWithoutObject.includes(fix), JSON.stringify(r));
+  assert.equal(await status(tickets, fix), "cancelled");
+});
+
+test("no-object of a ticket cancelled meanwhile: the executor is released, not left holding the mission (T-109)", async () => {
+  const { tickets } = await setup();
+  const host = new FakeHost(["a", "b", "c"]);
+  const cursor = memCursor();
+  await turn({ tickets, host, cursor });
+  host.noObject("a", "Already enforced.");
+  host.executors.find((e) => e.name === "a")!.session = "working";
+  await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(r.problems.some((p) => p.code === "notice" && p.text.includes("event 1")), JSON.stringify(r.problems));
+  assert.ok(host.calls.includes("release a"));
+  assert.equal(host.executors.find((e) => e.name === "a")!.mission, null);
+});
+
 test("no-object logged by A just before A was released does not cancel the sub-task now held by B", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b", "c"]);
