@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openMarkdownBase } from "../src/tickets/markdown-base.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import type { Ticket } from "../../../shared/src/ticket/model.ts";
-import { addFix, applyReview, resolveFixed } from "../src/orchestrator/fixes.ts";
+import { addFix, applyReview, noteUnmarked, resolveFixed } from "../src/orchestrator/fixes.ts";
 import { noObjectText } from "../../../shared/src/ticket/review.ts";
 import { pendingReviews, receivedText } from "../../../shared/src/ticket/deposit.ts";
 
@@ -142,4 +142,16 @@ test("applyReview appelé deux fois en même temps sur la même revue ne crée q
   assert.equal(comments.filter((x) => x.text.startsWith("[forge fixes] created")).length, 1);
   assert.equal(comments.filter((x) => x.text.startsWith("[forge fixes] item")).length, 2);
   assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 4);
+});
+
+// T-63, règle 3 : la marque d'une note altérée a échoué ; le tour (applyReview) la rejoue avant tout, la note sort de l'attente
+// et rien n'est créé de ce qu'elle porte.
+test("applyReview : une marque de refus manquée est rejouée par le tour, la note altérée n'est jamais créée", async () => {
+  const { tickets, t } = await setup();
+  const fixes = [{ fixes: null, title: "Ok", text: "fine" }];
+  const c = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: receivedText(fixes) });
+  noteUnmarked(t.id, c.id, "the ticket base did not keep the review comment as written");
+  await assert.rejects(applyReview(tickets, t, { id: c.id, fixes, created: null }), /was refused/);
+  assert.deepEqual(pendingReviews((await tickets.listComments({ ticket: t.id })).comments), []);
+  assert.equal((await tickets.listSubtasks({ ticket: t.id })).length, 2);
 });

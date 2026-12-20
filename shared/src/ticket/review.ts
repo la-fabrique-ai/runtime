@@ -16,7 +16,7 @@
 // proposition de pull request, que la QA dépose à part : voir
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
-import { itemsOf, reviewsOf } from "./deposit.ts";
+import { discardedLine, discardedReviews, itemsOf, reviewsOf } from "./deposit.ts";
 import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
@@ -229,6 +229,8 @@ export function assembleReview(a: {
     ...a.notes.map((n) => `- ${indent(n)}`),
     ...none.filter((n) => !asked.has(n.subtask)).map((n) => line(n, "this sub-task")),
   ];
+  // Une revue refusée que le Pilote a écartée ne se lit plus dans les lectures de l'humain (T-63) : elle est ici, avec sa raison.
+  for (const x of discardedReviews(a.comments)) attention.push(`- ${indent(discardedLine(x))}`);
   const droppedAll = droppedLines(a.dropped ?? []);
   if (droppedAll.length > 0) {
     attention.push("- The QA found bugs or security holes that were not proposed again (their file is in a proposal you already decided): decide whether they deserve a ticket.");

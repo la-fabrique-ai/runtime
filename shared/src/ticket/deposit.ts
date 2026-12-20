@@ -12,11 +12,12 @@ export type DepositedFix = { fixes: string | null; title: string; text: string }
 // une revue refusée n'est plus en attente et ne crée rien, mais elle reste visible de l'humain
 // (T-45) jusqu'à ce qu'une revue plus récente soit déposée ou qu'elle soit écartée (`discarded`,
 // une note `[forge fixes] discarded`).
-export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null; refused?: string | null; discarded?: boolean };
+export type Review = { id: string; fixes: DepositedFix[]; created: string[] | null; refused?: string | null; discarded?: boolean; discardedReason?: string | null };
 
 const RECEIVED = "[forge fixes] received";
 const REFUSED = /^\[forge fixes\] refused ([^\s:]{1,64}): (.{1,500})$/;
-const DISCARDED = /^\[forge fixes\] discarded ([^\s:]{1,64})$/;
+// La raison du Pilote suit (T-63) ; une note d'avant, sans raison, se lit toujours.
+const DISCARDED = /^\[forge fixes\] discarded ([^\s:]{1,64})(?:: (.{1,500}))?$/;
 const CREATED = /^\[forge fixes\] created ([^\s:]{1,64}): ((?:[A-Za-z0-9.-]{1,40})(?: [A-Za-z0-9.-]{1,40})*)$/;
 
 // Les bornes d'une revue, une seule fois pour le canal (qui les applique au dépôt) et pour
@@ -45,7 +46,9 @@ export function reviewBoundsError(fixes: DepositedFix[]): string | null {
 
 export const refusedText = (review: string, reason: string): string => `[forge fixes] refused ${review}: ${reason.replace(/\s+/g, " ").slice(0, 500)}\n`;
 
-export const discardedText = (review: string): string => `[forge fixes] discarded ${review}\n`;
+// Écarter une revue refusée dit pourquoi (T-63) : l'humain la lit dans le ticket et dans le compte rendu.
+export const discardedText = (review: string, reason?: string): string =>
+  reason === undefined ? `[forge fixes] discarded ${review}\n` : `[forge fixes] discarded ${review}: ${reason.replace(/\s+/g, " ").trim().slice(0, 500)}\n`;
 
 export const receivedText = (fixes: DepositedFix[]): string => `${RECEIVED}\n${JSON.stringify(fixes)}\n`;
 export const createdText = (review: string, ids: string[]): string => `[forge fixes] created ${review}: ${ids.join(" ")}\n`;
@@ -96,7 +99,7 @@ export function reviewsOf(comments: Comment[]): Review[] {
     if (x && q) q.refused = x[2]!;
     const dm = DISCARDED.exec(first);
     const dr = dm && out.find((y) => y.id === dm[1]);
-    if (dm && dr) dr.discarded = true;
+    if (dm && dr) { dr.discarded = true; dr.discardedReason = dm[2] ?? null; }
   }
   return out;
 }
@@ -110,6 +113,16 @@ export const pendingReviews = (comments: Comment[]): Review[] => reviewsOf(comme
 export function refusedReviews(comments: Comment[]): Review[] {
   const all = reviewsOf(comments);
   return all.filter((r, i) => r.created === null && !!r.refused && !r.discarded && i === all.length - 1);
+}
+
+// Les revues refusées puis écartées par le Pilote, jamais créées (T-63) : ce que l'humain ne voit plus
+// dans ses lectures et doit donc lire dans le compte rendu, avec ce qui a été retiré et pourquoi.
+export const discardedReviews = (comments: Comment[]): Review[] => reviewsOf(comments).filter((r) => r.created === null && !!r.refused && r.discarded === true);
+
+export function discardedLine(r: Review): string {
+  const titles = r.fixes.map((f) => `"${f.title}"`).join(", ");
+  return `Review ${r.id} was refused by forge (${r.refused}) and the Pilot discarded it (${r.discardedReason ?? "no reason given"}): ` +
+    `nothing was created from its ${r.fixes.length} fix${r.fixes.length === 1 ? "" : "es"} (${titles}); deposit them again if you still want them.`;
 }
 
 // Ce que attend une revue déposée (T-26) : la fin d'un replacement (une sous-tâche

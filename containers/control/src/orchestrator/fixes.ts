@@ -76,8 +76,47 @@ export function fixTitle(ticket: Ticket, fixed: Subtask | null): string {
 type Closed = { subtask: string; names: string; noObject: boolean };
 const locks = new Map<string, Promise<unknown>>();
 
+// Les notes altérées dont la marque `refused` n'a pas pu être écrite (T-63) : la base les garde « en
+// attente » alors qu'elles ne doivent rien créer. Tant qu'elles y sont, la reprise (le tour, ou un
+// nouveau dépôt du canal) rejoue la marque avant tout autre geste ; si elle échoue encore, l'échec
+// remonte et le ticket garde la note en attente, dite. Par ticket, en mémoire : un redémarrage
+// de l'orchestrateur l'oublie (la note altérée n'est alors plus distinguée de ses voisines).
+const unmarked = new Map<string, Map<string, string>>();
+
+export function noteUnmarked(ticket: string, review: string, reason: string): void {
+  const m = unmarked.get(ticket) ?? new Map<string, string>();
+  m.set(review, reason);
+  unmarked.set(ticket, m);
+}
+
+// Rejoue les marques manquantes d'un ticket ; rend les revues marquées maintenant. Sous le verrou du ticket.
+export function replayMarks(tickets: Connector, ticket: string): Promise<string[]> {
+  const run = (locks.get(ticket) ?? Promise.resolve()).then(() => replayLocked(tickets, ticket));
+  const tail = run.catch(() => {});
+  locks.set(ticket, tail);
+  void tail.then(() => { if (locks.get(ticket) === tail) locks.delete(ticket); });
+  return run;
+}
+
+async function replayLocked(tickets: Connector, ticket: string): Promise<string[]> {
+  const todo = unmarked.get(ticket);
+  if (todo === undefined) return [];
+  const done: string[] = [];
+  for (const [review, reason] of [...todo]) {
+    // Déjà marquée ou créée (par un autre chemin) : rien à rejouer. Une note que la base rend illisible
+    // n'est pas trouvée ici : la marque s'écrit quand même (sans effet tant que la base l'altère, utile dès qu'elle la rend).
+    const known = reviewsOf((await tickets.listComments({ ticket })).comments).find((r) => r.id === review);
+    if (known?.refused || known?.created) { todo.delete(review); continue; }
+    await tickets.addComment({ ticket, author: REVIEW_AUTHOR, kind: "note", text: refusedText(review, reason) });
+    todo.delete(review);
+    done.push(review);
+  }
+  if (todo.size === 0) unmarked.delete(ticket);
+  return done;
+}
+
 export function applyReview(tickets: Connector, ticket: Ticket, review: Review, closed?: Closed[]): Promise<string[]> {
-  const run = (locks.get(ticket.id) ?? Promise.resolve()).then(() => applyLocked(tickets, ticket, review, closed));
+  const run = (locks.get(ticket.id) ?? Promise.resolve()).then(async () => { await replayLocked(tickets, ticket.id); return applyLocked(tickets, ticket, review, closed); });
   const tail = run.catch(() => {});
   locks.set(ticket.id, tail);
   void tail.then(() => { if (locks.get(ticket.id) === tail) locks.delete(ticket.id); });

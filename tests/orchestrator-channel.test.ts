@@ -350,6 +350,14 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   // Règle 3 : si la marque du refus ne s'écrit pas, l'échec remonte et rien n'est créé ; la note reste.
   const { d: d2, tickets: t2 } = await inReview();
   await t2.setTicketStatus({ id: "T-1", status: "dev" });
+  const lossyOf = (base: Connector): Connector => {
+    const l: Connector = Object.create(base);
+    l.listComments = async (a) => {
+      const r = await base.listComments(a);
+      return { ...r, comments: r.comments.map((c) => ({ ...c, text: c.text.replace(/\n$/, "").replace(/"/g, "'") })) };
+    };
+    return l;
+  };
   const stuck: Connector = Object.create(t2);
   stuck.listComments = async (a) => {
     const r = await t2.listComments(a);
@@ -365,6 +373,14 @@ test("create-fixes: a ticket base that alters the review comment refuses the dep
   const left = (await t2.listComments({ ticket: "T-1" })).comments;
   assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] received")).length, 1);
   assert.equal(left.filter((c) => c.text.startsWith("[forge fixes] refused")).length, 0);
+  // T-63 : la reprise rejoue la marque manquée (base revenue) avant tout autre geste : la note altérée sort de l'attente.
+  const pendingOf = async () => (await import("../shared/src/ticket/deposit.ts")).pendingReviews((await t2.listComments({ ticket: "T-1" })).comments);
+  assert.equal((await pendingOf()).length, 1);
+  const again = await ask({ ...d2, tickets: lossyOf(t2) }, { op: "create-fixes", id: "T-1", fixes });
+  refusal(again, "refused", /did not keep the review comment/);
+  assert.equal((await pendingOf()).length, 0);
+  assert.equal((await t2.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge fixes] refused")).length, 2);
+  assert.equal((await t2.listSubtasks({ ticket: "T-1" })).length, 2);
   const big = [{ fixes: null, title: "T big", text: "y".repeat(65_000) }];
   refusal(await ask(d, { op: "create-fixes", id: "T-1", fixes: Array(5).fill(big[0]) }), "refused", /the review is longer than 262144/);
   // Le corps tient sous le plafond, mais le commentaire écrit (son en-tête en plus) le dépasse.
@@ -1441,14 +1457,49 @@ test("tickets says how many proofs a ticket in human-review still leaves to the 
 });
 
 // T-45, règle 4 : écarter une revue refusée est un geste qui n'a d'effet que sur une revue refusée du ticket.
-test("discard-fixes: a refused review is discarded and leaves the readings; any other id is refused, nothing written", async () => {
+// T-63 : le Pilote ne retire ni une revue en attente, ni une créée, ni une refusée plus ancienne que la dernière ;
+// la raison est obligatoire, et l'humain lit ce qui a été retiré dans le ticket et dans le compte rendu.
+test("discard-fixes: a refused review is discarded with its reason, visible to the human; any other review is refused, nothing written", async () => {
   const { d, tickets } = await setup();
   const t = { id: "T-1" };
-  const bad = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: "[forge fixes] received\n[{\"fixes\":null,\"title\":\"a\\nb\",\"text\":\"x\"}]\n" });
-  await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: `[forge fixes] refused ${bad.id}: the title of fix 1 is not one line\n` });
-  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: "nope" }), "refused", /no refused review nope/);
-  assert.deepEqual(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), { ok: true });
-  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), "refused", /no refused review/);
+  const note = (text: string) => tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text });
+  const count = async () => (await tickets.listComments({ ticket: t.id })).comments.length;
+  const fix = JSON.stringify([{ fixes: null, title: "Keep me", text: "x" }]);
+  const pending = await note(`[forge fixes] received\n${fix}\n`);
+  const made = await note(`[forge fixes] received\n${fix}\n`);
+  await note(`[forge fixes] created ${made.id}: T-1.9\n`);
+  const before = await count();
+  // Une revue de l'humain en attente ou créée, jamais refusée : rien à écarter, rien d'écrit.
+  for (const review of [pending.id, made.id, "nope"]) {
+    refusal(await ask(d, { op: "discard-fixes", id: t.id, review, reason: "not needed" }), "refused", /no refused review/);
+  }
+  assert.equal(await count(), before);
+  const bad = await note("[forge fixes] received\n[{\"fixes\":null,\"title\":\"a\\nb\",\"text\":\"x\"}]\n");
+  await note(`[forge fixes] refused ${bad.id}: the title of fix 1 is not one line\n`);
+  // Une revue plus ancienne que la dernière déposée n'est plus lue : elle n'est pas écartable non plus.
+  await note(`[forge fixes] received\n${fix}\n`);
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id, reason: "stale" }), "refused", /no refused review/);
+});
+
+test("discard-fixes: the reason is required, then written in the ticket and in the stored review report", async () => {
+  const { d, tickets } = await setup();
+  const t = { id: "T-1" };
+  const bad = await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: "[forge fixes] received\n[{\"fixes\":null,\"title\":\"Lost fix\",\"text\":\"x\\u0000\"}]\n" });
+  await tickets.addComment({ ticket: t.id, author: "orchestrator", kind: "note", text: `[forge fixes] refused ${bad.id}: the text of fix 1 is empty\n` });
+  const before = (await tickets.listComments({ ticket: t.id })).comments.length;
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id }), "refused", /reason is required/);
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id, reason: "two\nlines" }), "refused", /reason/);
+  assert.equal((await tickets.listComments({ ticket: t.id })).comments.length, before);
+  assert.deepEqual(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id, reason: "The human gave it up." }), { ok: true });
+  const { discardedReviews, discardedLine } = await import("../shared/src/ticket/deposit.ts");
+  const comments = (await tickets.listComments({ ticket: t.id })).comments;
+  const gone = discardedReviews(comments);
+  assert.deepEqual(gone.map((r) => [r.id, r.discardedReason]), [[bad.id, "The human gave it up."]]);
+  // Le compte rendu de relecture le dit, avec le titre retiré et la raison.
+  const { assembleReview } = await import("../shared/src/ticket/review.ts");
+  const report = assembleReview({ ticket: t.id, subtasks: [], comments, qa: null, notes: [] });
+  assert.ok(report.includes(discardedLine(gone[0]!)) && report.includes("Lost fix") && report.includes("The human gave it up."), report);
+  refusal(await ask(d, { op: "discard-fixes", id: t.id, review: bad.id, reason: "again" }), "refused", /no refused review/);
 });
 
 // T-55.2, règle 3 : un correctif libéré pour silence (remis `ready`, commits publiés) est nommé aussi.
