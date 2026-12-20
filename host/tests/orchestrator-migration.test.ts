@@ -39,9 +39,15 @@ function serveOn(pathOf: () => string, reply: string | null): void {
   bind();
   timers.push(setInterval(() => { if (!existsSync(pathOf())) bind(); }, 2));
 }
+// A Unix socket path holds 107 bytes: the orchestrator's sockets live under the
+// home, so a long TMPDIR (macOS, a mission folder) falls back to /tmp.
+function shortTmp(): string {
+  const t = tmpdir();
+  return t.length <= 16 ? t : "/tmp";
+}
 beforeEach(() => {
   Object.assign(probeTiming, { attempts: 3, delayMs: 20, askMs: 300 });
-  home = realpathSync(mkdtempSync(join(tmpdir(), "forge-migration-")));
+  home = realpathSync(mkdtempSync(join(shortTmp(), "fm-")));
   mkdirSync(join(home, ".config", "agent-forge"), { recursive: true });
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "tok-test\n");
   delete process.env.XDG_CONFIG_HOME;
