@@ -288,6 +288,16 @@ test("startSession gives an executor's session its mission temp folder and the P
   assert.ok(!runs[1]!.includes("--forge-tmpdir"), runs[1]);
 });
 
+// T-77.4, règle 1 (frontière) : le marqueur qui fait poser la variable sans question va à l'exécuteur (une tâche), jamais au Pilote.
+test("startSession marks an executor's session for the launcher and the Pilot's not", async () => {
+  const { ctx } = setup();
+  await startSession(ctx, { name: DEV }, "T-77.4", "Fais", { permissionMode: "bypassPermissions" });
+  await startSession(ctx, { name: DEV }, null, "Relis", { permissionMode: "bypassPermissions" });
+  const runs = ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("-- hc run "));
+  assert.ok(runs[0]!.includes(" --forge-executor "), runs[0]);
+  assert.ok(!runs[1]!.includes("--forge-executor"), runs[1]);
+});
+
 // Le lien entre les deux côtés : le vrai lanceur exporte le dossier à claude, et refuse une forme hors de /tmp/forge-mission.
 test("the launcher exports the mission temp folder to the agent, and refuses one outside /tmp/forge-mission", () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-agent-"));

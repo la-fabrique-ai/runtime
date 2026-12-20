@@ -200,5 +200,30 @@ is said in the report.
   only the verbs of its role (principle 3), so a poisoned memory can mislead
   its advice, not widen its power. Nothing in the memory leaves without the
   human's gesture.
+- An executor's session runs with
+  `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, and the repository's
+  `pre-bash.sh` hook does not apply inside a Runtime container or VM (the
+  maintainer's decisions, 18 and 19 December 2026). Why: an executor is a
+  disposable machine with nobody to answer, no key and no credential; a
+  question from Claude Code (before certain deletions) stops the mission and
+  protects nothing, and a hook that refuses a recursive forced deletion leaves
+  the agent unable to empty its own temp folder. What it costs: a hijacked
+  agent deletes, or runs what the hook used to refuse, more widely inside its
+  executor, which has nothing to protect (its clone is a mirror, its branch is
+  published only by `forge-team done`). What still holds the line, none of it
+  depending on the permission mode or on the hook: the isolation of the
+  executor (the host is protected by it); and the launcher, which sets the
+  variable only for a session marked as an executor's (`--forge-executor`),
+  never the Pilot's nor any other role of the control container. The hook knows
+  it is in a Runtime container or VM by a marker only the host can write
+  (`/etc/forge/instance`: a regular file owned by root, in a directory owned by
+  root, outside the agent's home, pushed at creation and at each converge,
+  `forge team up` and `forge update` included) and never by a file of the home
+  or an environment variable, which a session on the human's machine could
+  forge; on any doubt (a link, another owner, a file or directory writable by
+  group or others, no GNU `stat`) it applies all its rules. On the human's
+  machine the rules do not change. Not covered: the marker is no defence
+  against root in a VM executor, where the agent already has passwordless
+  `sudo` (the VM is the isolation).
 
 The full list is in [the security model](executors.md#security-model).

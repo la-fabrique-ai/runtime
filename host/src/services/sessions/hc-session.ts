@@ -182,7 +182,8 @@ export async function startSession(
       // l'outil choisi (--forge-agent…), puis les arguments de claude.
       "forge-agent", "--forge-task", marker, "--instruction-file", INSTRUCTION_PATH,
       // Un exécuteur (une tâche) a son dossier temporaire (T-77) ; le Pilote garde le /tmp.
-      ...(task !== null ? ["--forge-tmpdir", missionTmpDir(task)] : []),
+      // Le marqueur d'exécuteur : forge-agent lui seul pose la variable qui coupe les questions de Claude Code (T-77.4).
+      ...(task !== null ? ["--forge-executor", "--forge-tmpdir", missionTmpDir(task)] : []),
       ...(opts.profile ? profileArgs(opts.profile, { mission: task !== null }) : []), "--permission-mode", opts.permissionMode ?? "auto",
       // Claude Code seulement : la conversation a l'id que l'hôte a choisi, d'où sa transcription connue (agent-usage.ts).
       ...(opts.sessionId ? ["--session-id", opts.sessionId] : []),

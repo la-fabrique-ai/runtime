@@ -6,7 +6,17 @@
 # (le hook n'utilise que grep -E POSIX : fonctionne avec BSD grep comme GNU grep)
 set -e
 
-HOOK="$(cd "$(dirname "$0")/.." && pwd)/pre-bash.sh"
+HOOK_REAL="$(cd "$(dirname "$0")/.." && pwd)/pre-bash.sh"
+# Le hook sous test est une copie dont la marque d'un conteneur forge (/etc/forge/instance,
+# à root) pointe vers un fichier absent : la suite tourne de même dans un exécuteur, où la
+# vraie marque existe et ferait sortir le hook sans rien juger. Les deux constantes sont
+# les seules lignes réécrites ; le test de la marque plus bas relit celles du vrai hook.
+HOOK_DIR=$(mktemp -d)
+mark_copy() { # <copie> <fichier marque> <uid attendu>
+  sed -e "s#^FORGE_INSTANCE_MARK=.*#FORGE_INSTANCE_MARK=$2#" -e "s#^FORGE_INSTANCE_MARK_UID=.*#FORGE_INSTANCE_MARK_UID=$3#" "$HOOK_REAL" > "$1"
+}
+mark_copy "$HOOK_DIR/pre-bash.sh" "$HOOK_DIR/absent/instance" 0
+HOOK="$HOOK_DIR/pre-bash.sh"
 PASS=0
 FAIL=0
 
@@ -51,7 +61,7 @@ MODE_FILE=$(mktemp)
 # centaines de fausses commandes dans le vrai ~/.claude/bash-audit.log.
 FORGE_AUDIT_LOG=$(mktemp)
 export FORGE_AUDIT_LOG
-trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG"' EXIT
+trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG"; rm -r "$HOOK_DIR"' EXIT
 
 run_hook_as() {
   local mode="$1" cmd="$2"
@@ -191,7 +201,7 @@ expect_block_as supervised 'git rebase origin/main; sudo ls'
 
 # --- sudo : accordé dans une VM d'exécuteur seulement (lieu vm ET supervised) ---
 PLACE_FILE=$(mktemp)
-trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG" "$PLACE_FILE"' EXIT
+trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG" "$PLACE_FILE"; rm -r "$HOOK_DIR"' EXIT
 expect_place() { # allow|block <lieu> <mode> <commande>
   local want="$1" rc=0
   printf '%s' "$2" > "$PLACE_FILE"
@@ -273,6 +283,54 @@ expect_allow 'cp -v /etc/hosts /workspace/hosts.bak'
 # Ces blocages valent aussi en mode supervised (aucune credential en jeu)
 expect_block_as supervised 'docker run --privileged ubuntu'
 expect_allow_as supervised 'docker compose up -d'
+
+# --- marque d'un conteneur ou d'une VM forge (T-77.4, règle 1) : le hook y sort 0
+# sans rien juger ; la marque est un fichier de l'hôte, à root, que l'agent ne peut
+# pas écrire. Sans elle, ou si elle est douteuse, les règles s'appliquent comme avant.
+# Les constantes du vrai hook : ce que l'hôte pose (agent-files.ts) doit être ce qu'il lit.
+if grep -qx 'FORGE_INSTANCE_MARK=/etc/forge/instance' "$HOOK_REAL" && grep -qx 'FORGE_INSTANCE_MARK_UID=0' "$HOOK_REAL"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "FAIL: la marque du hook n'est pas /etc/forge/instance, à root"
+fi
+# Le propriétaire « root » de la suite est l'utilisateur courant (une suite sans root).
+ME=$(id -u)
+MK="$HOOK_DIR/mark"; mkdir -p "$MK"
+marked_case() { # <allow|block> <commande> [uid attendu par la copie]
+  local want="$1" cmd="$2" uid="${3:-$ME}" rc=0 want_rc=2
+  [ "$want" = allow ] && want_rc=0
+  mark_copy "$HOOK_DIR/marked.sh" "$MK/etc-forge/instance" "$uid"
+  printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$cmd" '$c')" \
+    | FORGE_MODE_FILE="$DEFAULT_MODE_FILE" bash "$HOOK_DIR/marked.sh" > /dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq "$want_rc" ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL (attendu $want, rc=$rc): $cmd"; fi
+}
+fresh_mark() {
+  rm -r "$MK/etc-forge" 2> /dev/null || true
+  mkdir -p "$MK/etc-forge"; chmod 755 "$MK/etc-forge"
+  : > "$MK/etc-forge/instance"; chmod 644 "$MK/etc-forge/instance"
+}
+fresh_mark
+# Avec la marque : ce que origin/main refuse passe, et rien n'est journalisé.
+for cmd in 'rm -rf /home/aiuser/x' 'rm -rf /' 'git push origin main' 'sudo ls'; do
+  expect_block "$cmd"
+  : > "$FORGE_AUDIT_LOG"
+  marked_case allow "$cmd"
+  if [ ! -s "$FORGE_AUDIT_LOG" ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: le hook marqué a journalisé: $cmd"; fi
+done
+# docker run --rm passe avec et sans la marque.
+expect_allow 'docker run --rm ubuntu true'
+expect_allow 'docker compose run --rm app true'
+marked_case allow 'docker run --rm ubuntu true'
+# Une marque douteuse ne vaut rien : propriétaire autre, écriture ouverte, lien, répertoire.
+marked_case block 'rm -rf /home/aiuser/x' $((ME + 1))
+chmod 664 "$MK/etc-forge/instance"; marked_case block 'rm -rf /home/aiuser/x'
+chmod 644 "$MK/etc-forge/instance"; chmod 757 "$MK/etc-forge"; marked_case block 'rm -rf /home/aiuser/x'
+chmod 755 "$MK/etc-forge"; marked_case allow 'rm -rf /home/aiuser/x'
+rm "$MK/etc-forge/instance"; : > "$MK/real"; ln -s "$MK/real" "$MK/etc-forge/instance"; marked_case block 'rm -rf /home/aiuser/x'
+rm "$MK/etc-forge/instance"; mkdir "$MK/etc-forge/instance"; marked_case block 'rm -rf /home/aiuser/x'
+rmdir "$MK/etc-forge/instance"; marked_case block 'rm -rf /home/aiuser/x'
+fresh_mark; mv "$MK/etc-forge" "$MK/real-dir"; ln -s "$MK/real-dir" "$MK/etc-forge"; marked_case block 'rm -rf /home/aiuser/x'
+rm "$MK/etc-forge"
 
 echo ""
 echo "PASS: $PASS  FAIL: $FAIL"

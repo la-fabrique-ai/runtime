@@ -5,6 +5,34 @@
 # Regex en ERE POSIX (grep -E) uniquement — jamais grep -P/\s : portable
 # entre BSD grep (tests sur macOS) et GNU grep (containers Ubuntu).
 
+# Dans un conteneur ou une VM forge, ce hook ne juge rien : il sort 0 tout de suite, sans
+# journaliser (T-77.4). L'exécuteur est jetable et l'hôte est protégé par l'isolation, pas
+# par ce hook. Le hook n'y arrive que par le .claude/settings.json de ce dépôt, que l'hôte
+# ne pose pas lui-même.
+# Il reconnaît un tel endroit à une marque que l'agent ne peut pas poser : un fichier
+# ordinaire (ni lien, ni répertoire) posé par l'hôte, à root, dans un dossier à root,
+# hors du HOME de l'agent (/etc/forge, où l'hôte pose déjà les fichiers de mission), que
+# ni le fichier ni son dossier ne laissent écrire au groupe ou aux autres. Jamais un fichier du
+# HOME ni une variable d'environnement : une session sur la machine de l'humain pourrait
+# les fabriquer. Sans cette marque, ou au moindre doute (stat GNU absent, propriétaire
+# autre, droits d'écriture ouverts), toutes les règles s'appliquent comme avant.
+# Ces deux lignes sont des constantes : la suite de tests en tient une copie réécrite.
+FORGE_INSTANCE_MARK=/etc/forge/instance
+FORGE_INSTANCE_MARK_UID=0
+forge_instance_marked() {
+  local dir="${FORGE_INSTANCE_MARK%/*}" f d
+  [ -f "$FORGE_INSTANCE_MARK" ] && [ ! -L "$FORGE_INSTANCE_MARK" ] || return 1
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  f=$(stat -c '%u %a' -- "$FORGE_INSTANCE_MARK" 2> /dev/null) || return 1
+  d=$(stat -c '%u %a' -- "$dir" 2> /dev/null) || return 1
+  [ "${f%% *}" = "$FORGE_INSTANCE_MARK_UID" ] && [ "${d%% *}" = "$FORGE_INSTANCE_MARK_UID" ] || return 1
+  # Droits : les deux derniers chiffres (groupe, autres) sans le bit d'écriture (2).
+  local fm="${f#* }" dm="${d#* }"
+  [[ "$fm" =~ ^[0-7]*[0145][0145]$ && "$dm" =~ ^[0-7]*[0145][0145]$ ]] || return 1
+  return 0
+}
+if forge_instance_marked; then exit 0; fi
+
 # Fail-closed : un hook qui ne peut pas lire sa commande la refuse. Sans jq,
 # COMMAND restait vide, aucune règle ne correspondait et tout passait (image v2
 # sans jq, constaté le 2026-10-17). FORGE_JQ est overridable pour les tests.

@@ -5,7 +5,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
-import { installAgentFiles, requirePlugins, type AgentFiles } from "../host/src/services/project/agent-files.ts";
+import { INSTANCE_MARK, installAgentFiles, requirePlugins, type AgentFiles } from "../host/src/services/project/agent-files.ts";
 import { AIUSER_SOCKET } from "../host/src/container-api/access.ts";
 import { referenceKit } from "../host/src/services/project/reference-kit.ts";
 import { MISSION_DIR } from "../containers/control/src/orchestrator/instruction.ts";
@@ -114,4 +114,24 @@ test("the control learns the executors' kind, and promises neither kind's powers
     assert.ok(text.includes("## Les exécuteurs du projet") && !text.includes("## Où tu es"));
     assert.ok(text.includes(executors === "vm" ? "**VM**" : "**containers**"));
   }
+});
+
+// La frontière de la marque (T-77.4, règle 1) : le hook du dépôt sort 0 sans rien juger là où il
+// lit cette marque, donc elle doit être à root, dans un dossier à root, et se reposer à chaque
+// converge. Le hook en tient les deux constantes : le chemin et le propriétaire.
+test("the instance marker the hook trusts is pushed root-owned, read-only to others, outside the agent's home, at each install", async () => {
+  const { readFileSync } = await import("node:fs");
+  const hook = readFileSync("containers/common/pre-bash.sh", "utf8");
+  assert.ok(hook.includes(`\nFORGE_INSTANCE_MARK=${INSTANCE_MARK}\n`), "the hook reads the path the host pushes");
+  assert.ok(hook.includes("\nFORGE_INSTANCE_MARK_UID=0\n"), "the hook expects root as owner");
+  assert.equal(INSTANCE_MARK.startsWith("/home/"), false);
+  const { ctx, fake } = setup([]);
+  for (let i = 0; i < 2; i++) {
+    fake.files.delete(`agent-forge/${NAME}${INSTANCE_MARK}`);
+    await installAgentFiles(ctx, files(), AIUSER_SOCKET);
+    const mark = fake.files.get(`agent-forge/${NAME}${INSTANCE_MARK}`)!;
+    assert.deepEqual([mark.uid, mark.gid, mark.mode], ["0", "0", "644"]);
+  }
+  const dirCreated = ctx.calls.some((c) => c.join(" ").includes(`exec ${NAME} -- install -d -o root -g root -m 755 -- /etc/forge`));
+  assert.ok(dirCreated, "the marker's directory is created root-owned and closed to others");
 });
