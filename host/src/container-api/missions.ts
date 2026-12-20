@@ -1330,7 +1330,7 @@ export function boundedNames(names: string[]): string[] {
 // que bloquer les autres. Un verrou n'est jamais retiré sous un git vu.
 export const GUARD_LOOK = { looks: 4, everyMs: 500 };
 export async function clearStaleLocks(
-  ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number } = GUARD_LOOK,
+  ctx: Context, to: string, repository: string, look: { looks: number; everyMs: number; pause?: (ms: number) => Promise<void> } = GUARD_LOOK,
 ): Promise<string[]> {
   // Un `ps` lent ne rallonge pas l'attente : passé ce délai, le regard en cours est le dernier.
   const started = Date.now();
@@ -1358,7 +1358,7 @@ export async function clearStaleLocks(
       throw new CloneFault(`${PROBABLY_A_READ}: a git (${names}) started less than ${READ_GIT_MAX_S} s ago keeps running in ${to}, ` +
         `${seen}: nothing is touched, the next try looks again`);
     }
-    await new Promise((res) => setTimeout(res, look.everyMs));
+    await (look.pause ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(look.everyMs);
   }
   const dir = cloneDir(repository);
   const r = await execAsAgentArgv(ctx, to, ["node", "-e", LOCK_SCRIPT, dir], { timeoutMs: STATUS_MS });
