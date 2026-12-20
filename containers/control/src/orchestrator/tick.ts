@@ -1263,7 +1263,9 @@ async function watchIdle(
     let total: number;
     try {
       const u = await host.usage(ex.name, new Date(run.since).toISOString());
-      total = (u?.models ?? []).reduce((n, x) => n + x.requests + x.inputTokens + x.outputTokens + x.cacheReadInputTokens + x.cacheCreationInputTokens, 0);
+      // Aucune session lue : rien à mesurer, la règle ne s'applique pas (jamais une libération sur un total absent).
+      if (u === null) { run.sampledAt = t; continue; }
+      total = u.models.reduce((n, x) => n + x.requests + x.inputTokens + x.outputTokens + x.cacheReadInputTokens + x.cacheCreationInputTokens, 0);
     } catch (e) {
       if (!(e instanceof HostError)) throw e;
       say(report, codeOf(e), `${where}: the session's consumption could not be read: ${message(e)}`);

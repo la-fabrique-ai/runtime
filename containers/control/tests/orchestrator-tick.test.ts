@@ -5005,3 +5005,12 @@ test("T-109: a paused or errored session is outside the rule, and a session that
   for (let i = 0; i < IDLE_SESSION_MS / IDLE_SAMPLE_MS - 1; i++) await tick(IDLE_SAMPLE_MS);
   assert.equal(idleNotices(), 0);
 });
+
+test("T-109: a session whose consumption cannot be read is never warned nor released", async () => {
+  const { host, go, idleNotices, releases, tick } = await idleSetup();
+  host.consumed = null;
+  await go();
+  for (let i = 0; i < 3 * IDLE_SESSION_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
+  assert.equal(idleNotices(), 0);
+  assert.equal(releases(), 0);
+});
