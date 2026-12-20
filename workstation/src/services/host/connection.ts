@@ -18,6 +18,7 @@ import { answerText, ForgeError, type Context } from "../../../../shared/src/sys
 import { sshDir } from "../install/paths.ts";
 import { ConnectionLadder } from "./connection-ladder.ts";
 import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
+import { connectionTimedOut } from "./ssh-failure.ts";
 import type { LaptopHost } from "./state.ts";
 
 // A touch can take a while to come: another forge waits this long for the one that opens.
@@ -105,7 +106,7 @@ export async function openMaster(ctx: Context, host: LaptopHost, o: OpenOptions 
       const batch = (o.interactive ?? process.stdin.isTTY) ? [] : ["-o", "BatchMode=yes"];
       await spawnMaster(ctx, ["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name], host.name,
         // ssh's own words for a connection that got no answer ride along: `answered` (remote.ts) reads them.
-        (code, stderr) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})${/timed out/i.test(stderr) ? ": connection timed out" : ""}`));
+        (code, stderr) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})${connectionTimedOut(stderr) ? ": connection timed out" : ""}`));
       if (!(await connectionOpen(ctx, host))) throw new ForgeError(`the connection to ${host.name} opened but does not answer: ssh -O check ${host.name} fails`);
     } catch (e) {
       ladder.failed();

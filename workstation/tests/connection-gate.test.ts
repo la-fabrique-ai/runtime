@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectionFailureKind } from "../src/services/host/ssh-failure.ts";
 import { cmdHcVia } from "../src/commands/team/hc-via.ts";
 import { passGate } from "../src/services/host/gate.ts";
 import { banHint, remoteExec } from "../src/services/host/remote.ts";
@@ -157,15 +158,13 @@ test("machines of hc-via that restart together open one connection, then reuse i
 }));
 
 // The value that chooses the line: timeout or refusal, and the exposure.
-test("a connection that timed out gets the firewall line on a public host only; a refusal does not", () => {
+test("a connection that timed out is told from a refusal, and the firewall only on a public host", () => {
   const timeout = "ssh: connect to host h port 22: Operation timed out";
   const refused = "ssh: connect to host h port 22: Connection refused";
-  const publicHost = { name: "h", exposure: "public" };
-  const lan = { name: "h", exposure: "lan" };
-  assert.match(banHint(publicHost, timeout), /firewall/);
-  assert.doesNotMatch(banHint(lan, timeout), /firewall/);
-  assert.notEqual(banHint(lan, timeout), "", "a timeout is said on any host");
-  assert.doesNotMatch(banHint(publicHost, refused), /firewall/);
-  assert.match(banHint(publicHost, refused), /fail2ban/);
-  assert.equal(banHint(lan, refused), "");
+  assert.equal(connectionFailureKind({ exposure: "public" }, timeout), "timeout-public");
+  assert.equal(connectionFailureKind({ exposure: "lan" }, timeout), "timeout");
+  assert.equal(connectionFailureKind({ exposure: "public" }, refused), "refused-public");
+  assert.equal(connectionFailureKind({ exposure: "lan" }, refused), "other");
+  // The line is built from that value: no hint for another failure.
+  assert.equal(banHint({ name: "h", exposure: "public" }, "Permission denied"), "");
 });
