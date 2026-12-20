@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
 import type {
-  AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -15,6 +15,8 @@ import type {
 //   {"op":"events","after":<n>}                      -> {"ok":true,"events":[HostEvent…],"last":<n>}
 //   {"op":"stack","branches":[{"repository":…,"branch":…,"base":…,"top"?:…,"fromTicket"?:<bool>}…]}   (fromTicket : T-23, la base est le sommet d'un autre ticket)
 //                                                    -> {"ok":true,"branches":[{"branch":…,"current":<bool>,"builtOn":<sha or null>}…]}
+//   {"op":"arrived","repository":…,"base":…,"top":…,"since":<sha>}   (T-56, lecture seule : ce qui est arrivé sur la base depuis `since`, contre ce que la pile de `top` change)
+//                                                    -> {"ok":true,"tip":<sha>,"advanced":<bool>,"commits":<n>,"files":<n>,"sharedCount":<n>,"shared":[<chemin>…]} (Arrived)
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
 //   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
@@ -55,6 +57,8 @@ export interface HostApi {
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
+  // T-56 : ce qui est arrivé sur la base d'une pile depuis un point vérifié, contre ce que la pile change (lecture seule).
+  arrived(repository: string, base: string, top: string, since: string): Promise<Arrived>;
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
@@ -281,6 +285,15 @@ function parseStack(r: Obj, asked: number): StackState[] {
   });
 }
 
+function parseArrived(r: Obj): Arrived {
+  const count = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+  if (!exact(r, ["ok", "tip", "advanced", "commits", "files", "sharedCount", "shared"]) || !isStr(r.tip) || typeof r.advanced !== "boolean" ||
+    !count(r.commits) || !count(r.files) || !count(r.sharedCount) || !Array.isArray(r.shared) || !r.shared.every(isStr)) {
+    throw new Error("réponse arrived invalide");
+  }
+  return { tip: r.tip, advanced: r.advanced, commits: r.commits, files: r.files, sharedCount: r.sharedCount, shared: r.shared as string[] };
+}
+
 function parseReplaced(r: Obj): ReplaceOutcome {
   const { ok: _ok, ...o } = r;
   if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
@@ -426,6 +439,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     release: (to, opts) => run({ op: "release", to, ...(opts?.publish && { publish: true }) }, () => undefined),
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
+    arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),

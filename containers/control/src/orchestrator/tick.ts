@@ -31,6 +31,7 @@ import { addFix, applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { CHECKS_CONTEXT, CLOSED_LINE, checksBack, checksRequestText, closedAt, formIssues, humanProofs, notRunChecks, isChecksRequest, missingChecks, proofsLeft, proofsPlan, requiredChecks, SPEC_CHANGED_LINE, type RequiredCheck } from "../../../../shared/src/ticket/required-checks.ts";
+import { isVerifiedNote, verifiedPoint, verifiedText } from "./advance.ts";
 import { answeredByForge, FORGE_ANSWERER, fromDeveloper } from "../../../../shared/src/ticket/waiting.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
@@ -1716,11 +1717,12 @@ async function onQaDone(
 // pour le même passage en QA : la note de clôture s'écrit en dernier, juste avant
 // le statut ; tout commentaire après elle (une note de replay ou de rebase, une
 // QA qui revient) dit que le ticket a quitté ce passage, et l'annule.
-function closedSinceVerdict(comments: Comment[]): boolean {
+export function closedSinceVerdict(comments: Comment[]): boolean {
   const orchestrator = (c: Comment) => c.author === VERDICT_AUTHOR && c.kind === "note";
   const last = (f: (c: Comment) => boolean) => comments.reduce((n, c, i) => (f(c) ? i : n), -1);
   const closed = last((c) => orchestrator(c) && c.text.split("\n", 1)[0] === CLOSED_LINE);
-  return closed === comments.length - 1 && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+  // La note du point vérifié (T-56) ne dit rien d'un passage de code : elle n'annule pas la clôture.
+  return closed === last((c) => !isVerifiedNote(c)) && closed > last((c) => orchestrator(c) && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
 }
 
 // Une mission de développement ou de rebase démarrée après le dernier verdict de la QA.
@@ -2345,7 +2347,11 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
         continue;
       }
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
-      if (stale < 0) continue;
+      if (stale < 0) {
+        // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report);
+        continue;
+      }
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
@@ -2368,6 +2374,35 @@ async function watchStacks(tickets: Connector, host: HostApi, report: TickReport
       }
       await replaceFrom(tickets, host, q, stale, report, held, settled);
     }
+  }
+}
+
+// Un ticket relu dont la base a seulement avancé et qui n'entre pas en conflit (T-56). L'hôte dit, en lecture
+// seule, ce qui est arrivé depuis le point vérifié et si la pile en change un fichier :
+// - aucun fichier en commun (cas 1) : rien ne se passe (ni mission, ni replacement, ni QA, le statut reste,
+//   le ticket est affiché en retard) ; le point vérifié avance, par une note : une avance de plus ne regarde que
+//   ce qui est arrivé depuis ;
+// - des fichiers en commun (cas 2) : l'examen d'un agent viendra ici ; rien ne change d'ici là (la pile n'est
+//   pas replacée sans conflit, comme avant) ;
+// - une base réécrite, un hôte qui ne sait pas répondre : le chemin d'avant, rien de plus.
+// Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
+// Rien ici ne touche une dispense ni une preuve acquise : le code du ticket n'a pas changé.
+async function judgeAdvance(tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport): Promise<void> {
+  if (first === undefined || !first.behind || !first.current || first.builtOn === null) return;
+  const base = q.stack[0]!;
+  try {
+    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
+    const since = verifiedPoint(comments, base.base, first.builtOn);
+    const a = await host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
+    if (!a.advanced || a.tip === since || a.sharedCount > 0) return;
+    await tickets.addComment({
+      ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
+      text: verifiedText(q.ticket.id, base.base, a.tip, first.builtOn, a),
+    });
+  } catch (e) {
+    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: verified point: ${message(e)}`);
   }
 }
 

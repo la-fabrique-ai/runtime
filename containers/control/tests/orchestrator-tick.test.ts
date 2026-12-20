@@ -12,8 +12,8 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
-import type { AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import type { Arrived, AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, QaReport, ReplaceOutcome, SessionState, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
+import { clearWaits, closedSinceVerdict, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
@@ -204,6 +204,15 @@ class FakeHost implements HostApi {
   async inBase(b: StackBranch): Promise<ReplaceOutcome> {
     this.calls.push(`in-base ${b.branch}`);
     return this.inBaseReplies.get(b.branch) ?? { kind: "replaced", onto: "abc", oldTip: "def", tip: "ghi", commits: 1 };
+  }
+  // T-56 : ce que rend `arrived` (par défaut : la base a avancé d'un commit, sans fichier en commun) ; une HostError à lever, sinon.
+  arrivedReply: Partial<Arrived> = {};
+  failArrived: HostError | null = null;
+  arrivedCalls: { base: string; top: string; since: string }[] = [];
+  async arrived(_repository: string, base: string, top: string, since: string): Promise<Arrived> {
+    this.arrivedCalls.push({ base, top, since });
+    if (this.failArrived) throw this.failArrived;
+    return { tip: "9".repeat(40), advanced: true, commits: 1, files: 1, sharedCount: 0, shared: [], ...this.arrivedReply };
   }
   stackCalls: StackBranch[] = [];
   async stack(branches: StackBranch[]): Promise<StackState[]> {
@@ -4606,4 +4615,80 @@ test("a stacked sub-task whose base branch carries its commits is not declared m
   assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
   assert.ok(host.calls.some((c) => c === "replace agent/T-2.2"));
   assert.deepEqual(host.assigned, []);
+});
+
+// T-56 : un ticket relu dont la base a seulement avancé (machine à états du point vérifié).
+const BUILT = "1".repeat(40);
+const TIP1 = "2".repeat(40);
+const TIP2 = "3".repeat(40);
+const verifiedNotes = async (tickets: Connector) =>
+  (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge verified]"));
+
+for (const status of ["human-review", "pr-review"] as const) {
+  test(`${status}, base moved, no file in common: nothing happens, the verified point is noted once and the next move looks only at what came since`, async () => {
+    const { tickets, host, cursor } = await finished(status);
+    host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+    host.arrivedReply = { tip: TIP1 };
+    await turn({ tickets, host, cursor });
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, status);
+    assert.deepEqual(host.assigned, []);
+    assert.ok(!host.calls.some((c) => c.startsWith("replace")));
+    assert.deepEqual(host.arrivedCalls.map((c) => [c.base, c.top, c.since]), [["origin/main", "agent/T-2.2", BUILT]]);
+    assert.equal((await verifiedNotes(tickets)).length, 1);
+    // Same tip: the point is held, nothing more is written.
+    host.arrivedCalls = [];
+    await turn({ tickets, host, cursor });
+    assert.equal((await verifiedNotes(tickets)).length, 1);
+    assert.equal(host.arrivedCalls[0]!.since, TIP1);
+    // Another advance: only what came since the noted point is asked.
+    host.arrivedReply = { tip: TIP2 };
+    await turn({ tickets, host, cursor });
+    assert.equal(host.arrivedCalls.at(-1)!.since, TIP1);
+    assert.equal((await verifiedNotes(tickets)).length, 2);
+    assert.equal((await tickets.getTicket({ id: "T-2" })).status, status);
+    // A replay of the stack (a new builtOn) makes the note void: the point is the commit the stack stands on.
+    host.stackStates.set("agent/T-2.1", { current: true, builtOn: TIP2, behind: true });
+    host.arrivedReply = { tip: "4".repeat(40) };
+    await turn({ tickets, host, cursor });
+    assert.equal(host.arrivedCalls.at(-1)!.since, TIP2);
+  });
+}
+
+test("a base that moved on files of the ticket (no conflict) is left where it is for now: no note, no replacement, no mission", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  host.arrivedReply = { sharedCount: 2, shared: ["a.txt", "b.txt"] };
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal((await verifiedNotes(tickets)).length, 0);
+  assert.deepEqual(host.assigned, []);
+});
+
+test("a rewritten base, or a host that cannot answer, writes no point and changes nothing", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  host.stackStates.set("agent/T-2.1", { current: true, builtOn: BUILT, behind: true });
+  host.arrivedReply = { advanced: false };
+  await turn({ tickets, host, cursor });
+  host.failArrived = new HostError("arrived is not a verb");
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(texts(r).some((t) => t.includes("arrived")));
+  assert.equal((await verifiedNotes(tickets)).length, 0);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+});
+
+test("a ticket not behind is not asked; a conflict keeps today's path and is not asked either", async () => {
+  const { tickets, host, cursor } = await finished("human-review");
+  await turn({ tickets, host, cursor });
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: BUILT, behind: true });
+  await turn({ tickets, host, cursor });
+  assert.deepEqual(host.arrivedCalls, []);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+});
+
+test("the verified-point note after the closing note does not cancel the dispense shortcut; a replay note does (rule 8)", () => {
+  const note = (text: string, i: number) => ({ id: `c${i}`, ticket: "T-2", author: "orchestrator", kind: "note" as const, subtask: null, at: `2026-12-18T10:0${i}:00Z`, text, gesture: null, by: null });
+  const base = [note("[forge qa] ok event 1: to human review\n", 1), note("[forge checks] closed\n", 2)];
+  assert.equal(closedSinceVerdict(base), true);
+  assert.equal(closedSinceVerdict([...base, note(`[forge verified] T-2 is still verified\nPoint: origin/main ${TIP1} built-on ${BUILT}\n`, 3)]), true);
+  assert.equal(closedSinceVerdict([...base, note("[forge replay] T-2 goes back to QA: x\n", 3)]), false);
 });
