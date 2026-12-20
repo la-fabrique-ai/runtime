@@ -100,7 +100,7 @@ can kill a mission under way. On a VM of this machine, a size that does not
 fit is refused with the `limactl` commands that make the VM bigger. A
 repository with tickets under way (neither `done` nor `cancelled`) is not
 removed: the guide names them, since their missions would be refused without
-it; when the tickets cannot be read (the control container stopped), it asks
+it; when the tickets cannot be read (the orchestrator's container stopped), it asks
 first. A repository removed leaves the project only: its two mirrors stay on
 the host, and each container keeps its clone under `/workspace` and the
 mounts of both mirrors; the next converge neither uses nor removes them.
@@ -127,16 +127,25 @@ A project written by hand looks like this:
 }
 ```
 
-That is three containers: `agent-control`, the **control container**, where
-the orchestrator runs as its own user (`forge-orch`) and keeps the ticket base;
-and `agent-executor-1` and `agent-executor-2`, which each hold a clone of every
-repository under `/workspace/<repository>`. One host serves one client: never
+That is four containers: `agent-orchestrator`, the **orchestrator's container**,
+which runs the orchestrator (as its own user, `forge-orch`) and keeps the ticket
+base, with no agent, no Claude token and no clone; `agent-control`, the **control
+container**, which holds the Pilot only; and `agent-executor-1` and
+`agent-executor-2`, which each hold a clone of every repository under
+`/workspace/<repository>`. The host reaches the orchestrator by a socket that
+Incus creates in a folder of the host that only you open, and relays a second one
+into the control container for the Pilot's `forge-team`. A host installed before
+this container is moved to it by the next `forge update`, `forge setup` or
+`forge team up`, with nothing to do: if a step fails it is undone and the
+orchestrator keeps running in the control container as before. One host serves one client: never
 put two clients' repositories in the same project. Give the executors a
 `memory`, and the control container one (`control.memory`): without them, each
 container gets the profile's 75% of the host's memory, and a few of those add
 up to more than the host has. These 2 × 2 GiB, plus the control container's
 2 GiB, are what `forge team converge` adds up, and it warns when they exceed
-the host's memory minus what the host keeps for itself (640 MiB by default).
+the host's memory minus what the host keeps for itself (640 MiB by default). The
+orchestrator's container has a fixed limit of 1 GiB, outside that sum: it counts as any other running
+container of the host (it weighs about 70 MiB at rest).
 
 A project also has a preview container, `agent-preview`, built at the first
 preview: the launch list runs there instead of on your machine
@@ -220,17 +229,18 @@ another ticket manager, plug in its adapter (an executable that speaks a
 JSON-lines protocol, see [docs/connector.md](connector.md)) with
 `project.tickets.adapter`: `{"command": <its absolute path on the host>,
 "credential": <a file holding its token, optional>}`. `forge team converge`
-copies both into the control container, readable by the orchestrator's user
+copies both into the orchestrator's container, readable by the orchestrator's user
 only; the Markdown base is then neither created nor mounted.
 
 The orchestrator remembers which events of the host it has handled (its
 cursor) in a folder of the host, one per project:
 `~/.local/share/agent-forge/orchestrator/<project>` (mode 0700, yours),
-mounted in the control container under the orchestrator's user's home. It
-survives the control container: deleted and created again, the orchestrator
-resumes where it was and handles no event twice. The first `forge team
-converge` after an upgrade moves the state a control container already had
-into that folder, once; if both hold one, it stops and asks you to keep one.
+mounted in the orchestrator's container under the orchestrator's user's home. It
+survives that container: deleted and created again, the orchestrator
+resumes where it was and handles no event twice. `forge team
+converge` does not move the state an older control container kept inside
+itself: the migration refuses it, and asks you to converge with the previous
+release first, or to move that state into this folder.
 The folder carries an ACL for the orchestrator's user, so `ls -l` shows it as
 `drwxrwx---+`: no one else on the host gets in. The cursor file itself belongs
 to a user of the container and is readable by all (`0644`): you read it, and
@@ -282,7 +292,7 @@ keeps the token in a private file next to its configuration (directory 0700,
 file 0600, outside every directory mounted in a container) and writes
 `project.tickets.studio`, with the token's organisation (`organisation`, its
 slug) when the Studio gave one; then `forge team up` installs the token in the
-control container for `forge-orch`. The control must be able to reach the
+orchestrator's container for `forge-orch`. The orchestrator's container must be able to reach the
 origin over HTTPS. `forge project` offers the same step, at the end of a first
 run and in its menu.
 
@@ -309,7 +319,7 @@ organisation: the command refuses one of another organisation, since the
 tasks already imported are out of its reach. To move the project to another
 organisation, disconnect first, then connect again.
 
-When `project.tickets.studio` names an organisation, the control checks the
+When `project.tickets.studio` names an organisation, the orchestrator checks the
 token against it (`GET /api/v1/me`) before the bridge sends anything with it.
 A token of another organisation sends nothing: `forge tickets` reports that it
 belongs to another organisation, and you reconnect with a token of the right
@@ -318,7 +328,7 @@ a token for which the Studio names no organisation sends nothing either, and
 `forge tickets` reports it. A bridge without `organisation` (connected to a
 Studio from before organisations, or by an older forge) is not checked; run
 `forge connect studio` again to record it. To disable the bridge, run it again and choose
-disconnect: this removes the `studio` member, the token file and the control
+disconnect: this removes the `studio` member, the token file and the orchestrator's
 container's credential.
 
 #### Set it up by hand
@@ -368,8 +378,8 @@ The same settings, without the command:
 
 3. From your computer, run `forge team up --host "$host"`. The host needs a
    version of forge that includes the bridge. Converge installs the token
-   in the control container for `forge-orch` (file 0600, directory 0700).
-   The control must be able to reach the configured origin over HTTPS. The
+   in the orchestrator's container for `forge-orch` (file 0600, directory 0700).
+   The orchestrator's container must be able to reach the configured origin over HTTPS. The
    project's strict egress setting applies to its executors.
 
 4. Run `forge tickets --host "$host"` on your computer. Under normal network
@@ -381,7 +391,7 @@ The same settings, without the command:
    A scan stops and reports a pagination problem after 1,000 pages if more remain.
 
 By hand, to rotate the token, repeat steps 1 and 3. To disable the bridge, remove the
-`studio` member and repeat step 3. This removes the control container's
+`studio` member and repeat step 3. This removes the orchestrator's container's
 credential. Existing Markdown tickets retain their provenance. Back up the
 whole ticket base, including the hidden import receipts. If a receipt is
 missing, forge rebuilds it from the ticket's provenance and preserves local
@@ -551,7 +561,7 @@ from one ticket to the next, and no run bounds it.
 The host starts each Claude Code mission with a session id it chooses
 (`--session-id`) and keeps the last eight sessions of each executor in the
 instance key `user.forge.sessions`. When the orchestrator closes a run, it asks
-the host (`usage`, a verb of the control container) for the session started
+the host (`usage`, a verb of the orchestrator) for the session started
 before the run began. The host reads that session's transcript and its
 sub-agents' transcripts in the executor, as aiuser, and returns only totals per
 model: the model's answers (assistant messages carrying `message.usage`, each

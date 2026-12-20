@@ -315,3 +315,14 @@ test("migration: with an adapter, the base's device leaves the control and is no
   assert.equal(instance(fake, CONTROL)!.devices.tickets, undefined);
   assert.ok(existsSync(join(BASE(), "T-1.md")));
 });
+
+test("migration: a state kept inside the control, with no host folder mounted, refuses the migration before anything is created", async () => {
+  const devices = LEGACY_DEVICES();
+  delete devices["orch-state"];
+  const { fake, ctx } = legacyHost([{ match: `${ON_CONTROL}find /var/lib/forge-orch/state`, stdout: "/var/lib/forge-orch/state/cursor\n" }], devices);
+  const result = await migrateOrchestrator(ctx, cfg());
+  assert.equal(result.status, "rolled-back");
+  assert.equal((result as { step: string }).step, "check");
+  assert.equal(instance(fake, ORCHESTRATOR), undefined);
+  assert.ok(!flat(ctx).some((c) => c.endsWith(`${ON_CONTROL}systemctl stop forge-orchestrator`)), "the old service is left running");
+});
