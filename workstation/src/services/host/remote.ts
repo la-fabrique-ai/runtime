@@ -26,10 +26,24 @@ export function answered<T extends { code: number; stderr?: string }>(host: { na
 
 export { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 
-// A public host that refuses the connection on the SSH port may have banned this machine's address
-// (fail2ban, docs/troubleshooting.md): the sentence says how to check and lift it, instead of
-// letting a healthy host pass for down. Empty for any other host or failure.
+// ssh's text for a connection that got no answer at all (not a refusal): "Connection timed out",
+// "Operation timed out".
+export const connectionTimedOut = (stderr: string): boolean => /timed out/i.test(stderr);
+
+// What a host that does not answer the connection may mean, by what ssh said, so that a healthy host
+// does not pass for down and nobody keeps retrying into a block. Empty for any other failure.
+// - refused, on a public host: fail2ban may have banned this machine's address (docs/troubleshooting.md).
+// - timed out: the host's firewall drops, without answering, the new connections of an address beyond
+//   10 a minute (public exposure only: the rate is not there otherwise), and keeps dropping them for a
+//   minute after the last try. The line says to stop trying; elsewhere it only says the connection expired.
 export function banHint(host: { name: string; exposure?: string }, stderr: string): string {
+  if (connectionTimedOut(stderr)) {
+    return host.exposure === "public"
+      ? `\nThe connection to ${host.name} timed out: its firewall may be blocking this machine's address for too many connections. `
+        + "The block lifts a minute after the last try: stop retrying (close the console, for one) and wait. "
+        + "(see docs/troubleshooting.md, \"The host does not answer the connection\")."
+      : `\nThe connection to ${host.name} timed out.`;
+  }
   if (host.exposure !== "public" || !/connection refused/i.test(stderr)) return "";
   return `\n${host.name} is public and refused the connection: this machine's address may be banned by fail2ban. `
     + "From another address, as the admin account, run `fail2ban-client status sshd` as root to see the banned addresses, "

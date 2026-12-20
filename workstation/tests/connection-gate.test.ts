@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { cmdHcVia } from "../src/commands/team/hc-via.ts";
 import { passGate } from "../src/services/host/gate.ts";
-import { remoteExec } from "../src/services/host/remote.ts";
+import { banHint, remoteExec } from "../src/services/host/remote.ts";
 import { resetSessions, sessionExec } from "../src/services/host/rpc-session.ts";
 import { ladderPath } from "../src/services/host/connection-ladder.ts";
-import type { LaptopHost } from "../src/services/host/state.ts";
+import { saveHost, type LaptopHost } from "../src/services/host/state.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 
 const host = (name: string): LaptopHost => ({
@@ -135,3 +136,36 @@ test("a command at the keyboard opens right after a failed try; a background ses
   assert.equal(await passGate(bg.ctx, h, { now, interactive: true }), null);
   assert.equal(bg.state.opens, 1);
 }));
+
+// Sub-task 2. Rule 3 and rule 6: Herdr App's machines that restart together (hc-via) open one connection.
+test("machines of hc-via that restart together open one connection, then reuse it", () => withSshDir(async () => {
+  const cfg = mkdtempSync(join(tmpdir(), "forge-cfg-"));
+  const old = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = cfg;
+  try {
+    saveHost({ ...host("forge-via"), done: [] });
+    const { ctx, state } = machine();
+    (ctx as unknown as { attach: unknown }).attach = async (argv: string[]) => { ctx.calls.push(argv); await new Promise((r) => setTimeout(r, 30)); if (!state.master) state.connections++; state.master = true; return 0; };
+    const codes = await Promise.all([1, 2, 3, 4].map(() => cmdHcVia(ctx, "forge-via", "agent-web-lead", "bash")));
+    assert.deepEqual(codes, [0, 0, 0, 0]);
+    assert.equal(state.connections, 1, `${state.connections} connections for 4 machines`);
+    assert.equal(state.opens, 1);
+  } finally {
+    if (old === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = old;
+    rmSync(cfg, { recursive: true, force: true });
+  }
+}));
+
+// The value that chooses the line: timeout or refusal, and the exposure.
+test("a connection that timed out gets the firewall line on a public host only; a refusal does not", () => {
+  const timeout = "ssh: connect to host h port 22: Operation timed out";
+  const refused = "ssh: connect to host h port 22: Connection refused";
+  const publicHost = { name: "h", exposure: "public" };
+  const lan = { name: "h", exposure: "lan" };
+  assert.match(banHint(publicHost, timeout), /firewall/);
+  assert.doesNotMatch(banHint(lan, timeout), /firewall/);
+  assert.notEqual(banHint(lan, timeout), "", "a timeout is said on any host");
+  assert.doesNotMatch(banHint(publicHost, refused), /firewall/);
+  assert.match(banHint(publicHost, refused), /fail2ban/);
+  assert.equal(banHint(lan, refused), "");
+});
