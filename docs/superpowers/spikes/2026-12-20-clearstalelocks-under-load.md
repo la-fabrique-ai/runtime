@@ -14,6 +14,8 @@ Load: 14 busy loops (`sh -c 'while :; do :; done'`) on 7 CPUs, then the two test
 | whole file, 3 times, 14 busy loops, with a probe that flags any fake `exec` call made after the test's `ctx` was replaced | 3 | 0 (no stray call) |
 | two tests, 8 processes in parallel x 7 rounds, 14 busy loops | 56 | 0 |
 
+The first three rows were measured on the code before the stack's fix (c91863fe and earlier). The 56-run row was measured after 5241f2a8 (the injected pause and the own-`ctx` fake `exec`); see "The 56-run proof" below.
+
 The failure seen by the QA of T-65 was not reproduced.
 
 ## What the stack changes
@@ -33,3 +35,24 @@ Other tests of the same file use real time (not changed here): `until()` polling
 ## Result
 
 The failure is still not reproduced. The stack removes the two dependencies that could still change the outcome under load, the real sleep between looks and the state shared through the module-level `ctx`, `psQueue` and `processes`, and it proves the two tests under load: 56 runs (8 processes in parallel x 7 rounds, 14 busy loops on 7 CPUs), 56 exits 0, each run 2 passed 0 failed.
+
+## The 56-run proof
+
+Measured on `efc90438` (HEAD of `agent/T-92.2`), which is 5241f2a8 plus two documentation commits and the comment fix of the injected pause (e4e5126d, `tests/api-missions.test.ts`); no code under test changed after 5241f2a8. The launcher command of the first 56-run series was not kept in the T-92.2 report, so the series was run again with the script below, on 7 CPUs: 14 busy loops, then 7 rounds of 8 parallel `node --test` processes, a `wait` between rounds, one exit code per run.
+
+```sh
+#!/bin/bash
+cd /workspace/runtime
+out=$(mktemp -d); pids=
+for i in $(seq 14); do sh -c 'while :; do :; done' & pids="$pids $!"; done
+for round in $(seq 7); do
+  for p in $(seq 8); do
+    ( timeout 300 node --test --test-name-pattern="a read by forge running|a young git still" tests/api-missions.test.ts </dev/null >"$out/$round-$p.log" 2>&1; echo $? >"$out/$round-$p.rc" ) &
+  done
+  wait $(jobs -p | grep -v -w -E "$(echo $pids | tr ' ' '|')")   # the 8 runs of the round, not the busy loops
+done
+kill $pids
+echo "runs: $(ls $out/*.rc | wc -l)  exit0: $(cat $out/*.rc | grep -cx 0)"
+```
+
+Result: `runs: 56  exit0: 56`.
