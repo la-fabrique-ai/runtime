@@ -17,7 +17,7 @@ import { humanSocketPath, ensureSocketDir, pilotSocketPath } from "../src/contai
 let home: string;
 const servers: Server[] = [];
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "fo-")));
+  home = realpathSync(mkdtempSync(join(tmpdir().length <= 16 ? tmpdir() : "/tmp", "fo-")));
   delete process.env.XDG_DATA_HOME;
   process.env.FORGE_HOME = home;
 });
