@@ -1165,21 +1165,6 @@ test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la propos
   assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
 });
 
-test("followUp: null retire la proposition qui attend l'humain, pas une proposition décidée", async () => {
-  for (const decided of [false, true]) {
-    const { tickets, host, cursor } = await inQa();
-    host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-    await turn({ tickets, host, cursor });
-    const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
-    if (decided) await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: refusedText(first.comment) });
-    await backInQa(tickets, host);
-    host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: null });
-    await turn({ tickets, host, cursor });
-    const { comments } = await tickets.listComments({ ticket: "T-2" });
-    assert.equal(followUpOf(comments)?.state, decided ? "refused" : "withdrawn", String(decided));
-  }
-});
-
 test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {
   for (const decision of ["refused", "accepted"]) {
     const { tickets, host, cursor } = await inQa();
@@ -1200,7 +1185,7 @@ test("une QA qui reformule des points après un refus ou un accord n'écrit pas 
 });
 
 // T-52 (règle 3) : un retrait explicite (`followUp: null`) écrit une note ; la proposition n'est plus en attente
-// et le rapport de revue ne la montre plus ; sans retrait (champ absent), elle reste.
+// mais le rapport de revue la garde (état « retirée ») ; sans retrait (champ absent), elle reste en attente.
 test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus en attente, gardée au rapport de revue ; une proposition décidée ne se retire pas", async () => {
   const { tickets, host, cursor } = await inQa();
   host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
