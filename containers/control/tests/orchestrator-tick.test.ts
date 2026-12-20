@@ -952,7 +952,8 @@ test("no-object of a ticket cancelled meanwhile: the executor is released, not l
   host.noObject("a", "Already enforced.");
   host.executors.find((e) => e.name === "a")!.session = "working";
   await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
-  await turn({ tickets, host, cursor });
+  const r = await turn({ tickets, host, cursor });
+  assert.ok(r.problems.some((p) => p.code === "notice" && p.text.includes("event 1")), JSON.stringify(r.problems));
   assert.ok(host.calls.includes("release a"));
   assert.equal(host.executors.find((e) => e.name === "a")!.mission, null);
 });
