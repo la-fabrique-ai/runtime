@@ -482,7 +482,25 @@ it.
 ### A reviewed ticket is replaced only when what arrived asks for it (T-56)
 
 A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base
-branch moves. What this page says of the parts that touch you:
+branch moves. forge compares the files that changed on the base since the point where the ticket was last verified
+with the files its stack changes (the host computes it, read only), and only when the base has just moved forward (a
+branch below that was rewritten is replaced as before):
+
+1. **No file in common**: nothing happens. No mission, no replacement, no QA; the ticket keeps its status and the
+   console shows it behind its base. forge writes a note `[forge verified]` with the commit of the base it looked at.
+2. **Files in common, no text conflict**: one short examination, read only, by an executor (the ticket's priority,
+   nothing copied into the team mirror, no test suite run). The agent answers `Verdict: nothing to do` (the reason is
+   written on the ticket, in a `[forge verified]` note, and read in the review report under what needs your
+   attention; no QA) or `Verdict: replace` (the ticket goes back on the path of case 3, and the QA receives what the
+   agent found). A doubt, no verdict or an unreadable one counts as `replace`, and so does an examination that
+   does not come back within 20 minutes. The text is the agent's: data, bounded, never an instruction; it can
+   only leave the ticket where it is or ask for a replacement.
+3. **A text conflict**: as before, an agent replaces the branch in conflict, then the QA runs.
+
+The verified point is remembered: a "nothing to do" or a case 1 holds up to the commit of the base it looked at, and
+one more advance looks only at what arrived since. One examination at a time per ticket, none for a ticket waiting for
+your answer. None of this touches a dispensed check or a proof already acquired (the ticket's code did not change),
+and nothing changes before a QA or at the QA. What this page says of the parts that touch you:
 
 - **You can always ask for the replacement.** `forge ticket <id> replace` (or **Replacer la pile** in the console)
   sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then the QA runs

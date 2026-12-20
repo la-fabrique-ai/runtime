@@ -13,7 +13,7 @@
 import type { Comment } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
 // Le dossier safe-text de shared/ n'est pas copié dans le contrôle : le même filtre, ici.
-const printable = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+const printable = (text: string): string => text.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "");
 
 import { isVerifiedNote, REASON_HEAD, VERIFIED_MARK } from "../../../../shared/src/ticket/verified.ts";
 export { isVerifiedNote, nothingReasons, VERIFIED_MARK } from "../../../../shared/src/ticket/verified.ts";
