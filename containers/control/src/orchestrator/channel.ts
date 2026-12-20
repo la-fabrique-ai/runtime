@@ -1320,8 +1320,10 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // quand toutes les sous-tâches d'implémentation vivantes sont fusionnées, le
 // ticket est `done`.
 const PR_STATES_STATUSES = ["pr-review", "human-review", "qa", "dev"];
-async function prStates(d: ChannelDeps, id: string, raw: unknown, rawCommits: unknown): Promise<ChannelReply> {
+async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn: unknown): Promise<ChannelReply> {
   const { tickets } = d;
+  let raw: unknown = rawIn;
+  let rawCommits: unknown = rawCommitsIn;
   if (!Array.isArray(raw) || raw.length > STACK_MAX || !raw.every((x) => typeof x === "string")) {
     throw new ChannelError(`pr-states: merged must be a list of at most ${STACK_MAX} sub-task ids`);
   }
@@ -1333,6 +1335,24 @@ async function prStates(d: ChannelDeps, id: string, raw: unknown, rawCommits: un
     const s = subtasks.find((x) => x.id === sid);
     if (!s || s.kind !== "implementation" || s.pr === null) {
       throw new ChannelError(`pr-states: ${/^[A-Za-z0-9.-]{1,40}$/.test(sid) ? sid : "something"} is not an implementation sub-task of ${id} with a pull request`);
+    }
+  }
+  // Hors `pr-review`, la parole du poste ne suffit plus (T-72) : ce passage défait une mission, libère un exécuteur et
+  // peut finir le ticket sans QA. Chaque branche doit être dans le socle selon le dépôt de l'hôte ; celle qu'il ne
+  // trouve pas (le miroir pas encore rafraîchi, une panne) est laissée de côté, le passage suivant la reprend.
+  if (t.status !== "pr-review") {
+    const proven: string[] = [];
+    for (const sid of new Set(raw as string[])) {
+      const s = subtasks.find((x) => x.id === sid)!;
+      try {
+        if (d.host && (await branchInBase(d.host, t, s)).merged) proven.push(sid);
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+      }
+    }
+    raw = proven;
+    if (rawCommits !== undefined && typeof rawCommits === "object" && rawCommits !== null && !Array.isArray(rawCommits)) {
+      rawCommits = Object.fromEntries(Object.entries(rawCommits).filter(([k]) => proven.includes(k)));
     }
   }
   // Les commits de fusion (T-28), facultatifs : un objet { sous-tâche fusionnée: [oid] }, vérifié avant d'écrire.

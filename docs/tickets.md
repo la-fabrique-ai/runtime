@@ -903,6 +903,24 @@ case.
   request of a ticket, the sub-task above becomes the bottom, on the
   repository's base. When every pull request of the ticket is merged, it is
   `done`.
+- **A merge is recognised in any state of the ticket.** A ticket that left
+  `pr-review` (replaced in `dev`, sent back to `qa`, in `human-review`) is
+  still read by `forge sync`. Before replacing a branch that has a pull
+  request, the orchestrator asks the host's repository whether it is already in
+  its base (its tip is there, or replaying it gives nothing: a squash merge
+  too); such a branch is not sent to an agent, it is noted merged, the mission
+  replacing it is withdrawn and its executor released, and a ticket whose
+  sub-tasks are all merged is `done`, without passing the QA again. When
+  nothing reads the pull requests, `forge ticket <id> merged` is the same
+  gesture by hand: the host checks every branch in its repository, says what
+  it undoes, asks, and refuses naming the branch that is not in the base.
+  Outside `pr-review` the host does not take the machine's word for a merge
+  that `forge sync` reports: it acts only on the branches it finds in its own
+  repository's base, and the next pass retries the others.
+  A merged sub-task is never cancelled, it is marked merged. If the
+  replacement sent a half-delivered ticket (the bottom merged, a branch never
+  pushed) back to `dev` or `qa`, `forge ship` still delivers what is missing,
+  as long as what the review saw has not changed.
 - **The host learns that the base moved and which pull requests are merged**
   in one of three ways, your choice:
   - **a deploy key**, per repository, optional: the host refreshes that
@@ -943,7 +961,8 @@ case.
   `forge sync` refreshes the origin mirror of each repository without a
   deploy key (through your SSH agent, forwarded in a connection of its own: a
   hardware key asks for a touch per repository), reads with `gh` the state of the pull requests of every ticket
-  in `pr-review`, and tells the host which are merged. Without `gh`, or logged
+  that has any, whatever its state (`pr-review`, `human-review`, `qa`, `dev`), and tells the host which are merged,
+  each as soon as it is read. Without `gh`, or logged
   out, it refreshes the mirrors and says it read no pull request. `forge pilot`
   and `forge team sync` keep refreshing as before.
 

@@ -28,7 +28,7 @@ or the launcher.
 
 While the console it starts is open, the launcher runs `forge sync --watch 10s`
 in the background for each host that `forge hosts` lists: a pass every ten
-seconds, which reads the pull requests and tells the host which are merged. A
+seconds, which reads the pull requests of every ticket that has any (whatever its state) and tells the host which are merged. A
 pull request merged on GitHub then moves its ticket within about ten seconds,
 without a manual `forge sync`. The watch never forwards your SSH agent, so it
 does not fetch a repository without a deploy key (a repository with one is
