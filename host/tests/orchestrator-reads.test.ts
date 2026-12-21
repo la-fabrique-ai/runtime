@@ -169,3 +169,11 @@ test("a stale socket file with the orchestrator absent keeps the fallback", asyn
   // The fake has no control: the old path ran and failed on its own, not on the seal.
   await assert.rejects(readControl(fakeContext({ incus: FakeIncus.withRuntime() }), { op: "tickets" }), (e: RpcError) => /agent-control is not running/.test(e.message));
 });
+
+test("a failed incus list does not open the fallback", async () => {
+  ensureSocketDir();
+  staleSocket(pilotSocketPath());
+  const f = fakeContext({ rules: [{ match: "list -f json", code: 1, stderr: "boom" }, { match: "forge-team tickets", stdout: '{"tickets":[],"problems":[]}' }] });
+  assert.equal(await code(readControl(f, { op: "tickets" })), "control-unreachable");
+  assert.ok(!f.calls.some((c) => c.includes("exec")));
+});

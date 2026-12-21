@@ -1,7 +1,7 @@
 // Atteindre le contrôle depuis l'hôte, pour le protocole d'un écran : chaque échec
 // est une RpcError, son code dit ce qui s'est passé.
 import type { Context } from "../../../shared/src/system/context.ts";
-import { execAsAgentArgv, incus, listInstances } from "../services/incus/incus.ts";
+import { execAsAgentArgv, incus, listInstances, listInstancesOrFail } from "../services/incus/incus.ts";
 import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../services/project/provision.ts";
 import { PROVISIONING_KEY } from "../services/incus/containers.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
@@ -43,7 +43,14 @@ async function socketIf(path: () => string): Promise<string | null> {
 // donnerait à un processus de l'hôte qui ôte ou remplace un fichier de socket la voie qui contourne le canal.
 // Absent, ou en provisionnement (migration en cours) : le contrôle sert encore, le repli garde son rôle.
 async function requireNotSealed(ctx: Context): Promise<void> {
-  const o = (await listInstances(ctx)).find((i) => i.name === ORCHESTRATOR);
+  // Une liste en échec ne se lit jamais comme « pas scellé » : le repli resterait ouvert à qui fait échouer `incus list`.
+  let instances;
+  try {
+    instances = await listInstancesOrFail(ctx);
+  } catch (e) {
+    throw new RpcError("control-unreachable", e instanceof Error ? e.message : String(e));
+  }
+  const o = instances.find((i) => i.name === ORCHESTRATOR);
   if (o !== undefined && o.config[PROVISIONING_KEY] === undefined) {
     throw new RpcError("control-unreachable", `${ORCHESTRATOR}'s socket does not answer: forge team up, or converge again`);
   }
