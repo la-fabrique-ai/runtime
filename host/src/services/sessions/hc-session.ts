@@ -79,7 +79,7 @@ const execMaybeTimed = async (ctx: Context, argv: string[], timeoutMs: number | 
 
 export async function sessionInfo(
   ctx: Context, container: string, timeoutMs?: number,
-): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean; errored?: boolean }> {
+): Promise<{ state: SessionState; exitCode: unknown; liveAgent?: boolean; pid?: number; address?: string; timedOut?: boolean; errored?: boolean; bypass?: boolean }> {
   const r = await execMaybeTimed(ctx, hcArgv(container, ["get", SESSION]), timeoutMs);
   if (r.timedOut) return { state: "unknown", exitCode: null, timedOut: true };
   if (r.code !== 0) {
@@ -103,7 +103,9 @@ export async function sessionInfo(
     const address = typeof t.address === "string" && /^t[0-9a-z]{1,16}$/.test(t.address) ? t.address : undefined;
     // `error` : hc donne l'état de l'agent (statut structuré, jamais un texte de l'écran). Sur le fil du
     // Pilote il reste `unknown` (SESSION_STATES ne change pas) ; seul le statut des exécuteurs le dit (T-78).
-    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address, ...(state === "error" && { errored: true }) };
+    return { state: known ? state : "unknown", exitCode: null, liveAgent: true, pid, address, ...(state === "error" && { errored: true }),
+      // Le mode de la session, lu dans ses arguments : jamais pour décider, seulement pour dire ce qu'une reprise change.
+      ...(Array.isArray(t.argv) && (t.argv as unknown[]).some((a, i, all) => a === "--permission-mode" && all[i + 1] === "bypassPermissions") && { bypass: true }) };
   } catch {
     return { state: "unknown", exitCode: null };
   }

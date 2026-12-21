@@ -181,34 +181,74 @@ async function startFresh(sessionCtx: Context, bypassPermissions: boolean): Prom
   rmSync(staleMarker(), { force: true });
 }
 
-// La reprise au moment de `forge update` (T-31) : le Pilote repart sur une session neuve quand ses
-// consignes ont changé, jamais au milieu d'un tour. C'est un regard à cet instant, fait par la mise à jour
-// (converge), pas une surveillance : elle attend la fin d'un tour en cours, un délai court et borné, puis
-// ne coupe pas et le dit. Hors d'ici et du geste de l'humain (`--fresh`), le Pilote ne repart jamais seul.
-// Les lignes que forge voulait lui taper pendant le départ sont gardées, puis tapées une fois à la session neuve.
+// La reprise de la session du Pilote quand ses consignes ont changé (T-31, T-62). Elle ne coupe jamais un
+// tour, ni un échange avec l'humain (voir `inExchange`) : elle garde la session et le dit, la station lit
+// `pilotStale` (le marqueur) et laisse le geste à l'humain (`forge pilot --fresh`). Les lignes que forge voulait
+// lui taper pendant le départ sont gardées, puis tapées une fois à la session neuve.
+// `changed` : cette convergence vient de changer les consignes. Elle attend alors la fin d'un tour en cours (un
+// délai court et borné) et l'annonce. Sans `changed`, seul le marqueur d'une reprise gardée reste : un seul regard,
+// pas d'attente, et rien n'est annoncé tant que le départ n'a pas lieu.
 export const PILOT_UPDATE_WAIT_MS = 120_000;
 export const PILOT_UPDATE_POLL_MS = 5_000;
-export type UpdateOutcome = "started" | "restarted" | "kept" | "gone" | "current";
+// Un message de l'humain plus récent que cela fait de la session un échange en cours : une question posée, une
+// décision pas encore écrite. Au-delà, la conversation est tenue pour finie.
+export const EXCHANGE_IDLE_MS = 30 * 60_000;
+export type UpdateOutcome = "started" | "restarted" | "kept" | "talking" | "gone" | "current";
+
+// Faux quand rien ne prouve un échange. Vrai quand l'humain a écrit dans cette session depuis moins de
+// EXCHANGE_IDLE_MS, et aussi quand la transcription ne se lit pas : un doute garde la session. Seul un instant
+// traverse (le dernier message de l'humain), jamais un texte.
+async function inExchange(ctx: Context, pid: number | undefined, nowMs: number): Promise<boolean> {
+  if (!pid) return true;
+  try {
+    const reader = readFileSync(new URL("../../../../containers/control/src/pilot-transcript.ts", import.meta.url), "utf8");
+    const script = reader + "\nconst t = readPilotTranscript(Number(process.argv[1]));\n" +
+      "console.log(JSON.stringify({ current: t.current, human: t.messages.filter((m) => m.who === \"human\").map((m) => m.at).sort().pop() ?? null }));";
+    const r = await execAsAgentArgv(ctx, CONTROL, ["node", "--input-type=module-typescript", "-e", script, String(pid)], { timeoutMs: 7_000 });
+    if (r.code !== 0 || r.timedOut) return true;
+    const seen = JSON.parse(r.stdout) as { current?: unknown; human?: unknown };
+    // current:false = la session ne se relie pas au lanceur, ou a disparu pendant la lecture : la conversation
+    // n'a pas pu être lue, donc un doute, et un doute garde la session.
+    if (seen.current !== true) return true;
+    if (seen.human === null) return false;
+    const at = typeof seen.human === "string" ? Date.parse(seen.human) : NaN;
+    return !Number.isFinite(at) || nowMs - at < EXCHANGE_IDLE_MS;
+  } catch {
+    return true;
+  }
+}
+
 export async function restartPilotForUpdate(
-  ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number } = {},
+  ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number; changed?: boolean } = {},
 ): Promise<UpdateOutcome> {
   if ((await ensurePilot(ctx)) === "started") return "started";
   if (!pilotInstructionsStale()) return "current";
   const pollMs = opts.pollMs ?? PILOT_UPDATE_POLL_MS;
   const now = opts.now ?? Date.now;
-  ctx.out("The Pilot will restart: its instructions changed.");
+  const changed = opts.changed ?? true;
+  if (changed) ctx.out("The Pilot will restart: its instructions changed.");
+  let talking = false;
   // Un nombre de regards, pas une horloge : chaque regard est un `hc get` borné, et le délai reste court.
-  for (let looks = Math.max(1, Math.ceil((opts.waitMs ?? PILOT_UPDATE_WAIT_MS) / pollMs)); looks > 0; looks--) {
+  for (let looks = changed ? Math.max(1, Math.ceil((opts.waitMs ?? PILOT_UPDATE_WAIT_MS) / pollMs)) : 1; looks > 0; looks--) {
     const info = await sessionInfo(ctx, CONTROL, 7_000);
     // Absente ou illisible : rien à couper, mais rien à relancer ici non plus.
     if (pilotSessionAbsent(info.state)) return "gone";
     // L'état `idle` d'hc vient du programme (ses hooks), pas du Pilote, et se met à jour un instant après
     // une ligne tapée : une ligne toute récente ne laisse pas croire à un repos.
     const resting = (info.state === "idle" || info.state === "done") && !toldRecently(now());
-    if (resting && await restartAtRest(ctx, info)) return "restarted";
+    // Le repos ne dit pas que l'humain a fini : un Pilote qui attend une réponse est au repos.
+    talking = resting && await inExchange(ctx, info.pid, now());
+    if (resting && !talking) {
+      if (!changed) ctx.out("The Pilot will restart: its instructions changed.");
+      if (await restartAtRest(ctx, info)) {
+        // Le mode choisi par l'humain ne se garde pas : une reprise automatique remet `auto`, et le dit.
+        if (info.bypass) ctx.out("The Pilot was in bypass-permissions mode: the new session is in automatic mode. forge pilot --fresh --bypass-permissions starts it in the other again.");
+        return "restarted";
+      }
+    }
     if (looks > 1) await (ctx.sleep ? ctx.sleep(pollMs) : new Promise<void>((r) => setTimeout(r, pollMs)));
   }
-  return "kept";
+  return talking ? "talking" : "kept";
 }
 
 async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessionInfo>>): Promise<boolean> {
