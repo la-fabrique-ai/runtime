@@ -1558,7 +1558,7 @@ test("notebook-add: the Pilot writes one entry of the human's review and is told
   assert.deepEqual(reply, { ok: true });
   const [entry, ...rest] = notebook.list();
   assert.equal(rest.length, 0);
-  assert.equal(entry!.author, "human-review");
+  assert.equal(entry!.author, "pilot");
   assert.equal(entry!.ticket, "T-1");
   assert.equal(entry!.urgent, false);
   assert.equal(entry!.title, "Tidy the pager");

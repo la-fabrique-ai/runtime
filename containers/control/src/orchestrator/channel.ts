@@ -1871,7 +1871,7 @@ async function addToNotebook(d: ChannelDeps, id: string, req: Obj): Promise<Chan
   const files = req.files === undefined ? [] : req.files;
   if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) throw new ChannelError("notebook-add: files must be a list of paths");
   if (typeof req.kind !== "string" || typeof req.title !== "string" || typeof req.text !== "string") throw new ChannelError("notebook-add: kind, title and text must be texts");
-  const entry = entryFrom({ id: `hr-${randomUUID()}`, ticket: id, event: null, at: new Date().toISOString(), author: "human-review" },
+  const entry = entryFrom({ id: `hr-${randomUUID()}`, ticket: id, event: null, at: new Date().toISOString(), author: "pilot" },
     { kind: req.kind as NotebookKind, title: req.title, files, text: req.text, urgent: false });
   if (entry === null) throw new ChannelError(`notebook-add: kind is one of ${NOTEBOOK_KINDS.join(", ")}; the title is one line of at most ${OBSERVATION_TITLE_MAX} bytes; the text is at most ${OBSERVATION_TEXT_MAX} bytes; at most ${OBSERVATION_FILES_MAX} files of at most ${OBSERVATION_FILE_MAX} bytes`);
   d.notebook.add(entry);

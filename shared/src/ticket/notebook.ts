@@ -10,9 +10,9 @@ import { isTicketId } from "./model.ts";
 import { NOTEBOOK_KINDS, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, type NotebookKind, type QaObservation } from "../container-api/missions.ts";
 
 export type { NotebookKind };
-// Qui a déposé : la QA d'un ticket, la revue de l'humain (par le Pilote), ou une proposition de suite en attente
-// à la mise à jour qui a introduit le carnet.
-export const NOTEBOOK_AUTHORS = ["qa", "human-review", "follow-up"] as const;
+// Qui a déposé : la QA d'un ticket, le Pilote (d'après la revue de l'humain), ou une proposition de suite en attente
+// à la mise à jour qui a introduit le carnet. `human-review` fut l'ancienne valeur de `pilot` : elle se lit encore.
+export const NOTEBOOK_AUTHORS = ["qa", "pilot", "follow-up"] as const;
 export type NotebookAuthor = (typeof NOTEBOOK_AUTHORS)[number];
 
 export type NotebookEntry = {
@@ -68,8 +68,9 @@ export function parseEntry(v: unknown): NotebookEntry | null {
   if (typeof o.id !== "string" || typeof o.ticket !== "string" || typeof o.at !== "string" || typeof o.title !== "string" || typeof o.text !== "string") return null;
   if (!(o.event === null || typeof o.event === "string") || typeof o.urgent !== "boolean") return null;
   if (!Array.isArray(o.files) || !o.files.every((f) => typeof f === "string")) return null;
-  if (!(NOTEBOOK_AUTHORS as readonly string[]).includes(o.author as string)) return null;
-  return entryFrom({ id: o.id, ticket: o.ticket, event: o.event as string | null, at: o.at, author: o.author as NotebookAuthor },
+  const author = o.author === "human-review" ? "pilot" : o.author;
+  if (!(NOTEBOOK_AUTHORS as readonly string[]).includes(author as string)) return null;
+  return entryFrom({ id: o.id, ticket: o.ticket, event: o.event as string | null, at: o.at, author: author as NotebookAuthor },
     { kind: o.kind as NotebookKind, title: o.title, files: o.files as string[], text: o.text, urgent: o.urgent });
 }
 
