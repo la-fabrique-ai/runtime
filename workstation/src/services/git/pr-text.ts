@@ -67,7 +67,9 @@ export function prTextProblems(t: PrText): string[] {
   if (isEmptyTitle(t.title)) out.push("the title is empty");
   if (prLength(t.title) > PR_TITLE_MAX) out.push(`the title is longer than ${PR_TITLE_MAX} characters`);
   if (t.title.includes("\n")) out.push("the title is on more than one line");
-  if (prLength(t.body) > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
+  // The bound is the agent's: a text that already carries the author line is measured without it.
+  const own = t.body.trimEnd().split("\n").at(-1) === AUTHOR_LINE ? t.body.trimEnd().slice(0, -AUTHOR_LINE.length).trimEnd() : t.body;
+  if (prLength(own) > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
   const text = `${t.title}\n${t.body}`;
   const views = [text, displayed(text)];

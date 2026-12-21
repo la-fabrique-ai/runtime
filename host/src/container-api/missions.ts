@@ -48,7 +48,7 @@ import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { queueNotice } from "../services/sessions/pilot-queue.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
-import { cleanPrText, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
+import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
@@ -776,6 +776,11 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
     if (clean.body === "") throw new ForgeError(`done: ${where}.body must be a non-empty string: ${fix}`);
     if (prLength(clean.body) > PR_BODY_MAX) throw new ForgeError(`done: ${where}.body is longer than ${PR_BODY_MAX} characters`);
     checkText(clean.body, PR_BODY_MAX * 4, `${where}.body`, secrets);
+    // A word the shell ate (an unquoted heredoc turns `word` into nothing): refused with the reason, so the QA rewrites the file without redoing its work.
+    for (const [field, text] of [["title", clean.title], ["body", clean.body]] as const) {
+      const sign = eatenWordSign(text);
+      if (sign !== null) throw new ForgeError(`done: ${where}.${field} has ${sign}: a shell probably ate the words between backticks; write the file with the file-writing tool or a quoted heredoc (<<'EOF'), then give it again`);
+    }
     return { subtask, title: clean.title, body: clean.body };
   });
 }

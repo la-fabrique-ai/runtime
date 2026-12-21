@@ -1394,6 +1394,22 @@ test("a QA done withdrawing the follow-up (followUp: null) reaches the orchestra
   await withHost(async (host) => assert.equal(((await host.events(0)).events[0] as { qa?: { followUp?: unknown } }).qa?.followUp, null));
 });
 
+// T-85 (règle 6, un bug arrivé : #601 à #603 sont parties avec chaque mot entre accents graves mangé par le shell).
+test("a QA report refuses a pull request text a shell ate words from, and accepts the right text of the same stack", () => {
+  const ran = ["npm start, then the page"];
+  const ok = (body: string) => () => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran, review: REVIEW, prs: [{ subtask: "T-1.1", title: "feat: x", body }] }, "T-1", []);
+  // #602 as published, and an item and a sentence the same way.
+  assert.throws(ok("Needs your attention\n\nCritical files touched: , , , : human review"), /qa\.prs\[0\]\.body has a hole.*quoted heredoc/);
+  assert.throws(ok("Fixes an  session that never ends"), /qa\.prs\[0\]\.body has a hole/);
+  assert.throws(ok("Files:\n- \n- a.ts"), /empty list item/);
+  // A long run of commas costs its length, not its square.
+  const t0 = Date.now();
+  assert.throws(ok(",".repeat(19_000) + "x"), /a hole/);
+  assert.ok(Date.now() - t0 < 2000);
+  const right = "Critical files touched: `a.ts`, `b.ts`, `c.ts` : human review\n\n- an `error` session ends\n\n```\nx  =  1\n```\n\n1.  one";
+  assert.equal(ok(right)().prs?.[0]?.body, right);
+});
+
 // T-49 (règles 1 et 3 : un texte écrit par un agent part sous le nom de l'humain) : ce que l'hôte
 // vérifie des textes de pull request d'une QA ; la pile à couvrir, l'orchestrateur la vérifie.
 test("a QA report's pull request texts: an ok carries them, once per sub-task of its ticket, one-line title, bounded, no secret; a ko writes none", () => {
