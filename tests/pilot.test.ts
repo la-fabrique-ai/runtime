@@ -1008,6 +1008,12 @@ test("update: a Pilot at rest that the human spoke to a moment ago keeps its ses
   const unreadable = setup([state("idle"), { match: "human: t.messages", code: 1 }]);
   assert.equal(await restartPilotForUpdate(unreadable, fast), "talking");
   assert.deepEqual(runs(unreadable), []);
+
+  // A reader that runs but cannot tie the session to the launcher (current:false) is the same doubt.
+  markPilotInstructionsStale();
+  const untied = setup([state("idle"), { match: "human: t.messages", stdout: JSON.stringify({ current: false, human: null }) }]);
+  assert.equal(await restartPilotForUpdate(untied, fast), "talking");
+  assert.deepEqual(runs(untied), []);
 }));
 
 test("update: a convergence that changed nothing looks once, does not wait, and announces nothing it does not do", withProject(async () => {

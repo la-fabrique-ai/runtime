@@ -207,7 +207,9 @@ async function inExchange(ctx: Context, pid: number | undefined, nowMs: number):
     const r = await execAsAgentArgv(ctx, CONTROL, ["node", "--input-type=module-typescript", "-e", script, String(pid)], { timeoutMs: 7_000 });
     if (r.code !== 0 || r.timedOut) return true;
     const seen = JSON.parse(r.stdout) as { current?: unknown; human?: unknown };
-    if (seen.current !== true) return false;
+    // current:false = la session ne se relie pas au lanceur, ou a disparu pendant la lecture : la conversation
+    // n'a pas pu être lue, donc un doute, et un doute garde la session.
+    if (seen.current !== true) return true;
     if (seen.human === null) return false;
     const at = typeof seen.human === "string" ? Date.parse(seen.human) : NaN;
     return !Number.isFinite(at) || nowMs - at < EXCHANGE_IDLE_MS;
