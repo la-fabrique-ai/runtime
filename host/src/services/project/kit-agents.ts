@@ -92,6 +92,12 @@ export function unheldWishes(tool: KitTool, a: AgentSource): Bound[] {
 // Le chemin du fichier d'un sous-agent chez l'outil, sous le dossier de ses sous-agents.
 export const agentFileName = (tool: KitTool, name: string): string => (tool === "codex" ? `${name}.toml` : `${name}.md`);
 
+// La ligne qui marque, dans le fichier d'un sous-agent « petit », où va son modèle : forge-agent
+// (containers/common/forge-agent) la retrouve au départ de chaque session et écrit juste après elle le
+// petit modèle du profil (ou rien : le modèle de la session). Le fichier posé au converge porte la valeur
+// par défaut (haiku sous Claude Code, rien ailleurs) ; un réglage change vaut donc sans converge.
+export const SMALL_MODEL_MARK = "# forge:small-model";
+
 const CLAUDE_READ = ["Read", "Grep", "Glob"];
 const CLAUDE_WRITE = ["Edit", "Write", "NotebookEdit"];
 
@@ -103,14 +109,16 @@ export function renderAgent(tool: KitTool, a: AgentSource): string | null {
     // Le petit modèle de Claude Code, sans réglage, est haiku (la taille « session » : pas de champ model).
     const tools = [...CLAUDE_READ, ...(a.shell ? ["Bash"] : []), ...(a.write ? CLAUDE_WRITE : [])];
     return ["---", `name: ${a.name}`, `description: ${description}`, `tools: ${tools.join(", ")}`,
-      ...(a.size === "small" ? ["model: haiku"] : []), "---", a.body].join("\n");
+      ...(a.size === "small" ? [SMALL_MODEL_MARK, "model: haiku"] : []), "---", a.body].join("\n");
   }
   if (tool === "opencode") {
     const permission = [...(a.shell ? [] : ["  bash: deny"]), ...(a.write ? [] : ["  edit: deny"])];
-    return ["---", `description: ${description}`, "mode: subagent", ...(permission.length > 0 ? ["permission:", ...permission] : []), "---", a.body].join("\n");
+    return ["---", `description: ${description}`, "mode: subagent", ...(permission.length > 0 ? ["permission:", ...permission] : []),
+      ...(a.size === "small" ? [SMALL_MODEL_MARK] : []), "---", a.body].join("\n");
   }
   // Codex : un rôle TOML. developer_instructions est le texte ; le shell est retiré par la
   // fonction de Codex quand la source le refuse.
   return [`name = ${JSON.stringify(a.name)}`, `description = ${description}`, `developer_instructions = ${JSON.stringify(a.body.trim())}`,
+    ...(a.size === "small" ? [SMALL_MODEL_MARK] : []),
     ...(a.shell ? [] : ["", "[features]", "shell_tool = false"]), ""].join("\n");
 }

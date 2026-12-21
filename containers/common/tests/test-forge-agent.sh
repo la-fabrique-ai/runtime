@@ -8,6 +8,8 @@ LAUNCHER="$PWD/forge-agent"
 
 TMP=$(mktemp -d)
 trap 'rm -r "$TMP"' EXIT
+# Le lanceur écrit le petit modèle dans les sous-agents de ce dossier, jamais ceux du vrai home.
+export FORGE_HOME_DIR="$TMP/home"
 mkdir "$TMP/bin"
 # Un faux claude : montre ce qu'il a reçu, sort en 7.
 cat > "$TMP/bin/claude" <<'FAKE'

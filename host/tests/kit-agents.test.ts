@@ -43,7 +43,7 @@ test("the three renderings carry the same description and text, in the form each
 test("under Claude Code a small sub-agent is on haiku and a session one has no model", () => {
   assert.match(renderAgent("claude", source({ size: "small" }))!, /^model: haiku$/m);
   assert.doesNotMatch(renderAgent("claude", source({ size: "session" }))!, /^model:/m);
-  for (const t of ["opencode", "codex"] as const) assert.doesNotMatch(renderAgent(t, source({ size: "small" }))!, /model/);
+  for (const t of ["opencode", "codex"] as const) assert.doesNotMatch(renderAgent(t, source({ size: "small" }))!, /^model/m);
 });
 
 // Règle 1 : une borne exigée que l'outil ne tient pas = pas de sous-agent ; souhaitée = posé.

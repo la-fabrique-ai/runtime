@@ -45,7 +45,9 @@ export type Effort = (typeof EFFORTS)[number];
 export const EFFORTS_OF: Record<AgentKind, readonly Effort[]> = { claude: EFFORTS, codex: ["low", "medium", "high", "xhigh"], opencode: EFFORTS };
 
 // `model` null : le modèle par défaut de l'outil ; `effort` null : le sien aussi.
-export type AgentProfile = { agent: AgentKind; model: string | null; effort: Effort | null };
+// `smallModel` : le nom du petit modèle des sous-agents du kit dont la source dit « petit » (T-121) ; absent ou null :
+// haiku sous Claude Code, le modèle de la session sous OpenCode et Codex. Optionnel : un fichier d'avant ne l'a pas.
+export type AgentProfile = { agent: AgentKind; model: string | null; effort: Effort | null; smallModel?: string | null };
 export type AgentSettings = {
   version: 1;
   roles: Record<Role, AgentProfile>;

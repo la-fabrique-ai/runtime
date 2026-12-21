@@ -75,7 +75,7 @@ type LaptopOptions = {
   // forge call.
   by?: string; paramsFile?: string;
 };
-type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; appId?: string; branch?: string };
+type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; smallModel?: string; appId?: string; branch?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The commands that reach a forge host: the shared connection is opened first, once, without the
@@ -139,7 +139,7 @@ async function dispatch(
       return cmdConsole(ctx);
     case "connect": return cmdConnect(ctx, positionals.slice(1), { host: laptop.host });
     case "add": return cmdAdd(ctx, positionals.slice(1), { host: laptop.host });
-    case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: args.json, model: args.model, effort: args.effort });
+    case "agents": return cmdAgents(ctx, positionals.slice(1), { host: laptop.host, json: args.json, model: args.model, effort: args.effort, smallModel: args.smallModel });
     case "briefs": return cmdBriefs(ctx, positionals.slice(1), { host: laptop.host, name: laptop.name, json: args.json, brief: laptop.brief, force });
     case "tickets": return cmdTickets(ctx, positionals.slice(1), { host: laptop.host, json: args.json, watch: laptop.watch });
     case "ticket": {
@@ -232,7 +232,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
       agent: { type: "string" },
       by: { type: "string" },
-      model: { type: "string" }, effort: { type: "string" },
+      model: { type: "string" }, effort: { type: "string" }, "small-model": { type: "string" },
       "app-id": { type: "string" }, branch: { type: "string" },
       "params-file": { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -268,8 +268,8 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.remote !== undefined && cmd !== "install") {
     throw new ForgeError("--remote only goes with install: forge install --remote <address>");
   }
-  if ((values.model !== undefined || values.effort !== undefined) && cmd !== "agents") {
-    throw new ForgeError("--model and --effort only go with agents set: forge agents set dev codex --model <name> --effort high");
+  if ((values.model !== undefined || values.effort !== undefined || values["small-model"] !== undefined) && cmd !== "agents") {
+    throw new ForgeError("--model, --effort and --small-model only go with agents set: forge agents set dev codex --model <name> --effort high");
   }
   if (values.host !== undefined && !["install", "update", "remove", "init", "start", "connect", "add", "agents", "project", "fetch", "ship", "review", "comments", "briefs", "tickets", "ticket", "sync", "team", "pilot", "preview", "call", "connection"].includes(cmd)) {
     throw new ForgeError("--host only goes with forge alone (the loop), install, update, remove, init, project, fetch, preview, ship, comments, briefs, tickets, ticket, sync, team and pilot: forge install --host <name>, " +
@@ -319,7 +319,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     by: values.by, paramsFile: values["params-file"],
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
-    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, appId: values["app-id"], branch: values.branch },
+    { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, smallModel: values["small-model"], appId: values["app-id"], branch: values.branch },
     { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 
