@@ -4,7 +4,7 @@
 // the wrong one.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
-import { prTextProblems, type PrText } from "./pr-text.ts";
+import { prTextProblems, withAuthorLine, type PrText } from "./pr-text.ts";
 
 // What a pull request says of its ticket: the sub-task's place in the stack,
 // and its text (from the ticket base) as a title when the branch has several
@@ -118,9 +118,10 @@ export async function ensurePr(
   if (open) return { url: open, created: false };
 
   if (proposed === undefined) throw new ForgeError(`no text was shown for ${branch}'s pull request: no PR opened`);
-  const problems = prTextProblems(proposed, ownerRepo);
+  const problems = prTextProblems(proposed);
   if (problems.length > 0) throw new ForgeError(`the text of ${branch}'s pull request is refused (${problems[0]}): no PR opened`);
-  const { title, body } = proposed;
+  // The author line closes every text forge publishes (once: a text that carries it is not doubled).
+  const { title, body } = withAuthorLine(proposed);
   // No --fill: gh would derive its defaults from a LOCAL branch, which
   // the developer's clone does not have (only origin/<branch>).
   const r = await ctx.exec([
@@ -147,9 +148,10 @@ export async function openPrText(ctx: Context, root: string, ownerRepo: string, 
 
 // Replaces the title and body of an open pull request, once the human said yes.
 export async function replacePrText(ctx: Context, root: string, ownerRepo: string, url: string, text: PrText): Promise<void> {
-  const problems = prTextProblems(text, ownerRepo);
+  const problems = prTextProblems(text);
   if (problems.length > 0) throw new ForgeError(`the text of ${url} is refused (${problems[0]}): the pull request keeps its text`);
-  const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", text.title, "--body", text.body], { cwd: root });
+  const { title, body } = withAuthorLine(text);
+  const r = await ctx.exec(["gh", "pr", "edit", url, "--repo", ownerRepo, "--title", title, "--body", body], { cwd: root });
   if (r.code !== 0) throw new ForgeError(`gh pr edit failed: ${r.stderr.trim() || `exit code ${r.code}`}`);
 }
 

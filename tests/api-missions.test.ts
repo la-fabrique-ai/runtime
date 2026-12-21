@@ -1440,13 +1440,13 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
     for (const [n, ok] of [[20_000, true], [20_001, false]] as const) {
       const body = unit.repeat(n);
       const host = (() => { try { send("feat: x", body)(); return true; } catch { return false; } })();
-      const ship = prTextProblems(cleanPrText({ title: "feat: x", body }), "o/r").length === 0;
+      const ship = prTextProblems(cleanPrText({ title: "feat: x", body })).length === 0;
       assert.deepEqual([host, ship], [ok, ok], `${unit} x ${n}`);
     }
     for (const [n, ok] of [[200, true], [201, false]] as const) {
       const title = (unit === "x" ? "x" : "\u{10400}").repeat(n); // a letter: a title of symbols only says nothing
       const host = (() => { try { send(title, "b")(); return true; } catch { return false; } })();
-      const ship = prTextProblems(cleanPrText({ title, body: "b" }), "o/r").length === 0;
+      const ship = prTextProblems(cleanPrText({ title, body: "b" })).length === 0;
       assert.deepEqual([host, ship], [ok, ok], `title ${unit} x ${n}`);
     }
   }

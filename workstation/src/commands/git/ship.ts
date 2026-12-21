@@ -14,7 +14,7 @@ import { fetchAgents, ticketClone } from "./fetch.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
-import { cleanPrText, decodeBasicEntities, neutralizePrText } from "../../services/git/pr-text.ts";
+import { cleanPrText, withAuthorLine } from "../../services/git/pr-text.ts";
 import { confirmTexts, type TextItem } from "./ship-texts.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
@@ -167,7 +167,7 @@ export async function cmdShip(
   }
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
-  const texts = await confirmTexts(ctx, ownerRepo, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
+  const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
   // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
   for (const [i, { plan }] of steps.entries()) {
     if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {
@@ -351,8 +351,7 @@ async function textItems(
 ): Promise<TextItem[]> {
   const items: TextItem[] = [];
   for (const [i, step] of steps.entries()) {
-    const found = t.proposals.find((p) => p.subtask === step.subtask.id);
-    const proposal = found && decodeBasicEntities(found);
+    const proposal = t.proposals.find((p) => p.subtask === step.subtask.id);
     const { plan } = step;
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
@@ -362,8 +361,8 @@ async function textItems(
       // Without a proposal an open pull request keeps the text GitHub has.
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
-      // What GitHub holds is the neutralized text that was published: the proposal is compared as it would be published.
-      const a = cleanPrText(text), b = neutralizePrText(cleanPrText(proposal)).text;
+      // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
+      const a = cleanPrText(text), b = withAuthorLine(cleanPrText(proposal));
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);

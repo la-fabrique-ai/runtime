@@ -252,5 +252,18 @@ is said in the report.
   machine the rules do not change. Not covered: the marker is no defence
   against root in a VM executor, where the agent already has passwordless
   `sudo` (the VM is the isolation).
+- The text of a pull request is published as the human saw it (T-85,
+  decision of the maintainer). `forge ship` no longer neutralizes it and no
+  longer refuses a mention (`@login`), a reference to another repository, raw
+  HTML, a link or a backslash: an agent can therefore make GitHub notify
+  someone or point at another repository under the human's name. What bounds
+  it: the human reads every text before it is published and can edit it or
+  stop (principle 10), everyone knows agents wrote it (forge ends every pull
+  request with `Written by the Runtime agent team.`), and what stays refused is
+  what cannot be taken back: a secret of the eight recognized shapes, invisible
+  and control characters (removed), a title or body out of bounds. The
+  neutralization refused legitimate texts and cost more than it protected.
+  The contributor relay publishes under another account's name and keeps its
+  own neutralization of mentions.
 
 The full list is in [the security model](executors.md#security-model).
