@@ -657,7 +657,9 @@ test("with an adapter, the orchestrator gets its executable and credential, forg
   const cred = file("/var/lib/forge-orch/adapter/credential")!;
   assert.deepEqual([exe.uid, exe.gid, exe.mode, exe.content], ["1002", "1002", "700", "#!/bin/sh\necho '{}'\n"]);
   assert.deepEqual([cred.uid, cred.gid, cred.mode], ["1002", "1002", "600"]);
-  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch/adapter")), flat(ctx).join("\n"));
+  // T-114: root creates the home only; the adapter's folder is made by forge-orch's own write (a root `install -d` follows a planted link).
+  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch")), flat(ctx).join("\n"));
+  assert.ok(!flat(ctx).some((c) => /-- install -d .*\/var\/lib\/forge-orch\/(adapter|studio)/.test(c)), flat(ctx).join("\n"));
   const exec = file(UNIT)!.content.split("\n").find((l) => l.startsWith("ExecStart="))!;
   assert.ok(exec.includes(" --adapter /var/lib/forge-orch/adapter/adapter --adapter-credential /var/lib/forge-orch/adapter/credential "), exec);
   assert.ok(!exec.includes("--base"), exec);
@@ -896,7 +898,7 @@ test("Studio installs a private origin-bound credential only in the orchestrator
   assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
   assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-1) === "600");
   const calls = flat(ctx);
-  assert.ok(calls.some(c => c.endsWith(`-m 0700 ${studioDir}`)));
+  assert.ok(!calls.some(c => /-- install -d .*studio/.test(c)), "root creates no folder in forge-orch's home beyond the home itself (T-114)");
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
   const unit = fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content;
   assert.ok(unit.includes("--base ") && unit.includes("--studio "));
