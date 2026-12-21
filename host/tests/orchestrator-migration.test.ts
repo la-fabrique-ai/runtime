@@ -326,3 +326,82 @@ test("migration: a state kept inside the control, with no host folder mounted, r
   assert.equal(instance(fake, ORCHESTRATOR), undefined);
   assert.ok(!flat(ctx).some((c) => c.endsWith(`${ON_CONTROL}systemctl stop forge-orchestrator`)), "the old service is left running");
 });
+
+// (a) A plain Error (a raw fs call) after the old service stopped is not a crash: the migration is undone like any failure.
+test("migration: a plain error reading the base after the old service stopped undoes the migration: the old service runs again", async () => {
+  const { fake, ctx } = legacyHost();
+  const before = { devices: structuredClone(instance(fake, CONTROL)!.devices), base: baseState() };
+  const breaking = {
+    ...ctx, exec: async (argv: string[], o?: Parameters<typeof ctx.exec>[1]) => {
+      const r = await ctx.exec(argv, o);
+      // The base folder turns into a file as the old service stops: readdirSync throws ENOTDIR (not a ForgeError).
+      if (argv.join(" ").endsWith("systemctl stop forge-orchestrator")) {
+        rmSync(BASE(), { recursive: true });
+        writeFileSync(BASE(), "not a folder");
+      }
+      return r;
+    },
+  };
+  const result = await migrateOrchestrator(breaking, cfg());
+  assert.equal(result.status, "rolled-back");
+  assert.equal((result as { step: string }).step, "stop-old");
+  assert.equal(instance(fake, ORCHESTRATOR), undefined);
+  assert.deepEqual(instance(fake, CONTROL)!.devices, before.devices);
+  const calls = flat(ctx);
+  assert.ok(calls.findLastIndex((c) => c.endsWith(`${ON_CONTROL}systemctl start forge-orchestrator`)) > calls.findIndex((c) => c.endsWith(`${ON_CONTROL}systemctl stop forge-orchestrator`)), calls.join("\n"));
+});
+
+// (b) The cleanup of the old orchestrator fails after the migration: the Pilot still gets its channel.
+test("migration: a cleanup that fails after the migration leaves the Pilot its channel at the same converge", async () => {
+  const { fake, ctx } = legacyHost([{ match: REMOVE_OLD, code: 1, stderr: "busy" }]);
+  const { convergeControl } = await import("../src/services/project/provision.ts");
+  assert.equal(await convergeOrchestrator(ctx, cfg()), "migrated");
+  assert.ok(instance(fake, CONTROL)!.devices["forge-api"], "the leftover stays");
+  await convergeControl(ctx, cfg(), { name: CONTROL } as never);
+  assert.ok(instance(fake, CONTROL)!.devices["orch-channel"], "the Pilot has its relay");
+});
+
+// (c) A migration record written by something else is not replayed.
+const recordOf = (mutate: (devices: Record<string, Record<string, string>>) => void) => {
+  const legacy = LEGACY_DEVICES();
+  const devices: Record<string, Record<string, string>> = { tickets: legacy.tickets, "orch-state": legacy["orch-state"], "briefs-orch": legacy["briefs-orch"] };
+  mutate(devices);
+  return JSON.stringify({ devices, wasActive: true });
+};
+for (const [what, mutate] of [
+  ["a device outside the moved ones", (d: Record<string, Record<string, string>>) => { d.workspace = { type: "disk", source: "/", path: "/host" }; }],
+  ["a type other than disk", (d: Record<string, Record<string, string>>) => { d.tickets.type = "nic"; }],
+  ["an unexpected source", (d: Record<string, Record<string, string>>) => { d.tickets.source = "/etc"; }],
+  ["an unexpected key", (d: Record<string, Record<string, string>>) => { d["orch-state"]["raw.mount.options"] = "x"; }],
+] as const) {
+  test(`migration: a record with ${what} is not replayed`, async () => {
+    const { fake, ctx } = legacyHost();
+    fake.addInstance("agent-forge", ORCHESTRATOR, {
+      status: "Running", profiles: ["agent-forge"],
+      config: { "user.forge.role": "orchestrator", "user.forge.provisioning": ORCHESTRATOR, [MIGRATION_KEY]: recordOf(mutate) },
+      devices: {},
+    });
+    await assert.rejects(convergeOrchestrator(ctx, cfg()), /invalid migration record/);
+    assert.ok(!flat(ctx).some((c) => c.includes("config device add agent-control")), flat(ctx).join("\n"));
+    assert.ok(instance(fake, ORCHESTRATOR), "nothing was deleted either");
+  });
+}
+
+// (d) A socket path too long is refused before anything is created or stopped.
+test("migration: a socket path over 107 bytes is refused before the container is created and the old service stopped", async () => {
+  const { fake, ctx } = legacyHost();
+  process.env.XDG_DATA_HOME = join(home, "x".repeat(110));
+  const result = await migrateOrchestrator(ctx, cfg());
+  assert.equal(result.status, "rolled-back");
+  assert.equal((result as { step: string }).step, "check");
+  assert.equal(instance(fake, ORCHESTRATOR), undefined);
+  assert.ok(!flat(ctx).some((c) => c.includes(" launch ") || c.includes("systemctl stop")), flat(ctx).join("\n"));
+});
+
+test("a fresh install with a socket path over 107 bytes leaves no container of the orchestrator", async () => {
+  const { fake, ctx } = legacyHost([], { workspace: LEGACY_DEVICES().workspace });
+  process.env.XDG_DATA_HOME = join(home, "x".repeat(110));
+  await assert.rejects(convergeOrchestrator(ctx, cfg()), /longer than 107 bytes/);
+  assert.equal(instance(fake, ORCHESTRATOR), undefined);
+  assert.ok(!flat(ctx).some((c) => c.includes(" launch ")), flat(ctx).join("\n"));
+});
