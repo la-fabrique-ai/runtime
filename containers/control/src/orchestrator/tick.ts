@@ -1568,6 +1568,8 @@ export const convertPendingProposals = (tickets: Connector, notebook: Notebook, 
         ids.push(id);
         if (notebook.add(entry)) written++;
       }
+      // Aucun point n'est une entrée écrivable (hors bornes) : la proposition reste en attente, lisible, au lieu d'être fermée sans trace.
+      if (ids.length === 0 && f.points.length > 0) continue;
       await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: convertedText(f.comment, ids) });
     }
     return written;
