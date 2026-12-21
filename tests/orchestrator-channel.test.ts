@@ -1880,6 +1880,49 @@ test("shipped on a ticket the replacement sent back to qa: shipped when the revi
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
 });
 
+// T-95 : un replacement réécrit les sommets sans changer le contenu (le programme de l'hôte) ; un agent qui résout un conflit,
+// lui, peut le changer sans que rien d'autre ne le dise : ce qu'il a fait depuis le verdict ne passe pas pour « inchangé ».
+test("shipped on a ticket in qa: a branch an agent replaced since the review is refused", async () => {
+  const { d, tickets } = await reviewed();
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null,
+    text: verdictText(1, { verdict: "ok", defects: [], ran: [] }, "to human review", 2) });
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  await new Promise((r) => setTimeout(r, 5));
+  const note = (text: string) => tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: "T-1.2", text });
+  // An agent resolving a conflict may change the content: the note, then the mission it started.
+  await note("[forge rebase] agent/T-1.2 goes to an agent: conflict, on origin/main, then QA again.");
+  refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", /changed since the review: T-1\.2 was sent to an agent/);
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.pr), [null, null]);
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
+});
+
+test("shipped on a ticket in qa: a branch the program replayed since the review (its tip changed, not its content) is shipped", async () => {
+  const { d, tickets } = await reviewed();
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null,
+    text: verdictText(1, { verdict: "ok", defects: [], ran: [] }, "to human review", 2) });
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  await new Promise((r) => setTimeout(r, 5));
+  await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: "T-1.2",
+    text: "[forge replay] agent/T-1.2 replayed by the program on origin/main (1 commit, aaaaaaaaaaaa to bbbbbbbbbbbb), without an agent, then QA again." });
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
+});
+
+test("shipped on a ticket in qa: a rebase mission started since the review is refused, and a verdict after it holds again", async () => {
+  const { d, tickets } = await reviewed();
+  const ok = () => tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", subtask: null,
+    text: verdictText(1, { verdict: "ok", defects: [], ran: [] }, "to human review", 2) });
+  await ok();
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  await new Promise((r) => setTimeout(r, 5));
+  await tickets.openRun({ ticket: "T-1", subtask: "T-1.2", executor: "a", kind: "rebase" });
+  refusal(await human(d, { op: "shipped", id: "T-1", prs: PRS }), "refused", /changed since the review: T-1\.2 was worked on by an agent/);
+  // A new review (the QA ran again on the replaced stack) is what the human then sees: it holds.
+  await new Promise((r) => setTimeout(r, 5));
+  await ok();
+  assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
+});
+
 test("shipped on a ticket in qa that no review ever passed is refused", async () => {
   const { d, tickets } = await reviewed();
   await tickets.setTicketStatus({ id: "T-1", status: "qa" });

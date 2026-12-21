@@ -12,7 +12,7 @@
 // le même passage en qa (un statut qui a échoué), l'évènement reprend l'issue
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
-import { isCommentId, isSubtaskId, type Comment, type Ticket } from "./model.ts";
+import { isCommentId, isSubtaskId, type Comment, type Run, type Ticket } from "./model.ts";
 import { allDefects, type QaReport } from "../container-api/missions.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
@@ -158,12 +158,17 @@ export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {
 
 // Ce que la revue a vu et que forge ship relit (T-72) : un ticket que le replacement a renvoyé en `dev` ou en `qa`
 // porte encore le contenu de son dernier verdict ok. `unchanged` : ce verdict est un ok qui a envoyé le ticket à la
-// revue, aucune sous-tâche n'est en cours, et le nombre de sous-tâches finies est celui que le verdict a noté (un
-// correctif ou une sous-tâche finis depuis le changeraient). Un replacement refait les commits sans changer ce
-// qu'ils font : il ne change pas ce compte. `changed` : ce qui a bougé, nommé. Un verdict sans ce nombre, ou aucun
-// verdict ok : rien n'est tenu pour vu. Un ticket qui n'est pas en `dev` ou `qa` n'est pas concerné : `unchanged` y est faux.
+// revue, aucune sous-tâche n'est en cours, le nombre de sous-tâches finies est celui que le verdict a noté (un
+// correctif ou une sous-tâche finis depuis le changeraient), et aucun agent n'a touché une branche depuis (T-95).
+// Le contenu se lit à ce qui s'est passé après le verdict, jamais aux sommets : le replacement d'un ticket à moitié
+// livré réécrit toujours les sommets, et c'est justement le cas que cette règle laisse livrer. Un replacement par le
+// programme de l'hôte rejoue les commits sans conflit, sans changer ce qu'ils font : il ne change rien ici. Un agent
+// (une résolution de conflit, une mission de rebase ou de développement lancée depuis) peut changer le contenu sans que
+// rien d'autre ne le dise : `[forge rebase]` après le verdict, ou une mission dev/rebase démarrée après lui, le
+// change. `changed` : ce qui a bougé, nommé. Un verdict sans ce nombre, ou aucun verdict ok : rien n'est tenu pour vu.
+// Un ticket qui n'est pas en `dev` ou `qa` n'est pas concerné : `unchanged` y est faux.
 export type ReviewSeen = { unchanged: boolean; changed: string[] };
-export function reviewSeen(t: { status: string }, subtasks: { id: string; status: string }[], comments: Comment[]): ReviewSeen {
+export function reviewSeen(t: { status: string }, subtasks: { id: string; status: string }[], comments: Comment[], runs: Run[]): ReviewSeen {
   const last = lastVerdict(comments);
   if (last === null || last.verdict !== "ok" || last.outcome !== "to human review" || last.done === null) {
     return { unchanged: false, changed: [] };
@@ -171,7 +176,16 @@ export function reviewSeen(t: { status: string }, subtasks: { id: string; status
   const changed = subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => `${s.id} is not done`);
   const done = subtasks.filter((s) => s.status === "done").length;
   if (done !== last.done) changed.push(`${done} sub-tasks are done, ${last.done} when the review decided`);
-  return { unchanged: changed.length === 0 && (t.status === "dev" || t.status === "qa"), changed };
+  // Le verdict est le dernier commentaire de verdict : ses suivants, et les missions démarrées après lui.
+  const at = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+  const when = Date.parse(comments[at]!.at);
+  for (const c of comments.slice(at + 1)) {
+    if (c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge rebase]")) changed.push(`${c.subtask ?? "a branch"} was sent to an agent to be replaced`);
+  }
+  for (const r of runs) {
+    if ((r.kind === "dev" || r.kind === "rebase") && (Number.isNaN(when) || Date.parse(r.startedAt) > when)) changed.push(`${r.subtask} was worked on by an agent`);
+  }
+  return { unchanged: changed.length === 0 && (t.status === "dev" || t.status === "qa"), changed: [...new Set(changed)] };
 }
 
 // Un ticket déjà passé par la revue de l'humain : un verdict l'a envoyé en
