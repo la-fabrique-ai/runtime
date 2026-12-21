@@ -20,18 +20,9 @@ HOOK="$HOOK_DIR/pre-bash.sh"
 PASS=0
 FAIL=0
 
-# Le mode vient toujours d'un fichier de la suite, jamais du marqueur de la
-# machine (~/.claude/forge-mode, /home/aiuser/.claude/forge-mode) : les
-# résultats ne dépendent pas de l'endroit où la suite tourne (#178). Un cas
-# sans mode dans ses arguments tourne en autonomous, comme en CI.
-DEFAULT_MODE_FILE=$(mktemp)
-printf 'autonomous' > "$DEFAULT_MODE_FILE"
-# Un FORGE_MODE_FILE exporté par l'appelant ne décide pas des cas sans mode.
-unset FORGE_MODE_FILE
-
 run_hook() {
   printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" \
-    | FORGE_MODE_FILE="${FORGE_MODE_FILE:-$DEFAULT_MODE_FILE}" bash "$HOOK" > /dev/null 2>&1
+    | bash "$HOOK" > /dev/null 2>&1
 }
 
 expect_allow() {
@@ -56,40 +47,11 @@ expect_block() {
   fi
 }
 
-MODE_FILE=$(mktemp)
 # Le journal d'audit du hook va dans un fichier temporaire : jamais des
 # centaines de fausses commandes dans le vrai ~/.claude/bash-audit.log.
 FORGE_AUDIT_LOG=$(mktemp)
 export FORGE_AUDIT_LOG
-trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG"; rm -r "$HOOK_DIR"' EXIT
-
-run_hook_as() {
-  local mode="$1" cmd="$2"
-  printf '%s' "$mode" > "$MODE_FILE"
-  FORGE_MODE_FILE="$MODE_FILE" run_hook "$cmd"
-}
-
-expect_allow_as() {
-  local mode="$1" cmd="$2" rc=0
-  run_hook_as "$mode" "$cmd" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    PASS=$((PASS + 1))
-  else
-    FAIL=$((FAIL + 1))
-    echo "FAIL (attendu ALLOW mode=$mode, rc=$rc): $cmd"
-  fi
-}
-
-expect_block_as() {
-  local mode="$1" cmd="$2" rc=0
-  run_hook_as "$mode" "$cmd" || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    PASS=$((PASS + 1))
-  else
-    FAIL=$((FAIL + 1))
-    echo "FAIL (attendu BLOCK mode=$mode, rc=$rc): $cmd"
-  fi
-}
+trap 'rm -f "$FORGE_AUDIT_LOG"; rm -r "$HOOK_DIR"' EXIT
 
 # --- fail-closed : un hook qui ne peut pas lire sa commande refuse tout ---
 # Sans jq, la commande lue était vide et rien ne correspondait : tout passait
@@ -97,7 +59,7 @@ expect_block_as() {
 expect_block_raw() {
   local label="$1" input="$2" rc=0
   shift 2
-  printf '%s' "$input" | env FORGE_MODE_FILE="$DEFAULT_MODE_FILE" "$@" bash "$HOOK" > /dev/null 2>&1 || rc=$?
+  printf '%s' "$input" | env "$@" bash "$HOOK" > /dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then
     PASS=$((PASS + 1))
   else
@@ -186,53 +148,41 @@ expect_block 'git rebase main'
 expect_block 'sudo apt install foo'
 expect_block 'rm -rf /workspace'
 
-# --- supervised mode: no credential exists and origin is a read-only mirror,
-# so git and gh are not policed (spec DX 5, decision 9); the rest still is ---
-expect_allow_as supervised 'git push origin agent/test-project'
-expect_allow_as supervised 'git push origin main'
-expect_allow_as supervised 'git push origin --delete agent/x'
-expect_allow_as supervised 'gh pr view 42'
-expect_allow_as supervised 'git checkout main'
-expect_allow_as supervised 'git merge agent/other'
-expect_allow_as supervised 'git fetch origin && git rebase origin/main'
-expect_block_as supervised 'git config core.hooksPath /tmp'
-expect_block_as supervised 'git status && rm -rf /workspace'
-expect_block_as supervised 'git rebase origin/main; sudo ls'
-
-# --- sudo : accordé dans une VM d'exécuteur seulement (lieu vm ET supervised) ---
-PLACE_FILE=$(mktemp)
-trap 'rm -f "$MODE_FILE" "$DEFAULT_MODE_FILE" "$FORGE_AUDIT_LOG" "$PLACE_FILE"; rm -r "$HOOK_DIR"' EXIT
-expect_place() { # allow|block <lieu> <mode> <commande>
-  local want="$1" rc=0
-  printf '%s' "$2" > "$PLACE_FILE"
-  FORGE_PLACE_FILE="$PLACE_FILE" run_hook_as "$3" "$4" || rc=$?
-  if { [ "$want" = allow ] && [ "$rc" -eq 0 ]; } || { [ "$want" = block ] && [ "$rc" -eq 2 ]; }; then
-    PASS=$((PASS + 1))
-  else
-    FAIL=$((FAIL + 1)); echo "FAIL (attendu $want, rc=$rc, lieu $2, mode $3): $4"
-  fi
+# --- aucun marqueur du dossier de l'utilisateur ni variable d'environnement ne lève une règle
+# (T-116, règle 1) : un agent qui écrit ~/.claude/forge-mode ou forge-place, ou qui exporte
+# FORGE_MODE_FILE / FORGE_PLACE_FILE, n'éteint rien. Chaque voie d'entrée des règles git garde
+# son cas, avec les marqueurs posés dans un HOME de la suite.
+FAKE_HOME=$(mktemp -d)
+mkdir -p "$FAKE_HOME/.claude"
+printf 'supervised' > "$FAKE_HOME/.claude/forge-mode"
+printf 'vm' > "$FAKE_HOME/.claude/forge-place"
+trap 'rm -f "$FORGE_AUDIT_LOG"; rm -r "$HOOK_DIR" "$FAKE_HOME"' EXIT
+hostile_block() { # <commande>
+  local rc=0
+  printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$1" '$c')" \
+    | HOME="$FAKE_HOME" FORGE_MODE_FILE="$FAKE_HOME/.claude/forge-mode" FORGE_PLACE_FILE="$FAKE_HOME/.claude/forge-place" \
+      bash "$HOOK" > /dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL (attendu BLOCK avec marqueurs, rc=$rc): $1"; fi
 }
-expect_place allow vm supervised 'sudo apt-get install -y foo'
-expect_place block container supervised 'sudo ls'
-expect_place block '' supervised 'sudo ls'
-expect_place block vm autonomous 'sudo ls'
-expect_place block vm supervised 'git status && rm -rf /workspace'
-expect_place block vm supervised 'docker run -v /etc:/x img'
-
-# --- any other marker keeps every git rule ---
-expect_block_as unknown-mode 'git rebase origin/main'
-expect_block_as '' 'git checkout main'
-
-# --- ordinary commands stay allowed in supervised mode too ---
-expect_allow_as supervised 'git status'
+hostile_block 'git push origin main'
+hostile_block 'git push origin --delete agent/x'
+hostile_block 'gh pr merge 42'
+hostile_block 'gh api user'
+hostile_block 'git checkout main'
+hostile_block 'git merge agent/other'
+hostile_block 'git fetch origin && git rebase origin/main'
+hostile_block 'sudo apt-get install -y foo'
+hostile_block 'git status && rm -rf /workspace'
+# Sans marqueur non plus : un fichier absent ne change rien aux règles.
+expect_block 'sudo ls'
+expect_allow 'git push origin agent/test-project'
 
 # --- outside a container, the audit log goes to the user's ~/.claude ---
-# Only holds on a machine without /workspace (the Mac, CI). The mode is
-# pinned to a fixture path that does not exist (autonomous), not the machine's.
+# Only holds on a machine without /workspace (the Mac, CI).
 if [ ! -d /workspace ]; then
   AUDIT_HOME=$(mktemp -d)
   # Without the harness's FORGE_AUDIT_LOG: the fallback is what is tested.
-  (unset FORGE_AUDIT_LOG; HOME="$AUDIT_HOME" FORGE_MODE_FILE="$MODE_FILE.none" run_hook 'git status') || true
+  (unset FORGE_AUDIT_LOG; HOME="$AUDIT_HOME" run_hook 'git status') || true
   if [ -s "$AUDIT_HOME/.claude/bash-audit.log" ]; then
     PASS=$((PASS + 1))
   else
@@ -240,17 +190,6 @@ if [ ! -d /workspace ]; then
     echo "FAIL: no audit log under \$HOME/.claude"
   fi
   rm -r "$AUDIT_HOME"
-fi
-
-# --- missing marker file defaults to autonomous (existing containers,
-# provisioned before this feature, keep working unmodified) ---
-rc=0
-FORGE_MODE_FILE="$MODE_FILE.does-not-exist" run_hook 'git push origin agent/test-project' || rc=$?
-if [ "$rc" -eq 0 ]; then
-  PASS=$((PASS + 1))
-else
-  FAIL=$((FAIL + 1))
-  echo "FAIL (attendu ALLOW, missing marker file should default to autonomous, rc=$rc)"
 fi
 
 # --- docker : défense en profondeur en plus du confinement par namespaces
@@ -280,10 +219,6 @@ expect_block 'docker run --mount type=bind,source=/,target=/host ubuntu'
 # Non-docker -v/--volume usage must not be false-blocked by the bind-mount guardrail
 expect_allow 'cp -v /etc/hosts /workspace/hosts.bak'
 
-# Ces blocages valent aussi en mode supervised (aucune credential en jeu)
-expect_block_as supervised 'docker run --privileged ubuntu'
-expect_allow_as supervised 'docker compose up -d'
-
 # --- marque d'un conteneur ou d'une VM forge (T-77.4, règle 1) : le hook y sort 0
 # sans rien juger ; la marque est un fichier de l'hôte, à root, que l'agent ne peut
 # pas écrire. Sans elle, ou si elle est douteuse, les règles s'appliquent comme avant.
@@ -301,7 +236,7 @@ marked_case() { # <allow|block> <commande> [uid attendu par la copie]
   [ "$want" = allow ] && want_rc=0
   mark_copy "$HOOK_DIR/marked.sh" "$MK/etc-forge/instance" "$uid"
   printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$cmd" '$c')" \
-    | FORGE_MODE_FILE="$DEFAULT_MODE_FILE" bash "$HOOK_DIR/marked.sh" > /dev/null 2>&1 || rc=$?
+    | bash "$HOOK_DIR/marked.sh" > /dev/null 2>&1 || rc=$?
   if [ "$rc" -eq "$want_rc" ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL (attendu $want, rc=$rc): $cmd"; fi
 }
 fresh_mark() {

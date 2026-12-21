@@ -30,8 +30,9 @@ A change to a critical file is said in the report and needs a human review.
   executor through the repository's own `.claude/settings.json`. The marker is never a file of the
   home or an environment variable (a session on the human's machine could forge those); the hook
   checks that it is a regular file, not a link, owned by root, and that neither it nor its directory
-  is writable by group or others, and applies all its rules on any doubt. The `~/.claude/forge-place`
-  marker it reads is advisory, like `forge-mode`: the agent can write it, and in a VM it is already root, so it gains nothing by doing so.
+  is writable by group or others, and applies all its rules on any doubt.
+  Outside an instance every rule applies, always: no file of the user's home and no environment
+  variable lifts one (the hook reads no mode marker).
 
 ## Whom it trusts
 
