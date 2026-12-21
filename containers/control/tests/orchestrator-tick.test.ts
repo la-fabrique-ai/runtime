@@ -1248,13 +1248,27 @@ test("la mission de QA reçoit les entrées déjà déposées de son ticket, et 
   await tickets.setTicketStatus({ id: "T-1", status: "qa" });
   const notebook = aNotebook();
   const base = { event: "7", at: "2026-12-03T10:00:00.000Z", files: [], urgent: false, author: "qa" as const, kind: "idea" as const };
-  notebook.add({ ...base, id: "qa-7-0", ticket: "T-1", title: "Mine", text: "of this ticket" });
+  notebook.add({ ...base, id: "qa-7-0", ticket: "T-1", title: "Mine", text: "TEXT-OF-AN-ENTRY a flaw", files: ["secret/FILE-OF-AN-ENTRY.ts"] });
   notebook.add({ ...base, id: "qa-8-0", ticket: "T-2", title: "Other", text: "of another ticket" });
   const host = new FakeHost(["a"]);
   await turn({ tickets, host, cursor: memCursor(), notebook });
   const [m] = host.assigned;
   assert.match(m!.mission.instruction, /## Earlier notebook entries of this ticket\n[^\n]*\n- idea: "Mine"/);
   assert.ok(!m!.mission.instruction.includes("Other"));
+  assert.ok(!m!.mission.instruction.includes("TEXT-OF-AN-ENTRY") && !m!.mission.instruction.includes("FILE-OF-AN-ENTRY"), "kind and title only");
+});
+
+// T-113 : le texte d'une entrée ne sort vers aucun agent : pas dans une mission de développement.
+test("une mission de développement ne reçoit rien du carnet", async () => {
+  const { tickets } = await setup();
+  const notebook = aNotebook();
+  notebook.add({ event: "7", at: "2026-12-03T10:00:00.000Z", files: ["secret/FILE-OF-AN-ENTRY.ts"], urgent: false, author: "qa", kind: "idea", id: "qa-7-0", ticket: "T-1", title: "Mine", text: "TEXT-OF-AN-ENTRY" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor(), notebook });
+  const [m] = host.assigned;
+  assert.ok(m, "a mission was assigned");
+  const all = JSON.stringify(m!.mission);
+  assert.ok(!all.includes("TEXT-OF-AN-ENTRY") && !all.includes("FILE-OF-AN-ENTRY") && !all.includes("Mine"));
 });
 
 // T-113 (règle 3) : une proposition en attente à la mise à jour devient des entrées, une par point, une seule fois ;

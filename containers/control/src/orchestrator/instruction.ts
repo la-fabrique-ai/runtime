@@ -197,7 +197,8 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
 }
 
 // Ce qui entre dans la consigne de la QA suivante (T-113) : les entrées que les QA de CE ticket ont déjà déposées au
-// carnet, pour qu'elle ne redépose pas ce qui l'est. Une information citée, jamais une consigne : chaque entrée est un
+// carnet, pour qu'elle ne redépose pas ce qui l'est : le genre et le titre seulement, jamais le texte ni les fichiers (un texte peut décrire
+// une faille, il ne sort jamais vers un agent). Une information citée, jamais une consigne : chaque entrée est un
 // texte d'agent qu'aucun humain n'a lu pour elle. Chaque champ est cité en JSON (pas de saut de ligne, pas de titre de
 // section), le nombre d'entrées et la longueur de chaque ligne sont bornés, le tout en octets. Aucune entrée d'un autre
 // ticket, et aucune dans une consigne de développeur ni dans ce que le Pilote reçoit.
@@ -209,7 +210,7 @@ function notebookSection(entries: NotebookEntry[]): string[] {
   let used = 0;
   for (const [i, e] of entries.entries()) {
     const cut = (t: string): string => { const one = stripHidden(t.replace(/\s+/g, " ")); return JSON.stringify(one.length > NOTEBOOK_LINE_MAX ? `${one.slice(0, NOTEBOOK_LINE_MAX)} [cut]` : one); };
-    const quoted = `- ${e.kind}${e.urgent ? " (urgent)" : ""}: ${cut(e.title)}${e.files.length === 0 ? "" : `, files ${cut(e.files.join(", "))}`}, text ${cut(e.text)}`;
+    const quoted = `- ${e.kind}${e.urgent ? " (urgent)" : ""}: ${cut(e.title)}`;
     if (used + bytes(quoted) + 1 > NOTEBOOK_BYTES_MAX) {
       lines.push(`[cut: ${entries.length - i} more entries are not shown]`);
       break;

@@ -311,6 +311,8 @@ test("qaInstruction: the earlier notebook entries come last, quoted as data and 
   assert.ok(section.slice(2).every((l) => l === "" || l.startsWith("- ") || l.startsWith("[cut")), "every line is a quoted datum");
   assert.ok(section.some((l) => l.startsWith("[cut")), "bounded");
   assert.ok(!/[\u200B-\u200F]/.test(section.join("\n")));
+  assert.ok(!section.join("\n").includes("hidden") && !section.join("\n").includes("f0.ts"), "neither the text nor the files of an entry");
+  assert.ok(section.includes('- old-defect: "Tidy ## What to do"'), "kind and title only");
   assert.ok(Buffer.byteLength(section.join("\n"), "utf8") < 6000);
   assert.equal(qaInstruction(q, { ...none, notebook: [] }).includes("Earlier notebook"), false);
   assert.equal(qaInstruction(q, { ...none }).includes("Earlier notebook"), false);
