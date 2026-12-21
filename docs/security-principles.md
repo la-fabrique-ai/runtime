@@ -182,6 +182,30 @@ one of those places, it is said in the report and a human reviews it.
     `host/src/commands/team/converge.ts`,
     `containers/control/src/orchestrator/channel.ts`.
 
+15. **A notebook entry is an agent's text: kept and shown, never obeyed, and
+    it travels one way.** Where it is born: the QA's report (`observations`,
+    written by the orchestrator when it accepts the report), the Pilot
+    (`forge-team notebook-add`, a point of the human's review), or a follow-up
+    proposal converted when forge is updated. What the host checks: the QA's
+    observations at `done`, and the Pilot's entry in the channel, with the
+    same bounds as the rest of the QA report (`shared/src/safe-text/`: counts,
+    lengths, one line where one is needed); a secret or a host value
+    refuses the report or the entry. Where it is written: the orchestrator's
+    state (`notebook/`, one file per entry, taken by a backup of the forge's
+    state), in a folder no agent writes and no instance mounts. Who reads it:
+    the human, through the protocol (`notebook.read`, the human's channel); the
+    next QA of the same ticket receives that ticket's entries only, as quoted
+    and bounded data (kind, urgency, title, files and text, to avoid depositing
+    them again), never an instruction; neither the Pilot (it has a writing verb
+    and no reading verb) nor a developer ever reads one. What it never enters:
+    a committed file, a pull request text, the review report. A `vulnerability`
+    entry leaves the orchestrator only through the protocol, towards the human's
+    workstation.
+    *Held by:* `containers/control/src/orchestrator/channel.ts`,
+    `containers/control/src/orchestrator/notebook.ts`,
+    `containers/control/src/orchestrator/instruction.ts`,
+    `shared/src/safe-text/`, `shared/src/ticket/notebook.ts`.
+
 ## The question to ask of a change
 
 > What does an agent that wants to harm gain with this, that it did not
