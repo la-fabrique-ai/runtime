@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { parseConfig } from "../src/services/config/config.ts";
 import { listeners } from "../src/container-api/server.ts";
 import type { ApiDeps } from "../src/container-api/missions.ts";
-import { dropSocketFiles, ensureSocketDir, humanSocketPath, orchestratorSocketDir, pilotSocketPath } from "../src/container-api/orchestrator-access.ts";
+import { fakeContext } from "../../tests/lib/fake-context.ts";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { dropSocketFiles, requireSocketDirUnshared, ensureSocketDir, humanSocketPath, orchestratorSocketDir, pilotSocketPath } from "../src/container-api/orchestrator-access.ts";
 
 let home: string;
 beforeEach(() => {
@@ -51,4 +53,16 @@ test("the API opens a socket for the orchestrator's container besides the contro
   assert.deepEqual(listeners({ cfg } as ApiDeps).map((l) => l.name),
     ["agent-control", "agent-executor-1", "agent-executor-2", "agent-orchestrator"]);
   assert.deepEqual(listeners({ cfg: parseConfig("/c.json", {}) } as ApiDeps), []);
+});
+
+// Rule 1: a failed `incus list` is not "no instance mounts the folder".
+test("the socket folder check refuses when incus list fails, and when a device mounts the folder", async () => {
+  ensureSocketDir();
+  const failing = fakeContext({ rules: [{ match: "list -f json", code: 1, stderr: "boom" }] });
+  await assert.rejects(requireSocketDirUnshared(failing), /incus list failed/);
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-x", { devices: { d: { type: "disk", source: orchestratorSocketDir(), path: "/s" } } });
+  await assert.rejects(requireSocketDirUnshared(fakeContext({ incus: fake })), /mounts the orchestrator's socket folder/);
+  fake.instances.get("agent-forge")!.get("agent-x")!.devices = {};
+  await requireSocketDirUnshared(fakeContext({ incus: fake }));
 });

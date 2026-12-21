@@ -30,6 +30,19 @@ export function isSocket(path: string): boolean {
   }
 }
 
+// Le fichier est une socket ET quelqu'un l'écoute : une connexion, aussitôt fermée, sans rien écrire. Un fichier resté
+// d'un conteneur disparu (Incus ne le retire pas) refuse la connexion : il n'est pas vivant. Un délai sans réponse du
+// connect compte pour vivant : ce qui écoute est lent, pas absent.
+export function socketLive(path: string, timeoutMs: number = 2000): Promise<boolean> {
+  if (!isSocket(path)) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const s = connect(path);
+    const timer = setTimeout(() => { s.destroy(); resolve(true); }, timeoutMs);
+    s.on("connect", () => { clearTimeout(timer); s.destroy(); resolve(true); });
+    s.on("error", () => { clearTimeout(timer); s.destroy(); resolve(false); });
+  });
+}
+
 export type AskOptions = { timeoutMs: number; maxBytes?: number };
 
 // La première ligne de la réponse. Lève SocketError, jamais autre chose.

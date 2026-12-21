@@ -42,6 +42,8 @@ test("every gesture's real answer from the channel, through the host's code, pas
       const reply = await handleChannel(d, o!.input!, "human") as { ok: boolean };
       return { code: reply.ok ? 0 : 1, stdout: JSON.stringify(reply) + "\n", stderr: "" };
     }
+    // Pas d'orchestrateur dans la liste : le contrôle n'est pas scellé, le repli par `incus exec` sert (T-112 f).
+    if (argv.includes("list")) return { code: 0, stdout: "[]", stderr: "" };
     if (argv.includes("-u") || argv.includes("-g")) return { code: 0, stdout: "1001\n", stderr: "" };
     return { code: 1, stdout: "", stderr: "" };
   };

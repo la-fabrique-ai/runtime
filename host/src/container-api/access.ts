@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { mustSucceed } from "../../../shared/src/system/context.ts";
 import { pushFile } from "../services/project/provision-parts.ts";
-import { deviceNames, incus, instanceCall, pushText } from "../services/incus/incus.ts";
+import { deviceNames, incus, instanceCall, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
 
@@ -35,11 +35,22 @@ export const ORCH_SOCKET: SocketOwner = { uid: 1002, gid: 1002 };
 export async function ensureApiChannel(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
   const devices = await deviceNames(ctx, name);
   await mustSucceed(`create /var/lib/forge in ${name}`, instanceCall(ctx, name, ["exec", name, "--", "mkdir", "-p", "/var/lib/forge"]));
-  if (!devices.includes(API_DEVICE)) {
-    await mustSucceed(`add the API channel to ${name}`, ctx.exec(incus("config", "device", "add", name, API_DEVICE, "proxy",
-      "bind=instance", `listen=unix:${CONTAINER_SOCKET}`, `connect=unix:${hostSocketPath(name)}`,
-      `uid=${owner.uid}`, `gid=${owner.gid}`, "mode=0600")));
+  const want: Record<string, string> = {
+    type: "proxy", bind: "instance", listen: `unix:${CONTAINER_SOCKET}`, connect: `unix:${hostSocketPath(name)}`,
+    uid: String(owner.uid), gid: String(owner.gid), mode: "0600",
+  };
+  if (devices.includes(API_DEVICE)) {
+    // Un device déjà là qui diffère (un autre propriétaire, un mode plus ouvert, une autre socket) est retiré puis
+    // reposé, jamais laissé tel quel ; une liste qui échoue refuse.
+    const present = (await listInstancesOrFail(ctx)).find((i) => i.name === name)?.devices[API_DEVICE];
+    const same = present !== undefined && Object.keys(want).length === Object.keys(present).length &&
+      Object.entries(want).every(([k, v]) => present[k] === v);
+    if (same) return;
+    await mustSucceed(`remove ${name}'s old API channel`, ctx.exec(incus("config", "device", "remove", name, API_DEVICE)));
   }
+  await mustSucceed(`add the API channel to ${name}`, ctx.exec(incus("config", "device", "add", name, API_DEVICE, "proxy",
+    "bind=instance", `listen=unix:${CONTAINER_SOCKET}`, `connect=unix:${hostSocketPath(name)}`,
+    `uid=${owner.uid}`, `gid=${owner.gid}`, "mode=0600")));
 }
 
 export async function ensureApiAccess(ctx: Context, name: string, owner: SocketOwner): Promise<void> {

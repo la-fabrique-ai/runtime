@@ -1,13 +1,13 @@
 // Atteindre le contrôle depuis l'hôte, pour le protocole d'un écran : chaque échec
 // est une RpcError, son code dit ce qui s'est passé.
 import type { Context } from "../../../shared/src/system/context.ts";
-import { execAsAgentArgv, incus, listInstances } from "../services/incus/incus.ts";
+import { execAsAgentArgv, incus, listInstances, listInstancesOrFail } from "../services/incus/incus.ts";
 import { HUMAN_CLIENT, ORCH_HOME, ORCH_USER } from "../services/project/provision.ts";
 import { PROVISIONING_KEY } from "../services/incus/containers.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, ORCHESTRATOR, TEAM_USAGE } from "../services/project/project.ts";
 import { humanSocketPath, pilotSocketPath } from "../container-api/orchestrator-access.ts";
-import { askSocket, isSocket, SocketError } from "./orchestrator-socket.ts";
+import { askSocket, socketLive, SocketError } from "./orchestrator-socket.ts";
 import { ERROR_CODES, RpcError, type ErrorCode } from "../../../shared/src/workstation-api/envelope.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { isTicketId } from "../../../shared/src/ticket/model.ts";
@@ -26,14 +26,33 @@ export function refusalCode(reply: Record<string, unknown>): ErrorCode {
 // Ce que l'hôte lit de l'orchestrateur : les trois verbes de lecture du canal du Pilote.
 export type ReadRequest = { op: "tickets"; status?: string[] } | { op: "ticket"; id: string } | { op: "mission"; id: string };
 
-// La socket de l'hôte, quand le conteneur de l'orchestrateur existe (T-75) ; null sur un hôte d'avant la migration,
-// qui lit encore le contrôle par `forge-team`.
-function socketIf(path: () => string): string | null {
+// La socket de l'hôte, quand le conteneur de l'orchestrateur existe (T-75) et qu'elle répond à une connexion ; null sur
+// un hôte d'avant la migration, qui lit encore le contrôle par `forge-team`, ou quand le fichier est resté d'un
+// conteneur disparu (un fichier périmé n'est pas vivant).
+async function socketIf(path: () => string): Promise<string | null> {
   try {
     const p = path();
-    return isSocket(p) ? p : null;
+    return (await socketLive(p)) ? p : null;
   } catch {
     return null;
+  }
+}
+
+// « Scellé » : le conteneur de l'orchestrateur est là et ne porte plus la marque de provision (`sealOrchestrator` la
+// retire). Un orchestrateur scellé se lit par ses sockets seulement : le repli par `incus exec` ne s'applique pas, il
+// donnerait à un processus de l'hôte qui ôte ou remplace un fichier de socket la voie qui contourne le canal.
+// Absent, ou en provisionnement (migration en cours) : le contrôle sert encore, le repli garde son rôle.
+async function requireNotSealed(ctx: Context): Promise<void> {
+  // Une liste en échec ne se lit jamais comme « pas scellé » : le repli resterait ouvert à qui fait échouer `incus list`.
+  let instances;
+  try {
+    instances = await listInstancesOrFail(ctx);
+  } catch (e) {
+    throw new RpcError("control-unreachable", e instanceof Error ? e.message : String(e));
+  }
+  const o = instances.find((i) => i.name === ORCHESTRATOR);
+  if (o !== undefined && o.config[PROVISIONING_KEY] === undefined) {
+    throw new RpcError("control-unreachable", `${ORCHESTRATOR}'s socket does not answer: forge team up, or converge again`);
   }
 }
 
@@ -93,8 +112,9 @@ const legacyArgv = (req: ReadRequest): string[] =>
 // Une lecture du canal du Pilote. Sur la socket de l'hôte (T-75) : aucun programme lancé. Lève control-unreachable
 // (arrêté, pas de réponse à temps, réponse trop grosse ou pas du JSON), ou le code de la ligne de refus (refused sans code).
 export async function readControl(ctx: Context, req: ReadRequest, timeoutMs: number = CONTROL_MS): Promise<unknown> {
-  const sock = socketIf(pilotSocketPath);
+  const sock = await socketIf(pilotSocketPath);
   if (sock !== null) return projectRead(req, await channelCall(sock, req, timeoutMs));
+  await requireNotSealed(ctx);
   return readControlExec(ctx, legacyArgv(req), timeoutMs);
 }
 
@@ -153,11 +173,12 @@ async function readOrchIds(ctx: Context, holder: string, timeoutMs: number): Pro
 // control-unreachable (ids illisibles, pas de réponse, sortie 2, une réponse qui n'est
 // pas du JSON), ou le code de la réponse (refused sans code), avec `current` s'il y est.
 export async function humanCall(ctx: Context, req: Record<string, unknown>, timeoutMs: number = CONTROL_MS): Promise<Record<string, unknown>> {
-  const sock = socketIf(humanSocketPath);
+  const sock = await socketIf(humanSocketPath);
   if (sock !== null) {
     const { ok: _ok, ...rest } = await channelCall(sock, req, timeoutMs);
     return rest;
   }
+  await requireNotSealed(ctx);
   const holder = await orchestratorHolder(ctx);
   const ids = await readOrchIds(ctx, holder, timeoutMs);
   const r = await ctx.exec(incus("exec", holder, "--user", ids[0]!, "--group", ids[1]!, "--env", `HOME=${ORCH_HOME}`, "--",
@@ -201,8 +222,15 @@ export async function humanGesture(ctx: Context, raw: string | undefined, reques
 
 // Le client du canal réservé : son code (0, 1, 2) et sa ligne de réponse.
 export async function humanClient(ctx: Context, req: object, timeoutMs: number = TICKET_MS): Promise<{ code: number; reply: string }> {
-  const sock = socketIf(humanSocketPath);
+  const sock = await socketIf(humanSocketPath);
   if (sock !== null) return humanClientSocket(ctx, sock, req, timeoutMs);
+  try {
+    await requireNotSealed(ctx);
+  } catch (e) {
+    if (!(e instanceof RpcError)) throw e;
+    ctx.err(e.message);
+    return { code: 2, reply: "" };
+  }
   const holder = await orchestratorHolder(ctx);
   const ids: string[] = [];
   for (const flag of ["-u", "-g"]) {
