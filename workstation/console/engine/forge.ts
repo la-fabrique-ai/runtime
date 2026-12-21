@@ -114,8 +114,13 @@ function preparationOk(p: NonNullable<TicketWhole["preparation"]>): boolean {
 
 /** The containers and their sessions. */
 export async function members(forge: Forge): Promise<Member[]> {
+  return (await teamStatus(forge)).members;
+}
+
+/** `status` whole: the members, and whether the Pilot's session runs on old instructions (a host that does not say it says no). */
+export async function teamStatus(forge: Forge): Promise<{ members: Member[]; pilotStale: boolean }> {
   const { data } = await call(forge.host, "status", {});
-  return data.members as unknown as Member[];
+  return { members: data.members as unknown as Member[], pilotStale: data.pilotStale === true };
 }
 
 export async function pilotMessages(forge: Forge): Promise<Results["pilot.messages"]> {

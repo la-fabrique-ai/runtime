@@ -6242,6 +6242,40 @@ test("Relancer le Pilote on a working Pilot asks first: a no does nothing, a yes
   assert.equal(find(settings(), "agents-restart-pilot"), undefined, "restarted: no longer owed");
 });
 
+// T-62 (rule 3): the update kept the Pilot on its old instructions. The host says so in what Suivi reads of the team
+// (`pilotStale`): the console then offers the restart with no setting changed, and offers it no more once restarted.
+test("a Pilot the host keeps on old instructions is offered its restart in Suivi and in Paramètres, until restarted", async (t) => {
+  const h = harness();
+  H.popover = openList;
+  t.after(() => { delete H.popover; });
+  const roles = { pilot: claude, dev: claude, qa: claude };
+  let stale = true;
+  const control = (extra: object) => ({ name: "agent-control", kind: "control", present: true, session: "idle", mission: null, ...extra });
+  h.state.engine = (action: string) => {
+    if (action === "team.list") return { data: [control(stale ? { pilotStale: true } : {})] };
+    if (action === "agents.restartPilot") { stale = false; return { data: { working: false } }; }
+    return new Promise(() => {});
+  };
+  const page = twoServers(h);
+  page.listsOf("forge-a").agents = agentsView("forge-a", roles);
+  page.agentsState("forge-a").view = agentsView("forge-a", roles);
+  const suivi = () => { page.page = "development"; return h.draw(page); };
+  const settings = () => { page.page = "settings"; page.settingsTab = "models"; return h.draw(page); };
+  page.listsOf("forge-a").team = [];
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined, "nothing said yet: nothing offered");
+  h.act(page, () => page.readTeam("forge-a", h.cx));
+  await flush();
+  assert.ok(find(suivi(), "suivi-restart-pilot-forge-a"));
+  assert.ok(find(settings(), "agents-restart-pilot"));
+  await h.click(page, "agents-restart-pilot");
+  assert.equal(h.calls.filter((call) => call.action === "agents.restartPilot").length, 1);
+  assert.equal(find(suivi(), "suivi-restart-pilot-forge-a"), undefined);
+  // The host no longer says it: the next reading offers nothing.
+  h.act(page, () => page.readTeam("forge-a", h.cx));
+  await flush();
+  assert.equal(find(settings(), "agents-restart-pilot"), undefined);
+});
+
 // The bug: the reading promised after an answer lost was the one already in flight; when that one failed, nothing read
 // the host again, and the next choice wrote the former tool over the one the host had taken.
 test("a reading that fails after a write whose answer is lost is done again, in Paramètres as in Suivi", async () => {

@@ -107,6 +107,8 @@ export interface LaunchForm {
 
 /** Said beside the offer to restart Pilot, in Suivi and in Paramètres, when neither has a later note of its own. */
 const PILOT_RESTART_NOTE = "Le Pilote garde sa session et son outil jusqu’à sa relance : « Relancer le Pilote » le fait repartir sur une conversation neuve.";
+/** Said instead when the host says the Pilot was kept on old instructions: the update did not cut its conversation, this gesture does. */
+const PILOT_STALE_NOTE = "Le Pilote garde d’anciennes consignes : la mise à jour ne l’a pas relancé, il travaillait ou vous lui parliez. « Relancer le Pilote » le fait repartir sur une conversation neuve, qui coupe celle en cours.";
 /** What a restart cuts, said when the Pilot works (T-31): nothing was cut yet, a no does nothing. */
 const PILOT_CUT_QUESTION = "Le Pilote travaille. Une conversation neuve coupe celle en cours, même un échange ou une préparation à moitié faite. Ce qu’il sait d’un ticket est dans le ticket ; un message en attente est gardé pour la session neuve. Couper ?";
 
@@ -4270,7 +4272,13 @@ export default class Console extends View {
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
       const lists = this.listsOf(host);
       lists.teamError = "error" in reply ? reply.error.message : "";
-      if ("data" in reply) lists.team = reply.data;
+      if ("data" in reply) {
+        lists.team = reply.data;
+        // The host says its Pilot runs on old instructions (the update kept it, T-62): the restart is offered, as after a new setting.
+        if (reply.data.some((one) => one.kind === "control" && one.pilotStale === true)) this.pilotStaleHosts.add(host ?? "");
+        else if (this.pilotStaleHosts.delete(host ?? "")) this.pilotToRestart.delete(host ?? ""); // restarted elsewhere (forge pilot --fresh)
+        if (this.pilotStaleHosts.has(host ?? "")) this.pilotToRestart.add(host ?? "");
+      }
       cx.notify();
     });
   }
@@ -4362,7 +4370,7 @@ export default class Console extends View {
       return;
     }
     // A refusal leaves the restart owed, to be tried again; an unknown outcome is checked in Pilot's terminal.
-    if ("data" in reply || gestureOutcome(reply) === "unknown") this.pilotToRestart.delete(host);
+    if ("data" in reply || gestureOutcome(reply) === "unknown") { this.pilotToRestart.delete(host); this.pilotStaleHosts.delete(host); }
     if ("data" in reply) this.sayPilotRestart(host, "Le Pilote a redémarré avec son réglage et ses consignes : sa conversation repart de zéro, un message en attente est gardé.", false);
     else this.sayPilotRestart(host, gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le redémarrage : regardez le terminal du Pilote." : reply.error.message, true);
   }
@@ -7786,6 +7794,8 @@ export default class Console extends View {
   }
   /** The hosts whose Pilot has a new setting and was not restarted since: both places offer its restart, whatever they last said. */
   pilotToRestart = new Set<string>();
+  /** Those among them that the host reads as kept on old instructions (`pilotStale`): the note says why. */
+  pilotStaleHosts = new Set<string>();
 
   /**
    * The agents' settings forge holds for a host, given to both places that edit them (Suivi's panel and the
@@ -7822,7 +7832,8 @@ export default class Console extends View {
     if (own) return { text: own, warn: ownWarn };
     const said = this.pilotRestartSaid.get(host);
     if (said) return said;
-    return this.pilotToRestart.has(host) ? { text: PILOT_RESTART_NOTE, warn: false } : null;
+    if (!this.pilotToRestart.has(host)) return null;
+    return { text: this.pilotStaleHosts.has(host) ? PILOT_STALE_NOTE : PILOT_RESTART_NOTE, warn: false };
   }
 
   /** Whether a write of the agents' settings is under way on a host, from either place: both grey their controls. */

@@ -253,7 +253,13 @@ its mission, or **Libre**. Click a ticket to open it.
 **Restart the Pilot.** A change to the Pilot's own setting applies when its
 session starts again; the setting does not restart it by itself. Suivi then
 shows **Relancer le Pilote** beside the note of the change (and Paramètres, on
-the page of the models): a "clear", with no ticket to name. It sends
+the page of the models): a "clear", with no ticket to name. The same offer comes
+when the host says the Pilot was kept on its old instructions (`pilotStale` on
+the control's row of `team.list`, from `status`: an update found the Pilot at
+work, or in an exchange with you, and left it): Suivi reads it with the team,
+and the note says why the Pilot was not restarted and that the gesture cuts the
+conversation in progress. A host that does not say it (an older one) shows no
+offer, as before; the offer goes once the Pilot is restarted. It sends
 `agents.restartPilot`, which is `pilot.start` with `fresh`, and the Pilot starts
 a new conversation with the current instructions and setting. When the Pilot is
 working the host cuts nothing and answers `working: true`: the console says
@@ -699,7 +705,7 @@ the host, which reads `status` and can save the aliases (above).
 | `briefs.file` | `{ host, path }` | `{ host, path, bytes, text }` | `brief.read` |
 | `briefs.entries` | `{ host, set }` | `{ host, set, entries: [{ name, kind, files, main, annexes, state, tickets }], gone: [{ key, entry }] }` | `briefs.list`, `brief.read`, `tickets.list` |
 | `briefs.tickets` | `{ host }` | `{ host, tickets: [{ key, title, status, paths }], unread }` | `tickets.list` |
-| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart? }]` | `status` |
+| `team.list` | `{ host }` | `[{ name, kind, present, session, mission, orchestrator?, vm?, restart?, pilotStale? }]` | `status` |
 | `host.size` | `{ host }` | `{ executors, control, machine?, vm, repositories, packages, studio? }` | `project.read` |
 
 `briefs.entries` has no verb of its own: it joins the set's files and the tickets

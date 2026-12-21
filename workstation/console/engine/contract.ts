@@ -84,6 +84,8 @@ export interface TeamMember {
   /** An executor that is a VM, and what waits for its restart (its memory, a share…) while it holds a mission. */
   vm?: true;
   restart?: string;
+  /** The control only: its Pilot's session runs on old instructions (kept at the last update): the console offers to restart it. */
+  pilotStale?: true;
 }
 
 /**
