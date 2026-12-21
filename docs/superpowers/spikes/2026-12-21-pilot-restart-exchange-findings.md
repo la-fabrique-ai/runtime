@@ -7,7 +7,7 @@ deduced and not run here is marked *deduced*.
 
 The restart is one function, `restartPilotForUpdate` (`host/src/services/sessions/pilot.ts:192`):
 
-1. `ensurePilot(ctx)` starts a session only if none runs (`pilot.ts:195`, `:143`).
+1. `ensurePilot(ctx)` starts a session only if none runs (`pilot.ts:195`, `:127`, `:143`).
 2. No stale marker: `current`, nothing touched (`pilot.ts:196`).
 3. Marker present: it looks up to 24 times, 5 s apart (`pilot.ts:189-190`, `:201`). At the first look where
    hc says `idle` or `done` and forge typed no line in the last 60 s (`pilot.ts:207`, `pilot-queue.ts:67`),
@@ -84,7 +84,7 @@ Every one of them ends in the same host command, `forge-host team converge` (`up
 | `forge init` | `machine/init.ts:402` |
 | `forge connect studio` | `project/connect-studio.ts:195` |
 | `forge project add` | `project/add.ts:54` (not on the brief's list; same path) |
-| `forge team converge` on the host | `team/index.ts:90` |
+| `forge team converge` on the host | `host/src/commands/team/index.ts:90` |
 
 What decides a restart is not the gesture but the stale marker:
 
@@ -114,7 +114,7 @@ Proposed shape for sub-task 2:
 ## 5. Point 5, for sub-task 2 (not a finding of 1 and 2)
 
 The restart always starts in `auto` (`pilot.ts:222` passes `false`; `pilot.ts:180`). A running session's mode
-is readable: it is in the session's `argv` that `hc get` returns (`hc-session.ts:187` writes it,
+is probably readable (*deduced*, not run): it is in the session's `argv` that `hc get` returns (`hc-session.ts:187` writes it,
 `hc-session.ts:98` already reads `argv`). The doc says the next restart puts it back in `auto` on purpose
 (`docs/commands.md:251`). Carrying `bypassPermissions` over an automatic restart would keep a weakened mode
 the human chose once, without a new gesture; recommendation: do not keep it, say it in the notice. The
