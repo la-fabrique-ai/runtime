@@ -32,7 +32,7 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 
 ## Spec (phase `spec-writing`, then `spec-review`)
 
-1. Write the spec from the request, the precisions and the answers: the intent, what is built and what is not, the choices made and why, what is left to the developer. When a check must be run for sure, add the section **Vérifications exigées**, one line each: `- V<n> [équipe|QA|humain] <the check, with its command when it has one>` (`équipe`: a developer; `QA`: the expensive checks, once on the whole stack; `humain`: a proof only the human can make, with ` — à essayer : <what to try>`). No section means nothing is required. Write it for a reader who is not a developer: plain words, short sections, no code.
+1. Write the spec from the request, the precisions and the answers: the intent, what is built and what is not, the choices made and why, what is left to the developer. What must be tested goes in the spec's "Tests" section, in prose; the spec has no section of required checks and no `V<n>` lines. Write it for a reader who is not a developer: plain words, short sections, no code.
 2. `forge-team propose-spec <id> --note-file <file>`, the spec on stdin. The note is one line, one or two sentences: what this version is written from, or what changed and what it costs.
 3. In `spec-review`, the human approves it or asks for a change on the screen. A change request comes back as `news`; answer it with a new version, even when you are not sure what was meant: the note then says what you understood. A message that needs no new version: `forge-team ack <id>`.
 
