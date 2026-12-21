@@ -532,10 +532,10 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
   assert.ok(missing.err_lines.some((l) => l.includes("ticket not found: T-7")), missing.err_lines.join("\n"));
 });
 
-// Contrat (T-115) : la réponse de l'hôte ne porte plus `proofsLeft` ni `dispensed`, et des demandes ou passages illisibles ne la refusent plus.
+// Contrat (T-115) : la réponse de l'hôte ne porte plus `proofsLeft` ni `dispensed`, et des demandes ou demandes illisibles ne la refusent plus.
 test("team ticket no longer answers proofsLeft or dispensed, and no longer reads the control's requests", async () => {
   const ctx = project(inControl(), [
-    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, requests: "none", runs: [{ kind: 3 }] }) },
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify({ ...TICKET_REPLY, requests: "none" }) },
     { match: "forge-team mission T-1 --json", stdout: JSON.stringify({ ...MISSION_REPLY, spec: "## Vérifications exigées\n- V1 [QA] a\n" }) },
   ]).ctx;
   assert.equal(await cmdTeam(ctx, ["ticket", "T-1"]), 0);

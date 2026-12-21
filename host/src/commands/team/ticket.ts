@@ -6,6 +6,7 @@ import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import type { Run } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict, reviewSeen } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
@@ -19,6 +20,17 @@ import { nothingReasons } from "../../../../shared/src/ticket/verified.ts";
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
 // nombre de correctifs, ce qui n'est pas fini et les fichiers de mission. Lu
 // par le canal du Pilote, en aiuser, comme `forge team status`.
+// Les passages du contrôle sont lus après avoir vérifié leur forme : un passage illisible n'est jamais « aucun passage ».
+const text = (v: unknown): boolean => typeof v === "string";
+function runsOf(id: string, t: unknown): Run[] {
+  const list = (t as { runs?: unknown }).runs;
+  // Un contrôle d'avant ne dit pas `runs` : aucun passage, comme avant.
+  if (list === undefined) return [];
+  const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null && text(r.kind) && text(r.startedAt) && text(r.subtask) && text(r.executor));
+  if (!readable) throw new ForgeError(`${id}: the control's reply has unreadable runs: the review cannot be compared`);
+  return list as Run[];
+}
+
 export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
   const read = async (argv: string[]): Promise<unknown | number> => {
@@ -51,6 +63,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     ...s, previewed: lastPreviewed(comments, id, s.repository), launch: hasLaunch(p, s.repository),
     behind: await commitsBehind(ctx, s.repository, s.base, s.subtasks[0]!.branch),
   })));
+  const runs = runsOf(id, t);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
