@@ -194,9 +194,9 @@ one of those places, it is said in the report and a human reviews it.
     state (`notebook/`, one file per entry, taken by a backup of the forge's
     state), in a folder no agent writes and no instance mounts. Who reads it:
     the human, through the protocol (`notebook.read`, the human's channel); the
-    next QA of the same ticket receives that ticket's entries only, as quoted
-    and bounded data (kind, urgency, title, files and text, to avoid depositing
-    them again), never an instruction; neither the Pilot (it has a writing verb
+    next QA of the same ticket receives only the kind and the title of that
+    ticket's entries, as quoted and bounded data (to avoid depositing them
+    again), never an instruction; neither the Pilot (it has a writing verb
     and no reading verb) nor a developer ever reads one. What it never enters:
     a committed file, a pull request text, the review report. A `vulnerability`
     entry leaves the orchestrator only through the protocol, towards the human's
