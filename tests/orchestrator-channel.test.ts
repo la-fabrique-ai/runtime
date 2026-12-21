@@ -14,9 +14,7 @@ import { ConnectorError } from "../shared/src/ticket/model.ts";
 import { handleChannel, inTurn, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { verdictText } from "../shared/src/ticket/verdicts.ts";
-import { convertPendingProposals } from "../containers/control/src/orchestrator/tick.ts";
 import { fileNotebook } from "../containers/control/src/orchestrator/notebook.ts";
-import { followUpOf, proposedText, withdrawnText } from "../shared/src/ticket/follow-up.ts";
 import { lastPreviewed } from "../shared/src/ticket/previewed.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
@@ -1515,225 +1513,65 @@ test("cancel-subtask: a fix released for silence, its commits published, is name
   assert.ok(notes[0]!.text.includes(fix.id), notes[0]!.text);
 });
 
-// T-52 (règle 4, un geste irréversible) : la proposition de suite de la QA est un texte d'agent ; seul
-// l'humain la transforme en ticket, un « non » ne crée rien, et rejouer un « oui » ne crée rien de plus.
-const PROPOSAL = { title: "Tidy the pager", priority: 3, why: "same files", addTo: null, points: [{ file: "web/pager.ts", text: "rename the limit" }] };
-async function proposed(tickets: Connector, f: object = PROPOSAL): Promise<string> {
-  return (await tickets.addComment({ ticket: "T-1", author: "orchestrator", kind: "note", text: proposedText("7", f as never) })).id;
-}
-const count = async (tickets: Connector) => (await tickets.listTickets({})).tickets.length;
+// T-113 : le carnet. Le canal de l'humain le lit ; le Pilote n'a que le verbe d'écriture, et ne reçoit que « ok ».
+const ENTRY = { kind: "improvement", title: "Tidy the pager", files: ["web/pager.ts"], text: "The limit is named twice.\n\nRename it." };
+const withNotebook = async () => {
+  const s = await setup();
+  const dir = mkdtempSync(join(tmpdir(), "notebook-"));
+  const notebook = fileNotebook(dir);
+  return { ...s, d: { ...s.d, notebook }, notebook };
+};
 
-test("follow-up: only the human channel takes it; the Pilot's channel refuses the verbs", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
+test("notebook: the verbs that follow-up proposals had are unknown to both channels", async () => {
+  const { d } = await withNotebook();
   for (const op of ["follow-up-accept", "follow-up-refuse"]) {
-    assert.equal(((await ask(d, { op, id: "T-1", proposal: id })) as { ok: boolean }).ok, false);
+    assert.equal(((await ask(d, { op, id: "T-1", proposal: "000001" })) as { ok: boolean }).ok, false);
+    assert.equal(((await human(d, { op, id: "T-1", proposal: "000001" })) as { ok: boolean }).ok, false);
   }
-  assert.equal(await count(tickets), 1);
 });
 
-test("follow-up: accepting creates one todo ticket of the origin's repositories that waits for the origin; a replay creates nothing more", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  const first = await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }) as { ok: boolean; already: boolean; created: string };
-  assert.deepEqual([first.ok, first.already, first.created], [true, false, "T-2"]);
-  const t = await tickets.getTicket({ id: "T-2" });
-  assert.deepEqual([t.status, t.dependsOn, t.priority, t.title], ["todo", ["T-1"], 3, "Tidy the pager"]);
-  assert.deepEqual(t.repositories, (await tickets.getTicket({ id: "T-1" })).repositories);
-  const again = await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }) as unknown as { already: boolean; created: string };
-  assert.deepEqual([again.already, again.created], [true, "T-2"]);
-  assert.equal(await count(tickets), 2);
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "accepted");
+test("notebook: the read verb is the human's alone; the Pilot's channel refuses it, and the entry never comes back from a write", async () => {
+  const { d, notebook } = await withNotebook();
+  notebook.add({ id: "qa-1-0", ticket: "T-1", event: "1", at: "2026-12-21T10:00:00.000Z", kind: "vulnerability", files: [], title: "Old hole", text: "Secret-ish detail.", urgent: true, author: "qa" });
+  const refused = await ask(d, { op: "notebook" }) as { ok: boolean; entries?: unknown };
+  assert.equal(refused.ok, false);
+  assert.equal(refused.entries, undefined);
+  const read = await human(d, { op: "notebook" }) as unknown as { ok: boolean; entries: { id: string }[]; truncated: boolean };
+  assert.equal(read.ok, true);
+  assert.deepEqual(read.entries.map((e) => e.id), ["qa-1-0"]);
+  assert.equal(read.truncated, false);
 });
 
-// T-52.3 (règle 3), repris par T-113 : la conversion d'une proposition en attente passe dans le couloir de l'acceptation.
-const aNotebook = () => fileNotebook(join(mkdtempSync(join(tmpdir(), "forge-notebook-")), "notebook"));
-const AT = "2026-12-21T00:00:00.000Z";
-const proposedCount = async (tickets: Connector) => (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length;
+test("notebook: the human reads the urgent entries first, then the most recent", async () => {
+  const { d, notebook } = await withNotebook();
+  const e = (id: string, at: string, urgent: boolean) => ({ id, ticket: "T-1", event: null, at, kind: urgent ? "vulnerability" as const : "idea" as const, files: [], title: id, text: "t", urgent, author: "qa" as const });
+  notebook.add(e("old-urgent", "2026-12-01T00:00:00.000Z", true));
+  notebook.add(e("new", "2026-12-20T00:00:00.000Z", false));
+  notebook.add(e("older", "2026-12-10T00:00:00.000Z", false));
+  const read = await human(d, { op: "notebook" }) as unknown as { entries: { id: string }[] };
+  assert.deepEqual(read.entries.map((x) => x.id), ["old-urgent", "new", "older"]);
+});
 
-test("follow-up: the conversion of a pending proposal waits for the acceptance that runs: one ticket, nothing is deposited for the accepted proposal", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  const create = tickets.createTicket.bind(tickets);
-  const notebook = aNotebook();
-  let late: Promise<number> | undefined;
-  tickets.createTicket = async (a) => {
-    late = convertPendingProposals(tickets, notebook, "T-1", AT);
-    await new Promise((r) => setTimeout(r, 20));
-    return create(a);
-  };
-  assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as { ok: boolean }).ok, true);
-  assert.equal(await late, 0);
+test("notebook-add: the Pilot writes one entry of the human's review and is told only ok", async () => {
+  const { d, notebook } = await withNotebook();
+  const reply = await ask(d, { op: "notebook-add", id: "T-1", ...ENTRY });
+  assert.deepEqual(reply, { ok: true });
+  const [entry, ...rest] = notebook.list();
+  assert.equal(rest.length, 0);
+  assert.equal(entry!.author, "pilot");
+  assert.equal(entry!.ticket, "T-1");
+  assert.equal(entry!.urgent, false);
+  assert.equal(entry!.title, "Tidy the pager");
+});
+
+test("notebook-add: a text out of bounds, an unknown kind or an unknown ticket writes nothing", async () => {
+  const { d, notebook } = await withNotebook();
+  for (const bad of [{ ...ENTRY, kind: "urgent-thing" }, { ...ENTRY, title: "a\nb" + "x".repeat(400) }, { ...ENTRY, text: "x".repeat(9000) }, { ...ENTRY, text: "  " }, { ...ENTRY, files: "a.ts" }]) {
+    assert.equal(((await ask(d, { op: "notebook-add", id: "T-1", ...bad })) as { ok: boolean }).ok, false);
+  }
+  assert.equal(((await ask(d, { op: "notebook-add", id: "T-99", ...ENTRY })) as { ok: boolean }).ok, false);
+  assert.equal(((await ask(d, { op: "notebook-add", id: "T-1", ...ENTRY, urgent: true })) as { ok: boolean }).ok, false);
   assert.deepEqual(notebook.list(), []);
-  const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)!;
-  assert.deepEqual([f.comment, f.state, f.ticket], [id, "accepted", "T-2"]);
-  assert.equal(await proposedCount(tickets), 1);
-  assert.equal(await count(tickets), 2);
-});
-
-test("follow-up: an acceptance cut between the ticket and its note is finished before a conversion: never two tickets, nothing deposited", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  const add = tickets.addComment.bind(tickets);
-  tickets.addComment = async (a) => {
-    if (a.text.startsWith("[forge follow-up] accepted")) throw new Error("crash");
-    return add(a);
-  };
-  assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as { ok: boolean }).ok, false);
-  tickets.addComment = add;
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
-  const notebook = aNotebook();
-  await convertPendingProposals(tickets, notebook, "T-1", AT);
-  assert.deepEqual(notebook.list(), []);
-  const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)!;
-  assert.deepEqual([f.comment, f.state, f.ticket], [id, "accepted", "T-2"]);
-  assert.equal(await proposedCount(tickets), 1);
-  assert.equal(await count(tickets), 2);
-});
-
-test("follow-up: the human's changes to the title, priority and text are what becomes the ticket", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  await human(d, { op: "follow-up-accept", id: "T-1", proposal: id, title: "Mine", priority: 1, text: "My text." });
-  const t = await tickets.getTicket({ id: "T-2" });
-  assert.deepEqual([t.title, t.priority, t.description.trim()], ["Mine", 1, "My text."]);
-});
-
-test("follow-up: a refusal creates nothing, and the refused proposal cannot be accepted afterwards", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  assert.equal(((await human(d, { op: "follow-up-refuse", id: "T-1", proposal: id })) as { ok: boolean }).ok, true);
-  assert.equal(await count(tickets), 1);
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /refused/);
-  assert.equal(await count(tickets), 1);
-});
-
-test("follow-up: a refusal bound to a proposal replaced since the human read it is stale, and the new proposal stays pending", async () => {
-  const { d, tickets } = await setup();
-  const old = await proposed(tickets);
-  await proposed(tickets, { ...PROPOSAL, title: "Newer" });
-  refusal(await human(d, { op: "follow-up-refuse", id: "T-1", proposal: old }), "stale", /last proposal/);
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
-  refusal(await human(d, { op: "follow-up-refuse", id: "T-1" }), "refused", /./);
-});
-
-test("follow-up: a proposal converted to notebook entries is closed, with its points: it cannot be accepted, and nothing is created", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  await convertPendingProposals(tickets, aNotebook(), "T-1", AT);
-  const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments);
-  assert.equal(f?.state, "withdrawn");
-  assert.equal(f?.points.length, 1);
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /withdrew/);
-  assert.equal(((await human(d, { op: "follow-up-refuse", id: "T-1", proposal: id })) as unknown as { already: boolean }).already, true);
-  assert.equal(await count(tickets), 1);
-});
-
-test("follow-up: control and invisible characters of the proposal never reach the created ticket's title or description", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets, { ...PROPOSAL, title: "Tidy\u202e the\u200b pager\u001b[2J", why: "same\u0007 files", points: [{ file: "web/\u200fpager.ts", text: "rename\u001b[31m the limit" }] });
-  await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
-  const t = (await tickets.listTickets({})).tickets.find((x) => x.id !== "T-1")!;
-  const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
-  assert.equal(bad.test(t.title), false);
-  assert.equal(bad.test((await tickets.getTicket({ id: t.id })).description ?? ""), false);
-});
-
-// Règle 3 : un test par voie d'entrée du texte d'agent (titre, raison, point). Les classes que l'ancienne liste laissait
-// passer : étiquettes Unicode, sélecteurs de variation, U+061C, U+180E, U+034F, remplisseurs Hangul.
-const HIDDEN_RUN = "\u{E0041}\u{E0042}\u{E007F}\uFE0F\u{E0100}\u061C\u180E\u034F\u115F\u1160\u3164\uFFA0";
-const HIDDEN_ANY = /[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]/u;
-for (const entry of ["title", "why", "point"] as const) {
-  test(`follow-up: hidden characters in the proposal's ${entry} reach neither the created ticket nor the note the Pilot reads`, async () => {
-    const { d, tickets } = await setup();
-    const dirty = (t: string) => `${t.slice(0, 3)}${HIDDEN_RUN}${t.slice(3)}`;
-    const f = {
-      ...PROPOSAL,
-      title: entry === "title" ? dirty("Tidy the pager") : PROPOSAL.title,
-      why: entry === "why" ? dirty("same files") : PROPOSAL.why,
-      points: [{ file: "web/pager.ts", text: entry === "point" ? dirty("rename the limit") : "rename the limit" }],
-    };
-    const id = await proposed(tickets, f);
-    await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
-    const t = await tickets.getTicket({ id: "T-2" });
-    assert.equal(HIDDEN_ANY.test(t.title), false);
-    assert.equal(HIDDEN_ANY.test(t.description ?? ""), false);
-    // The note the Pilot reads (qaPoints) of a ticket the points are added to.
-    const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
-    const id2 = await proposed(tickets, { ...f, addTo: target.id });
-    await human(d, { op: "follow-up-accept", id: "T-1", proposal: id2 });
-    const note = (await tickets.listComments({ ticket: target.id })).comments.at(-1)!;
-    assert.equal(HIDDEN_ANY.test(note.text), false);
-  });
-}
-
-test("follow-up: a proposal replaced since the human read it is stale, and nothing is created", async () => {
-  const { d, tickets } = await setup();
-  const old = await proposed(tickets);
-  await proposed(tickets, { ...PROPOSAL, title: "Newer" });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: old }), "stale", /last proposal/);
-  assert.equal(await count(tickets), 1);
-});
-
-test("follow-up: accepting a new ticket is refused when the adapter does not keep what a ticket waits for, and nothing is created", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets);
-  const bare = Object.create(tickets) as Connector;
-  bare.setTicketDependsOn = undefined;
-  refusal(await human({ ...d, tickets: bare }, { op: "follow-up-accept", id: "T-1", proposal: id }), "refused", /setTicketDependsOn/);
-  assert.equal(await count(tickets), 1);
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
-});
-
-test("follow-up: a multi-line title of the proposal is accepted as the one line the human was shown", async () => {
-  const { d, tickets } = await setup();
-  const id = await proposed(tickets, { ...PROPOSAL, title: "Tidy\n## the pager" });
-  await human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
-  assert.equal((await tickets.getTicket({ id: "T-2" })).title, "Tidy ## the pager");
-});
-
-test("follow-up: two origins whose proposals sit at the same comment number do not share a replay key", async () => {
-  const { d, tickets } = await setup();
-  const t5 = await tickets.createTicket({ title: "Five", description: "d", repositories: (await tickets.getTicket({ id: "T-1" })).repositories });
-  const a = await proposed(tickets);
-  const b = (await tickets.addComment({ ticket: t5.id, author: "orchestrator", kind: "note", text: proposedText("7", { ...PROPOSAL, title: "Other" } as never) })).id;
-  assert.equal(a, b, "the two proposals have the same comment number");
-  const one = await human(d, { op: "follow-up-accept", id: "T-1", proposal: a }) as unknown as { created: string };
-  const two = await human(d, { op: "follow-up-accept", id: t5.id, proposal: b }) as unknown as { created: string };
-  assert.notEqual(one.created, two.created);
-  assert.deepEqual((await tickets.getTicket({ id: two.created })).dependsOn, [t5.id]);
-  assert.deepEqual((await tickets.getTicket({ id: one.created })).dependsOn, ["T-1"]);
-  // A ticket that carries the key by hand but waits for another ticket is never taken for the proposal's.
-  const c = (await tickets.addComment({ ticket: t5.id, author: "orchestrator", kind: "note", text: proposedText("8", PROPOSAL as never) })).id;
-  const fake = await tickets.createTicket({ title: "Fake", description: "d", repositories: (await tickets.getTicket({ id: "T-1" })).repositories, gesture: `fu-${t5.id}-${c}` });
-  await tickets.setTicketDependsOn!({ id: fake.id, dependsOn: ["T-1"] });
-  refusal(await human(d, { op: "follow-up-accept", id: t5.id, proposal: c }), "refused", /does not wait for/);
-});
-
-test("follow-up: points go to a ticket not yet started, and to no other", async () => {
-  const { d, tickets } = await setup();
-  const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
-  const id = await proposed(tickets, { ...PROPOSAL, addTo: target.id });
-  assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as unknown as { created: string }).created, target.id);
-  const added = (await tickets.listComments({ ticket: target.id })).comments.at(-1)!;
-  assert.match(added.text, /web\/pager.ts: rename the limit/);
-  // The QA's text never enters another ticket as the human's own words: its own author, a note, and a first line saying where it comes from.
-  assert.equal(added.author, "qa-proposal");
-  assert.equal(added.kind, "note");
-  assert.match(added.text.split("\n")[0]!, /^\[forge follow-up\] added T-1 /);
-  assert.equal(await count(tickets), 2);
-  // A target with no repository says nothing about where the points go: refused, nothing written.
-  const bare = await tickets.createTicket({ title: "Bare", description: "d", repositories: [] });
-  const idBare = await proposed(tickets, { ...PROPOSAL, title: "Bare", addTo: bare.id });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: idBare }), "refused", /no repository/);
-  assert.equal((await tickets.listComments({ ticket: bare.id })).comments.length, 0);
-  const api = await tickets.createTicket({ title: "Elsewhere", description: "d", repositories: [{ name: "other", base: "main" }] });
-  const id0 = await proposed(tickets, { ...PROPOSAL, title: "Zero", addTo: api.id });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id0 }), "refused", /same repositories/);
-  const other = await tickets.createTicket({ title: "Going", description: "d", repositories: [{ name: "web", base: "main" }] });
-  await tickets.setTicketStatus({ id: other.id, status: "dev" });
-  const id2 = await proposed(tickets, { ...PROPOSAL, title: "Two", addTo: other.id });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: id2 }), "phase", /not yet started/);
 });
 
 // T-72, règle 3 : une fusion apprise en retard remet le ticket d'aplomb d'où il vient. `dev`, en replacement :
@@ -1936,23 +1774,3 @@ test("shipped on a ticket in qa that no review ever passed is refused", async ()
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
 });
 
-// T-67 (règle 3) : la cible de `addTo` est vérifiée et la note écrite dans la file de la cible. Un geste qui tient la
-// file de la cible (ici : son annulation) passe avant ; l'acceptation relit alors la cible, la refuse, n'écrit rien.
-test("follow-up: the target of addTo is checked and written in its own lane: a target cancelled meanwhile gets no points", async () => {
-  const { d, tickets } = await setup();
-  const target = await tickets.createTicket({ title: "Later", description: "d", repositories: [{ name: "web", base: "main" }] });
-  const id = await proposed(tickets, { ...PROPOSAL, addTo: target.id });
-  let accepting!: Promise<unknown>;
-  await inTurn(target.id, async () => {
-    accepting = human(d, { op: "follow-up-accept", id: "T-1", proposal: id });
-    // The acceptance has run as far as it can without the target's lane; the target changes under it.
-    await new Promise((r) => setTimeout(r, 20));
-    await tickets.setTicketStatus({ id: target.id, status: "cancelled" });
-  });
-  refusal(await accepting, "phase", /not yet started/);
-  assert.equal((await tickets.listComments({ ticket: target.id })).comments.length, 0);
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
-  // A proposal that names its own ticket cannot wait for its own lane: refused.
-  const own = await proposed(tickets, { ...PROPOSAL, title: "Own", addTo: "T-1" });
-  refusal(await human(d, { op: "follow-up-accept", id: "T-1", proposal: own }), "refused", /its own ticket/);
-});

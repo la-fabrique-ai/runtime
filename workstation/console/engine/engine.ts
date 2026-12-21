@@ -306,13 +306,6 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const { warnings } = await gesture(forge, "ticket.priority", { id: id(issueKey), priority });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      // Le geste de l'humain sur la proposition de suite de la QA (T-52) : sur la proposition qu'il a vue ; l'hôte refuse une autre.
-      "tickets.followUp": async ({ issueKey, proposal, accept, title, priority, text }) => {
-        const { warnings } = accept
-          ? await gesture(forge, "ticket.follow-up-accept", { id: id(issueKey), proposal, ...(title === undefined ? {} : { title }), ...(priority === undefined ? {} : { priority }), ...(text === undefined ? {} : { text }) })
-          : await gesture(forge, "ticket.follow-up-refuse", { id: id(issueKey), proposal });
-        return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
-      },
       "missions.list": async () => {
         const list = await tickets(forge);
         const data = list.tickets.flatMap((line) => {

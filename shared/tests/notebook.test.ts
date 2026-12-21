@@ -23,6 +23,13 @@ test("ids are drawn from the event and the rank, or the proposal and the rank", 
   assert.equal(proposalEntryId("000045", 1), "fu-000045-1");
 });
 
+// Un bug qui est arrivé (T-113.6) : l'auteur d'une entrée du Pilote est `pilot` ; l'ancienne valeur `human-review` se lit comme `pilot`.
+test("an entry written with the old author human-review is read as pilot", () => {
+  const e = entryFrom({ ...at, author: "pilot" }, obs)!;
+  assert.equal(parseEntry({ ...e, author: "human-review" })?.author, "pilot");
+  assert.equal(parseEntry({ ...e, author: "pilot" })?.author, "pilot");
+});
+
 test("parseEntry reads only what the notebook writes, and sortEntries is stable", () => {
   const e = entryFrom(at, obs)!;
   assert.deepEqual(parseEntry(JSON.parse(JSON.stringify(e))), e);

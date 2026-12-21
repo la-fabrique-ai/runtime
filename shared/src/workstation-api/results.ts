@@ -71,11 +71,6 @@ export const ticketReadResult = z.looseObject({
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
-  // T-52, absent d'un hôte d'avant : la proposition de ticket de suite de la QA, et ce que l'humain en a fait.
-  followUp: z.looseObject({
-    comment: str, state: z.enum(["pending", "accepted", "refused", "withdrawn"]), ticket: strOrNull, title: str, why: str,
-    priority: z.number().nullable(), addTo: strOrNull, addToTitle: strOrNull.optional(), points: z.array(z.looseObject({ file: str, text: str })),
-  }).nullable().optional(),
   // Ce que le ticket accepte maintenant (§4) : une indication pour un menu.
   actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })),
 });
@@ -95,6 +90,12 @@ export const briefReadResult = z.union([
 
 // Un geste : la ligne d'aujourd'hui, plus `warnings`. `comment`, `request`,
 // `revision`, `cleared`, `subtasks` selon le geste.
+// Une entrée du carnet (T-113) : un texte d'agent, montré, jamais obéi. `kind` : un genre que ce poste ne connaît pas (un hôte plus récent) est gardé tel quel.
+export const notebookEntry = z.looseObject({
+  id: str, ticket: str, event: strOrNull, at: str, kind: str, files: z.array(str), title: str, text: str, urgent: z.boolean(), author: str,
+});
+export const notebookReadResult = z.looseObject({ entries: z.array(notebookEntry), truncated: z.boolean() });
+
 export const gestureResult = z.looseObject({
   ticket: str,
   already: z.boolean(),

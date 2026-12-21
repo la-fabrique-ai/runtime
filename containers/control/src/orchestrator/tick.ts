@@ -23,7 +23,7 @@ import { alignSettledText, pendingAlignments, signedTipOf } from "../../../../sh
 import { allMerged, retireMerged } from "./merge-learned.ts";
 import { isBriefChange } from "./brief-change.ts";
 import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
-import { inTurn, settleAcceptance } from "./channel.ts";
+import { inTurn } from "./channel.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction, recheckInstruction } from "./instruction.ts";
@@ -1549,11 +1549,9 @@ export function depositObservations(notebook: Notebook | undefined, report: Tick
 // Une proposition de suite encore en attente à la mise à jour qui introduit le carnet (T-113) devient des entrées, une
 // par point, puis une note `[forge follow-up] dropped` la ferme. Les entrées d'abord, avec des identifiants tirés de la
 // proposition et du rang du point : un arrêt entre les deux se rejoue sans doublon, et la note fermée, la conversion
-// ne revient pas. Une proposition acceptée ou refusée ne bouge pas. Dans le couloir du ticket, celui de l'acceptation :
-// une acceptation interrompue est d'abord achevée (`settleAcceptance`), sinon ses points seraient aussi déposés.
+// ne revient pas. Une proposition acceptée ou refusée ne bouge pas. Dans le couloir du ticket (celui des gestes).
 export const convertPendingProposals = (tickets: Connector, notebook: Notebook, ticket: string, at: string): Promise<number> =>
   inTurn(ticket, async () => {
-    await settleAcceptance(tickets, ticket);
     const { comments } = await tickets.listComments({ ticket });
     let written = 0;
     for (const f of allFollowUps(comments).filter((x) => x.state === "pending")) {

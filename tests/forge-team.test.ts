@@ -277,6 +277,18 @@ test("control: create-fixes sends the stdin array, create-ticket the stdin objec
   assert.equal(received.length, 3);
 });
 
+test("control: notebook-add sends the stdin entry, prints ok and nothing else; anything but an object on stdin exits 64 (T-113)", async () => {
+  answer = '{"ok":true}';
+  const before = received.length;
+  const entry = { kind: "improvement", title: "Tidy", text: "Rename it.", files: ["a.ts"] };
+  const r = await control(["notebook-add", "T-1"], JSON.stringify(entry));
+  assert.deepEqual([r.code, r.stdout], [0, "ok\n"]);
+  assert.equal(received[before], JSON.stringify({ op: "notebook-add", id: "T-1", ...entry }));
+  assert.equal((await control(["notebook-add", "T-1"], "[]")).code, 64);
+  assert.equal((await control(["notebook-add", "T-1"], "not json")).code, 64);
+  assert.equal(received.length, before + 1);
+});
+
 // Plan b des briefs, tâche 2 : l'importation et les liens, par stdin.
 test("control: create-tickets sends the stdin array, link-briefs the stdin paths; anything else on stdin exits 64", async () => {
   answer = '{"ok":true,"tickets":["T-4","T-5"]}';

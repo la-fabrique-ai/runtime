@@ -101,12 +101,10 @@ export const VERBS = {
   "ticket.depends-remove": write(30_000, z.strictObject({ id: ticketId, on: ticketId }), r.gestureResult, GESTURE),
   // La priorité d'un ticket, de 0 (aucune) à 4 (1 la plus urgente) ; refusée si l'adaptateur du gestionnaire ne la change pas.
   "ticket.priority": write(30_000, z.strictObject({ id: ticketId, priority: z.number().int().min(0).max(4) }), r.gestureResult, GESTURE),
-  // T-52 : l'humain accepte (en la modifiant s'il veut) ou refuse la proposition de ticket de suite de la QA ;
-  // `proposal` : le commentaire qu'il a vu (`stale` si une autre l'a remplacé). Seul ce geste crée le ticket.
-  "ticket.follow-up-accept": write(30_000, z.strictObject({
-    id: ticketId, proposal: z.string().min(1), title: z.string().min(1).max(TICKET_TITLE_MAX).optional(), text: text.optional(), priority: z.number().int().min(0).max(4).optional(),
-  }), r.gestureResult, GESTURE),
-  "ticket.follow-up-refuse": write(30_000, z.strictObject({ id: ticketId, proposal: z.string().min(1) }), r.gestureResult, GESTURE),
+  // Le carnet (T-113) : les entrées déposées par les QA et la revue de l'humain, urgentes d'abord puis les plus récentes ; lu par
+  // le canal de l'humain seulement, annoncé par la capacité `notebook.read`. Aucun verbe d'écriture : rien de ce que contient le carnet
+  // ne devient du travail par ce protocole.
+  "notebook.read": read(30_000, z.strictObject({}), r.notebookReadResult, CONTROL),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // T-56 : l'humain demande le replacement d'un ticket relu que forge a laissé où il était (replacement, puis QA) ; refusé hors revue (`phase`).
   "ticket.replace": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),

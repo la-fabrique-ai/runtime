@@ -72,6 +72,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
        forge-team discard-fixes <id> <review>               (discard a review that forge refused, the reason on stdin: the human reads it with what was removed)
+       forge-team notebook-add <id>                         (a JSON object {kind, title, text, files?} on stdin: a point of the human's review that does not block; kind: old-defect, vulnerability, improvement, idea; the answer is "ok" and nothing else)
        forge-team create-ticket <from>                      (a JSON object {title, text, priority?, on?} on stdin; on: tickets it waits for)
        forge-team create-tickets                            (a JSON array of {title, text, repository, base?, briefs, priority?, on?} on stdin)
        forge-team priority <id> <0-4>                       (1 the most urgent, 4 the least, 0 none)
@@ -164,6 +165,18 @@ function controlRequest(command, args) {
       exactly(2, "a ticket id and a review id");
       // La raison (une ligne) est sur stdin : l'humain la lit avec ce qui est retiré.
       return { op: "discard-fixes", id: args[0], review: args[1], reason: readStdin("reason (one line)").trim() };
+    case "notebook-add": {
+      exactly(1, "a ticket id");
+      const shape = "notebook-add reads a JSON object {kind, title, text, files?} on stdin";
+      let n;
+      try {
+        n = JSON.parse(readStdin("notebook entry"));
+      } catch {
+        usage(shape);
+      }
+      if (typeof n !== "object" || n === null || Array.isArray(n)) usage(shape);
+      return { op: "notebook-add", id: args[0], kind: n.kind, title: n.title, text: n.text, ...(n.files === undefined ? {} : { files: n.files }) };
+    }
     case "create-ticket": {
       exactly(1, "the id of the ticket it comes from");
       const shape = "create-ticket reads a JSON object {title, text, priority?} on stdin";
@@ -475,6 +488,7 @@ function printControl(req, reply) {
       w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
       return;
     case "discard-fixes":
+    case "notebook-add":
       w("ok");
       return;
     case "create-ticket":

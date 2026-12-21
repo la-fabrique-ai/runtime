@@ -20,6 +20,7 @@
 import { chmodSync, chownSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
@@ -46,7 +47,10 @@ import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learne
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
-import { acceptedText, addedText, followUpDescription, followUpOf, isAddedNote, QA_PROPOSAL_AUTHOR, refusedText as followUpRefusedText, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
+import { isAddedNote } from "../../../../shared/src/ticket/follow-up.ts";
+import { entryFrom } from "../../../../shared/src/ticket/notebook.ts";
+import { NOTEBOOK_KINDS, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
+import type { Notebook } from "./notebook.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -68,6 +72,8 @@ const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; mirrorWaits?: () => Map<string, string>; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number;
+  // Le carnet (T-113) : le canal de l'humain le lit ; les deux y déposent (le Pilote, une entrée de la revue de l'humain).
+  notebook?: Notebook;
   studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
 };
 // Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
@@ -135,10 +141,8 @@ const HUMAN_VERBS: VerbSet = {
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
-  // La proposition de ticket de suite de la QA (T-52) : l'humain l'accepte (en la modifiant s'il veut) ou la refuse.
-  // Jamais le Pilote : un texte d'agent ne devient un ticket que par ce geste. `proposal` : le commentaire vu.
-  "follow-up-accept": { need: ["id", "proposal"], may: ["title", "text", "priority", "by"] },
-  "follow-up-refuse": { need: ["id", "proposal"], may: ["by"] },
+  // Le carnet (T-113) : l'humain le lit, seul ; le Pilote n'a aucun verbe de lecture (voir `notebook-add` plus bas).
+  notebook: { need: [] },
   // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
   new: { need: ["title", "text", "gesture", "repository"], may: ["base", "by"] },
 };
@@ -167,6 +171,8 @@ const VERBS: VerbSet = {
   // et l'humain lit ce qui a été retiré dans le ticket et dans le compte rendu de relecture.
   "discard-fixes": { need: ["id", "review", "reason"] },
   "create-ticket": { need: ["from", "title", "text"], may: ["priority", "on"] },
+  // Une entrée au carnet pour un point non bloquant de la revue de l'humain (T-113) : le Pilote écrit, ne lit jamais.
+  "notebook-add": { need: ["id", "kind", "title", "text"], may: ["files"] },
   priority: { need: ["id", "priority"] },
   "create-tickets": { need: ["tickets"] },
   // Les tickets que `id` attend (T-12) : la liste complète, qui remplace l'ancienne.
@@ -952,6 +958,10 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       d.log(`link-briefs ${id}: ${links.length} files`);
       return { ok: true };
     }
+    case "notebook":
+      return readNotebook(d);
+    case "notebook-add":
+      return addToNotebook(d, ticketId(req.id), req);
     case "comment": {
       const id = ticketId(req.id);
       await tickets.addComment({ ticket: id, author: "pilot", kind: "note", text: text(req.text, "comment: text") });
@@ -1079,10 +1089,6 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "new":
       return newTicket(d, req);
-    case "follow-up-accept":
-      return acceptFollowUp(d, ticketId(req.id), req);
-    case "follow-up-refuse":
-      return refuseFollowUp(d, ticketId(req.id), req);
     case "merged": {
       const id = ticketId(req.id);
       const t = await tickets.getTicket({ id });
@@ -1847,125 +1853,30 @@ async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   return reply(t.id, false);
 }
 
-// La proposition que le geste vise : la dernière du ticket, celle que l'humain a vue (`stale` sinon).
-async function proposalOf(tickets: Connector, id: string, req: Obj, verb: string) {
-  const f = followUpOf((await tickets.listComments({ ticket: id })).comments);
-  if (typeof req.proposal !== "string") throw new ChannelError(`${verb}: proposal must be a comment id`);
-  if (f === null) throw new ChannelError(`${id} has no follow-up proposal`, "not-found");
-  if (f.comment !== req.proposal) throw new ChannelError(`${verb}: ${req.proposal} is not the last proposal of ${id} (${f.comment}): read it again`, "stale");
-  return f;
+// `notebook` (canal de l'humain seulement) : les entrées, urgentes d'abord puis les plus récentes, bornées en nombre ;
+// chaque entrée a été bornée à l'écriture et l'est encore à la lecture (`parseEntry`). Rien ne sort par un autre verbe.
+export const NOTEBOOK_READ_MAX = 100;
+function readNotebook(d: ChannelDeps): ChannelReply {
+  if (d.notebook === undefined) throw new ChannelError("the notebook is not kept here", "refused");
+  const all = d.notebook.list();
+  return { ok: true, entries: all.slice(0, NOTEBOOK_READ_MAX), truncated: all.length > NOTEBOOK_READ_MAX };
 }
 
-// `follow-up-accept` (T-52) : seul l'humain crée ce ticket. Une proposition qui nomme un ticket pas
-// commencé et d'un dépôt du ticket d'origine (`addTo`) y ajoute ses points en note, d'un auteur qui dit « proposition de QA acceptée » (jamais l'humain) ; sinon un ticket `todo` naît, du dépôt du ticket
-// d'origine et qui part de lui (il l'attend, comme un ticket de suite fait à la main). Rejoué, le ticket
-// du geste (`fu-<ticket d'origine>-<proposition>` : les numéros de commentaire se comptent par ticket, le
-// ticket d'origine fait partie de la clé) est retrouvé, jamais recréé, et seulement s'il est de cette origine ;
-// la note `accepted` vient en dernier.
-const TARGET_LANE_WAIT_MS = 10_000;
-async function acceptFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
-  const { tickets } = d;
-  const by = label(req.by, "follow-up-accept");
-  const f = await proposalOf(tickets, id, req, "follow-up-accept");
-  if (f.state === "refused") throw new ChannelError(`${id}: the proposal was refused: nothing is created from it`, "refused");
-  if (f.state === "withdrawn") throw new ChannelError(`${id}: the QA withdrew the proposal (its points are settled): nothing is created from it`, "refused");
-  if (f.state === "accepted") return { ok: true, already: true, created: f.ticket, phase: null, wake: false };
-  const gesture = `fu-${id}-${f.comment}`;
-  const title = req.title === undefined ? titleLine(f.title) : req.title;
-  if (typeof title !== "string" || title.trim() === "" || /[\r\n]/.test(title) || Buffer.byteLength(title, "utf8") > TITLE_MAX) {
-    throw new ChannelError(`follow-up-accept: title must be one line of at most ${TITLE_MAX} bytes`);
-  }
-  const priority = req.priority === undefined ? (f.priority ?? 0) as Priority : priorityOf(req.priority, "follow-up-accept");
-  const body = req.text === undefined ? followUpDescription(id, f) : text(req.text, "follow-up-accept: text");
-  const origin = await tickets.getTicket({ id });
-  let target: string;
-  if (f.addTo !== null) {
-    // Une cible qui est le ticket d'origine : sa file est déjà tenue par ce geste.
-    if (f.addTo === id) throw new ChannelError(`${id}: the proposal names its own ticket: the points are added to another ticket`, "refused");
-    const to = f.addTo;
-    // La vérification de la cible et l'écriture de la note dans la file de la cible (le couloir du canal) : entre les
-    // deux, la cible ne peut ni être annulée, ni prise par une préparation, ni recevoir un autre geste.
-    // Cette file est tenue en attendant celle de la cible : deux tickets dont les propositions se nomment l'un l'autre
-    // s'attendraient sans fin. L'attente est bornée ; passé le délai, la cible n'est pas touchée (`abandoned`).
-    let state: "waiting" | "running" | "abandoned" = "waiting";
-    let timer: NodeJS.Timeout | undefined;
-    const busy = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        if (state === "waiting") { state = "abandoned"; reject(new ChannelError(`${to} is busy with another gesture: try again`, "refused")); }
-      }, TARGET_LANE_WAIT_MS);
-    });
-    const t = await Promise.race([inTurn(to, async () => {
-      if (state === "abandoned") throw new ChannelError(`${to} is busy with another gesture: try again`, "refused");
-      state = "running";
-      clearTimeout(timer);
-      const t = await tickets.getTicket({ id: to });
-      if (t.status !== "todo" || await tickets.getPreparation({ ticket: t.id }) !== null) {
-        throw new ChannelError(`${t.id} is ${t.status}: points are added only to a ticket not yet started`, "phase");
-      }
-      // Des points d'un dépôt ne vont pas dans un ticket d'un autre : un dépôt du ticket d'origine. Un ticket sans
-      // dépôt n'a rien qui dise où les points vont : refusé.
-      const mine = origin.repositories.map((r) => r.name);
-      if (t.repositories.length === 0) throw new ChannelError(`${t.id} has no repository: the points are added to a ticket of ${id}'s repositories (${mine.join(", ")})`, "refused");
-      if (!t.repositories.every((r) => mine.includes(r.name))) {
-        throw new ChannelError(`${t.id} is not of ${id}'s repositories (${mine.join(", ")}): the points are added to a ticket of the same repositories`, "refused");
-      }
-      const { comments } = await tickets.listComments({ ticket: t.id });
-      if (!comments.some((c) => c.gesture === gesture)) {
-        await tickets.addComment({ ticket: t.id, author: QA_PROPOSAL_AUTHOR, kind: "note", text: addedText(id, f.comment, body), gesture, ...given(by) });
-      }
-      return t;
-    }), busy]).finally(() => clearTimeout(timer));
-    target = t.id;
-  } else {
-    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture);
-    // Un ticket retrouvé d'une autre origine (une clé posée à la main) n'est jamais pris pour le sien.
-    // Sans dépendance, il vient d'être créé et l'écriture de sa dépendance a été interrompue : on la reprend.
-    if (mine !== undefined && (mine.dependsOn ?? []).length > 0 && !(mine.dependsOn ?? []).includes(id)) {
-      throw new ChannelError(`${mine.id} carries the gesture ${gesture} but does not wait for ${id}: it is not made from this proposal`, "refused");
-    }
-    if (mine === undefined) await checkNewDepends(d, [id], "follow-up-accept");
-    const t = mine ?? await tickets.createTicket({
-      title, description: body, priority, repositories: origin.repositories, gesture, ...given(by),
-    });
-    await writeDependsOn(d, t.id, [id], "follow-up-accept", true);
-    target = t.id;
-  }
-  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
-  d.log(`follow-up-accept ${id}: ${target}`);
-  return { ok: true, already: false, created: target, phase: null, wake: false };
-}
-
-// Une acceptation interrompue entre la création du ticket (ou la note d'ajout) et sa note `accepted` laisse la
-// proposition en attente alors que son ticket existe. Avant d'écrire une autre proposition (dans le couloir du
-// ticket), la note manquante est écrite : sinon la nouvelle, acceptée, créerait un second ticket des mêmes points.
-export async function settleAcceptance(tickets: Connector, id: string): Promise<void> {
-  const { comments } = await tickets.listComments({ ticket: id });
-  const f = followUpOf(comments);
-  if (f === null || f.state !== "pending") return;
-  const gesture = `fu-${id}-${f.comment}`;
-  let target: string | null = null;
-  if (f.addTo !== null) {
-    const t = await tickets.getTicket({ id: f.addTo }).catch(() => null);
-    if (t !== null && (await tickets.listComments({ ticket: t.id })).comments.some((c) => c.gesture === gesture)) target = t.id;
-  } else {
-    const mine = (await tickets.listTickets({})).tickets.find((t) => t.gesture === gesture && ((t.dependsOn ?? []).length === 0 || (t.dependsOn ?? []).includes(id)));
-    // Créé, sa dépendance pas encore écrite : elle l'est avant la note (le ticket de suite attend son origine).
-    if (mine !== undefined && (mine.dependsOn ?? []).length === 0) await tickets.setTicketDependsOn?.({ id: mine.id, dependsOn: [id] });
-    target = mine?.id ?? null;
-  }
-  if (target !== null) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: acceptedText(f.comment, target) });
-}
-
-// `follow-up-refuse` : rien n'est créé ; les points restent lisibles dans le rapport.
-async function refuseFollowUp(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
-  const { tickets } = d;
-  label(req.by, "follow-up-refuse");
-  const f = await proposalOf(tickets, id, req, "follow-up-refuse");
-  if (f.state === "accepted") throw new ChannelError(`${id}: the proposal was accepted (${f.ticket}): cancel that ticket instead`, "refused");
-  if (f.state === "refused" || f.state === "withdrawn") return { ok: true, already: true, created: null, phase: null, wake: false };
-  await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: followUpRefusedText(f.comment) });
-  d.log(`follow-up-refuse ${id}`);
-  return { ok: true, already: false, created: null, phase: null, wake: false };
+// `notebook-add` (Pilote) : un point non bloquant de la revue de l'humain. Mêmes bornes que le rapport de QA
+// (`cleanObservation`) ; jamais urgent (l'urgence est celle d'une faille vue par une QA) ; l'auteur est la revue de
+// l'humain, jamais la QA. Rien n'est rendu que « ok » : le Pilote ne lit pas le carnet.
+async function addToNotebook(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  if (d.notebook === undefined) throw new ChannelError("the notebook is not kept here", "refused");
+  await d.tickets.getTicket({ id });
+  const files = req.files === undefined ? [] : req.files;
+  if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) throw new ChannelError("notebook-add: files must be a list of paths");
+  if (typeof req.kind !== "string" || typeof req.title !== "string" || typeof req.text !== "string") throw new ChannelError("notebook-add: kind, title and text must be texts");
+  const entry = entryFrom({ id: `hr-${randomUUID()}`, ticket: id, event: null, at: new Date().toISOString(), author: "pilot" },
+    { kind: req.kind as NotebookKind, title: req.title, files, text: req.text, urgent: false });
+  if (entry === null) throw new ChannelError(`notebook-add: kind is one of ${NOTEBOOK_KINDS.join(", ")}; the title is one line of at most ${OBSERVATION_TITLE_MAX} bytes; the text is at most ${OBSERVATION_TEXT_MAX} bytes; at most ${OBSERVATION_FILES_MAX} files of at most ${OBSERVATION_FILE_MAX} bytes`);
+  d.notebook.add(entry);
+  d.log(`notebook-add ${id}: ${entry.id}`);
+  return { ok: true };
 }
 
 // `prepare` : un ticket `todo` passe `spec` avec une préparation en `interview`.

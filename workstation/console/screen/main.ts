@@ -3048,7 +3048,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -3088,7 +3088,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "tickets.followUp", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3109,7 +3109,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   const sameHost = (one: Record<string, unknown>) => one.host === undefined || asked.host === undefined || one.host === asked.host;
   const mission = (one: unknown): one is Record<string, unknown> => isRecord(one) && typeof one.issueKey === "string" && one.issueKey === asked.issueKey
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
-  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "tickets.followUp") return data === null;
+  if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority") return data === null;
   if (action === "agents.restartPilot") return isRecord(data) && typeof data.working === "boolean";
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
@@ -3564,11 +3564,6 @@ export default class Console extends View {
   /** The priority being sent for a ticket (the buttons wait meanwhile), and why the last change failed. */
   prioritizing: { key: string; host: string | undefined } | null = null;
   priorityError = "";
-  /** The QA's follow-up proposal being decided (T-52): its buttons wait meanwhile; why the last decision failed. */
-  decidingFollowUp: string | null = null;
-  /** The proposal whose « Refuser » was pressed once: a refusal is final, the second press confirms (rule 4). */
-  refusingFollowUp: string | null = null;
-  followUpError = "";
   /** The open mission as the engine knows it: Pilot's questions and the answers. */
   detail: MissionDetail | null = null;
   /** The step the operator chose to look at; none: the one the preparation has reached. */
@@ -4515,9 +4510,6 @@ export default class Console extends View {
     this.cancelSubError = "";
     this.prioritizing = null;
     this.priorityError = "";
-    this.decidingFollowUp = null;
-    this.refusingFollowUp = null;
-    this.followUpError = "";
     this.detail = null;
     this.detailError = "";
     this.tab = "";
@@ -10344,7 +10336,6 @@ export default class Console extends View {
       ...(detail.delivery === "held" ? [h_flex().px(10).mt(4).child(this.pilotButton(detail))] : []),
       // The review report first: what needs the human, then what was done and verified (the comments stay on the ticket).
       ...(detail.reviewReport ? verbatim("COMPTE RENDU DE RELECTURE", detail.reviewReport) : []),
-      ...(detail.followUp ? this.followUpCard(detail, detail.followUp, verbatim) : []),
       ...(detail.prProposals?.length ? verbatim("TEXTE PROPOSÉ POUR LES PR (livrer le montre, et le laisse corriger)",
         detail.prProposals.map((x) => `${x.subtask} · ${x.title}`).join("\n")) : []),
       ...(detail.delivery === "pr-review" ? prList() : []),
@@ -10707,57 +10698,6 @@ export default class Console extends View {
       .children([0, 1, 2, 3, 4].map(chip))
       // T-79 : la distribution la traite avec la priorité d'un ticket qui l'attend ; la sienne ne change pas.
       .when(issue.effectivePriority !== undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(`distribuée en P${issue.effectivePriority!.priority} pour ${issue.effectivePriority!.for}`)));
-  }
-
-  /**
-   * The QA's follow-up proposal (T-52): its text as the agent wrote it, shown, and while the human has not decided,
-   * the two gestures. Accepting creates the ticket (it starts from this one); refusing creates nothing.
-   */
-  followUpCard(detail: MissionDetail, f: NonNullable<MissionDetail["followUp"]>, verbatim: (label: string, value: string) => NativeElement[]): NativeElement[] {
-    // Les lignes que le moteur a faites comme celles du rapport de revue (followUpLines) : un texte d'agent sur une ligne, le titre sans `#`.
-    const state = f.state === "pending" ? "à décider" : f.state === "refused" ? "refusée : rien n’a été créé" : f.state === "withdrawn" ? "retirée par la QA : rien n’a été créé" : `acceptée : ${f.ticket ?? ""}`;
-    const body = f.lines.join("\n");
-    const busy = this.decidingFollowUp === f.comment;
-    const button = (id: string, label: string, accept: boolean, act: (cx: Context) => void) => {
-      const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(10).border_1().border_color(accept ? "#4DD4AE" : "#262A33")
-        .bg(accept ? "#224C43" : "#20242D").text_size(13.5).font_semibold().text_color("#ffffff").child(label);
-      return busy ? el.opacity(0.6) : el.cursor_pointer().on_click((_event, cx) => act(cx));
-    };
-    const asking = this.refusingFollowUp === f.comment;
-    // addToTitle comes from the agent's proposal; the engine already cleaned it (from-runtime.ts).
-    const target = f.addTo === null ? "Créer le ticket de suite" : `Ajouter ces points à ${f.addTo}${f.addToTitle ? ` · ${f.addToTitle}` : ""}`;
-    return [
-      ...verbatim(`PROPOSITION DE SUITE DE LA QA, ${state} (écrite par l’agent : rien n’est créé sans votre accord)`, body),
-      ...(f.state === "pending" ? [h_flex().px(10).mt(8).gap(8).items_center()
-        .child(button("follow-up-accept", target, true, (cx) => { this.refusingFollowUp = null; this.decideFollowUp(detail.issueKey, detail.host, f.comment, true, cx); }))
-        .children(asking
-          ? [div().text_size(13).text_color("#C0C6CF").child("Refuser ? Rien ne sera créé, et le refus est définitif."),
-            button("follow-up-refuse-confirm", "Oui, refuser", false, (cx) => { this.refusingFollowUp = null; this.decideFollowUp(detail.issueKey, detail.host, f.comment, false, cx); }),
-            button("follow-up-refuse-keep", "Non", false, (cx) => { this.refusingFollowUp = null; cx.notify(); })]
-          : [button("follow-up-refuse", "Refuser", false, (cx) => { this.refusingFollowUp = f.comment; cx.notify(); })])
-        .when(this.followUpError !== "", (el) => el.child(div().max_w(420).text_size(13).text_color("#F1C25B").truncate().child(this.followUpError)))] : []),
-    ];
-  }
-
-  /** tickets.followUp on the proposal shown, then the mission read again, whatever the answer. */
-  decideFollowUp(key: string, host: string | undefined, proposal: string, accept: boolean, cx: Context) {
-    if (this.page !== "request" || this.requested !== key || this.decidingFollowUp !== null) return void cx.notify();
-    const target = this.ticketProject();
-    if (target === false) return void cx.notify();
-    this.decidingFollowUp = proposal;
-    this.followUpError = "";
-    cx.notify();
-    const turn = this.opens;
-    cx.spawn(async (cx) => {
-      const reply = await call("tickets.followUp", { issueKey: key, proposal, accept, ...(target ? { host: target } : host ? { host } : {}) });
-      if (turn !== this.opens) return; // the operator opened another page meanwhile
-      this.decidingFollowUp = null;
-      const outcome = gestureOutcome(reply);
-      if (outcome === "unknown") this.followUpError = "Forge n’a pas confirmé la décision : la console relit le ticket.";
-      else if ("error" in reply) this.followUpError = reply.error.message;
-      this.follow(cx);
-      cx.notify();
-    });
   }
 
   /** ticket.priority, then the ticket read again, whatever the answer. */

@@ -37,6 +37,8 @@ export const HANDLERS: Handlers = {
   "ticket.revision": async (ctx, _p, params) => (await reads()).readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => (await reads()).readBrief(p, params),
   "briefs.list": async (_ctx, p) => (await reads()).readBriefSets(p),
+  // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
+  "notebook.read": async (ctx) => (await reads()).readNotebook(ctx),
   "project.read": async (ctx) => (await reads()).readProjectVerb(ctx),
   // Le clone d'un exécuteur : ce qu'il porte, et l'abandon de sa branche (irréversible, sur la pointe lue).
   "executor.branch": async (ctx, p, params) => (await executors()).readExecutorBranch(ctx, p, params),
@@ -53,8 +55,6 @@ export const HANDLERS: Handlers = {
   "ticket.cancel-subtask": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "cancel-subtask", params, by, { deadline }),
   "ticket.depends-add": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "depends-add", params, by, { deadline }),
   "ticket.depends-remove": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "depends-remove", params, by, { deadline }),
-  "ticket.follow-up-accept": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "follow-up-accept", params, by, { deadline }),
-  "ticket.follow-up-refuse": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "follow-up-refuse", params, by, { deadline }),
   "ticket.priority": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "priority", params, by, { deadline }),
   "ticket.replace": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "replace", params, by, { deadline }),
   "ticket.retry": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "retry", params, by, { deadline }),
