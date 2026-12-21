@@ -124,6 +124,16 @@ Tests
 - not tested, on purpose: <what, and which exclusion>
 ```
 
+### Écrire sans conflit
+Chaque conflit de texte entre un ticket et sa base coûte une mission de rebase et une QA, et vient de l'endroit où l'on écrit, pas du fond. Cinq règles pour le travail neuf (les tests sont trouvés par motif, `tests/*.test.ts` et `<projet>/tests/` : un fichier de plus est lancé sans rien déclarer) :
+1. **Les tests d'un ticket vont dans un fichier de leur sujet**, créé quand il n'existe pas ou dépasse 500 lignes, jamais à la fin d'un fichier que d'autres tickets allongent. Raison : deux tickets qui ajoutent à la fin du même fichier écrivent au même endroit.
+2. **Un nom importé par ligne** dès qu'un import porte plus de trois noms. Raison : ajouter un nom est alors une ligne de plus, pas une ligne changée.
+3. **Une entrée de plus se range à sa place**, dans l'ordre que la liste a déjà (alphabétique, ou par sujet), une par ligne, jamais à la fin (verbes, capacités, codes, tableau d'une page). Raison : la fin est l'endroit où deux tickets se rencontrent.
+4. **On ne remet pas en forme ce qu'on ne change pas** : ni retour à la ligne refait, ni réordonnancement, ni renommage en passant ; une reformulation ne touche que la phrase qui change de sens. Raison : une ligne touchée sans raison est une ligne en conflit.
+5. **Un sujet neuf prend un fichier neuf**, plutôt qu'une section de plus dans un fichier de plus de 800 lignes. Raison : un fichier neuf n'a qu'un auteur.
+
+Le code qui existe ne bouge pas : un fichier qui enfreint déjà une règle, on n'y touche pas dans un ticket qui n'est pas là pour ça (le remettre en ordre est un ticket à lui, quand personne d'autre n'y travaille). La revue et la QA relèvent une règle enfreinte par le travail neuf comme un point d'attention, pas comme un défaut bloquant.
+
 ### Dans un container forge
 Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone n'a pas de `node_modules` : commence par `pnpm install --frozen-lockfile` (pnpm et ses protections, `pnpm-workspace.yaml`). Lance ensuite `pnpm test`, ou, une à une, `pnpm run test:unit`, `pnpm run test:contract`, `pnpm run test:bash` et `pnpm run check` (à la racine, ils lancent chaque projet ; dans le dossier d'un projet, `pnpm run test:unit` ne lance que le sien). Ce qui tourne dépend du genre de ton exécuteur (tes consignes, en fin de fichier, disent lequel) :
 - **dans un container** : ne tournent pas `FORGE_INTEGRATION=1`, `host/ansible/tests/vm-test.sh`, `pnpm run test:ansible` et `ansible-lint` (il n'y a pas d'Incus ni de KVM) ; ils se lancent dans un exécuteur en VM, chez le mainteneur, et les comptes rendus disent qu'ils n'ont pas tourné ;

@@ -254,6 +254,12 @@ the full list:
 - Bash scripts use strict mode (`set -e`) and quote every variable.
 - Every new nftables or Incus ACL rule has a comment justifying it, and
   nothing flushes the whole nftables ruleset.
+- Write so that two tickets do not write in the same place: a ticket's tests
+  go in a file of their subject (a new one when it does not exist or passes
+  500 lines), one imported name per line once an import has more than three,
+  a new list entry goes in its place and not at the end, no reformatting of
+  what you do not change, and a new subject takes a new file rather than a
+  section in a file of more than 800 lines.
 
 ## Agents
 
