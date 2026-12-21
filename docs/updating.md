@@ -109,6 +109,22 @@ While the host has not moved, a console of this release reads as before (one cal
 a console of an older release reads a moved host with no change (the protocol is the same). Your
 console's open sessions are closed by the update and it opens a new one by itself.
 
+### The host no longer writes as root into an agent's home
+
+`forge team converge` (so `forge update`, `forge setup` and `forge team up`) used to push the
+agents' instructions, settings, kit, credentials and the ticket adapter as root, through
+`incus file push`, into folders the instance's user owns; a link the agent planted in the path
+made root write, and give a file to the agent, anywhere. It now writes those files as the
+instance's user, and its own files only under root-owned folders (see
+[executors](executors.md#security-model)). **Nothing is recreated**: the
+converge that follows the update writes by the new way, and an instance is not asked to change.
+
+That converge does not repair an instance where the flaw was already used: a file the agent
+made root write, or a folder it made root's, stays. If you think an agent may have done so, recreate
+the executor: delete it (`incus --project agent-forge delete <executor> --force`; its workspace
+is kept on the host), then run `forge team converge`, which creates it again from the image. A VM
+executor changes nothing: the agent is root there, the VM is the boundary.
+
 ## Release notes: the ticket-driven model
 
 The teams of agents (a lead, developers, a reviewer, a pilot that talked to the
