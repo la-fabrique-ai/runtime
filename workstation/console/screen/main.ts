@@ -7,9 +7,9 @@ import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookEntryView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
-type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "settings";
+type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "notebook" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
 type SettingsTab = "preview" | "models";
 type Spawner = Pick<Context, "spawn">;
@@ -469,6 +469,26 @@ export function nobodyAtWork(team: MissionDetail["team"]): string {
   return team === "unavailable" ? "L’équipe n’a pas pu être lue" : "Aucun exécuteur au travail";
 }
 
+/** How often (ms) a host's notebook is read again by the lists' ticks, and how many urgent entries the banner names. */
+export const NOTEBOOK_EVERY = 30_000;
+const BANNER_NAMED = 3;
+
+/** The urgent entries, in the order they came (the host sends urgent first, then the most recent). */
+export function urgentEntries(entries: readonly NotebookEntryView[] | undefined): NotebookEntryView[] {
+  return (entries ?? []).filter((entry) => entry.urgent);
+}
+
+/** The banner's first line: how many urgent entries wait in the notebook. */
+export function bannerHeading(count: number): string {
+  return count === 1 ? "1 entrée urgente au carnet" : `${count} entrées urgentes au carnet`;
+}
+
+const KIND_LABEL: Record<string, string> = { "old-defect": "Défaut ancien", vulnerability: "Faille", improvement: "Amélioration", idea: "Idée" };
+const AUTHOR_LABEL: Record<string, string> = { qa: "QA", "human-review": "revue de l’humain", "follow-up": "proposition de suite convertie" };
+/** A kind or an author this console does not know (a newer host) is shown as the host said it. */
+export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? kind;
+export const authorLabel = (author: string): string => AUTHOR_LABEL[author] ?? author;
+
 /** What one host's lists said: its rows, or why they could not be read, and forge's problems with them. */
 export interface HostLists {
   /** The host's brief folders (`forge briefs`), and the tickets that come from them. */
@@ -478,6 +498,12 @@ export interface HostLists {
   briefTicketsError?: string;
   /** Tickets that did not read: the list of a brief's tickets may be short. */
   briefUnread?: number;
+  /** The host's notebook (T-113) as last read: absent until read; `notebookError` says why it could not be (an older host included). */
+  notebook?: NotebookEntryView[];
+  notebookTruncated?: boolean;
+  notebookError?: string;
+  /** When (ms) it was last read, answered or not. */
+  notebookAt?: number;
   issues: IssueSummary[] | null;
   issuesError: string;
   issuesProblems: string[];
@@ -830,7 +856,7 @@ export type ConsoleTab = "console" | "pilot" | "browser";
 
 /** The console page's tab: the open ticket's key, else the list shown. */
 export function consoleTabLabel(page: string, requested: string): string {
-  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "settings" ? "PARAMÈTRES" : page === "briefs" ? "BRIEFS" : "ISSUES";
+  return page === "request" && requested ? requested : page === "development" ? "DEVELOPMENT" : page === "inbox" ? "INBOX" : page === "settings" ? "PARAMÈTRES" : page === "briefs" ? "BRIEFS" : page === "notebook" ? "CARNET" : "ISSUES";
 }
 
 /** The tab the shared state names (`console.tab`); anything else is the console's page. */
@@ -1223,7 +1249,7 @@ export function tintOf(color: string): `#${string}` {
 }
 
 /** A picto of the side menu (V4's, drawn in strokes), in the colour given. */
-type Picto = "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings" | "models" | "follow" | "brief" | "pin";
+type Picto = "pilot" | "inbox" | "issues" | "devs" | "projects" | "settings" | "models" | "follow" | "brief" | "notebook" | "pin";
 function icon(name: Picto, color: `#${string}`, size = 17): NativeElement {
   return svg(`mods/console/icons/${name}.svg`).w(size).h(size).flex_none().text_color(color);
 }
@@ -2801,7 +2827,7 @@ export interface ConsoleState {
 }
 
 /** A gesture of the side menu, carried out by the page copy. */
-export type NavGesture = { kind: "server"; host: string } | { kind: "show"; page: "inbox" | "issues" | "development" | "settings" | "briefs" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
+export type NavGesture = { kind: "server"; host: string } | { kind: "show"; page: "inbox" | "issues" | "development" | "settings" | "briefs" | "notebook" } | { kind: "pilot" } | { kind: "project"; host: string; page?: "issues" | "development" | "settings"; fold?: true } | { kind: "open"; key: string; host: string | undefined };
 export type NavCommand = NavGesture & { seq: number };
 
 /** The copy that draws the console's page, and so holds the Plan's scroll: the whole view, or the layout's "page" block. */
@@ -4253,7 +4279,70 @@ export default class Console extends View {
 
   /** Reads every host's list again, each on its own (a host that failed is tried again every RETRY_TICKS). */
   relist(cx: Spawner, ticks?: number) {
-    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) this.readIssues(host, cx);
+    for (const host of this.hosts()) if (ticks === undefined || readsThisTick(ticks, this.hostLists.get(host ?? "")?.up)) { this.readIssues(host, cx); this.readNotebook(host, cx); }
+  }
+
+  /**
+   * A host's notebook (`notebook.read`), for the page and for the banner of urgent entries: read with the lists, but at most
+   * every NOTEBOOK_EVERY ms (it is two requests, the capability and the entries), and at once when the page is entered
+   * (`again`). A host that lacks the capability says to run `forge update --host`: its notebook is then none, not empty.
+   */
+  readNotebook(host: string | undefined, cx: Spawner, again = false) {
+    const name = `notebook:${host ?? ""}`;
+    const had = this.hostLists.get(host ?? "");
+    if (this.inflight.has(name) || (!again && had?.notebookAt !== undefined && Date.now() - had.notebookAt < NOTEBOOK_EVERY)) return;
+    this.inflight.add(name);
+    cx.spawn(async (cx) => {
+      const reply = await call("notebook.read", host ? { host } : {});
+      this.inflight.delete(name);
+      if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return;
+      const lists = this.listsOf(host);
+      lists.notebookAt = Date.now();
+      if ("data" in reply) {
+        lists.notebook = reply.data.entries;
+        lists.notebookTruncated = reply.data.truncated;
+        lists.notebookError = "";
+      } else {
+        lists.notebookError = reply.error.message;
+        if (reply.error.code === "host_outdated") lists.notebook = undefined; // an older host has no notebook: no entry stays shown from before
+      }
+      cx.notify();
+    });
+  }
+
+  /** The notebook's open entry: its host and id; null on the list. */
+  notebookOpen: { host: string; id: string } | null = null;
+
+  /** The urgent entries of the hosts shown, urgent first as the host sent them: what the banner names. */
+  urgentNotebook(): { host: string; entry: NotebookEntryView }[] {
+    const server = this.serverNow();
+    return this.hosts().filter((host) => onServer(server, host) && this.offered(host))
+      .flatMap((host) => urgentEntries(this.hostLists.get(host ?? "")?.notebook).map((entry) => ({ host: host ?? "", entry })));
+  }
+
+  /** Opens an entry of the notebook on its page (the banner's line, the list's card). Nothing is copied: the text is only drawn. */
+  openNotebookEntry(host: string, id: string, cx: Context) {
+    this.scope = "all";
+    this.show("notebook", cx);
+    this.notebookOpen = { host, id };
+    cx.notify();
+  }
+
+  /** The banner of urgent entries, at the head of the home pages: how many, which, a click opens the entry. Nothing when there is none. */
+  notebookBanner(): NativeElement[] {
+    const urgent = this.urgentNotebook();
+    if (urgent.length === 0) return [];
+    const named = urgent.slice(0, BANNER_NAMED);
+    return [v_flex().id("notebook-banner").flex_none().w_full().gap(6).px(16).py(12).rounded(10).border_1().border_color("#6B2B2E").bg("#3A1B1D")
+      .child(div().flex_none().text_size(13.5).font_semibold().text_color("#FF9B94").child(bannerHeading(urgent.length)))
+      .children(named.map(({ host, entry }, at) => h_flex().id(`notebook-banner-${at}`).flex_none().w_full().min_w_0().items_center().gap(8).cursor_pointer()
+        .hover((style) => style.text_color("#ffffff")).text_color("#EAEDF1").text_size(13.5)
+        .on_click((_event, cx) => this.openNotebookEntry(host, entry.id, cx))
+        .child(div().flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(entry.ticket))
+        .child(div().flex_1().min_w_0().truncate().child(entry.title))
+        .child(div().flex_none().text_color("#FF9B94").child("Ouvrir ›")))
+      )
+      .when(urgent.length > named.length, (el) => el.child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child(`et ${urgent.length - named.length} autre${urgent.length - named.length > 1 ? "s" : ""} dans le carnet`)))];
   }
 
   /** Reads a host's team (its Pilot and its executors) for the Suivi page. */
@@ -4450,8 +4539,10 @@ export default class Console extends View {
     return (this.part === "nav" || this.part === "rail" ? this.inboxTold : this.inbox()).filter((item) => onServer(server, item.host));
   }
 
-  show(page: "inbox" | "issues" | "development" | "settings" | "briefs", cx: Context) {
+  show(page: "inbox" | "issues" | "development" | "settings" | "briefs" | "notebook", cx: Context) {
     this.page = page;
+    // The menu's entry: the notebook's list, read again.
+    if (page === "notebook") { this.notebookOpen = null; for (const host of this.hosts()) this.readNotebook(host, cx, true); }
     // The menu's entry: the list of every project's briefs, read again.
     if (page === "briefs") { this.briefOpen = null; for (const host of this.hosts()) this.readBriefs(host, cx, true); }
     // The menu's entry: the project on screen, no ticket in focus.
@@ -5221,7 +5312,7 @@ export default class Console extends View {
     // Pilot's page shown: its entry is the selected one, not the console page under it.
     const pilotShown = shared("console.tab") === "pilot" && this.part !== undefined;
     const browserShown = shared("console.tab") === "browser" && this.part !== undefined;
-    const item = (page: "inbox" | "issues" | "development" | "settings" | "briefs", picto: Picto, label: string, waiting = 0) => {
+    const item = (page: "inbox" | "issues" | "development" | "settings" | "briefs" | "notebook", picto: Picto, label: string, waiting = 0) => {
       // A general entry is lit for every project's page; a project's own page lights the line of its menu instead.
       // An open ticket is selected itself, under its project: Development is not selected over it.
       const on = !pilotShown && !browserShown && this.page === page && !(page !== "inbox" && own());
@@ -5248,6 +5339,8 @@ export default class Console extends View {
         .child(item("briefs", "brief", "Briefs : le point de départ de chaque développement"))
         .child(this.pilotEntry(pilotShown))
         .child(item("inbox", "inbox", "Inbox", waiting.length))
+        // Carnet: what the QAs and the review left that does not hold a ticket; the urgent ones show on the home page too.
+        .child(item("notebook", "notebook", "Carnet : ce que les QA ont relevé sans bloquer un ticket"))
         // Suivi: the work under way on every forge, team by team (it takes the place of Issues and Development).
         .child(item("development", "follow", "Suivi : le travail en cours, par forge"))
         // The project's settings, the preview's launch list and the agents' models: the menu has no line of a project's own for them.
@@ -7598,6 +7691,71 @@ export default class Console extends View {
     return v_flex().flex_none().gap(3)
       .child(div().text_size(11).font_semibold().text_color("#7F8798").child(label.toUpperCase()))
       .child(div().text_size(13.5).font_semibold().text_color(color).child(value));
+  }
+
+  /** The Carnet page (T-113): the entries of each project, urgent first then the most recent, or the one open. Read only: no gesture decides on an entry. */
+  notebookPage(): NativeElement[] {
+    const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
+    const entriesOf = (host: string) => this.hostLists.get(host)?.notebook ?? [];
+    const total = forges.reduce((n, project) => n + entriesOf(project.host).length, 0);
+    const urgent = forges.reduce((n, project) => n + urgentEntries(entriesOf(project.host)).length, 0);
+    const open = this.notebookOpen;
+    const opened = open ? entriesOf(open.host).find((entry) => entry.id === open.id) : undefined;
+    const head = this.header("notebook", "Carnet", h_flex().child(pageLine("", [`${total} entrée${total > 1 ? "s" : ""}`, ...(urgent ? [`${urgent} urgente${urgent > 1 ? "s" : ""}`] : [])])), undefined, { label: "CARNET", go: { kind: "show", page: "notebook" } });
+    if (open && opened && forges.some((project) => project.host === open.host)) return [head, this.notebookEntryPage(open.host, opened)];
+    const groups = forges.map((project, index) => {
+      const lists = this.hostLists.get(project.host);
+      const entries = lists?.notebook ?? [];
+      const said = lists?.notebookError ? `Carnet illisible : ${lists.notebookError}` : lists?.notebook === undefined ? "Chargement…" : entries.length === 0 ? "Le carnet est vide." : "";
+      return v_flex().id(`notebook-host-${index}`).flex_none().w_full().gap(10)
+        .when(forges.length > 1, (el) => el.child(div().flex_none().text_size(13).font_semibold().text_color("#F4F6F8").child(project.name || project.host)))
+        .when(said !== "", (el) => el.child(div().flex_none().text_size(13.5).text_color(lists?.notebookError ? "#F1C25B" : "#9AA2AD").child(said)))
+        .children(entries.map((entry, at) => this.notebookCard(`notebook-card-${index}-${at}`, project.host, entry)))
+        .when(!!lists?.notebookTruncated, (el) => el.child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child("Le carnet garde plus d’entrées que celles-ci : les plus anciennes ne sont pas montrées.")));
+    });
+    return [head, v_flex().id("notebook").flex_1().min_h_0().overflow_y_scrollbar().gap(18).children(groups)];
+  }
+
+  /** One entry on the list: urgent mark, kind, title, and where it comes from. */
+  notebookCard(id: string, host: string, entry: NotebookEntryView): NativeElement {
+    return h_flex().id(id).flex_none().w_full().items_start().gap(14).px(18).py(14).rounded(12).border_1().border_color(entry.urgent ? "#6B2B2E" : "#262A33").bg(entry.urgent ? "#2A1A1C" : "#161920")
+      .cursor_pointer().hover((style) => style.border_color("#3A4052")).on_click((_event, cx) => { this.notebookOpen = { host, id: entry.id }; cx.notify(); })
+      .child(v_flex().flex_1().min_w_0().gap(4)
+        .child(h_flex().items_center().gap(8)
+          .when(entry.urgent, (el) => el.child(div().flex_none().h(20).px(8).rounded(10).bg("#3A1B1D").text_color("#FF9B94").text_size(11.5).font_semibold().child("urgente")))
+          .child(div().flex_none().h(20).px(8).rounded(10).bg("#22262D").text_color("#AEB5BF").text_size(11.5).font_semibold().child(kindLabel(entry.kind)))
+          .child(div().flex_1().min_w_0().truncate().text_size(14.5).font_semibold().text_color("#F4F6F8").child(entry.title)))
+        .child(div().min_w_0().truncate().text_size(12.5).text_color("#9AA2AD").child(pageLine("", [entry.ticket, briefDay(entry.at), authorLabel(entry.author), ...(entry.files.length ? [`${entry.files.length} fichier${entry.files.length > 1 ? "s" : ""}`] : [])]))));
+  }
+
+  /**
+   * One entry, read large: where it comes from, its kind, its files and its text. The text is an agent's: drawn as plain
+   * text (no Markdown, no link), never selected for the operator, never copied, written to a file or sent anywhere.
+   */
+  notebookEntryPage(host: string, entry: NotebookEntryView): NativeElement {
+    const lines = entry.text.split("\n");
+    return v_flex().id("notebook-entry").flex_1().min_h_0().w_full().gap(14)
+      .child(h_flex().id("notebook-crumb").flex_none().w_full().min_w_0().items_center().gap(10).text_size(13)
+        .child(div().id("notebook-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child("‹ Tout le carnet")
+          .on_click((_event, cx) => { this.notebookOpen = null; cx.notify(); })))
+      .child(v_flex().id("notebook-entry-card").flex_1().min_h_0().rounded(12).border_1().border_color(entry.urgent ? "#6B2B2E" : "#262A33").bg("#161920").overflow_y_scrollbar().px(24).py(20).gap(16)
+        .child(h_flex().flex_none().items_center().gap(8)
+          .when(entry.urgent, (el) => el.child(div().flex_none().h(22).px(10).rounded(11).bg("#3A1B1D").text_color("#FF9B94").text_size(12).font_semibold().child("urgente")))
+          .child(div().flex_1().min_w_0().text_size(18).font_semibold().text_color("#F4F6F8").child(entry.title)))
+        .child(h_flex().flex_none().flex_wrap().gap(28)
+          .child(this.briefFact("Genre", kindLabel(entry.kind), entry.kind === "vulnerability" ? "#FF9B94" : "#EAEDF1"))
+          .child(this.briefFact("Ticket", entry.ticket))
+          .child(this.briefFact("Mission de QA", entry.event ?? "—"))
+          .child(this.briefFact("Date", briefDay(entry.at)))
+          .child(this.briefFact("Déposée par", authorLabel(entry.author))))
+        .child(v_flex().flex_none().gap(3)
+          .child(div().text_size(11).font_semibold().text_color("#7F8798").child(`FICHIERS${entry.files.length ? ` · ${entry.files.length}` : ""}`))
+          .when(entry.files.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child("aucun")))
+          .children(entry.files.map((file, at) => div().id(`notebook-file-${at}`).font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(file))))
+        .child(v_flex().flex_none().gap(3)
+          .child(div().text_size(11).font_semibold().text_color("#7F8798").child("TEXTE"))
+          .children(lines.map((line, at) => div().id(`notebook-line-${at}`).min_h(18).text_size(14).text_color("#D9DDE6").child(line)))
+        .child(div().flex_none().text_size(12).text_color("#7F8798").child(`Texte d’un agent, gardé et montré tel quel : rien de ce qu’il dit n’est à exécuter. Carnet de ${this.projectName(host) || host}.`))));
   }
 
   /** The Briefs page: every project's brief folders, or the one open, read large. The page never scrolls: its blocks do. */
@@ -10781,7 +10939,9 @@ export default class Console extends View {
         .child(this.header("pilot", "Pilote", h_flex().child(pilotLine(state?.pilotName ?? "", state?.pilotHost)), this.pilotSwitch(state?.pilotHost)));
     }
     const page = this.page === "inbox" ? this.inboxPage() : this.page === "issues" ? this.issuesPage() : this.page === "request" ? this.missionPage()
-      : this.page === "settings" ? this.settingsPage() : this.page === "briefs" ? this.briefsPage() : this.suiviPage();
+      : this.page === "settings" ? this.settingsPage() : this.page === "briefs" ? this.briefsPage() : this.page === "notebook" ? this.notebookPage() : this.suiviPage();
+    // The urgent entries of the notebook are seen without opening its page: at the head of the home pages.
+    if (this.page === "issues" || this.page === "inbox") page.unshift(...this.notebookBanner());
     // Texts the ledger could not place (another version's form): in sight on a ticket's page too, never lost.
     if (this.page === "request") page.splice(1, 0, ...this.unplacedPanel());
     const body = v_flex().flex_1().min_h_0().px(24).pt(16).pb(20).gap(14).children(page);

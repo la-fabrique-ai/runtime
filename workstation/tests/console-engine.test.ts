@@ -851,15 +851,34 @@ test("the engine strips invisible and control characters from a ticket's title b
   assert.equal(issueOf({ id: "T-1", title: "Un​ ti‮tre\u0007", status: "in-dev", problems: [] } as any).title, "Un titre");
 });
 
-test("the proposal's addTo title reaches the screen without invisible characters, on one line, at most 40 long", async (t) => {
-  const r = runtime(t, ["forge-dev", "forge-local"]);
-  const bin = r.path("forge console");
-  renameSync(r.path("bin", "forge"), bin);
-  r.put("settings", { forge: bin });
-  const followUp = { comment: "c1", state: "pending", ticket: null, title: "Suite", why: "w", priority: null, addTo: "T-9", addToTitle: "Fix\u200B the\u202E\n list " + "x".repeat(60), points: [] };
-  r.put("forge-local/ticket-T-3", whole("human-review", { followUp }));
-  const { data } = await r.action("missions.show", { issueKey: "T-3", host: "forge-local" });
-  const title = data.followUp.addToTitle as string;
-  assert.ok(!/[\u200B\u202E\n]/.test(title), title);
-  assert.ok(title.startsWith("Fix the list x") && title.length <= 40, title);
+// ---------------------------------------------------------------- the notebook (T-113)
+
+const ENTRY = { id: "qa-1-0", ticket: "T-1", event: "1", at: "2026-12-20T10:00:00.000Z", kind: "idea", files: ["a.ts"], title: "An idea", text: "Detail.", urgent: false, author: "qa" };
+const hello = (capabilities: string[]) => ({ protocol: 1, commit: "a".repeat(40), verbs: [], capabilities });
+
+test("a host without the notebook capability says to update it, and the notebook is not asked", async (t) => {
+  const r = runtime(t);
+  r.put("hello", hello(["ticket.merged"]));
+  r.put("notebook.read", { entries: [ENTRY], truncated: false });
+  const said = (await r.action("notebook.read", {})).error;
+  assert.equal(said.code, "host_outdated");
+  assert.match(said.message, /forge update --host/);
+  assert.equal(r.calls().filter((c) => c.verb === "notebook.read").length, 0);
+});
+
+test("the notebook reaches the screen urgent first then the most recent, its agent texts cleaned and bounded", async (t) => {
+  const r = runtime(t);
+  r.put("hello", hello(["notebook.read"]));
+  const old = { ...ENTRY, id: "qa-0-0", at: "2026-12-19T10:00:00.000Z" };
+  const hole = { ...ENTRY, id: "qa-2-0", at: "2026-12-18T10:00:00.000Z", kind: "vulnerability", urgent: true, title: "Old\u200B hole\u202E\nhere\u001b[2J", text: "line one\r\nline\u0007 two\u200B" + "x".repeat(9000), files: Array.from({ length: 12 }, (_, i) => `f${i}\u001b.ts`) };
+  r.put("notebook.read", { entries: [ENTRY, old, hole], truncated: true });
+  const { data } = await r.action("notebook.read", {});
+  assert.deepEqual(data.entries.map((e: any) => e.id), ["qa-2-0", "qa-1-0", "qa-0-0"]);
+  assert.equal(data.truncated, true);
+  const shown = data.entries[0];
+  assert.equal(shown.title, "Old hole here[2J");
+  assert.ok(!/[\u0000-\u0008\u000b-\u001f\u200B\u202E]/.test(shown.text), "no control or invisible character in the text");
+  assert.ok(shown.text.startsWith("line one\nline two") && shown.text.length <= 8192);
+  assert.equal(shown.files.length, 10);
+  assert.ok(shown.files.every((f: string) => !f.includes("\u001b")));
 });

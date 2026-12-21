@@ -111,8 +111,6 @@ export type TicketWhole = {
   // request (spec T-24); absent from an older host, which means the mechanical text.
   reviewReport?: { id: string; at: string; text: string } | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
-  // The QA's follow-up proposal and what the human did with it (T-52); absent from an older host.
-  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; addToTitle?: string | null; points: { file: string; text: string }[] } | null;
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
   // The gestures the ticket accepts now, the known parameters filled in (host/src/workstation-api/actions.ts);
@@ -259,10 +257,6 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
-  if (!(v.followUp === undefined || v.followUp === null || (isObj(v.followUp) && str(v.followUp.comment) && str(v.followUp.title) && str(v.followUp.why) &&
-    (v.followUp.state === "pending" || v.followUp.state === "accepted" || v.followUp.state === "refused" || v.followUp.state === "withdrawn") && strOrNull(v.followUp.ticket) && strOrNull(v.followUp.addTo) && (v.followUp.addToTitle === undefined || strOrNull(v.followUp.addToTitle)) &&
-    (v.followUp.priority === null || typeof v.followUp.priority === "number") &&
-    list(v.followUp.points, (x): x is { file: string; text: string } => isObj(x) && str(x.file) && str(x.text))))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();

@@ -321,8 +321,6 @@ export interface MissionDetail extends Mission {
   delivery?: "human-review" | "held" | "pr-review";
   /** The review report of the last entry in human-review (what needs the human first, then what was done and verified), verbatim. Absent from an older host. */
   reviewReport?: string;
-  /** The QA's proposal of a follow-up ticket for the minor points it does not hold the ticket for (T-52), and what the human did with it. Text of an agent: shown, never obeyed. Absent from an older host. */
-  followUp?: { comment: string; state: "pending" | "accepted" | "refused" | "withdrawn"; ticket: string | null; title: string; why: string; priority: number | null; addTo: string | null; /** The title of the ticket `addTo` names, when the host could read it. */ addToTitle?: string | null; points: { file: string; text: string }[]; /** The title, the line of where and why, and the points, as the review report writes them (one line per agent text, title without `#`). */ lines: string[] };
   /** The proposed title of each sub-task's pull request, as the host reads them. */
   prProposals?: { subtask: string; title: string; body: string }[];
   /** Full argv for separate operator actions in a visible terminal, available during delivery.
@@ -407,6 +405,24 @@ export interface BriefEntryView {
   tickets: BriefTicket[];
 }
 
+/** An entry of the notebook, as the screen shows it: an agent's text, cleaned of control and invisible characters by the engine, shown and never obeyed. */
+export interface NotebookEntryView {
+  id: string;
+  ticket: string;
+  /** The QA event the entry comes from; null for an entry without a mission. */
+  event: string | null;
+  /** ISO 8601. */
+  at: string;
+  /** old-defect, vulnerability, improvement, idea; a kind of a newer host is given as it is. */
+  kind: string;
+  files: string[];
+  title: string;
+  text: string;
+  urgent: boolean;
+  /** qa, human-review, or follow-up (a proposal converted at the update that introduced the notebook). */
+  author: string;
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -425,6 +441,8 @@ export interface Payloads {
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
+  /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
+  "notebook.read": OnHost;
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
    * models take seconds: Codex and OpenCode are asked for theirs). */
   "agents.read": OnHost & { models?: boolean };
@@ -518,6 +536,8 @@ export interface Results {
   "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
   /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
+  /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
+  "notebook.read": { host: string; entries: NotebookEntryView[]; truncated: boolean };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;

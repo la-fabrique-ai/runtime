@@ -22,6 +22,7 @@ import { pilotConversation } from "../../../shared/src/workstation-api/pilot-rea
 import { isConversationId } from "../../../shared/src/workstation-api/pilot-conversation.ts";
 import { SUBTASK_STATUSES, TICKET_STATUSES, type Subtask as RuntimeSubtask } from "../../../shared/src/ticket/model.ts";
 import { CommandError, type BriefEntryView, type BriefFolder, type BriefTicket, type Project, type Results } from "./contract.ts";
+import { notebookOf } from "./from-runtime.ts";
 import { call, hostMessage, outdated, protocolCode, REFUSED, SEND_REFUSED, UNREACHABLE, type Called } from "./rpc.ts";
 
 export { REFUSED };
@@ -517,4 +518,16 @@ export async function writePreviewEnv(forge: Forge, repository: string, env: Pre
     checked = parsed.env;
   }
   try { return envOf((await call(forge.host, "preview-env.write", { repository, env: checked })).data, repository); } catch (error) { throw envError(error); }
+}
+
+/**
+ * The host's notebook (T-113). A host that does not announce the `notebook.read` capability does not know the notebook:
+ * nothing is asked of it, and the answer says to run `forge update --host` (never an empty page, which would read as a
+ * notebook with nothing in it). What the host says is cleaned before it leaves the engine: it is agents' text.
+ */
+export async function readNotebookEntries(forge: Forge): Promise<Results["notebook.read"]> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes("notebook.read")) throw outdated("Cet hôte ne connaît pas encore le carnet : lancez forge update --host depuis cette machine.");
+  const { data } = await call(forge.host, "notebook.read", {});
+  return { host: forge.host, ...notebookOf(data as unknown as Parameters<typeof notebookOf>[0]) };
 }
