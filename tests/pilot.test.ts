@@ -99,7 +99,7 @@ test("no agent terminal in the control: ensurePilot starts forge-agent in /works
   assert.ok(run.includes(`exec ${CONTROL} `) && run.includes("--name agent --cwd /workspace ") && run.includes("forge-agent"), run);
   // Le Pilote parle à l'humain : il garde le mode auto.
   assert.ok(run.endsWith("--permission-mode auto"), run);
-  const write = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("node -e") && c.endsWith("/home/aiuser/.forge/instruction.md"))!;
+  const write = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("node -e") && c.includes(" /home/aiuser/.forge/instruction.md "))!;
   assert.ok(write.includes(`exec ${CONTROL} --user 1001`), write);
   assert.ok(PILOT_INSTRUCTION.startsWith("[forge] You are the Pilot of this project."));
 });
