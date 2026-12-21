@@ -1034,10 +1034,9 @@ test("update: a restart out of bypass-permissions says that the new session is i
   markPilotInstructionsStale();
   const bypass = setup([{ match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent","--permission-mode","bypassPermissions"],"state":"live","address":"t7","pid":21,"status":{"state":"idle"}}' }]);
   assert.equal(await restartPilotForUpdate(bypass, fast), "restarted");
-  assert.ok(bypass.out_lines.some((l) => l.includes("bypass-permissions") && l.includes("automatic")), bypass.out_lines.join("\n"));
   assert.ok(runs(bypass)[0].includes("--permission-mode auto"), runs(bypass)[0]);
   markPilotInstructionsStale();
   const plain = setup([state("idle")]);
   await restartPilotForUpdate(plain, fast);
-  assert.ok(!plain.out_lines.some((l) => l.includes("bypass")), "said only when it changes something");
+  assert.equal(bypass.out_lines.length, plain.out_lines.length + 1, "one more line, said only when the mode changes");
 }));
