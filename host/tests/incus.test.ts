@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { ForgeError } from "../../shared/src/system/context.ts";
 import {
   listInstances, instanceStatus, instanceExists, configGet, configSet, imageProperty,
   execAsAgent, startInstance, stopInstance, deleteInstance, forgeProject, waitReady,
-  pushText, pullText, configSetMany, configUnset, deviceOverride, deviceSet, deviceRemove,
+  writeForgeFile, pullForgeText, writeForUser, pullAsUser, AIUSER, ORCH_ACCOUNT, READ_MAX_BYTES, READ_TIMEOUT_S, configSetMany, configUnset, deviceOverride, deviceSet, deviceRemove,
   restartInstance, execArgv, vmSupport,
 } from "../src/services/incus/incus.ts";
 
@@ -168,32 +169,76 @@ test("waitReady's refusal carries the instance's answer printable and cut", asyn
     !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(e.message) && e.message.length < 1200 && e.message.includes("maintenance"));
 });
 
-test("pushText pushes the content with its owner and mode, then removes its temp file", async () => {
+test("writeForgeFile pushes the content as root with its mode, then removes its temp file", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "c1");
   const ctx = fakeContext({ incus: fake });
-  const r = await pushText(ctx, "c1", "/etc/x", "hi\n", { uid: 0, gid: 0, mode: "644" });
+  const r = await writeForgeFile(ctx, "c1", "/etc/x", "hi\n", { mode: "600", gid: 1001 });
   assert.equal(r.code, 0);
-  assert.deepEqual(fake.files.get("agent-forge/c1/etc/x"), { content: "hi\n", uid: "0", gid: "0", mode: "644" });
+  assert.deepEqual(fake.files.get("agent-forge/c1/etc/x"), { content: "hi\n", uid: "0", gid: "1001", mode: "600" });
   const argv = ctx.calls[0];
-  assert.ok(argv.includes("--create-dirs"));
   assert.ok(!existsSync(argv[argv.indexOf("push") + 1]), "temp file must be gone");
 });
 
-test("pushText removes its temp directory when the push fails", async () => {
+test("writeForgeFile removes its temp directory when the push fails", async () => {
   const ctx = fakeContext({ rules: [{ match: "file push", code: 1, stderr: "boom" }] });
-  const r = await pushText(ctx, "c1", "/etc/x", "hi", { uid: 0, gid: 0, mode: "644" });
+  const r = await writeForgeFile(ctx, "c1", "/etc/x", "hi");
   assert.equal(r.code, 1);
   assert.ok(!existsSync(dirname(ctx.calls[0][ctx.calls[0].indexOf("push") + 1])));
 });
 
-test("pullText returns the content, or null when the file is missing", async () => {
+// La règle de T-114 : root n'écrit ni ne lit jamais là où un utilisateur de l'instance peut poser un lien.
+test("writeForgeFile and pullForgeText refuse a path under a user's directory, or one that is not normalized", async () => {
+  const ctx = fakeContext({});
+  for (const bad of ["/home/aiuser/.claude/CLAUDE.md", "/home", "/var/lib/forge-orch/x", "/tmp/x", "/workspace/x", "/run/x", "/etc", "/opt", "/etc/../home/aiuser/x", "etc/x", "/etc//x"]) {
+    await assert.rejects(writeForgeFile(ctx, "c1", bad, "x"), ForgeError, bad);
+    await assert.rejects(pullForgeText(ctx, "c1", bad), ForgeError, bad);
+  }
+  assert.deepEqual(ctx.calls, [], "nothing reached incus");
+});
+
+// Le compte de l'orchestrateur est écrit à la main dans incus.ts (qui n'importe pas provision.ts) : rien ne le lie à l'autre.
+test("ORCH_ACCOUNT is the orchestrator's user as provision.ts and access.ts name it", async () => {
+  const { ORCH_HOME } = await import("../src/services/project/provision.ts");
+  const { ORCH_SOCKET } = await import("../src/container-api/access.ts");
+  assert.deepEqual(ORCH_ACCOUNT, { uid: ORCH_SOCKET.uid, gid: ORCH_SOCKET.gid, home: ORCH_HOME });
+});
+
+test("writeForUser writes as that user, content on stdin, mode in argv, never a file push", async () => {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", "c1");
   const ctx = fakeContext({ incus: fake });
-  assert.equal(await pullText(ctx, "c1", "/etc/x"), null);
-  await pushText(ctx, "c1", "/etc/x", "hi\n", { uid: 0, gid: 0, mode: "644" });
-  assert.equal(await pullText(ctx, "c1", "/etc/x"), "hi\n");
+  assert.equal((await writeForUser(ctx, "c1", AIUSER, "/home/aiuser/.claude/CLAUDE.md", "secret-ish\n", { mode: "644" })).code, 0);
+  assert.deepEqual(fake.files.get("agent-forge/c1/home/aiuser/.claude/CLAUDE.md"), { content: "secret-ish\n", uid: "1001", gid: "1001", mode: "644" });
+  const call = ctx.calls[0].join(" ");
+  assert.ok(call.includes("--user 1001 --group 1001"), call);
+  assert.ok(!call.includes("file push") && !call.includes("secret-ish"), "the content is on stdin, not in argv");
+  await writeForUser(ctx, "c1", ORCH_ACCOUNT, "/var/lib/forge-orch/a", "x");
+  assert.equal(fake.files.get("agent-forge/c1/var/lib/forge-orch/a")?.uid, "1002");
+  await assert.rejects(writeForUser(ctx, "c1", AIUSER, "/home/aiuser/x", "x", { mode: "0o7" }), ForgeError);
+});
+
+test("pullAsUser reads as that user, bounded in size and time; a missing file is null, a huge one never equals a text forge wrote", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "c1");
+  const ctx = fakeContext({ incus: fake });
+  assert.equal(await pullAsUser(ctx, "c1", AIUSER, "/home/aiuser/x"), null);
+  await writeForUser(ctx, "c1", AIUSER, "/home/aiuser/x", "hi\n");
+  assert.equal(await pullAsUser(ctx, "c1", AIUSER, "/home/aiuser/x"), "hi\n");
+  const call = ctx.calls.at(-1)!.join(" ");
+  assert.ok(call.includes("--user 1001") && call.includes(`timeout ${READ_TIMEOUT_S} head -c ${READ_MAX_BYTES + 1} -- /home/aiuser/x`), call);
+  assert.ok(!call.includes("file pull"));
+  await writeForUser(ctx, "c1", AIUSER, "/home/aiuser/big", "x".repeat(READ_MAX_BYTES + 10));
+  assert.equal((await pullAsUser(ctx, "c1", AIUSER, "/home/aiuser/big"))!.length, READ_MAX_BYTES + 1);
+});
+
+test("pullForgeText returns a forge file's content, or null when it is missing", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "c1");
+  const ctx = fakeContext({ incus: fake });
+  assert.equal(await pullForgeText(ctx, "c1", "/etc/x"), null);
+  await writeForgeFile(ctx, "c1", "/etc/x", "hi\n");
+  assert.equal(await pullForgeText(ctx, "c1", "/etc/x"), "hi\n");
 });
 
 test("configSetMany sends every pair in one call; configUnset one key", async () => {

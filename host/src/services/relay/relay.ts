@@ -12,7 +12,7 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { type Outcome } from "../incus/converge.ts";
 import {
-  configSet, configSetMany, deleteInstance, execArgv, incus, listInstances, pullText, startInstance, stopInstance, waitReady,
+  configSet, configSetMany, deleteInstance, execArgv, incus, listInstances, pullForgeText, startInstance, stopInstance, waitReady,
 } from "../incus/incus.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import { RELAY_PORT, RELAY_PROFILE, proxyInstance, relayInstance } from "../incus/objects.ts";
@@ -117,7 +117,7 @@ export async function convergeRelay(
       return { outcome: "created" };
     }
     if (inst.status !== "Running") await mustSucceed(`start ${name}`, startInstance(ctx, name));
-    const carried: Carried = { key: await pullText(ctx, name, RELAY_KEY), appId: await pullText(ctx, name, RELAY_APP_ID) };
+    const carried: Carried = { key: await pullForgeText(ctx, name, RELAY_KEY), appId: await pullForgeText(ctx, name, RELAY_APP_ID) };
     // A key that is there but could not be read is never thrown away: the human re-sends it
     // knowingly, forge does not lose it on a failed read.
     if (carried.key === null && (await execArgv(ctx, name, ["test", "-e", RELAY_KEY])).code === 0) {

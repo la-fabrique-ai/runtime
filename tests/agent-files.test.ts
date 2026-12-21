@@ -3,6 +3,9 @@
 // container's kit asks for.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeContext, type ExecRule } from "./lib/fake-context.ts";
 import { FakeIncus } from "./lib/fake-incus.ts";
 import { INSTANCE_MARK, installAgentFiles, requirePlugins, type AgentFiles } from "../host/src/services/project/agent-files.ts";
@@ -40,14 +43,14 @@ test("a plugin from a marketplace forge does not know is refused; one from the o
 const settingsOf = (fake: FakeIncus) =>
   JSON.parse(fake.files.get(`agent-forge/${NAME}/home/aiuser/.claude/settings.json`)!.content) as Record<string, unknown>;
 
-test("settings: no plugins, no enabledPlugins; a kit without memory turns the auto memory off; root owns them", async () => {
+test("settings: no plugins, no enabledPlugins; a kit without memory turns the auto memory off; aiuser owns them", async () => {
   const bare = setup([]);
   await installAgentFiles(bare.ctx, files(), AIUSER_SOCKET);
   const plain = settingsOf(bare.fake);
   assert.equal("enabledPlugins" in plain, false);
   assert.equal("autoMemoryEnabled" in plain, false);
   const pushed = bare.fake.files.get(`agent-forge/${NAME}/home/aiuser/.claude/settings.json`)!;
-  assert.deepEqual([pushed.uid, pushed.mode], ["0", "644"]);
+  assert.deepEqual([pushed.uid, pushed.mode], ["1001", "644"]);
 
   const executor = setup([]);
   assert.equal(referenceKit("executor").memory, false);
@@ -135,3 +138,40 @@ test("the instance marker the hook trusts is pushed root-owned, read-only to oth
   const dirCreated = ctx.calls.some((c) => c.join(" ").includes(`exec ${NAME} -- install -d -o root -g root -m 755 -- /etc/forge`));
   assert.ok(dirCreated, "the marker's directory is created root-owned and closed to others");
 });
+
+// La règle de T-114 (docs/security-principles.md) : un converge n'écrit jamais en root là où l'agent peut poser un lien.
+// Un `file push` d'incus suit un lien et donne la cible au propriétaire demandé ; une commande en root qui prend un chemin
+// du dossier de l'agent fait de même. Ce test garde la voie des fichiers d'agent : chaque entrée (consignes des trois outils,
+// réglages des trois outils, .env, kit, greffon d'OpenCode, retrait de l'ancien hook).
+const AGENT_HOME = "/home/aiuser";
+const insideHome = (c: string) => c.includes(`${NAME}${AGENT_HOME}`) || c.includes(` ${AGENT_HOME}/`);
+
+for (const [label, withKit] of [["a container with its kit and .env", true], ["a bare container", false]] as const) {
+  test(`a converge never pushes as root into the agent's home, and runs no root command on a path in it (${label})`, async () => {
+    const { fake, ctx } = setup([]);
+    const dir = mkdtempSync(join(tmpdir(), "forge-env-"));
+    const env = join(dir, "env");
+    writeFileSync(env, "A=1\n", { mode: 0o600 });
+    try {
+      await installAgentFiles(ctx, withKit ? files({ reference: referenceKit("executor"), env }) : files(), AIUSER_SOCKET);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const calls = ctx.calls.map((c) => c.join(" "));
+    assert.deepEqual(calls.filter((c) => c.includes("file push") && insideHome(c)), [], "no file push into the home");
+    assert.deepEqual(calls.filter((c) => c.includes("file pull")), [], "no root read");
+    // Chaque `exec` qui nomme un chemin du dossier de l'agent se fait en tant que lui.
+    assert.deepEqual(calls.filter((c) => / exec /.test(c) && insideHome(c) && !c.includes("--user 1001 --group 1001")), []);
+    // Et ce qui devait y arriver y est, à lui.
+    for (const f of ["/.claude/CLAUDE.md", "/.claude/settings.json", "/.codex/AGENTS.md", "/.codex/config.toml",
+      "/.config/opencode/AGENTS.md", "/.config/opencode/opencode.json", "/.config/opencode/plugin/forge-status.js"]) {
+      assert.equal(fake.files.get(`agent-forge/${NAME}${AGENT_HOME}${f}`)?.uid, "1001", f);
+    }
+    if (withKit) {
+      assert.deepEqual(fake.files.get(`agent-forge/${NAME}${AGENT_HOME}/.config/forge/env`), { content: "A=1\n", uid: "1001", gid: "1001", mode: "600" });
+      assert.equal(fake.files.get(`agent-forge/${NAME}${AGENT_HOME}/.claude/skills/tdd/SKILL.md`)?.uid, "1001");
+    }
+    // Ce que l'agent ne doit pas changer reste à root, hors de son dossier.
+    for (const f of ["/etc/forge/instance", "/usr/local/bin/forge-agent"]) assert.equal(fake.files.get(`agent-forge/${NAME}${f}`)?.uid, "0", f);
+  });
+}

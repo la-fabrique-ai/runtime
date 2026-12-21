@@ -39,7 +39,7 @@ test("startSession: old session removed, instruction written as aiuser from stdi
   const rm = calls.findIndex((c) => c.endsWith("-- hc rm agent"));
   // Écrite par aiuser (jamais par root dans son home), le texte sur stdin.
   const push = calls.findIndex((c) => c.includes(`exec ${DEV} --user 1001 --group 1001`) && c.includes("node -e") &&
-    c.endsWith("/home/aiuser/.forge/instruction.md"));
+    c.endsWith("/home/aiuser/.forge/instruction.md 600"));
   const run = calls.findIndex((c) => c.includes("-- hc run --bg --name agent "));
   assert.ok(kill >= 0 && rm > kill && push > rm && run > push, calls.join("\n"));
   assert.ok(calls[run].includes(`forge-agent --forge-task ${DEV}-fix-login `), calls[run]);

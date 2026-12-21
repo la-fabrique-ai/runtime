@@ -6,7 +6,7 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import type { Outcome } from "../incus/converge.ts";
 import {
-  configSet, configUnset, deleteInstance, execArgv, forgeProject, incus, listInstances, pullText, pushText,
+  configSet, configUnset, deleteInstance, execArgv, forgeProject, incus, listInstances, pullForgeText, writeForgeFile,
   INSTANCE_LONG_MS, SERVICE_STOP_MS, startInstance, waitReady,
 } from "../incus/incus.ts";
 import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
@@ -149,9 +149,8 @@ const configHash = (conf: string, allowlist: string) =>
 // Incus refuses to unset an absent key: the caller says whether it is set.
 async function pushConfig(ctx: Context, conf: string, allowlist: string, unsetLoaded: boolean): Promise<void> {
   if (unsetLoaded) await mustSucceed("unset proxy_config", configUnset(ctx, proxyInstance(), CONFIG_KEY));
-  const owner = { uid: 0, gid: 0, mode: "644" };
-  await mustSucceed(`push ${SQUID_CONF}`, pushText(ctx, proxyInstance(), SQUID_CONF, conf, owner));
-  await mustSucceed(`push ${SQUID_ALLOWLIST}`, pushText(ctx, proxyInstance(), SQUID_ALLOWLIST, allowlist, owner));
+  await mustSucceed(`push ${SQUID_CONF}`, writeForgeFile(ctx, proxyInstance(), SQUID_CONF, conf, { mode: "644" }));
+  await mustSucceed(`push ${SQUID_ALLOWLIST}`, writeForgeFile(ctx, proxyInstance(), SQUID_ALLOWLIST, allowlist, { mode: "644" }));
   await mustSucceed("squid -k parse", execArgv(ctx, proxyInstance(), ["squid", "-k", "parse"]));
 }
 
@@ -163,9 +162,8 @@ async function create(ctx: Context, plan: ProxyPlan, conf: string, allowlist: st
     await waitReady(ctx, proxyInstance());
     await aptUpdate(ctx, opts);
     await apt(ctx, `apt-get install in ${proxyInstance()}`, ["install", "-y", "squid", "unattended-upgrades"]);
-    const owner = { uid: 0, gid: 0, mode: "644" };
-    await mustSucceed(`push ${AUTO_UPGRADES}`, pushText(ctx, proxyInstance(), AUTO_UPGRADES, AUTO_UPGRADES_TEXT, owner));
-    await mustSucceed(`push ${KEEP_CONFFILES}`, pushText(ctx, proxyInstance(), KEEP_CONFFILES, KEEP_CONFFILES_TEXT, owner));
+    await mustSucceed(`push ${AUTO_UPGRADES}`, writeForgeFile(ctx, proxyInstance(), AUTO_UPGRADES, AUTO_UPGRADES_TEXT, { mode: "644" }));
+    await mustSucceed(`push ${KEEP_CONFFILES}`, writeForgeFile(ctx, proxyInstance(), KEEP_CONFFILES, KEEP_CONFFILES_TEXT, { mode: "644" }));
     await pushConfig(ctx, conf, allowlist, false);
     await mustSucceed("enable squid", execArgv(ctx, proxyInstance(), ["systemctl", "enable", "squid"]));
     await mustSucceed("restart squid", execArgv(ctx, proxyInstance(), ["systemctl", "restart", "squid"], {}, { timeoutMs: SERVICE_STOP_MS }));
@@ -215,8 +213,8 @@ export async function convergeProxy(
   // Probe: squid may be down although the container runs.
   const active = (await execArgv(ctx, proxyInstance(), ["systemctl", "is-active", "--quiet", "squid"])).code === 0;
 
-  const same = (await pullText(ctx, proxyInstance(), SQUID_CONF)) === conf
-    && (await pullText(ctx, proxyInstance(), SQUID_ALLOWLIST)) === allowlist
+  const same = (await pullForgeText(ctx, proxyInstance(), SQUID_CONF)) === conf
+    && (await pullForgeText(ctx, proxyInstance(), SQUID_ALLOWLIST)) === allowlist
     && inst.config[CONFIG_KEY] === hash;
   if (!same) {
     await pushConfig(ctx, conf, allowlist, inst.config[CONFIG_KEY] !== undefined);

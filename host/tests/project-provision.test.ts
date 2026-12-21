@@ -891,10 +891,10 @@ test("Studio installs a private origin-bound credential only in the orchestrator
   const transfers = ctx.calls.filter((_, i) => ctx.execOptions[i]?.input === sample);
   assert.equal(transfers.length, 1);
   const transfer = transfers[0]!;
-  assert.ok(transfer.at(-1)!.startsWith(studioDir + "/credential-"));
-  assert.match(transfer.at(-1)!, /[0-9a-f]{64}$/);
+  assert.ok(transfer.at(-2)!.startsWith(studioDir + "/credential-"));
+  assert.match(transfer.at(-2)!, /[0-9a-f]{64}$/);
   assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
-  assert.ok(transfer.some(arg => arg.includes("mode: 0o600") && arg.includes("renameSync")));
+  assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-1) === "600");
   const calls = flat(ctx);
   assert.ok(calls.some(c => c.endsWith(`-m 0700 ${studioDir}`)));
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));

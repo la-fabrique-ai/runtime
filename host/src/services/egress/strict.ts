@@ -6,7 +6,7 @@ import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/sy
 import { loadConfig } from "../config/config.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
-  configGet, configSetMany, execArgv, execAsAgent, forgeProject, incus, listInstances, listObjects, pullText, pushText,
+  configGet, configSetMany, execArgv, execAsAgent, forgeProject, incus, listInstances, listObjects, pullForgeText, writeForgeFile,
   INSTANCE_CALL_MS, startInstance, type Instance,
 } from "../incus/incus.ts";
 import { proxyPlan, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
@@ -122,8 +122,8 @@ export async function applyStrictSettings(ctx: Context, container: string, plan:
   ];
   let dockerChanged = false;
   for (const [path, content] of files) {
-    if ((await pullText(ctx, container, path)) === content) continue;
-    await mustSucceed(`writing ${path} in ${container}`, pushText(ctx, container, path, content, { uid: 0, gid: 0, mode: "644" }));
+    if ((await pullForgeText(ctx, container, path)) === content) continue;
+    await mustSucceed(`writing ${path} in ${container}`, writeForgeFile(ctx, container, path, content, { mode: "644" }));
     if (path === PROXY_FILES.docker) dockerChanged = true;
   }
   if (dockerChanged) await restartDocker(ctx, container);
