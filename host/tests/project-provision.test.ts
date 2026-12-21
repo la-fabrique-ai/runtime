@@ -584,6 +584,15 @@ test("the instructions of project members are the mission text, with the executo
   assert.equal(claudeMd(CONTROL), `${mission}\n${placeSection({ role: "control", executors: "container" })}\n${control}`);
 });
 
+test("the Pilot's verb that writes the notebook is named in the shared instructions as in the Pilot's prompt, and neither gives a way to read it", () => {
+  const line = (f: string) => f.split("\n").find((l) => l.includes("forge-team") && l.includes("create-fixes") && l.includes("`create-ticket")) ?? "";
+  const shared = readFileSync(join(REPO, "containers", "common", "agent-instructions.md"), "utf8");
+  const pilot = readFileSync(join(REPO, "containers", "control", "pilot-prompt.md"), "utf8");
+  assert.ok(line(shared).includes("`notebook-add <id>`"));
+  assert.ok(pilot.includes("`forge-team notebook-add <id>`"));
+  assert.ok(!/forge-team notebook[ `]/.test(shared + pilot), "the Pilot has no verb to read the notebook");
+});
+
 test("Review Focus 3: converging a control of part 1 adds its workspace, its clones and its kit; once there, nothing is added", async () => {
   const cfg = config();
   const { fake, ctx } = setup(NO_CLONE);

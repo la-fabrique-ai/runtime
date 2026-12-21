@@ -392,13 +392,7 @@ do); this is the human's way to ask for the replacement anyway, and Pilot has no
 hand-out: a mission under way is never taken back. If the ticket manager's adapter does not take priority
 changes, forge refuses and the console shows where to change it. When the hand-out takes the ticket with the priority of a ticket that waits for it, the header says so beside the buttons (`distribuée en P1 pour T-70`); the ticket's own priority, the one lit, does not change.
 
-**Decide the QA's follow-up proposal.** When the QA kept minor points out of the ticket, an open ticket in
-review shows them in a block written by the agent, with **Créer le ticket de suite** and **Refuser** (which asks first: **Oui, refuser** or **Non**, a refusal being final). When the proposal names a ticket (`addTo`), the first button says what happens instead, **Ajouter ces points à T-x · title**, and the block names the target by its title: no ticket is created. The
-first sends `ticket.follow-up-accept` (a ticket that starts from this one, or the points added to the
-not-yet-started ticket the proposal names), the second `ticket.follow-up-refuse` (nothing is created; the points
-stay in the review report). Nothing is created without the first. The gesture names the proposal the screen
-showed: one replaced since is refused and the console reads the ticket again. The block writes the title and the
-points as the review report does; a proposal the QA withdrew is shown as withdrawn, without the buttons.
+**The notebook.** **Carnet**, in the side menu, lists what the QAs and your review put in the project's notebook, the urgent entries first and then the most recent, each with its kind, its ticket and its date; a click opens an entry: its text, its files and where it comes from, drawn as text written by an agent, never obeyed, with nothing to accept. An entry marked urgent (an old and serious security hole a QA saw) also shows in a banner at the top of the Inbox and of the tickets list, with a line that opens it, as soon as the console reads it (the notebook is read with the lists, at most every 30 seconds, and when the page is entered): you do not have to open the page. The console reads it with `notebook.read`; a host that does not announce that capability yet says to run `forge update --host`. The page holds no gesture: an entry creates nothing.
 
 **Close a ticket.** **Close**, at the right of an open ticket's header,
 asks first; **Oui, clore** then sends `ticket.cancel` to the host (the
