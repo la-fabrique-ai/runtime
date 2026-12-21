@@ -255,10 +255,7 @@ and why.
 > back, and the shared files come from the host. An adapter that knows nothing of
 > them works as before.
 
-> Required checks (#380) add nothing to the connector: the orchestrator reads the
-> spec (`readMission`), the reports (comments) and the requests it already keeps,
-> and opens a request with `openRequest`. An adapter that knows nothing of them
-> works as before, and a spec without the section requires nothing.
+> The required checks of #380 are gone (T-115): the orchestrator no longer reads a spec section or `V<n>:` lines, and a request it opened with the context `required checks` holds nothing any more. The connector did not change; an adapter keeps such a request as any other, and forge ignores it.
 
 ## The twenty-three operations, and three optional
 

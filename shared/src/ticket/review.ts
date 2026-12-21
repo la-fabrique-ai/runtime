@@ -205,8 +205,6 @@ export function withCurrentFollowUp(review: string, current: StoredFollowUp | nu
 // l'attention le dit.
 export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
-  // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
-  proofs?: string[];
   // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
   // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
   dropped?: DroppedGroup[];
@@ -255,11 +253,9 @@ export function assembleReview(a: {
   }
   const block = (title: string, items: string[], empty: string) =>
     `## ${title}\n\n${items.length === 0 ? empty : items.join(title === "Needs your attention" ? "\n" : "\n\n")}`;
-  const proofs = a.proofs ?? [];
   return [
     `${REVIEW_MARK} ${a.ticket}`,
     "",
-    ...(proofs.length === 0 ? [] : [`## Proofs left for you (${proofs.length})`, "", ...proofs.map((l) => `- ${l}`), ""]),
     block("Needs your attention", attention, "Nothing was reported."),
     "",
     block("What was done", done, "Nothing was reported."),

@@ -6,8 +6,6 @@ import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
-import { dispensedChecks, proofsLeft } from "../../../../shared/src/ticket/required-checks.ts";
-import type { Request, Run } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict, reviewSeen } from "../../../../shared/src/ticket/verdicts.ts";
 import { lastPreviewed } from "../../../../shared/src/ticket/previewed.ts";
 import { ticketStacks, type ReplyTicket } from "../../services/project/ticket-stacks.ts";
@@ -21,28 +19,6 @@ import { nothingReasons } from "../../../../shared/src/ticket/verified.ts";
 // ticket (ses sous-tâches d'implémentation par position, le bas d'abord), le
 // nombre de correctifs, ce qui n'est pas fini et les fichiers de mission. Lu
 // par le canal du Pilote, en aiuser, comme `forge team status`.
-// Les demandes et les passages du contrôle sont lus après avoir vérifié leur forme : une
-// dispense illisible n'est jamais « aucune dispense » (même règle que les commentaires).
-const text = (v: unknown): boolean => typeof v === "string";
-const textOrNull = (v: unknown): boolean => v === null || v === undefined || typeof v === "string";
-function requestsOf(id: string, t: unknown): Request[] {
-  const list = (t as { requests?: unknown }).requests;
-  // Un contrôle d'avant ne dit pas `requests` : aucune dispense, comme avant.
-  if (list === undefined) return [];
-  const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null &&
-    text(r.text) && text(r.at) && textOrNull(r.answer) && textOrNull(r.answeredAt) && textOrNull(r.context) && textOrNull(r.subtask));
-  if (!readable) throw new ForgeError(`${id}: the control's reply has no readable requests: the waived checks cannot be read`);
-  // `answer` absent vaut `null` : une demande sans réponse, jamais une réponse.
-  return (list as Request[]).map((r) => ({ ...r, answer: r.answer ?? null }));
-}
-function runsOf(id: string, t: unknown): Run[] {
-  const list = (t as { runs?: unknown }).runs;
-  if (list === undefined) return [];
-  const readable = Array.isArray(list) && list.every((r: Record<string, unknown> | null) => typeof r === "object" && r !== null && text(r.kind) && text(r.startedAt) && text(r.subtask) && text(r.executor));
-  if (!readable) throw new ForgeError(`${id}: the control's reply has unreadable runs: the waived checks cannot be read`);
-  return list as Run[];
-}
-
 export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string | undefined): Promise<number> {
   const id = requireTicketId(raw);
   const read = async (argv: string[]): Promise<unknown | number> => {
@@ -75,8 +51,6 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     ...s, previewed: lastPreviewed(comments, id, s.repository), launch: hasLaunch(p, s.repository),
     behind: await commitsBehind(ctx, s.repository, s.base, s.subtasks[0]!.branch),
   })));
-  const requests = requestsOf(id, t);
-  const runs = runsOf(id, t);
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
@@ -90,9 +64,6 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     review: reviewSeen(ticket, subtasks, comments, runs),
     // Si un dépôt a de quoi faire un aperçu (par pile aussi) : forge ship compare alors le haut de la pile au commit vu.
     launch: stacks.some((s) => s.launch),
-    // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
-    proofsLeft: proofsLeft(comments),
-    dispensed: dispensedChecks(mission.spec, comments, requests, runs),
     // Les raisons « rien à faire » notées depuis la dernière QA (T-56) : des textes d'agent, cités ; forge ship les dit, sans rien refuser.
     nothingToDo: nothingReasons(comments),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.

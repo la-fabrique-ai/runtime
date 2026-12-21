@@ -80,8 +80,8 @@ test("a no-object marker written by the Pilot, a peer or the human, or naming no
 
 // Un texte d'agent (« What was done ») qui reprend la ligne de forge ne la fait pas sauter ; deux appels ne l'écrivent qu'une fois.
 test("withAttention compares to forge's section, not to the whole report", () => {
-  const note = "[forge checks] spec changed:\n- V1 removed (was [QA] a)\n";
-  const item = "- [forge checks] spec changed:\n  - V1 removed (was [QA] a)";
+  const note = "[forge discard] a review was dropped:\n- x was dropped\n";
+  const item = "- [forge discard] a review was dropped:\n  - x was dropped";
   const review = `[forge review] T-1\n\n## Needs your attention\n\nNothing was reported.\n\n## What was done\n\n### T-1.1\n\nquote:\n${item}\n\n## What was verified\n\nNothing was reported.\n`;
   const once = withAttention(review, note);
   assert.notEqual(once, review);
