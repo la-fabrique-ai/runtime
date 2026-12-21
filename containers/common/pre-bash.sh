@@ -66,41 +66,11 @@ block() {
   exit 2
 }
 
-# Mode : "autonomous" (défaut) ou "supervised" (container forge). Un marqueur
-# absent, vide ou inconnu (un ancien "contributor" compris) garde toutes les
-# règles, comme autonomous. Le fichier marqueur est écrit une fois (forge
-# start) ; FORGE_MODE_FILE est overridable pour les tests. Sans override :
-# le chemin container s'il existe, sinon ~/.claude/forge-mode.
-if [ -z "$FORGE_MODE_FILE" ]; then
-  if [ -f /home/aiuser/.claude/forge-mode ]; then
-    FORGE_MODE_FILE="/home/aiuser/.claude/forge-mode"
-  else
-    FORGE_MODE_FILE="$HOME/.claude/forge-mode"
-  fi
-fi
-FORGE_MODE=$(cat "$FORGE_MODE_FILE" 2>/dev/null || echo autonomous)
 
-# Lieu : "vm" dans une VM d'exécuteur, écrit par forge à sa création, à côté du
-# marqueur de mode (FORGE_PLACE_FILE overridable pour les tests). La VM est
-# l'isolation (noyau à part) : le passage root y est accordé par l'humain
-# (T-25.3). Le test porte sur "vm" ET "supervised" exactement : un marqueur
-# absent, vide ou inconnu garde la règle, comme dans un container.
-FORGE_PLACE_FILE="${FORGE_PLACE_FILE:-$(dirname "$FORGE_MODE_FILE")/forge-place}"
-FORGE_PLACE=$(cat "$FORGE_PLACE_FILE" 2>/dev/null || echo container)
-
-# Règles git et gh (push, gh, checkout main, merge, rebase) : appliquées dans
-# tous les modes sauf supervised. Dans un container supervisé, aucune
-# credential n'existe et origin est un miroir en lecture seule : ces règles ne
-# protègent rien, le contrôle est aux sorties (seules les branches agent/*
-# sortent, forge ship les rejoue et les signe ; spec DX 5, décision 9). Le test
-# porte sur "supervised" exactement : un marqueur absent, vide ou inconnu garde
-# toutes les règles.
-POLICE_GIT=1
-if [ "$FORGE_MODE" = "supervised" ]; then
-  POLICE_GIT=0
-fi
-if [ "$POLICE_GIT" = 1 ]; then
-
+# Règles git et gh (push, gh, checkout main, merge, rebase) : toujours appliquées ici,
+# c'est-à-dire hors d'une instance de forge. Le hook ne se demande qu'une chose (suis-je
+# dans une instance ?), et la marque d'instance, en tête du fichier, y répond. Aucun
+# fichier du dossier de l'utilisateur ni aucune variable d'environnement ne lève une règle.
 # Politique git push : default-deny.
 # Seule forme autorisée : git push [-u] origin agent/<branche>
 # (éventuellement comme segment d'une chaîne && ou ;).
@@ -135,7 +105,7 @@ if echo "$COMMAND" | grep -qE "$GIT_PUSH_RE"; then
   done <<< "$(printf '%s\n' "$COMMAND" | tr ';&|' '\n\n\n')"
 fi
 
-# gh (mode autonomous) : l'agent crée et met à jour des PRs, ne merge jamais,
+# gh : l'agent crée et met à jour des PRs, ne merge jamais,
 # ne parle jamais à l'API brute, ne touche ni aux repos, ni aux alias, ni aux
 # extensions, et ne lit jamais le token.
 if echo "$COMMAND" | grep -qE '(^|[[:space:];&|])gh[[:space:]]+pr[[:space:]]+(-[^[:space:]]+([[:space:]]+[^-][^[:space:]]*)?[[:space:]]+)*merge([[:space:];&|]|$)'; then
@@ -185,8 +155,6 @@ if echo "$COMMAND" | grep -qE 'git[[:space:]]+rebase([[:space:]]|$)'; then
   block "git rebase non autorisé."
 fi
 
-fi # POLICE_GIT
-
 # Bloquer le détournement des git hooks via git config
 # Empêche: git config --global core.hooksPath /tmp
 if echo "$COMMAND" | grep -qE 'git[[:space:]]+config.*core\.(hooksPath|fsmonitor|sshCommand)'; then
@@ -198,12 +166,10 @@ if echo "$COMMAND" | grep -qE 'rm[[:space:]]+.*(-[A-Za-z]*r[A-Za-z]*f|-[A-Za-z]*
   block "rm -rf non autorisé."
 fi
 
-# Bloquer sudo, sauf dans une VM d'exécuteur (voir "Lieu" plus haut). Le reste
-# des règles (suppression récursive, docker, curl, git) s'y applique comme ailleurs.
-if [ "$FORGE_PLACE" != "vm" ] || [ "$FORGE_MODE" != "supervised" ]; then
-  if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
-    block "sudo non autorisé."
-  fi
+# Bloquer sudo, sans exception : ni le dossier de l'utilisateur ni l'environnement ne
+# l'accordent (dans une VM d'exécuteur, la marque d'instance a déjà fait sortir le hook).
+if echo "$COMMAND" | grep -qE '(^|[[:space:]])sudo([[:space:]]|$)'; then
+  block "sudo non autorisé."
 fi
 
 # Bloquer l'upload de données via curl/wget vers des hosts non autorisés
