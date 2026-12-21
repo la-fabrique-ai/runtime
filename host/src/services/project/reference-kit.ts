@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
-import { execAsAgentArgv, pullText, pushText } from "../incus/incus.ts";
+import { AIUSER, execAsAgentArgv, pullAsUser, writeForUser } from "../incus/incus.ts";
 import { repoRoot } from "../config/paths.ts";
 
 export const SKILLS_DIR = "/home/aiuser/.claude/skills";
@@ -82,7 +82,7 @@ export async function installReferenceKit(ctx: Context, m: { name: string; refer
   const hash = createHash("sha256");
   for (const f of [...files].sort((a, b) => (a.rel < b.rel ? -1 : 1))) hash.update(`${f.rel}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;
-  if ((await pullText(ctx, m.name, KIT_MANIFEST)) === manifest) return false;
+  if ((await pullAsUser(ctx, m.name, AIUSER, KIT_MANIFEST)) === manifest) return false;
 
   ctx.out("Installing the reference skills and sub-agents...");
   // Un skill retiré du kit doit disparaître du container.
@@ -94,8 +94,8 @@ export async function installReferenceKit(ctx: Context, m: { name: string; refer
   await mustSucceed("create the skills and sub-agents directories",
     execAsAgentArgv(ctx, m.name, ["mkdir", "-p", ...dirs]));
   for (const f of files) {
-    await mustSucceed(`push ${f.dest}`, pushText(ctx, m.name, f.dest, f.content, { uid: 1001, gid: 1001, mode: "644" }));
+    await mustSucceed(`push ${f.dest}`, writeForUser(ctx, m.name, AIUSER, f.dest, f.content, { mode: "644" }));
   }
-  await mustSucceed("push the kit manifest", pushText(ctx, m.name, KIT_MANIFEST, manifest, { uid: 1001, gid: 1001, mode: "644" }));
+  await mustSucceed("push the kit manifest", writeForUser(ctx, m.name, AIUSER, KIT_MANIFEST, manifest, { mode: "644" }));
   return true;
 }

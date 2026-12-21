@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { mustSucceed } from "../../../shared/src/system/context.ts";
 import { pushFile } from "../services/project/provision-parts.ts";
-import { deviceNames, incus, instanceCall, listInstancesOrFail, pushText } from "../services/incus/incus.ts";
+import { deviceNames, incus, instanceCall, listInstancesOrFail, writeForgeFile } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
 
@@ -60,13 +60,13 @@ export async function ensureApiAccess(ctx: Context, name: string, owner: SocketO
 
 // Une VM d'exécuteur (spec 5.6) n'a pas de device proxy : son forge-team appelle
 // l'écoute TCP de l'hôte, avec le secret de cet exécuteur. Le fichier est à
-// aiuser, de mode 600, comme le token Claude ; dans une VM l'agent est root et
-// peut le lire de toute façon : il n'y trouve que son propre secret.
+// root, dans /var/lib/forge (à root), lisible par le groupe d'aiuser (640) : l'agent ne le remplace pas.
+// Dans une VM l'agent est root de toute façon : il n'y trouve que son propre secret.
 export async function ensureApiAccessVm(ctx: Context, name: string, endpoint: { host: string; port: number }, secret: string): Promise<void> {
   await mustSucceed(`create /var/lib/forge in ${name}`, instanceCall(ctx, name, ["exec", name, "--", "mkdir", "-p", "/var/lib/forge"]));
   const config = `${JSON.stringify({ host: endpoint.host, port: endpoint.port, secret })}\n`;
   await mustSucceed(`write ${VM_API_CONFIG} in ${name}`,
-    pushText(ctx, name, VM_API_CONFIG, config, { uid: AIUSER_SOCKET.uid, gid: AIUSER_SOCKET.gid, mode: "600" }));
+    writeForgeFile(ctx, name, VM_API_CONFIG, config, { mode: "640", gid: AIUSER_SOCKET.gid }));
   await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
 }
 

@@ -31,7 +31,7 @@ import { clearMessages, hcArgv, PILOT_OPERATION_MS, sessionInfo, startSession, S
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
-import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, pushText, waitAgent } from "../services/incus/incus.ts";
+import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, writeForgeFile, waitAgent } from "../services/incus/incus.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
 import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
@@ -384,7 +384,7 @@ async function pushMissionFiles(ctx: Context, to: string, files: MissionFiles): 
     const text = files[k];
     if (text === null) continue;
     await mustSucceed(`push ${k}.md`, inTime(`push ${k}.md to ${to}`, INCUS_MS,
-      pushText(ctx, to, `${MISSION_FILES_DIR}/${k}.md`, text, { uid: 0, gid: 0, mode: "444" }, { timeoutMs: INCUS_MS })));
+      writeForgeFile(ctx, to, `${MISSION_FILES_DIR}/${k}.md`, text, { mode: "444", timeoutMs: INCUS_MS })));
   }
 }
 

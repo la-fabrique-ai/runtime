@@ -18,7 +18,7 @@ import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { withMissionLock } from "../../container-api/mission-lock.ts";
 import { markMemoryStopped, provisioningMarker, BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
-  AGENT_WRITE_SCRIPT, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullText, pushText, vmSupport, waitAgent, waitReady,
+  ORCH_ACCOUNT, writeForUser, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullForgeText, writeForgeFile, vmSupport, waitAgent, waitReady,
   type Instance,
 } from "../incus/incus.ts";
 import { lfsMirrorConfig } from "../git/mirror.ts";
@@ -185,8 +185,8 @@ async function installStudioCredential(ctx: Context, name: string, studio: Studi
   const path = studioCredentialPath(studio.origin);
   await mustSucceed("prepare the Studio credential folder", execArgv(ctx, name,
     ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", STUDIO_DIR]));
-  const result = await instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_SOCKET.uid), "--group", String(ORCH_SOCKET.gid),
-    "--", "node", "-e", AGENT_WRITE_SCRIPT, path], { input: token });
+  // Écrit par forge-orch, le jeton sur l'entrée (la porte de l'utilisateur de l'instance : incus.ts).
+  const result = await writeForUser(ctx, name, ORCH_ACCOUNT, path, token, { mode: "600" });
   if (result.code !== 0) throw new ForgeError("Could not install the Studio credential in the control container.");
   await mustSucceed("remove previous Studio credentials", execArgv(ctx, name,
     ["find", STUDIO_DIR, "-maxdepth", "1", "-type", "f", "-name", "credential-*", "!", "-name", path.slice(STUDIO_DIR.length + 1), "-delete"]));
@@ -1320,7 +1320,7 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, name: 
   const manifest = `${hash.digest("hex")}\n`;
   const svc = (...argv: string[]) => mustSucceed(`systemctl ${argv[0]} ${ORCH_SERVICE}`, execArgv(ctx, name, ["systemctl", ...argv], {}, { timeoutMs: SERVICE_STOP_MS }));
 
-  if ((await pullText(ctx, name, ORCH_MANIFEST)) === manifest) {
+  if ((await pullForgeText(ctx, name, ORCH_MANIFEST)) === manifest) {
     if ((await orchestratorState(ctx, name)) !== "active") await svc("start", ORCH_SERVICE);
     return false;
   }
@@ -1331,14 +1331,14 @@ export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, name: 
   await mustSucceed(`create ${ORCH_DIR}`, execArgv(ctx, name,
     ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", ...codeFolders(files)]));
   for (const f of files) {
-    await mustSucceed(`push ${f.dest}`, pushText(ctx, name, f.dest, f.content, { uid: 0, gid: 0, mode: "644" }));
+    await mustSucceed(`push ${f.dest}`, writeForgeFile(ctx, name, f.dest, f.content, { mode: "644" }));
   }
   await svc("daemon-reload");
   await svc("enable", ORCH_SERVICE);
   await svc("restart", ORCH_SERVICE);
   // Le manifeste en dernier, après le redémarrage réussi : une pose ou un
   // redémarrage interrompus se refont au prochain converge (#190, point 6).
-  await mustSucceed("push the orchestrator manifest", pushText(ctx, name, ORCH_MANIFEST, manifest, { uid: 0, gid: 0, mode: "644" }));
+  await mustSucceed("push the orchestrator manifest", writeForgeFile(ctx, name, ORCH_MANIFEST, manifest, { mode: "644" }));
   return true;
 }
 

@@ -6,8 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
-import { execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullText, pushText } from "../incus/incus.ts";
-import { pushFile } from "./provision-parts.ts";
+import { AIUSER, execAsAgentArgv, INSTANCE_LONG_MS, instanceCall, pullAsUser, writeForgeFile, writeForUser } from "../incus/incus.ts";
 import { repoRoot } from "../config/paths.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 import { ensureApiAccess, ensureApiAccessVm, type SocketOwner, type VmAccess } from "../../container-api/access.ts";
@@ -102,53 +101,52 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   const opencodeText = [instructions, where, OPENCODE_NOTE, rolePrompt].filter((p) => p !== "").join("\n");
   // Le .env, lu et vérifié avant que quoi que ce soit soit poussé.
   const env = m.env === null ? null : readEnvFile(m.env);
-  const before = await pullText(ctx, m.name, CLAUDE_MD);
-  await mustSucceed("push CLAUDE.md", pushText(ctx, m.name, CLAUDE_MD, text, { uid: 1001, gid: 1001, mode: "644" }));
+  const before = await pullAsUser(ctx, m.name, AIUSER, CLAUDE_MD);
+  await mustSucceed("push CLAUDE.md", writeForUser(ctx, m.name, AIUSER, CLAUDE_MD, text, { mode: "644" }));
   await mustSucceed("create .codex directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", CODEX_HOME]));
-  const codexBefore = await pullText(ctx, m.name, CODEX_AGENTS_MD);
-  await mustSucceed("push AGENTS.md", pushText(ctx, m.name, CODEX_AGENTS_MD, codexText, { uid: 1001, gid: 1001, mode: "644" }));
+  const codexBefore = await pullAsUser(ctx, m.name, AIUSER, CODEX_AGENTS_MD);
+  await mustSucceed("push AGENTS.md", writeForUser(ctx, m.name, AIUSER, CODEX_AGENTS_MD, codexText, { mode: "644" }));
   await mustSucceed("create the OpenCode directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_CONFIG_DIR]));
-  const opencodeBefore = await pullText(ctx, m.name, OPENCODE_AGENTS_MD);
-  await mustSucceed("push OpenCode's AGENTS.md", pushText(ctx, m.name, OPENCODE_AGENTS_MD, opencodeText, { uid: 1001, gid: 1001, mode: "644" }));
+  const opencodeBefore = await pullAsUser(ctx, m.name, AIUSER, OPENCODE_AGENTS_MD);
+  await mustSucceed("push OpenCode's AGENTS.md", writeForUser(ctx, m.name, AIUSER, OPENCODE_AGENTS_MD, opencodeText, { mode: "644" }));
   const envChanged = await installEnv(ctx, m, env);
-  await pushFile(ctx, "push forge-agent", join(repoRoot(), "containers", "common", "forge-agent"),
-    m.name, "/usr/local/bin/forge-agent", 0, "755");
+  // Le lanceur : un fichier de forge, à root dans /usr/local/bin.
+  await mustSucceed("push forge-agent", writeForgeFile(ctx, m.name, "/usr/local/bin/forge-agent", readCommon("forge-agent"), { mode: "755" }));
   // Le contrôle n'a pas l'API des exécuteurs : il a le canal du Pilote, relayé depuis l'orchestrateur (T-75).
   if (owner === "pilot") await ensurePilotChannel(ctx, m.name);
   else if ("secret" in owner) await ensureApiAccessVm(ctx, m.name, owner.endpoint, owner.secret);
   else await ensureApiAccess(ctx, m.name, owner);
 
-  // Les réglages de Claude Code appartiennent à root : l'agent ne peut pas les
-  // réécrire en place.
+  // Les réglages de Claude Code sont à aiuser, comme ceux de Codex et d'OpenCode : l'agent peut les
+  // changer, ils ne tiennent aucune frontière. forge les réécrit à chaque converge.
   ctx.out("Installing the agents' settings...");
   // Ses réglages entrent dans ce que le Pilote reçoit : un changement compte comme des consignes changées.
   const settings = settingsFor(m);
-  const settingsBefore = await pullText(ctx, m.name, "/home/aiuser/.claude/settings.json");
+  const settingsBefore = await pullAsUser(ctx, m.name, AIUSER, "/home/aiuser/.claude/settings.json");
   await mustSucceed("push Claude settings",
-    pushText(ctx, m.name, "/home/aiuser/.claude/settings.json", settings, { uid: 0, gid: 0, mode: "644" }));
+    writeForUser(ctx, m.name, AIUSER, "/home/aiuser/.claude/settings.json", settings, { mode: "644" }));
   // Ceux de Codex, à aiuser : Codex peut y écrire (une confiance accordée en
   // séance), forge les réécrit à chaque converge.
   // Codex le réécrit en séance : qu'il diffère ne dit pas que les instructions
   // ont changé, il n'entre pas dans instructionsChanged.
   const config = codexConfig(trusted);
-  await mustSucceed("push Codex settings", pushText(ctx, m.name, CODEX_CONFIG, config, { uid: 1001, gid: 1001, mode: "600" }));
+  await mustSucceed("push Codex settings", writeForUser(ctx, m.name, AIUSER, CODEX_CONFIG, config, { mode: "600" }));
   // Ceux d'OpenCode, à aiuser comme ceux de Codex, réécrits à chaque converge.
-  await mustSucceed("push OpenCode settings", pushText(ctx, m.name, OPENCODE_CONFIG, opencodeConfig(), { uid: 1001, gid: 1001, mode: "600" }));
+  await mustSucceed("push OpenCode settings", writeForUser(ctx, m.name, AIUSER, OPENCODE_CONFIG, opencodeConfig(), { mode: "600" }));
   await mustSucceed("create OpenCode's plugin directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_PLUGIN_DIR]));
-  await pushFile(ctx, "push OpenCode's status plugin", join(repoRoot(), "containers", "common", "opencode-status.js"),
-    m.name, OPENCODE_STATUS_PLUGIN, 1001, "644");
+  await mustSucceed("push OpenCode's status plugin",
+    writeForUser(ctx, m.name, AIUSER, OPENCODE_STATUS_PLUGIN, readCommon("opencode-status.js"), { mode: "644" }));
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
-  // s'il est vide. En root, comme le reste de ces fichiers (#196).
-  await mustSucceed("remove the old security hook",
-    instanceCall(ctx, m.name, ["exec", m.name, "--", "rm", "-f", OLD_HOOK]));
-  await instanceCall(ctx, m.name, ["exec", m.name, "--", "rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR]);
+  // s'il est vide. En aiuser, qui possède le dossier : root n'y touche jamais (T-114).
+  await mustSucceed("remove the old security hook", execAsAgentArgv(ctx, m.name, ["rm", "-f", OLD_HOOK]));
+  await execAsAgentArgv(ctx, m.name, ["rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR]);
   // La marque du hook (INSTANCE_MARK), posée à la création et à chaque converge : une instance
   // d'avant elle la reçoit sans être recréée. Le dossier d'abord, à root et fermé aux autres.
   await mustSucceed("create the forge marker directory",
     instanceCall(ctx, m.name, ["exec", m.name, "--", "install", "-d", "-o", "root", "-g", "root", "-m", "755", "--", dirname(INSTANCE_MARK)]));
   await mustSucceed("push the forge instance marker",
-    pushText(ctx, m.name, INSTANCE_MARK, "forge instance: the pre-bash hook of the repository does not run here\n", { uid: 0, gid: 0, mode: "644" }));
+    writeForgeFile(ctx, m.name, INSTANCE_MARK, "forge instance: the pre-bash hook of the repository does not run here\n", { mode: "644" }));
   const kitChanged = await installReferenceKit(ctx, m);
   const codexKitChanged = await installReferenceKit(ctx, { ...m, agent: "codex" });
   const opencodeKitChanged = await installReferenceKit(ctx, { ...m, agent: "opencode" });
@@ -226,13 +224,13 @@ export function codexConfig(trusted: string[]): string {
 // sinon, pour qu'une config qui perd son `env` perde ses variables au `converge`
 // suivant. Rend vrai quand le fichier a changé : une session lancée ne le relit pas.
 async function installEnv(ctx: Context, m: AgentFiles, env: string | null): Promise<boolean> {
-  const before = await pullText(ctx, m.name, CONTAINER_ENV_PATH);
+  const before = await pullAsUser(ctx, m.name, AIUSER, CONTAINER_ENV_PATH);
   if (env === null) {
     if (before === null) return false;
     await mustSucceed("remove the .env", execAsAgentArgv(ctx, m.name, ["rm", "-f", CONTAINER_ENV_PATH]));
     return true;
   }
-  await mustSucceed("push the .env", pushText(ctx, m.name, CONTAINER_ENV_PATH, env, { uid: 1001, gid: 1001, mode: "600" }));
+  await mustSucceed("push the .env", writeForUser(ctx, m.name, AIUSER, CONTAINER_ENV_PATH, env, { mode: "600" }));
   return before !== env;
 }
 
