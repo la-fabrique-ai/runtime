@@ -62,10 +62,11 @@ const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
 export function gitIn(ctx: Context, mirror: string) {
-  return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string> } = {}) =>
+  return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string>; maxOutputBytes?: number } = {}) =>
     ctx.exec(["git", `--git-dir=${mirror}`, ...CONFIG, ...args], {
       cwd: HOST_GIT_CWD, timeoutMs, env: { ...SAFE_ENV, ...extra.env }, unsetEnv: UNSET,
       ...(extra.input === undefined ? {} : { input: extra.input }),
+      ...(extra.maxOutputBytes === undefined ? {} : { maxOutputBytes: extra.maxOutputBytes }),
     });
 }
 

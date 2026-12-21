@@ -22,6 +22,7 @@
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
+  - `src/services/git/stack-comparison.ts` — after a replacement, compares the stack before and after, commit by commit, on the team mirror (read only): the changed commits with their files, and the files the stack shares with what arrived on the base. Anything it cannot prove identical is changed; anything it cannot read is `unknown`.
   - `src/commands/team/receive.ts` — receives the human's machine's push into a level-2 origin mirror.
   - `src/services/briefs/receive.ts` — receiving an archive from outside, entry by entry.
   - `src/services/sessions/hc-session.ts` — driving a session through `incus exec`: an argv, never
