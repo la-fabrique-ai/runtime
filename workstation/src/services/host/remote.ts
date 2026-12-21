@@ -8,6 +8,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { sshOption } from "../install/ssh-config.ts";
 import { sshDir } from "../install/paths.ts";
+import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
+import { passGate } from "./gate.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
 // A host that does not answer (ssh's 255, ansible-playbook's 4): the laptop
@@ -22,15 +24,7 @@ export function answered<T extends { code: number; stderr?: string }>(host: { na
   return r;
 }
 
-// The agent was reached and said no: ssh prints "sign_and_send_pubkey: signing failed … agent refused
-// operation" and exits 255, like a host that never answered. It is the key that refused (a PIN not
-// entered, a touch missed), not the host: told apart so that nobody goes looking at the network.
-export const agentRefused = (stderr: string): boolean => /agent refused operation/i.test(stderr);
-
-export const agentRefusedSentence = (name: string): string =>
-  `the SSH agent refused to sign the connection to ${name} (agent refused operation): the host is there, but the PIN `
-  + "was not entered or the touch on your hardware key was missed. Run the command again, enter the PIN if one is asked "
-  + "and touch the key when it blinks (ssh-add -L shows whether the agent still holds the key).";
+export { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 
 // A public host that refuses the connection on the SSH port may have banned this machine's address
 // (fail2ban, docs/troubleshooting.md): the sentence says how to check and lift it, instead of
@@ -67,11 +61,13 @@ function olderHost(host: { name: string }, argv: string[], r: ExecResult): ExecR
 // Never prompts (BatchMode): a missing key fails instead of hanging.
 // `timeoutMs`: a display that polls the host never waits for it longer than that
 // (the result then has code 124 and `timedOut`).
-export function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
+export async function remoteExec(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
+  const shut = await passGate(ctx, host, { waitMs: timeoutMs });
+  if (shut !== null) return shut;
   const cmd = ["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)];
   // Stdin, never argv: a secret must not show in a process list.
-  if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd).then((r) => olderHost(host, argv, r));
-  return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
+  if (input === undefined && timeoutMs === undefined) return olderHost(host, argv, await ctx.exec(cmd));
+  return olderHost(host, argv, await ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }));
 }
 
 // The argv of a session (forge-host rpc --session): the same options as remoteExec, never the agent.
@@ -80,8 +76,10 @@ export const remoteSessionArgv = (host: LaptopHost, argv: string[]): string[] =>
 
 // Bytes rather than text: the archive of a brief set read from `inputFile` as
 // the command's stdin, or its stdout written to `stdoutFile`.
-export function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], files: { inputFile?: string; stdoutFile?: string }): Promise<ExecResult> {
-  return ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files).then((r) => olderHost(host, argv, r));
+export async function remoteExecFiles(ctx: Context, host: LaptopHost, argv: string[], files: { inputFile?: string; stdoutFile?: string }): Promise<ExecResult> {
+  const shut = await passGate(ctx, host);
+  if (shut !== null) return shut;
+  return olderHost(host, argv, await ctx.exec(["ssh", "-o", "BatchMode=yes", ...NO_AGENT, host.name, "--", remoteCommand(argv)], files));
 }
 
 // An attached command's output is already on the terminal: a host without forge-host gets the update
@@ -93,8 +91,10 @@ function sayOutdated(ctx: Context, host: { name: string }, argv: string[], code:
 }
 
 // Inherits the terminal; `tty` for a command that asks the user something.
-export function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false): Promise<number> {
-  return ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]).then((code) => sayOutdated(ctx, host, argv, code));
+export async function remoteAttach(ctx: Context, host: LaptopHost, argv: string[], tty = false): Promise<number> {
+  const shut = await passGate(ctx, host);
+  if (shut !== null) { ctx.err(shut.stderr.trimEnd()); return shut.code; }
+  return sayOutdated(ctx, host, argv, await ctx.attach(["ssh", ...NO_AGENT, ...(tty ? ["-t"] : []), host.name, "--", remoteCommand(argv)]));
 }
 
 // The agent forwarded, for the host commands that reach GitHub with it (the
