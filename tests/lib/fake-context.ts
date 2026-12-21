@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Contexte scripté pour les tests unitaires. `exec` répond selon une table de
 // règles ordonnée (première correspondance gagnante, comme un routeur), et
 // `prompt` sert une file de réponses préparées.
@@ -83,7 +84,7 @@ export function fakeContext(opts: FakeOptions = {}): FakeContext {
     }
     // Après les règles : un test peut toujours forcer la réponse d'un appel
     // précis, le faux à état répond au reste.
-    if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1), callOpts?.input);
+    if (opts.incus && argv[0] === "incus") return opts.incus.run(argv.slice(1), callOpts?.input ?? (callOpts?.inputFile === undefined ? undefined : readFileSync(callOpts.inputFile, "utf8")));
     return { code: 0, stdout: "", stderr: "" };
   };
 

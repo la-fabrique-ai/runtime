@@ -22,8 +22,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../shared/src/system/context.ts";
 import { orchestratorSocketsRoot } from "../services/config/paths.ts";
 import { realPath, within } from "../services/config/host-paths.ts";
-import { forgeProject, incus, instanceCall, listInstances, listInstancesOrFail } from "../services/incus/incus.ts";
-import { pushFile } from "../services/project/provision-parts.ts";
+import { forgeProject, incus, instanceCall, listInstances, listInstancesOrFail, writeForgeFile } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 
 // Une socket Unix tient en 107 octets (sun_path de Linux, moins le zéro final).
@@ -123,7 +122,7 @@ export async function ensurePilotChannel(ctx: Context, control: string): Promise
   await ensureProxy(ctx, control, RELAY_DEVICE, {
     bind: "instance", listen: `unix:${PILOT_SOCKET}`, connect: `unix:${pilotSocketPath()}`, uid: "1001", gid: "1001", mode: "0600",
   });
-  await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), control, "/usr/local/bin/forge-team", 0, "755");
+  await mustSucceed("push forge-team", writeForgeFile(ctx, control, "/usr/local/bin/forge-team", { file: join(repoRoot(), "containers", "common", "forge-team") }, { mode: "755" }));
 }
 
 // Un conteneur de l'orchestrateur qui n'a pas pu naître : ses fichiers de socket restent sur l'hôte quand le

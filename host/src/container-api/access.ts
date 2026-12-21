@@ -9,7 +9,6 @@
 import { join } from "node:path";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { mustSucceed } from "../../../shared/src/system/context.ts";
-import { pushFile } from "../services/project/provision-parts.ts";
 import { deviceNames, incus, instanceCall, listInstancesOrFail, writeForgeFile } from "../services/incus/incus.ts";
 import { repoRoot } from "../services/config/paths.ts";
 import { hostSocketPath } from "./server.ts";
@@ -55,7 +54,7 @@ export async function ensureApiChannel(ctx: Context, name: string, owner: Socket
 
 export async function ensureApiAccess(ctx: Context, name: string, owner: SocketOwner): Promise<void> {
   await ensureApiChannel(ctx, name, owner);
-  await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
+  await mustSucceed("push forge-team", writeForgeFile(ctx, name, "/usr/local/bin/forge-team", { file: join(repoRoot(), "containers", "common", "forge-team") }, { mode: "755" }));
 }
 
 // Une VM d'exécuteur (spec 5.6) n'a pas de device proxy : son forge-team appelle
@@ -67,7 +66,7 @@ export async function ensureApiAccessVm(ctx: Context, name: string, endpoint: { 
   const config = `${JSON.stringify({ host: endpoint.host, port: endpoint.port, secret })}\n`;
   await mustSucceed(`write ${VM_API_CONFIG} in ${name}`,
     writeForgeFile(ctx, name, VM_API_CONFIG, config, { mode: "640", gid: AIUSER_SOCKET.gid }));
-  await pushFile(ctx, "push forge-team", join(repoRoot(), "containers", "common", "forge-team"), name, "/usr/local/bin/forge-team", 0, "755");
+  await mustSucceed("push forge-team", writeForgeFile(ctx, name, "/usr/local/bin/forge-team", { file: join(repoRoot(), "containers", "common", "forge-team") }, { mode: "755" }));
 }
 
 // Le service lit la config au démarrage : un container ajouté n'a sa socket
