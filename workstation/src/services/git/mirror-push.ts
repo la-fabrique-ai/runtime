@@ -13,6 +13,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { openClone } from "./clone.ts";
 import { remoteCommand, remoteExec } from "../host/remote.ts";
 import type { LaptopHost } from "../host/state.ts";
+import { attended, type Interrupts } from "./mirror-wait.ts";
 
 export type Level = 1 | 2 | 3;
 
@@ -136,7 +137,21 @@ async function defaultBranch(ctx: Context, clone: string, url: string): Promise<
 }
 
 // Rafraîchit le miroir de l'hôte d'un dépôt de niveau 2 ; null quand c'est fait, sinon pourquoi pas.
-export async function pushRepository(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
+// A wait is told (what, since when) and one Ctrl-C skips the repository (mirror-wait.ts): it is then said late.
+export async function pushRepository(
+  outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string, wait: { interrupts?: Interrupts; afterMs?: number } = {},
+): Promise<string | null> {
+  const watched = attended(outer, r.name, wait.interrupts, wait.afterMs);
+  try {
+    const result = await pushOne(watched.ctx, host, r, clone);
+    const waited = watched.waited();
+    return watched.skipped() ? `skipped by you while waiting for ${waited ?? "a command"}; the next pass starts it again` : result;
+  } finally {
+    watched.stop();
+  }
+}
+
+async function pushOne(outer: Context, host: LaptopHost, r: DeclaredRepository, clone: string): Promise<string | null> {
   const ctx = eachWithin(outer, COMMAND_TIMEOUT_MS);
   const pushCtx = eachWithin(outer, PUSH_TIMEOUT_MS);
   const url = urlOf(r.repo);
