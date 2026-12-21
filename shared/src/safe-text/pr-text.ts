@@ -50,13 +50,21 @@ export const prLength = (s: string): number => [...s].length;
 // so the words around it do not look joined), and it is deliberately narrow. It cannot see a
 // word eaten at the edge of a line or beside a single space ("see `x`." gives "see ."):
 // the instruction to the agents (agent-instructions.md) is the first defence, this is the net.
-// Known false refusal: two spaces after a period; the reason names the fragment.
+// Two spaces after a final period and after the quote sign `>` at the start of a line are
+// a style, not a sign, and pass (T-97). Two narrownesses remain: a word eaten right after a
+// period ("one.  `x` is bad", also after an abbreviation) or right after the quote sign
+// ("> `x` is bad") leaves the same two spaces as the style, and is accepted too. Any other double space between two
+// non-blank characters is still a sign, and so is a hole in a list.
 const EMPTY_ITEM = /^\s*(?:[-*+]|\d+[.)])\s*$/;
 // One pass, no nested quantifier: a long run of commas must not cost more than its length.
 const HOLE_IN_LIST = /[:,][ \t]*,/;
 const DOUBLE_SPACE = /\S {2,}\S/;
 
-export function eatenWordSign(text: string): string | null {
+// What the guard saw: the kind tells the agent what to do (a hole means the shell ate words,
+// a double space is removed by hand), the fragment is the text it points at.
+export type EatenWordSign = { kind: "empty-item" | "hole" | "double-space"; fragment: string };
+
+export function eatenWordSign(text: string): EatenWordSign | null {
   let fence: string | null = null;
   for (const line of text.split("\n")) {
     const f = /^\s*(`{3,}|~{3,})/.exec(line);
@@ -65,12 +73,18 @@ export function eatenWordSign(text: string): string | null {
       continue;
     }
     if (f !== null) { fence = f[1]!; continue; }
-    if (EMPTY_ITEM.test(line)) return `an empty list item (${JSON.stringify(line.trim())})`;
+    if (EMPTY_ITEM.test(line)) return { kind: "empty-item", fragment: JSON.stringify(line.trim()) };
     if (/^( {4}|\t)/.test(line) || /^\s*\|/.test(line)) continue;
-    // The marker of a list item may be followed by two spaces ("1.  one"): not a hole.
-    const prose = line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/(`+)[^`]*?\1/g, "\u0001");
-    const hole = HOLE_IN_LIST.exec(prose) ?? DOUBLE_SPACE.exec(prose);
-    if (hole !== null) return `a hole where a word was (${JSON.stringify(prose.trim().slice(0, 80))})`;
+    // The quote sign and the marker of a list item may be followed by two spaces (">  quoted",
+    // "1.  one"): not a hole. Two spaces after a final period are the same.
+    const prose = line
+      .replace(/^\s*(?:>[ \t]*)+/, "")
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/(`+)[^`]*?\1/g, "\u0001")
+      .replace(/\. {2,}(?=\S)/g, ". ");
+    const fragment = JSON.stringify(prose.trim().slice(0, 80));
+    if (HOLE_IN_LIST.test(prose)) return { kind: "hole", fragment };
+    if (DOUBLE_SPACE.test(prose)) return { kind: "double-space", fragment };
   }
   return null;
 }
