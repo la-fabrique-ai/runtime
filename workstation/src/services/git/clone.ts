@@ -12,10 +12,39 @@ export function parseGithubUrl(url: string): string | null {
   return GITHUB.exec(url.trim())?.[1] ?? null;
 }
 
+// The address of `ownerRepo` in the form `url` uses (scp-like, ssh:// or https://, with or without `.git`), so
+// that the line which repoints origin changes the name and nothing else. null when the name is not a repo name.
+export function addressLike(url: string, ownerRepo: string): string | null {
+  try { validateRepo(ownerRepo); } catch { return null; }
+  const u = url.trim();
+  const suffix = /\.git\/?$/.test(u) ? ".git" : "";
+  const prefix = u.startsWith("https://") ? "https://github.com/" : u.startsWith("ssh://") ? "ssh://git@github.com/" : "git@github.com:";
+  return `${prefix}${ownerRepo}${suffix}`;
+}
+
+// The one refusal for a clone whose origin names another repository than the one expected: both names, and the
+// line that repoints origin, to run only when it is the same repository renamed or moved. forge never runs it:
+// a clone taken for another repository's would send a ticket's work to the wrong place. `declared` is null when
+// the project holds no repository by that name at all: then declaring it is the other way out.
+export function originRefusal(
+  at: { root: string; ownerRepo: string; url: string }, declared: string | null,
+): string {
+  const named = `origin of ${at.root} names ${at.ownerRepo}`;
+  const address = declared === null ? null : addressLike(at.url, declared);
+  if (declared === null || address === null) {
+    return `${named}, a repository the project does not declare. Either declare ${at.ownerRepo} in project.repositories on the host (then forge team up), ` +
+      "or, if the repository was renamed or moved on GitHub and the project declares it under its new name, repoint origin to that name with git remote set-url origin <its address>.";
+  }
+  return `${named}, but the project declares ${declared}: the two names differ. ` +
+    "If it is the same repository, renamed or moved on GitHub, repoint origin (GitHub redirects the old address, which hides it), and only then:\n" +
+    `git remote set-url origin ${address}\n` +
+    "forge never changes origin itself.";
+}
+
 export async function openClone(
   ctx: Context,
   cwd: string = process.cwd(),
-): Promise<{ root: string; ownerRepo: string }> {
+): Promise<{ root: string; ownerRepo: string; url: string }> {
   const top = await ctx.exec(["git", "rev-parse", "--show-toplevel"], { cwd });
   if (top.code !== 0) {
     throw new ForgeError("not inside a git repository: run this from your clone of the GitHub repository");
@@ -33,7 +62,7 @@ export async function openClone(
     throw new ForgeError(`origin is not a GitHub repository (${url}): forge works on GitHub clones, with an origin like git@github.com:<owner>/<repo>.git`);
   }
   validateRepo(ownerRepo);
-  return { root, ownerRepo };
+  return { root, ownerRepo, url };
 }
 
 const configGet = async (ctx: Context, root: string, key: string): Promise<string | null> => {

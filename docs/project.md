@@ -797,6 +797,16 @@ from a clone of it, and the command says so; run from anywhere else, it is an
 error that names the path, never a silent fallback to the current directory.
 `forge project` records the clones too, and changes a clone's path.
 
+A clone is taken for the repository's only when the repository its `origin`
+names is the one the project declares (case aside): `forge ship` pushes to
+`origin`. A clone whose `origin` names another repository is refused, by every
+command that reads a clone (`forge fetch` with or without a ticket, `forge
+ship`, `forge comments`, `forge project` with a path, `forge attach`, and the
+push of the mirrors), with the same message: the repository `origin` names, the
+one the project declares, and the line that repoints `origin`. See
+[A repository renamed or moved on GitHub](troubleshooting.md#a-repository-renamed-or-moved-on-github).
+forge never changes `origin` itself.
+
 ## Configuration
 
 Both files live on the host and are optional; `forge setup` reads them.

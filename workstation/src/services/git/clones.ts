@@ -4,13 +4,13 @@
 // path is the authority: one that is no longer a clone of its repository is an
 // error, never a silent fallback to the current directory.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
-import { openClone } from "./clone.ts";
+import { openClone, originRefusal } from "./clone.ts";
 import { loadHosts, saveHost, type LaptopHost } from "../host/state.ts";
 
 export type Repository = { name: string; repo: string };
 
 // The clone `dir` is in, and its GitHub repository; null when it is not one.
-async function cloneAt(ctx: Context, dir: string): Promise<{ root: string; ownerRepo: string } | null> {
+async function cloneAt(ctx: Context, dir: string): Promise<{ root: string; ownerRepo: string; url: string } | null> {
   try {
     return await openClone(ctx, dir);
   } catch (e) {
@@ -54,7 +54,10 @@ export async function workingClone(
         setClone(host.name, repository.name, main);
         return { root: main, note: `${configured} is no longer a clone of ${repository.repo}: recorded ${main} in its place${linked(main, here.root)}` };
       }
-      throw new ForgeError(`${configured} is no longer a clone of ${repository.repo}: run this from a clone of it, or set its path with forge project --host ${host.name}`);
+      const gone = `${configured} is no longer a clone of ${repository.repo}`;
+      const named = at !== null && at.root === configured ? at : here;
+      if (named !== null) throw new ForgeError(`${gone}: ${originRefusal(named, repository.repo)}`);
+      throw new ForgeError(`${gone}: run this from a clone of it, or set its path with forge project --host ${host.name}`);
     }
     const here = await cloneAt(ctx, cwd);
     return { root: configured, note: here?.root === configured ? null : `working in ${configured}` };
@@ -65,5 +68,6 @@ export async function workingClone(
     setClone(host.name, repository.name, main);
     return { root: main, note: `recorded ${main} as the clone of ${repository.name}${linked(main, here.root)}` };
   }
+  if (here !== null) throw new ForgeError(`${repository.name} (${repository.repo}): ${originRefusal(here, repository.repo)}`);
   throw new ForgeError(`${repository.name} (${repository.repo}) has no clone set on this machine: run this from a clone of it, or set its path with forge project --host ${host.name}`);
 }

@@ -10,7 +10,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { REPO_NAME } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { openClone } from "./clone.ts";
+import { openClone, originRefusal } from "./clone.ts";
 import { remoteCommand, remoteExec } from "../host/remote.ts";
 import type { LaptopHost } from "../host/state.ts";
 import { attended, type Interrupts } from "./mirror-wait.ts";
@@ -43,7 +43,11 @@ export async function knownClone(ctx: Context, host: LaptopHost, r: DeclaredRepo
   if (typeof path !== "string") return null;
   try {
     const at = await openClone(ctx, path);
-    return at.root === path && same(at.ownerRepo, r.repo) ? path : null;
+    if (at.root !== path) return null;
+    if (same(at.ownerRepo, r.repo)) return path;
+    // Said, not taken: the mirror is pushed some other way (level 3), and origin stays as it is.
+    ctx.err(`${r.name}: ${originRefusal(at, r.repo)}`);
+    return null;
   } catch (e) {
     if (e instanceof ForgeError) return null;
     throw e;

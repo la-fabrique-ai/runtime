@@ -244,6 +244,24 @@ The host runs a commit this checkout does not contain, most often because anothe
 updated it. Nothing was deployed. Run `git pull` in the checkout, then `forge update --host <name>`.
 `--force` deploys this checkout anyway, after a question that says it goes back or diverges.
 
+### A repository renamed or moved on GitHub
+
+Your clone's `origin` still has the old address. GitHub redirects it, so `git fetch` and `git push`
+work and nothing shows it is old, but forge compares the repository `origin` names with the one the
+project declares, and refuses the clone when they differ (`forge ship` pushes to `origin`, so a
+clone of another repository would send a ticket's work to the wrong place). The refusal reads
+`origin of <clone> names acme/old, but the project declares acme/new: the two names differ`, and
+gives the line that repairs it, in the form (SSH or HTTPS) your clone already uses:
+
+```
+git remote set-url origin git@github.com:acme/new.git
+```
+
+Run it only if it is the same repository, renamed or moved. forge never changes `origin` itself.
+When `origin` names a repository the project does not declare at all and the project has several, the
+message gives both ways out: declare that repository (`project.repositories` on the host, then
+`forge team up`), or repoint `origin` if it was renamed.
+
 ### Other cases
 
 - **A preview** that does not start, a page that never answers, an executor

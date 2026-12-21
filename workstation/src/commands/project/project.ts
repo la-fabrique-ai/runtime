@@ -17,7 +17,7 @@ import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, PREVIEW_MEMORY, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
 import { isGitRef } from "../../../../shared/src/ticket/model.ts";
 import { validateRepo } from "../../../../shared/src/safe-text/validate.ts";
-import { openClone } from "../../services/git/clone.ts";
+import { openClone, originRefusal } from "../../services/git/clone.ts";
 import { setClone } from "../../services/git/clones.ts";
 import { readTickets } from "../../services/host/reading.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
@@ -170,10 +170,13 @@ function sayMissing(ctx: Context, ownerRepo: string, state: "missing" | "empty")
 }
 
 // The clone a path is in, for this repository; null otherwise.
-async function cloneOf(ctx: Context, path: string, ownerRepo: string): Promise<string | null> {
+// `refused` gets the refusal when the path is a clone whose origin names another repository.
+async function cloneOf(ctx: Context, path: string, ownerRepo: string, refused?: (why: string) => void): Promise<string | null> {
   try {
     const c = await openClone(ctx, path);
-    return c.ownerRepo.toLowerCase() === ownerRepo.toLowerCase() ? c.root : null;
+    if (c.ownerRepo.toLowerCase() === ownerRepo.toLowerCase()) return c.root;
+    refused?.(originRefusal(c, ownerRepo));
+    return null;
   } catch (e) {
     if (e instanceof ForgeError) return null;
     throw e;
@@ -193,8 +196,9 @@ async function askClone(ctx: Context, name: string, ownerRepo: string, cwd: stri
     if (choice === 2) {
       const path = await ctx.prompt.ask(`Path of a clone of ${ownerRepo}`);
       if (path === null) continue;
-      const root = await cloneOf(ctx, resolve(cwd, path), ownerRepo);
-      if (root === null) { ctx.err(`${printable(path)} is not a clone of ${ownerRepo}.`); continue; }
+      let why = `${printable(path)} is not a clone of ${ownerRepo}.`;
+      const root = await cloneOf(ctx, resolve(cwd, path), ownerRepo, (r) => { why = `${printable(path)}: ${r}`; });
+      if (root === null) { ctx.err(why); continue; }
       return root;
     }
     // À côté du clone où l'on est, jamais dedans (recette #236).

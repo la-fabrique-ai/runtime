@@ -43,7 +43,7 @@ test("parseGithubUrl returns null for anything else", () => {
 test("openClone returns the root and owner/repo", async () => {
   await withRepo("git@github.com:Acme/Widgets.git", async (dir) => {
     const c = await openClone(createContext(), dir);
-    assert.deepEqual(c, { root: dir, ownerRepo: "Acme/Widgets" });
+    assert.deepEqual(c, { root: dir, ownerRepo: "Acme/Widgets", url: "git@github.com:Acme/Widgets.git" });
   });
 });
 
