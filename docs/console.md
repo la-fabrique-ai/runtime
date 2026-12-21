@@ -131,8 +131,11 @@ left, reads nothing. Opening a ticket is one reading (`ticket.read`, and one
 `status` for the team, started together, whose answer also feeds the page's
 team): no second reading of the mission follows. After a gesture, the reading it
 concerns starts at once. Briefs reads the folders and their tickets at each
-visit, and the files and texts of a folder only the first time (a folder
-deposited from here reads its own).
+visit, and the files of a folder again only when the list of folders says it
+changed since they were read (a brief sent from a terminal appears at the next
+visit; the texts of a changed folder are read again, those of an unchanged one
+are not). The list sees a file added, removed or resized, not one rewritten in
+place at the same size. Nothing is read while the page stays open.
 
 **The engine that stays open.** The console starts one engine when it opens and keeps talking to it as long as it is
 open, instead of starting a program for each read. A Herdr App mod can run a program and read or write files, not talk

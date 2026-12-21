@@ -7586,9 +7586,15 @@ export default class Console extends View {
       lists.briefSetsError = "error" in sets ? sets.error.message : "";
       if ("data" in sets) {
         lists.briefSets = sets.data.sets;
-        // A visit reads the list of folders and their tickets again; the files and texts already read are not (a folder
-        // deposited from here reads its own files), only those of a folder not seen yet.
-        for (const one of sets.data.sets) this.readBriefFiles(host ?? "", one.set, cx);
+        // A visit reads the list of folders and their tickets again. A folder's files are read again only when the list
+        // says it changed since they were read (a brief sent from a terminal), or when it was not seen yet; the texts
+        // read of a changed folder fall with its files.
+        for (const one of sets.data.sets) {
+          const key = `${host ?? ""}\n${one.set}`, seen = this.briefSeen.get(key);
+          const changed = !!seen && (seen.files !== one.files || seen.bytes !== one.bytes || seen.modified !== one.modified || seen.pilot !== one.pilot);
+          if (changed) this.dropBriefTexts(host ?? "", one.set);
+          this.readBriefFiles(host ?? "", one.set, cx, changed, one);
+        }
       }
       cx.notify();
       const tickets = await call("briefs.tickets", of);
@@ -7598,15 +7604,24 @@ export default class Console extends View {
       if ("data" in tickets) { lists.briefTickets = tickets.data.tickets; lists.briefUnread = tickets.data.unread; }
       else lists.briefTickets = undefined; // a failed reading leaves no older list to build the entries on
       cx.notify();
-      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx, again);
+      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx);
     });
   }
 
+  /** The folder's line on the list (files, bytes, date, Pilot's files) as it was when its files were read. */
+  briefSeen = new Map<string, { files: number; bytes: number; modified: string; pilot: number }>();
+
+  /** The texts read of a folder's files: they fall when its files are read again. */
+  dropBriefTexts(host: string, set: string) {
+    for (const key of [...this.briefTexts.keys()]) if (key.startsWith(`${host}\n${set}/`)) this.briefTexts.delete(key);
+  }
+
   /** A folder's files, then the text of the document it opens on (its title is the folder's on the list). */
-  readBriefFiles(host: string, set: string, cx: Spawner, again = false) {
+  readBriefFiles(host: string, set: string, cx: Spawner, again = false, line?: { files: number; bytes: number; modified: string; pilot: number }) {
     const key = `${host}\n${set}`, name = `brief-files:${key}`;
     if (this.inflight.has(name) || (!again && this.briefFiles.has(key))) return;
     this.inflight.add(name);
+    if (line) this.briefSeen.set(key, { files: line.files, bytes: line.bytes, modified: line.modified, pilot: line.pilot });
     cx.spawn(async (cx) => {
       try {
         const reply = await call("briefs.list", { ...(host ? { host } : {}), set });
@@ -7614,7 +7629,7 @@ export default class Console extends View {
         if (!("data" in reply)) this.briefEntriesBy.delete(key);
         cx.notify();
       } finally { this.inflight.delete(name); }
-      await this.readBriefEntries(host, set, cx, again);
+      await this.readBriefEntries(host, set, cx);
     });
   }
 
@@ -7624,7 +7639,7 @@ export default class Console extends View {
    * titled by its text as before, a longer one by its names. The mark stays until the call has answered, so two readings
    * of the same set never cross.
    */
-  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">, again = false) {
+  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">) {
     const key = `${host}\n${set}`, name = `brief-entries:${key}`;
     const lists = this.hostLists.get(host);
     const read = this.briefFiles.get(key);
@@ -7639,10 +7654,10 @@ export default class Console extends View {
         this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
         main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : mainDocument(read.files) ?? null;
       } else main = read.files ? mainDocument(read.files) ?? null : null; // the tickets did not read: the set whole
-      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
+      if (main) this.readBriefText(host, `${set}/${main}`, cx); // a changed folder's texts were dropped: only those are read again
       cx.notify();
     } finally { this.inflight.delete(name); }
-    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx, again);
+    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx);
   }
 
   /** The entries' readings asked for again while one was under way. */
