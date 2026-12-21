@@ -190,11 +190,18 @@ test("writeForgeFile removes its temp directory when the push fails", async () =
 // La règle de T-114 : root n'écrit ni ne lit jamais là où un utilisateur de l'instance peut poser un lien.
 test("writeForgeFile and pullForgeText refuse a path under a user's directory, or one that is not normalized", async () => {
   const ctx = fakeContext({});
-  for (const bad of ["/home/aiuser/.claude/CLAUDE.md", "/home", "/var/lib/forge-orch/x", "/tmp/x", "/etc/../home/aiuser/x", "etc/x", "/etc//x"]) {
+  for (const bad of ["/home/aiuser/.claude/CLAUDE.md", "/home", "/var/lib/forge-orch/x", "/tmp/x", "/workspace/x", "/run/x", "/etc", "/opt", "/etc/../home/aiuser/x", "etc/x", "/etc//x"]) {
     await assert.rejects(writeForgeFile(ctx, "c1", bad, "x"), ForgeError, bad);
     await assert.rejects(pullForgeText(ctx, "c1", bad), ForgeError, bad);
   }
   assert.deepEqual(ctx.calls, [], "nothing reached incus");
+});
+
+// Le compte de l'orchestrateur est écrit à la main dans incus.ts (qui n'importe pas provision.ts) : rien ne le lie à l'autre.
+test("ORCH_ACCOUNT is the orchestrator's user as provision.ts and access.ts name it", async () => {
+  const { ORCH_HOME } = await import("../src/services/project/provision.ts");
+  const { ORCH_SOCKET } = await import("../src/container-api/access.ts");
+  assert.deepEqual(ORCH_ACCOUNT, { uid: ORCH_SOCKET.uid, gid: ORCH_SOCKET.gid, home: ORCH_HOME });
 });
 
 test("writeForUser writes as that user, content on stdin, mode in argv, never a file push", async () => {

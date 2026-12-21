@@ -386,9 +386,10 @@ export const AIUSER: InstanceUser = { uid: 1001, gid: 1001, home: "/home/aiuser"
 // L'utilisateur de l'orchestrateur dans son conteneur (provision.ts : ORCH_USER, ORCH_HOME).
 export const ORCH_ACCOUNT: InstanceUser = { uid: 1002, gid: 1002, home: "/var/lib/forge-orch" };
 
-// Les dossiers que l'hôte ne tient pas pour siens dans une instance : les maisons (aiuser, forge-orch, tout
-// autre compte) et les dossiers où tout le monde écrit. Un fichier de forge n'y va jamais.
-const USER_WRITABLE_DIRS = ["/home", ORCH_ACCOUNT.home, "/tmp", "/var/tmp"];
+// Un fichier de forge n'est écrit que sous un de ces dossiers, que l'image ou l'hôte (en root) possède et
+// qu'aucun utilisateur de l'instance ne change : une liste d'autorisés, pas d'interdits (une maison,
+// /tmp, /workspace, /run… n'y sont pas, ni /var/lib/forge-orch, qui n'est pas sous /var/lib/forge).
+const FORGE_DIRS = ["/etc", "/usr", "/opt", "/var/lib/forge"];
 
 function assertAbsolute(path: string): void {
   if (!path.startsWith("/") || path.includes("\0") || posix.normalize(path) !== path) {
@@ -400,10 +401,9 @@ function assertAbsolute(path: string): void {
 // ferait écrire (ou lire) en root n'importe où.
 function assertForgePath(path: string): void {
   assertAbsolute(path);
-  const under = USER_WRITABLE_DIRS.find((d) => path === d || path.startsWith(`${d}/`));
-  if (under !== undefined) {
-    throw new ForgeError(`${path}: a forge file never goes under ${under}, where an instance user can plant a link; ` +
-      "write it for that user (writeForUser) or move it under a directory owned by root");
+  if (!FORGE_DIRS.some((d) => path.startsWith(`${d}/`))) {
+    throw new ForgeError(`${path}: a forge file goes under ${FORGE_DIRS.join(", ")} only, where an instance user cannot plant a link; ` +
+      "for a file of that user, write it as that user (writeForUser)");
   }
 }
 

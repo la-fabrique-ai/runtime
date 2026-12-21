@@ -139,7 +139,10 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // Plus de hook dans un container (une session en bypassPermissions pourrait
   // le retirer) : celui qu'un converge d'avant y a posé part, avec son dossier
   // s'il est vide. En aiuser, qui possède le dossier : root n'y touche jamais (T-114).
-  await mustSucceed("remove the old security hook", execAsAgentArgv(ctx, m.name, ["rm", "-f", OLD_HOOK]));
+  // Un échec ne coûte rien (rien ne lance plus ce fichier) : un dossier laissé à root par un converge d'avant
+  // ne doit pas arrêter celui-ci.
+  const hook = await execAsAgentArgv(ctx, m.name, ["rm", "-f", OLD_HOOK]);
+  if (hook.code !== 0) ctx.err(`WARNING: could not remove the old hook ${OLD_HOOK} in ${m.name} (${answerText(hook.stderr)}); nothing runs it.`);
   await execAsAgentArgv(ctx, m.name, ["rmdir", "--ignore-fail-on-non-empty", OLD_HOOKS_DIR]);
   // La marque du hook (INSTANCE_MARK), posée à la création et à chaque converge : une instance
   // d'avant elle la reçoit sans être recréée. Le dossier d'abord, à root et fermé aux autres.
