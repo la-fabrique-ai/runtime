@@ -8,8 +8,7 @@
 // La note ne vaut que pour la pile qu'elle a regardée : posée après le dernier verdict de la QA, sur la
 // même base, et tant que la première branche est posée sur le même commit (`builtOn`). Un verdict de QA de
 // plus, un replacement (par le programme ou par un agent) la rend sans effet : le point revient à `builtOn`,
-// le commit sur lequel la QA a testé. Elle ne dit rien d'une dispense ni d'une preuve acquise (le code du
-// ticket n'a pas changé) : aucune lecture des dispenses ne la regarde.
+// le commit sur lequel la QA a testé. Le code du ticket n'a pas changé.
 import type { Comment } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE } from "../../../../shared/src/ticket/verdicts.ts";
 // Le dossier safe-text de shared/ n'est pas copié dans le contrôle : le même filtre, ici.

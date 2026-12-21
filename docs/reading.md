@@ -229,7 +229,6 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
-| `proofsLeft` | integer | the proofs only the human can make that the ticket still leaves to them (a `[humain]` line of the spec's required checks, listed by the orchestrator when the ticket enters `human-review`), until the human says them done or abandoned; `0` when none. Absent from an older host: read it as `0` |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
 | `pendingFixes` | integer | the fixes of a human review deposited and not yet created (T-26): 0 when none wait, and 0 on a cancelled or done ticket (the review is closed); absent from an older host |
 | `refusedFixes` | integer | the reviews that forge refused (altered in the ticket base, T-45) and that the human neither redeposited nor discarded: 0 when none, and 0 on a cancelled or done ticket; absent from an older host |
@@ -261,7 +260,8 @@ verify the active conversation, the code is `pilot-session-unverified`.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `proofsLeft` and `paused` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom` and `paused` are absent from an older host's answer.
+`proofsLeft` (the proofs left to the human) and, in the answer of `forge-team ticket`, `dispensed` (the checks the human waived) left the answers with T-115: read neither. An older host still sends them, and a station ignores them.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
 read. `forge ticket <id> --json` gains the same `problems` list for its ticket.
@@ -361,7 +361,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
  "actions": [{"verb": "request.answer", "params": {"request": 2}}]}
 ```
 
-- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before), the same whether the QA's verdict or the human's dispensation of a required check let it in: the proofs only the human can make first (`## Proofs left for you`, when the spec lists any), then what needs the human, then what was done, then what was verified, assembled from the sections of the agents' reports. A follow-up proposal is no longer a field of `ticket.read` (T-113: the QA deposits observations in the notebook instead): the `followUp` field is gone, and the proposal section of a review report written before is still rebuilt from the `[forge follow-up]` notes, so a decision taken before the update shows in it. The `[forge follow-up]` notes already in a ticket stay readable ([connector](connector.md)). `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning. Since T-49 only a successful QA of the ticket writes them (one text per sub-task still to ship; a QA run again replaces them); the shape of `prProposals` is unchanged, and a fix has none of its own. Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
+- `reviewReport`: the review report written when the ticket last entered `human-review` (`null` before): what needs the human first, then what was done, then what was verified, assembled from the sections of the agents' reports. A follow-up proposal is no longer a field of `ticket.read` (T-113: the QA deposits observations in the notebook instead): the `followUp` field is gone, and the proposal section of a review report written before is still rebuilt from the `[forge follow-up]` notes, so a decision taken before the update shows in it. The `[forge follow-up]` notes already in a ticket stay readable ([connector](connector.md)). `prProposals`: the proposed title and body of each pull request, one per implementation sub-task, the last written winning. Since T-49 only a successful QA of the ticket writes them (one text per sub-task still to ship; a QA run again replaces them); the shape of `prProposals` is unchanged, and a fix has none of its own. Both are read from notes of the orchestrator (`[forge review]`, `[forge pr] <sub-task>`), so a host or an adapter older than this change leaves them out, and the pull requests get the mechanical text.
 - `actions`: what the ticket accepts now, each `{verb, params}`: a verb of the
   protocol and the parameters the ticket already gives (§4 of [the
   design](superpowers/specs/2026-12-06-host-rpc-design.md)), so that a screen
@@ -377,11 +377,6 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   no `pr`.
 - `held` and `heldReason`: as in `forge tickets --json`; `heldReason` is
   absent from an older host's answer.
-- The proofs that stay for the human (`proofsLeft` in the list) are read from
-  `comments`: the orchestrator's note `[forge proofs] <n> left for the human`,
-  one `- V<n>: <text>` line each, and the Pilot's later `[forge proofs] done V3`
-  or `[forge proofs] abandoned all` lines. `forge ticket` prints what remains at the head, in the review report too (its stored section is replaced by what is left now).
-  `dispensed` in the answer of `forge-team ticket` (the checks the human waived, which `forge ship` shows before it asks) is internal to the host and `forge ship`: it is not part of this protocol, and nothing else should read it.
 - `dependsOn` and `retained`: as in `forge tickets --json`; absent from an older host's answer.
 - `pendingFixes`: the fixes of a human review deposited and not yet created, one entry per
   review `{review, wait, fixes: [{fixes, title}]}` (`review` is the id of the ticket's comment

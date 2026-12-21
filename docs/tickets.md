@@ -473,7 +473,7 @@ goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
-`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the proofs left to you, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. The **QA** also writes the title and body of each pull request of the stack, when it succeeds: one per implementation sub-task still to ship, from the whole difference of its branch with its base and from the developers' reports (developers write no pull request text). It follows the convention of the repository (the Git host's pull request template, then the repository's instructions for agents and contributors: language, title form, blocks); without one it writes a plain default (a one-line conventional title, what changes and why, the critical files the branch's difference touches as the repositories' READMEs list them, what was not verified). Runtime imposes no format and judges neither the language nor the content: it checks that each sub-task to ship has a one-line title and a body within the bounds below, and refuses a text that shows a shell ate words from it (an empty list item, "touched: , , ,", two spaces between two words outside a code block, except the two accepted forms, two spaces after a final period and after the quote sign of a line: an unquoted heredoc turns every word between backticks into nothing), with the reason, so the QA rewrites the file. A QA that says ok without the text of one of them is refused at its `done`, naming what is missing: it completes its report and reports again, it does not start over by itself (an ok on a stack with nothing left to ship, everything merged, needs none). Should the orchestrator itself still receive such an ok (a host not yet updated), it refuses it and runs the QA again, at most three times in a row: then a `qa-refused` problem tells you (`forge tickets`, `forge team status`) and the QA waits for **Retry what is stuck**; a QA that finds defects writes nothing; a QA run again replaces the texts of the previous one, and a sub-task whose pull request is already merged keeps the text published. A sub-task without a text (a ticket from before this change, an older host) ships with the mechanical text: the sub-task's title, with its commits' subjects as the body, never a line of a report. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
+`human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. The **QA** also writes the title and body of each pull request of the stack, when it succeeds: one per implementation sub-task still to ship, from the whole difference of its branch with its base and from the developers' reports (developers write no pull request text). It follows the convention of the repository (the Git host's pull request template, then the repository's instructions for agents and contributors: language, title form, blocks); without one it writes a plain default (a one-line conventional title, what changes and why, the critical files the branch's difference touches as the repositories' READMEs list them, what was not verified). Runtime imposes no format and judges neither the language nor the content: it checks that each sub-task to ship has a one-line title and a body within the bounds below, and refuses a text that shows a shell ate words from it (an empty list item, "touched: , , ,", two spaces between two words outside a code block, except the two accepted forms, two spaces after a final period and after the quote sign of a line: an unquoted heredoc turns every word between backticks into nothing), with the reason, so the QA rewrites the file. A QA that says ok without the text of one of them is refused at its `done`, naming what is missing: it completes its report and reports again, it does not start over by itself (an ok on a stack with nothing left to ship, everything merged, needs none). Should the orchestrator itself still receive such an ok (a host not yet updated), it refuses it and runs the QA again, at most three times in a row: then a `qa-refused` problem tells you (`forge tickets`, `forge team status`) and the QA waits for **Retry what is stuck**; a QA that finds defects writes nothing; a QA run again replaces the texts of the previous one, and a sub-task whose pull request is already merged keeps the text published. A sub-task without a text (a ticket from before this change, an older host) ships with the mechanical text: the sub-task's title, with its commits' subjects as the body, never a line of a report. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
 at the second QA in a row that finds defects, no fix is created; the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
 `human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
@@ -504,8 +504,7 @@ branch below that was rewritten is replaced as before):
 
 The verified point is remembered: a "nothing to do" or a case 1 holds up to the commit of the base it looked at, and
 one more advance looks only at what arrived since. One examination at a time per ticket, none for a ticket waiting for
-your answer. None of this touches a dispensed check or a proof already acquired (the ticket's code did not change),
-and nothing changes before a QA or at the QA. What this page says of the parts that touch you:
+your answer. Nothing changes before a QA or at the QA. What this page says of the parts that touch you:
 
 - **You can always ask for the replacement.** `forge ticket <id> replace` (or **Replacer la pile** in the console)
   sends `ticket.replace`: the ticket goes back to `qa`, its stack is replaced on its base first, then the QA runs
@@ -523,80 +522,19 @@ and nothing changes before a QA or at the QA. What this page says of the parts t
   stack against the base, so it also counts what the ticket below it changes. The line is not written when the host
   does not answer: that never holds the review.
 
-### Required checks
+### Required checks (removed)
 
-A spec can list the checks that must run, in a section **Vérifications exigées**
-(the Pilot writes it when it prepares the ticket; no format is imposed on your
-repositories). One line each:
+Forge no longer asks for checks the spec lists. A section **Vérifications exigées** in an older spec
+is plain text that nothing reads: no `V<n>:` line is expected in a report, no `[forge checks]` request
+opens, no `[forge proofs]` note is written, and `forge ship` and `forge ticket` show no proofs left
+and no waived checks. A clean QA sends the ticket to `human-review`, and what the QA could not run
+(a real Incus, your own machine) is in `Needs your attention` of the review report, with what it did
+run and see under `What was verified`. A spec says what to test in prose, in its own "Tests" section.
 
-```
-- V1 [équipe] pnpm test at the root
-- V2 [QA] the full integration run
-- V3 [humain] a real hardware key — à essayer : sign a commit with it
-```
-
-`équipe` is the developers' (during development), `QA` the expensive checks, run
-once on the whole stack, and `humain` a proof only you can make. The report of a
-developer or of a QA repeats the lines that are theirs, one by one, in the form
-`- V1: faite | <command> | <result seen> | <short commit>`: without a command and
-a result, or a missing line, does not count as done (`- V1: non faite | <what is missing>` says so openly; so do `not run`, `skipped`, `n/a`, `non lancée`, `pas lancée` at the head of the first field: such a line is not a form fault, it counts as not done, and the question to you says the agent could not run it). A required check of the team or of the
-QA that cannot run is a question to you (`spec-reader`, then `forge-team ask`),
-never a "not verified" line. A QA also writes one such line for each check of the team that it reruns on the top of the stack. The reading of these report lines forgives the form (`faite` or `done`, optional; backticks, bold, a bullet or none, text after the commit) and stays strict on the substance: a command, a result and a commit of 7 to 40 hexadecimal characters. A line that starts with `V<n>:` and does not read goes back to its author (the QA is refused and runs again), never to you; a check that failed is an unfavourable verdict, not a dispense request. A check left to the QA is not "not done" in a
-developer's report. The reading forgives what does not change the meaning: case, accents
-(`equipe`), bold (`**V1**`), `V1:` or `V1.`, parentheses for the brackets, a
-numbered bullet, a heading that goes on (`Vérifications exigées (par qui)`).
-What looks like the list but does not read is never silent: a neighbouring
-heading (`Vérifications à faire`), a bullet of the section that is not a check
-(`[dev]`, no brackets), or `V<n> [who]` lines with no section. The spec is then
-refused, by `write-mission` and by `approve`, with the lines at fault, so the
-Pilot fixes it before the ticket starts. A spec without the section requires nothing and passes as
-before. A check that is not required stays a free line of the report and blocks
-nothing. The connector does not change: the spec and the reports are text the
-base already keeps.
-
-The orchestrator holds this, not a model's judgement. It checks the form of a "faite" line and who wrote it, not that the command ran or that the commit is on the branch: the proof is the executor's own word, and you read the commands and results it lists. When a QA says ok but a
-`équipe` or `QA` line has no valid "faite" line in the reports (a report of a developer of the ticket, or of its QA, for `équipe`, the QA's reports written since the code last changed for `QA`; only the executors that ran a mission of this ticket count, never the orchestrator, the Pilot, you or a peer; after a fixes cycle, only the lines written since the last `fixes` verdict count), the ticket **stays in `qa`**
-and a request opens for you, `[forge checks] Required checks not done:` with the
-missing lines. Answer `Dispense: V1, V2` (or `Dispense: all`; case does not matter) to go on without
-them: the answer is written in the ticket, and the ticket goes to
-`human-review` without another QA. A dispense holds until an agent next runs a
-dev or rebase mission on the ticket (a fix included); a replay of the stack by
-the program, without conflict, does not end it. This holds for a verdict kept for you too (a
-`ko` with no defect named, or a second `ko` in a row): the dispense lets it in,
-no QA runs again and no fix is created. Any other answer runs the QA again with it,
-and a partial `Dispense:` stays for that run. Only your answer to this request
-counts, given on your own channel: the Pilot's `answer-request` refuses it, and
-an answer to another request never waives anything. A dispense, and a check the
-QA proved, stay acquired from one return to QA to the next as long as the code
-they cover has not changed. The code has changed when a development or rebase
-run started, or the stack was sent back to an agent (`[forge rebase] …`); a stack
-the program replays without a conflict, or finds already in place, changes nothing
-(the QA runs again, the dispense and the proofs stay). The shortcut that lets a
-dispense in without a new QA holds only for a request answered since the last
-`[forge checks] closed` note, and never after a development or rebase run started,
-or a replay or rebase note was written, since the last verdict. The ticket still goes back through the QA when
-its stack is replaced, but the QA is not asked again for what was acquired; when
-the code changed, the dispense and the proof come back and the new request says
-why (`Back: V1, V2 was dispensed or proved before the code changed (…)`).
-A `humain` line never blocks the move: when the ticket enters `human-review`
-the orchestrator writes a note `[forge proofs] <n> left for the human`, one line
-per proof with what to try (a proof you had the Pilot note done stays done at the next
-entry while the code has not changed; when it changed, the proofs come back, the note
-has a `Back:` line saying why, and the report names it in its attention), and `forge ticket` prints them at the head, under
-`Proofs left for you`, counting only what is still left. `forge tickets` says `waits for your review, 2 proofs
-left for you` (`waits for the merge, …` in `pr-review`) until you tell the Pilot you did them or gave them up (it writes
-`[forge proofs] done V3` or `[forge proofs] abandoned all`).
-This list is an aid, not a gate: nothing waits on it, and a Pilot that wrote
-`done` without you hides a proof from this head (the spec and the report still
-show it). Treat the Pilot's `done` as its word, not as forge's check.
-
-The Pilot may rewrite the spec after its approval, and forge refuses nothing
-there. When a written spec removes a required check or weakens it (`équipe` or
-`QA` to `humain`, `humain` to `équipe` or `QA`, or `QA` to `équipe`), or rewrites its text under the same id, the orchestrator writes a note `[forge checks] spec changed:`
-naming each line (the old role and the new one; when the text changes with it, the old text and the new side by side), and the review report puts it first under `Needs your attention`.
-Written while the ticket is already in `human-review` or `pr-review`, the note also
-rewrites the filed report with the line added there, so the report you read is never older than the spec.
-Adding a check or tightening one is not reported. A question an executor asks with `[forge checks]` or `[forge brief]` as its first line is filed prefixed with `Question:`, so it never passes for forge's own request. `forge ship` says at most 20 proofs or waived checks, 300 characters each, then counts the rest.
+A `[forge checks]` request that was still open when the host was updated holds nothing any more, and
+you have nothing to answer: a ticket it held in `qa`, whose last QA said ok and whose code has not changed
+since, goes to `human-review` at the next tick. If code was written since the verdict, the QA runs again, like
+for any ticket. The old notes (`[forge checks] closed`, `spec changed`, `[forge proofs]`) stay in the ticket as comments that nothing reads.
 
 **The QA reads the whole stack, besides running it.** A fresh-context reviewer (the `stack-reviewer` sub-agent of the QA: it did not write the code, changes nothing and runs no check) reads the whole difference of the stack against the brief and the spec, in this order: each request (done, not done, done differently, a gap no report says), real defects with a failing scenario, what reports, comments and docs claim against the code, then the repository's own rules. The QA checks each finding at its line and sorts in three: **blocking** (a proven defect, an old defect the change makes reachable or worse included: it creates a fix like a failing test, for the sub-task that introduced it or for the ticket when it is transverse; never a preference, a style, a choice the spec leaves open, or a deduction not verified), **notebook** (an observation: something that was there before the ticket, an improvement or an idea, [below](#the-notebook); none is the normal case), **attention** (one line each, most important first, none is valid; they go in the review report and in the pull request texts). A doubt is decided by the QA, who writes what it saw, decided, why, and what you say to undo it; it asks you (`forge-team ask`) only when deciding alone would cost much and undo badly (requests of the brief that contradict, a contract, a security boundary, an irreversible gesture). The reviews the repository itself requires before publishing (for example a security reviewer it defines) run in the QA, once, on the whole range, after the last commit; each verdict names the commit it covers. An ok is refused (the QA runs again) when its report has no stack review, or when a review covers a commit that is no longer the top of the stack. After a fix or a replacement the review checks each earlier finding first, then what the change touches. The review report shows what was checked, what was not read and what is deduced without proof. The QA role's model (`forge agents set qa …`) is the review's: give it your most capable one.
 
