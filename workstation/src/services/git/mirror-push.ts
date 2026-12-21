@@ -168,10 +168,11 @@ export async function pushRepository(outer: Context, host: LaptopHost, r: Declar
   const resolved = await ctx.exec(safe("ls-remote", "--get-url", target), { cwd: clone });
   if (resolved.code !== 0) return why(resolved);
   // `ls-remote --get-url` applies `insteadOf` only; `git push <url>` applies `pushInsteadOf` as well.
-  const pushRules = await ctx.exec(safe("config", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
-  const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\n").some((l) => {
-    const prefix = l.slice(l.indexOf(" ") + 1);
-    return l.includes(" ") && target.startsWith(prefix);
+  // `-z` gives `<key>\n<value>\0`: a space in the key (the base address of the rule) or in the value cannot shift the split.
+  const pushRules = await ctx.exec(safe("config", "-z", "--get-regexp", "^url\\..*\\.pushinsteadof$"), { cwd: clone });
+  const pushRewritten = pushRules.code === 0 && pushRules.stdout.split("\0").some((record) => {
+    const newline = record.indexOf("\n");
+    return newline !== -1 && target.startsWith(record.slice(newline + 1));
   });
   if (resolved.stdout.trim() !== target || pushRewritten) {
     return `pushing to ${host.name} failed: the git configuration of ${printableText(clone)} rewrites ${printableText(target)} (an insteadOf rule); ` +

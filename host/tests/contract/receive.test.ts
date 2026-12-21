@@ -130,3 +130,23 @@ test("a mirror that was read by the host (level 3) loses its old agent reference
   assert.ok(!refs().some((r) => r.startsWith("refs/heads/agent")), refs().join("\n"));
   assert.ok(refs().includes("refs/heads/main"), "the branches of the remote stay");
 });
+
+test("dropping the agent references runs no hook of the mirror, even when its configuration no longer cuts them", async () => {
+  const old = git(["rev-parse", "HEAD"], work);
+  git(["--git-dir", mirror, "fetch", "-q", work, `${old}:refs/heads/agent/T-9.1`], root);
+  // The mirror's own hooksPath is lifted, and a reference-transaction hook is planted in its hooks directory.
+  git(["--git-dir", mirror, "config", "--unset", "core.hooksPath"], root);
+  const marker = join(root, "hook-ran");
+  mkdirSync(join(mirror, "hooks"), { recursive: true });
+  const hook = join(mirror, "hooks", "reference-transaction");
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+  chmodSync(hook, 0o755);
+  try {
+    await dropAgentRefs(createContext(), mirror);
+    assert.ok(!refs().some((r) => r.startsWith("refs/heads/agent")), refs().join("\n"));
+    assert.ok(!existsSync(marker), "a hook of the mirror ran");
+  } finally {
+    rmSync(hook, { force: true });
+    git(["--git-dir", mirror, "config", "core.hooksPath", "/dev/null"], root);
+  }
+});

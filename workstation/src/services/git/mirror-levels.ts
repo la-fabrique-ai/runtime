@@ -22,6 +22,7 @@ export async function ghReady(ctx: Context): Promise<string | null> {
   if (version.timedOut === true) return `gh --version timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   if (version.code !== 0) return "gh is not installed (https://cli.github.com)";
   const token = await ctx.exec(["gh", "auth", "token", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
+  if (token.timedOut === true) return `gh auth token timed out after ${COMMAND_TIMEOUT_MS / 1000} s`;
   if (token.code !== 0) return "gh is not logged in to github.com (run gh auth login)";
   const auth = await ctx.exec(["gh", "auth", "status", "--hostname", "github.com"], { cwd: homedir(), timeoutMs: COMMAND_TIMEOUT_MS });
   if (auth.code !== 0) return `${TRANSIENT}${auth.timedOut === true ? "timed out" : said(auth.stderr, auth.code)}`;
