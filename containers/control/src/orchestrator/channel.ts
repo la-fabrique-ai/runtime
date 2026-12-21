@@ -1557,7 +1557,7 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown, rawAlignments?:
   if (t.status !== "human-review" && t.status !== "pr-review") {
     // Un ticket à moitié livré que le replacement a renvoyé en `dev` ou en `qa` reste livrable (T-72) tant que ce que la
     // revue a vu n'a pas bougé : le canal le relit lui-même dans le ticket, jamais sur la parole du poste.
-    const seen = reviewSeen(t, subtasks, (await tickets.listComments({ ticket: id })).comments);
+    const seen = reviewSeen(t, subtasks, (await tickets.listComments({ ticket: id })).comments, await tickets.listRuns({ ticket: id }));
     if (!seen.unchanged) {
       throw new ChannelError(`${id} is ${t.status}: only a reviewed ticket is shipped${seen.changed.length > 0 ? ` (changed since the review: ${seen.changed.join("; ")})` : ""}`);
     }

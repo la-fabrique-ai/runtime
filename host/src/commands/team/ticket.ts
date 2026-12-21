@@ -87,7 +87,7 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     lastQa: lastVerdict(comments)?.verdict ?? null,
     // T-72 : ce que la revue a vu a-t-il bougé ? forge ship livre un ticket que le replacement a rouvert (`dev`, `qa`) tant que non ;
     // sinon `changed` dit ce qui a bougé. Absent d'un hôte d'avant : forge ship ne livre que `human-review` et `pr-review`.
-    review: reviewSeen(ticket, subtasks, comments),
+    review: reviewSeen(ticket, subtasks, comments, runs),
     // Si un dépôt a de quoi faire un aperçu (par pile aussi) : forge ship compare alors le haut de la pile au commit vu.
     launch: stacks.some((s) => s.launch),
     // Ce que forge ship montre avant de demander (#380) : les preuves qui restent à l'humain, et les vérifications qu'il a dispensées.
