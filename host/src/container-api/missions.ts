@@ -14,7 +14,6 @@ import { isSha, replayBranch } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
 import { knownBase } from "../services/git/repo-base.ts";
-import { LINES_MAX } from "../../../shared/src/ticket/follow-up.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
 import { PROBABLY_A_READ, prepareFailed } from "../../../shared/src/ticket/prepare-messages.ts";
 import { lastFetched, refreshKeyed, refreshWithinMs } from "./refresh.ts";
@@ -37,7 +36,7 @@ import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
-import { ARRIVED_SHARED_MAX, OVERLAP_OTHERS_MAX, readsOnly } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX, NOTEBOOK_KINDS, OBSERVATIONS_MAX, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, OVERLAP_OTHERS_MAX, readsOnly, type NotebookKind, type QaObservation } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -54,7 +53,7 @@ import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import { isEmptyTitle } from "../../../shared/src/safe-text/title.ts";
 import { shellQuote } from "../../../shared/src/safe-text/shell.ts";
-import { isGitRef, isSubtaskId, isTicketId, TICKET_TITLE_MAX } from "../../../shared/src/ticket/model.ts";
+import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/model.ts";
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
@@ -559,7 +558,9 @@ const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
 export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "followUp"]);
+  // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
+  if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations"]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -618,8 +619,6 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const QA_LIST_MAX = 30;
 const QA_LINE_MAX = 500;
-// Autant de points que le rapport en montre (LINES_MAX) : ce que l'humain accepte est tout ce qu'il a lu.
-const FOLLOW_UP_POINTS_MAX = LINES_MAX;
 function oneLines(v: unknown, where: string, secrets: readonly string[], max = QA_LIST_MAX): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) throw new ForgeError(`done: ${where} must be a list of one-line entries`);
@@ -681,41 +680,45 @@ function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: str
     });
   }
   if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
-  if (v.followUp === null) out.followUp = null;
-  else if (v.followUp !== undefined) {
-    const f = v.followUp;
-    if (!isObj(f)) throw new ForgeError("done: qa.followUp must be an object, or null to withdraw the earlier proposal");
-    unknownFields("done: qa.followUp", f, ["title", "priority", "why", "points", "addTo"]);
-    for (const k of ["title", "why"] as const) {
-      const t = f[k];
-      if (typeof t !== "string" || t.trim() === "" || /[\r\n]/.test(t)) throw new ForgeError(`done: qa.followUp.${k} must be one non-empty line`);
-      checkText(t, QA_LINE_MAX * 4, `qa.followUp.${k}`, secrets);
+  const observations = parseObservations(v.observations, secrets);
+  // Vide, le champ est omis : un orchestrateur plus ancien, qui ne le connaît pas, lit un rapport sans refuser le done.
+  if (observations.length > 0) out.observations = observations;
+}
+
+// Les observations de la QA (T-113) : ce qu'elle voit et qui ne retient pas le ticket, déposé au carnet par l'orchestrateur.
+// Des textes d'agent, vérifiés comme les autres textes du rapport (un secret ou une valeur de l'hôte fait refuser le rapport) ;
+// un titre d'une ligne, un texte qui se comprend seul, des fichiers d'une ligne chacun. `urgent` ne vaut que pour une faille :
+// une amélioration « urgente » n'a pas de sens, et c'est ce qui remonte en tête de la console.
+function parseObservations(v: unknown, secrets: readonly string[]): QaObservation[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new ForgeError("done: qa.observations must be a list (empty when there is nothing to note)");
+  if (v.length > OBSERVATIONS_MAX) throw new ForgeError(`done: qa.observations holds at most ${OBSERVATIONS_MAX} entries: keep the ones that matter`);
+  return v.map((o: unknown, i: number): QaObservation => {
+    const at = `qa.observations[${i}]`;
+    if (!isObj(o)) throw new ForgeError(`done: ${at} must be an object`);
+    unknownFields(`done: ${at}`, o, ["kind", "title", "files", "text", "urgent"]);
+    if (typeof o.kind !== "string" || !(NOTEBOOK_KINDS as readonly string[]).includes(o.kind)) {
+      throw new ForgeError(`done: ${at}.kind must be one of ${NOTEBOOK_KINDS.join(", ")}`);
     }
-    // Un titre qui commence par un dièse se lirait comme un titre markdown dans le ticket (et un titre de dièses seuls n'est rien).
-    if ((f.title as string).trimStart().startsWith("#")) throw new ForgeError("done: qa.followUp.title must not start with #");
-    if (isEmptyTitle(f.title as string)) throw new ForgeError("done: qa.followUp.title says nothing: once cleaned it is empty or only punctuation; write the title itself");
-    // Le titre devient celui d'un ticket : le canal le refuse au-delà de TICKET_TITLE_MAX octets, l'hôte aussi.
-    if (Buffer.byteLength(f.title as string, "utf8") > TICKET_TITLE_MAX) throw new ForgeError(`done: qa.followUp.title is longer than ${TICKET_TITLE_MAX} bytes: the ticket channel refuses a longer title`);
-    const prio = f.priority ?? null;
-    if (prio !== null && (typeof prio !== "number" || !Number.isInteger(prio) || prio < 0 || prio > 4)) throw new ForgeError("done: qa.followUp.priority is 0 to 4, or null");
-    // Rien d'autre qu'un ticket existant et non commencé n'est visé : l'hôte ne le sait pas, l'humain le lit.
-    const addTo = f.addTo ?? null;
-    if (addTo !== null && (typeof addTo !== "string" || !isTicketId(addTo))) throw new ForgeError("done: qa.followUp.addTo is a ticket id, or null");
-    if (!Array.isArray(f.points) || f.points.length === 0 || f.points.length > FOLLOW_UP_POINTS_MAX) {
-      throw new ForgeError(`done: qa.followUp.points lists 1 to ${FOLLOW_UP_POINTS_MAX} points, each with its file and what it asks`);
-    }
-    const points = f.points.map((p: unknown, i: number) => {
-      const at = `qa.followUp.points[${i}]`;
-      if (!isObj(p)) throw new ForgeError(`done: ${at} must be an object`);
-      unknownFields(`done: ${at}`, p, ["file", "text"]);
-      if (typeof p.file !== "string" || p.file.trim() === "" || /[\r\n]/.test(p.file)) throw new ForgeError(`done: ${at}.file must be one line`);
-      if (typeof p.text !== "string" || p.text.trim() === "") throw new ForgeError(`done: ${at}.text must say what the point asks`);
-      checkText(p.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
-      checkText(p.text, QA_DEFECT_MAX, `${at}.text`, secrets);
-      return { file: p.file, text: p.text };
+    if (typeof o.title !== "string" || o.title.trim() === "" || /[\r\n]/.test(o.title)) throw new ForgeError(`done: ${at}.title must be one non-empty line`);
+    checkText(o.title, OBSERVATION_TITLE_MAX, `${at}.title`, secrets);
+    // Un titre qui ne dit rien (une ponctuation) ou qui commence par un dièse (un titre markdown à l'affichage) n'est pas un titre.
+    if (o.title.trimStart().startsWith("#")) throw new ForgeError(`done: ${at}.title must not start with #`);
+    if (isEmptyTitle(o.title)) throw new ForgeError(`done: ${at}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
+    if (typeof o.text !== "string" || o.text.trim() === "") throw new ForgeError(`done: ${at}.text must be a text that stands alone`);
+    checkText(o.text, OBSERVATION_TEXT_MAX, `${at}.text`, secrets);
+    const rawFiles = o.files ?? [];
+    if (!Array.isArray(rawFiles) || rawFiles.length > OBSERVATION_FILES_MAX) throw new ForgeError(`done: ${at}.files is a list of at most ${OBSERVATION_FILES_MAX} files`);
+    const files = rawFiles.map((f: unknown, j: number) => {
+      if (typeof f !== "string" || f.trim() === "" || /[\r\n]/.test(f)) throw new ForgeError(`done: ${at}.files[${j}] must be one line`);
+      checkText(f, OBSERVATION_FILE_MAX, `${at}.files[${j}]`, secrets);
+      return f;
     });
-    out.followUp = { title: f.title as string, priority: prio, why: f.why as string, points, addTo };
-  }
+    const urgent = o.urgent ?? false;
+    if (typeof urgent !== "boolean") throw new ForgeError(`done: ${at}.urgent must be true or false`);
+    if (urgent && o.kind !== "vulnerability") throw new ForgeError(`done: ${at}.urgent is only for a vulnerability: an old and serious security hole`);
+    return { kind: o.kind as NotebookKind, title: o.title, files, text: o.text, urgent };
+  });
 }
 
 // Un ok se tient sur l'état final : la relecture de la pile et chaque relecture exigée

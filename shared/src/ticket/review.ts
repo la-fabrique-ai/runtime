@@ -186,6 +186,8 @@ const followUpSection = (f: StoredFollowUp): string[] => [
   "",
 ];
 
+// La QA ne propose plus de suite (T-113) : le compte rendu d'un ticket n'a plus de section de proposition, et rien du carnet
+// n'y entre. Un compte rendu déjà écrit en garde la sienne : celui qui le relit en montre l'état courant.
 // Le compte rendu stocké porte l'état de la proposition au moment où il a été écrit ; une décision (acceptée, refusée,
 // retirée) vient après. Celui qui le relit en montre l'état courant : la section de la proposition (la dernière du
 // texte) est refaite de la proposition lue maintenant. Le texte stocké, lui, n'est pas réécrit.
@@ -205,9 +207,6 @@ export function assembleReview(a: {
   ticket: string; subtasks: Subtask[]; comments: Comment[]; qa: { subtask: string | null; text: string } | null; notes: string[];
   // Les preuves que seul l'humain peut faire (#380), une ligne chacune : en tête du compte rendu.
   proofs?: string[];
-  // La proposition de ticket de suite de la QA (T-52), avec ce que l'humain en a fait ; un bloc de plus, que
-  // les agents n'écrivent pas : il porte les points mineurs que la QA ne retient pas.
-  followUp?: StoredFollowUp | null;
   // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
   // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
   dropped?: DroppedGroup[];
@@ -267,8 +266,6 @@ export function assembleReview(a: {
     "",
     block("What was verified", verified, "Nothing was reported."),
     "",
-    // La proposition est montrée avec son état (en attente, acceptée, refusée, retirée) : une retirée reste lisible, avec ses points.
-    ...(a.followUp == null ? [] : followUpSection(a.followUp)),
   ].join("\n");
 }
 

@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
-import { BASE_CONTAINS_MAX } from "../../../../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import type {
   Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -217,7 +217,7 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations"];
 function parseFindings(v: unknown): QaFinding[] {
   if (!Array.isArray(v)) return bad();
   return v.map((f) => {
@@ -259,19 +259,15 @@ function parseQa(v: unknown): QaReport {
     });
   }
   if (r.attention !== undefined) out.attention = parseStrings(r.attention);
-  if (r.followUp === null) out.followUp = null;
-  else if (r.followUp !== undefined) {
-    const f = r.followUp;
-    if (!exact(f, ["title", "priority", "why", "points", "addTo"]) || !isStr(f.title) || !(f.priority === null || typeof f.priority === "number") || !isStr(f.why) ||
-      !(f.addTo === null || isStr(f.addTo)) || !Array.isArray(f.points)) bad();
-    const o = f as Obj;
-    out.followUp = {
-      title: o.title as string, priority: o.priority as number | null, why: o.why as string, addTo: o.addTo as string | null,
-      points: (o.points as unknown[]).map((p) => {
-        if (!exact(p, ["file", "text"]) || !isStr(p.file) || !isStr(p.text)) bad();
-        return { file: (p as Obj).file as string, text: (p as Obj).text as string };
-      }),
-    };
+  // `followUp` d'un `done` journalisé avant T-113 : toléré et laissé de côté (la QA ne propose plus de suite).
+  if (r.observations !== undefined) {
+    if (!Array.isArray(r.observations)) bad();
+    out.observations = (r.observations as unknown[]).map((x) => {
+      if (!exact(x, ["kind", "title", "files", "text", "urgent"]) || !isStr(x.kind) || !(NOTEBOOK_KINDS as readonly string[]).includes(x.kind) ||
+        !isStr(x.title) || !isStr(x.text) || typeof x.urgent !== "boolean") bad();
+      const o = x as Obj;
+      return { kind: o.kind as NotebookKind, title: o.title as string, files: parseStrings(o.files), text: o.text as string, urgent: o.urgent as boolean };
+    });
   }
   return out;
 }

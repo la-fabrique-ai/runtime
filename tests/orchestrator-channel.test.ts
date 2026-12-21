@@ -14,7 +14,8 @@ import { ConnectorError } from "../shared/src/ticket/model.ts";
 import { handleChannel, inTurn, serveChannel, type ChannelDeps } from "../containers/control/src/orchestrator/channel.ts";
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { verdictText } from "../shared/src/ticket/verdicts.ts";
-import { writeFollowUp } from "../containers/control/src/orchestrator/tick.ts";
+import { convertPendingProposals } from "../containers/control/src/orchestrator/tick.ts";
+import { fileNotebook } from "../containers/control/src/orchestrator/notebook.ts";
 import { followUpOf, proposedText, withdrawnText } from "../shared/src/ticket/follow-up.ts";
 import { lastPreviewed } from "../shared/src/ticket/previewed.ts";
 
@@ -1545,29 +1546,32 @@ test("follow-up: accepting creates one todo ticket of the origin's repositories 
   assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "accepted");
 });
 
-// T-52.3 (règle 3) : le tour de l'orchestrateur écrit sa proposition dans le couloir de l'acceptation.
+// T-52.3 (règle 3), repris par T-113 : la conversion d'une proposition en attente passe dans le couloir de l'acceptation.
+const aNotebook = () => fileNotebook(join(mkdtempSync(join(tmpdir(), "forge-notebook-")), "notebook"));
+const AT = "2026-12-21T00:00:00.000Z";
 const proposedCount = async (tickets: Connector) => (await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length;
-const REPROPOSED = { ...PROPOSAL, title: "Same, reworded", points: [{ file: "web/pager.ts", text: "make the limit consistent" }] };
 
-test("follow-up: a proposal the QA writes while an acceptance runs waits for its note: one ticket, the acceptance names its proposal", async () => {
+test("follow-up: the conversion of a pending proposal waits for the acceptance that runs: one ticket, nothing is deposited for the accepted proposal", async () => {
   const { d, tickets } = await setup();
   const id = await proposed(tickets);
   const create = tickets.createTicket.bind(tickets);
-  let late: Promise<void> | undefined;
+  const notebook = aNotebook();
+  let late: Promise<number> | undefined;
   tickets.createTicket = async (a) => {
-    late = writeFollowUp(tickets, "T-1", "8", REPROPOSED);
+    late = convertPendingProposals(tickets, notebook, "T-1", AT);
     await new Promise((r) => setTimeout(r, 20));
     return create(a);
   };
   assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as { ok: boolean }).ok, true);
-  await late;
+  assert.equal(await late, 0);
+  assert.deepEqual(notebook.list(), []);
   const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)!;
   assert.deepEqual([f.comment, f.state, f.ticket], [id, "accepted", "T-2"]);
   assert.equal(await proposedCount(tickets), 1);
   assert.equal(await count(tickets), 2);
 });
 
-test("follow-up: an acceptance cut between the ticket and its note is finished before a new proposal is written: never two tickets", async () => {
+test("follow-up: an acceptance cut between the ticket and its note is finished before a conversion: never two tickets, nothing deposited", async () => {
   const { d, tickets } = await setup();
   const id = await proposed(tickets);
   const add = tickets.addComment.bind(tickets);
@@ -1578,7 +1582,9 @@ test("follow-up: an acceptance cut between the ticket and its note is finished b
   assert.equal(((await human(d, { op: "follow-up-accept", id: "T-1", proposal: id })) as { ok: boolean }).ok, false);
   tickets.addComment = add;
   assert.equal(followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)?.state, "pending");
-  await writeFollowUp(tickets, "T-1", "8", REPROPOSED);
+  const notebook = aNotebook();
+  await convertPendingProposals(tickets, notebook, "T-1", AT);
+  assert.deepEqual(notebook.list(), []);
   const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments)!;
   assert.deepEqual([f.comment, f.state, f.ticket], [id, "accepted", "T-2"]);
   assert.equal(await proposedCount(tickets), 1);
@@ -1611,10 +1617,10 @@ test("follow-up: a refusal bound to a proposal replaced since the human read it 
   refusal(await human(d, { op: "follow-up-refuse", id: "T-1" }), "refused", /./);
 });
 
-test("follow-up: a QA withdrawing its proposal (followUp: null) leaves it withdrawn, with its points: it cannot be accepted, and nothing is created", async () => {
+test("follow-up: a proposal converted to notebook entries is closed, with its points: it cannot be accepted, and nothing is created", async () => {
   const { d, tickets } = await setup();
   const id = await proposed(tickets);
-  await writeFollowUp(tickets, "T-1", "9", null);
+  await convertPendingProposals(tickets, aNotebook(), "T-1", AT);
   const f = followUpOf((await tickets.listComments({ ticket: "T-1" })).comments);
   assert.equal(f?.state, "withdrawn");
   assert.equal(f?.points.length, 1);

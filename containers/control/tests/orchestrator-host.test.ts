@@ -160,6 +160,21 @@ test("events lit le done d'une QA avec son compte rendu ; un défaut mal typé o
   await withServer(JSON.stringify({ ok: true, events: [ran], last: 5 }), async (path) => {
     assert.deepEqual(await socketHost(path).events(0), { events: [ran], last: 5 });
   });
+  // T-113 (règle 2) : `observations` fait l'aller-retour ; un done journalisé avec `followUp` (d'avant) se lit encore, la proposition laissée de côté.
+  const obs = { kind: "vulnerability", title: "Old check", files: ["a.ts"], text: "It predates the ticket.", urgent: true };
+  const withObs = { ...ran, qa: { ...ran.qa, observations: [obs] } };
+  await withServer(JSON.stringify({ ok: true, events: [withObs], last: 5 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [withObs], last: 5 });
+  });
+  const old = { ...ran, qa: { ...ran.qa, followUp: { title: "t", priority: null, why: "w", points: [], addTo: null } } };
+  await withServer(JSON.stringify({ ok: true, events: [old], last: 5 }), async (path) => {
+    assert.deepEqual(await socketHost(path).events(0), { events: [ran], last: 5 });
+  });
+  for (const bad of [{ ...obs, kind: "minor" }, { ...obs, urgent: "yes" }, { ...obs, extra: 1 }]) {
+    await withServer(JSON.stringify({ ok: true, events: [{ ...ran, qa: { ...ran.qa, observations: [bad] } }], last: 5 }), async (path) => {
+      await assert.rejects(socketHost(path).events(0), HostError);
+    });
+  }
   const badDefect = { ...qa, qa: { verdict: "ko", defects: [{ subtask: 3, text: "x" }] } };
   const { mission: _m, ...noMission } = qa;
   for (const bad of [badDefect, { ...noMission, qa: null }]) {

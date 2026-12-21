@@ -12,8 +12,10 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import { HostError, HostLost, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type AlignOutcome, type PrText, type QaFollowUp, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
-import { decidedFiles, droppedPoints, droppedText, followUpOf, lastProposedBody, proposedText, withdrawnText, withTargetTitle } from "../../../../shared/src/ticket/follow-up.ts";
+import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type AlignOutcome, type PrText, type QaObservation, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
+import { allFollowUps, convertedText, droppedPoints, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
+import { entryFrom, proposalEntryId, qaEntryId } from "../../../../shared/src/ticket/notebook.ts";
+import type { Notebook } from "./notebook.ts";
 import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -431,6 +433,8 @@ export type IdleRun = { since: number; total: number | null; sampledAt: number |
 // mission n'en porte.
 type TickDeps = {
   tickets: Connector; host: HostApi; cursor: Cursor; briefs?: string | null;
+  // Le carnet (T-113) : où l'acceptation d'un rapport de QA écrit ses observations ; absent, aucune n'est gardée.
+  notebook?: Notebook;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
   restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>; idle?: Map<string, IdleRun>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
@@ -706,7 +710,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       try {
         if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
-        else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why);
+        else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
         else if (ev.mission === "recheck") await onRecheckDone(tickets, host, ev, report);
         else await onDone(tickets, host, ev, report);
       } catch (e) {
@@ -1085,7 +1089,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       const to = free.shift();
       if (to === undefined) break;
       const ex = executors.find((e) => e.name === to)!;
-      if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed)) {
+      if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed, d.notebook)) {
         ex.mission = heldOf(q);
         report.qa.push({ ticket: q.ticket.id, verdict: "started" });
         break;
@@ -1526,42 +1530,58 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
   }
 }
 
-// La proposition de ticket de suite de la QA (T-52), gardée en note `[forge follow-up]` de l'orchestrateur :
-// un texte d'agent que seul l'humain transforme en ticket, jamais l'orchestrateur. La même proposition que la
-// dernière écrite (une QA rejouée, ou refaite après un « non ») n'est pas réécrite. Une QA qui repasse
-// sans `followUp` garde la précédente : l'humain l'a peut-être sous les yeux ; `followUp: null` la retire
-// explicitement (les points sont réglés) : une note de retrait, et elle ne se montre plus en attente ni ne
-// s'accepte. Écrite aussi quand le verdict est ko (les correctifs sont créés, les points mineurs ne se
-// perdent pas). Les points d'un fichier déjà porté par une proposition acceptée ou refusée ne sont pas
-// reproposés (un doublon reformulé) mais ne se perdent pas non plus : une note `dropped` les garde, que
-// la relecture de l'humain liste avec la proposition qui les a écartés ; s'il ne reste aucun point, rien
-// d'autre n'est écrit.
-// Écrite dans le couloir du ticket, celui de l'acceptation : une proposition ne s'écrit jamais entre la lecture
-// d'une acceptation et sa note. Une acceptation interrompue est d'abord achevée (`settleAcceptance`).
-export const writeFollowUp = (tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> =>
+// Le carnet (T-113) : ce que la QA a vu et qui ne retient pas le ticket, écrit à l'acceptation de son rapport quel que
+// soit le verdict. Un texte d'agent, déjà vérifié par l'hôte et borné encore ici (`entryFrom`) ; l'identifiant vient de
+// l'évènement de QA et du rang de l'observation, donc un rapport rejoué (curseur perdu, reprise) n'écrit rien de plus.
+// Une observation qui ne passe pas les bornes est sautée avec une notice, jamais un tour retenu.
+export function depositObservations(notebook: Notebook | undefined, report: TickReport | null, ticket: string, event: string, qa: { observations?: QaObservation[] }, at: string): void {
+  if (notebook === undefined) return;
+  (qa.observations ?? []).forEach((o, rank) => {
+    const entry = entryFrom({ id: qaEntryId(event, rank), ticket, event, at, author: "qa" }, o);
+    if (entry === null) {
+      if (report !== null) say(report, "notice", `${ticket}: event ${event}: observation ${rank} is not a notebook entry (its text is out of bounds); skipped`);
+      return;
+    }
+    notebook.add(entry);
+  });
+}
+
+// Une proposition de suite encore en attente à la mise à jour qui introduit le carnet (T-113) devient des entrées, une
+// par point, puis une note `[forge follow-up] dropped` la ferme. Les entrées d'abord, avec des identifiants tirés de la
+// proposition et du rang du point : un arrêt entre les deux se rejoue sans doublon, et la note fermée, la conversion
+// ne revient pas. Une proposition acceptée ou refusée ne bouge pas. Dans le couloir du ticket, celui de l'acceptation :
+// une acceptation interrompue est d'abord achevée (`settleAcceptance`), sinon ses points seraient aussi déposés.
+export const convertPendingProposals = (tickets: Connector, notebook: Notebook, ticket: string, at: string): Promise<number> =>
   inTurn(ticket, async () => {
     await settleAcceptance(tickets, ticket);
-    await writeFollowUpTurn(tickets, ticket, event, f0);
+    const { comments } = await tickets.listComments({ ticket });
+    let written = 0;
+    for (const f of allFollowUps(comments).filter((x) => x.state === "pending")) {
+      const ids: string[] = [];
+      for (const [rank, p] of f.points.entries()) {
+        const id = proposalEntryId(f.comment, rank);
+        const entry = entryFrom({ id, ticket, event: f.event, at: f.at || at, author: "follow-up" }, {
+          kind: "old-defect", title: titleLine(f.title), files: [p.file], urgent: false,
+          text: `${f.why}\n\n${p.text}\n\n(A follow-up proposal of ${ticket}'s QA, event ${f.event}, that nobody had accepted or refused when the notebook replaced proposals.)`,
+        });
+        if (entry === null) continue;
+        ids.push(id);
+        if (notebook.add(entry)) written++;
+      }
+      // Aucun point n'est une entrée écrivable (hors bornes) : la proposition reste en attente, lisible, au lieu d'être fermée sans trace.
+      if (ids.length === 0 && f.points.length > 0) continue;
+      await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: convertedText(f.comment, ids) });
+    }
+    return written;
   });
-async function writeFollowUpTurn(tickets: Connector, ticket: string, event: string, f0: QaFollowUp | null): Promise<void> {
-  const { comments } = await tickets.listComments({ ticket });
-  if (f0 === null) {
-    const last = followUpOf(comments);
-    if (last !== null && last.state === "pending") await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: withdrawnText(last.comment) });
-    return;
-  }
-  const done = decidedFiles(comments);
-  const dropped = f0.points.filter((p) => done.has(p.file)).map((p) => ({ file: p.file, text: p.text, proposal: done.get(p.file)!.comment }));
-  // Rejoué, le même évènement n'écrit pas deux fois sa note.
-  if (dropped.length > 0 && !droppedPoints(comments).some((g) => g.event === event)) {
-    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: droppedText(event, dropped) });
-  }
-  const f = { ...f0, points: f0.points.filter((p) => !done.has(p.file)) };
-  if (f.points.length === 0) return;
-  const text = proposedText(event, f);
-  // Une proposition retirée peut revenir telle quelle : seule une proposition vivante n'est pas doublée.
-  if (followUpOf(comments)?.state !== "withdrawn" && lastProposedBody(comments) === text.split("\n").slice(1).join("\n")) return;
-  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+
+// La passe de la mise à jour : chaque ticket du projet (tout statut) dont une proposition attend est converti. Rejouée à
+// chaque démarrage tant qu'une passe n'a pas fini : une proposition fermée n'est plus en attente, rien ne se refait.
+export async function convertAllPending(tickets: Connector, notebook: Notebook): Promise<number> {
+  const at = new Date().toISOString();
+  let written = 0;
+  for (const t of (await tickets.listTickets({})).tickets) written += await convertPendingProposals(tickets, notebook, t.id, at);
+  return written;
 }
 
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
@@ -1711,7 +1731,7 @@ async function onNoObject(
 // entière, et addFix ne crée rien deux fois. Un ticket qui n'est plus en `qa`
 // (évènement relu) : rien.
 async function onQaDone(
-  tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
+  tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>, notebook?: Notebook,
 ): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status !== "qa" || ev.qa === null) return;
@@ -1764,6 +1784,9 @@ async function onQaDone(
   const reportId = !last || last.author !== ev.executor || last.text !== text
     ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", subtask: ev.subtask, text })).id
     : last.id;
+  // Le rapport est accepté : ses observations vont au carnet, quel que soit le verdict, avant le verdict (un arrêt entre
+  // les deux se rejoue : mêmes identifiants, rien de plus).
+  depositObservations(notebook, report, ev.ticket, String(ev.id), qa, new Date().toISOString());
   // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
   // pas deux fois. Relu pendant le même passage en qa (le statut ou la
   // libération a échoué), le nombre de sous-tâches finies n'a pas bougé :
@@ -1790,7 +1813,6 @@ async function onQaDone(
   // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
-  if (qa.followUp !== undefined) await writeFollowUp(tickets, ev.ticket, String(ev.id), qa.followUp);
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   let entered = false;
   if (outcome === "fixes") {
@@ -1908,12 +1930,9 @@ async function enterHumanReview(
   const leftProofs = humanProofs(spec).filter((l) => leftIds.has(l.split(":", 1)[0]));
   // Pourquoi des preuves reviennent (la ligne `Back:` de leur dernière note) : en tête de l'attention.
   const back = comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text.startsWith("[forge proofs]")).at(-1)?.text.split("\n").find((l) => l.startsWith("Back: "));
-  // Le titre du ticket où la proposition ajoute ses points : le rapport le nomme, pas seulement son numéro.
-  const proposal = followUpOf(comments);
-  const target = proposal?.addTo == null ? null : await tickets.getTicket({ id: proposal.addTo }).then((t) => t.title, () => null);
   // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
   const shared = await sharedLine(tickets, host, ticket);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(shared === null ? [] : [shared]), ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, followUp: proposal === null ? null : withTargetTitle(proposal, target), dropped: droppedPoints(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...changed, ...notes, ...(shared === null ? [] : [shared]), ...(back === undefined ? [] : [`Proofs ${back.slice(0, 1).toLowerCase()}${back.slice(1)}`])], proofs: leftProofs, dropped: droppedPoints(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   // Le cycle des vérifications exigées finit ici, en dernier, juste avant le statut :
   // une écriture qui échoue avant ne perd pas la dispense (la note ne ferait plus
@@ -2709,7 +2728,7 @@ function briefsOf(store: string | null, ticket: string): string[] {
 }
 
 async function launchQa(
-  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Failed,
+  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Failed, notebook?: Notebook,
 ): Promise<boolean> {
   let mission: MissionSpec;
   try {
@@ -2727,7 +2746,7 @@ async function launchQa(
     const ships = toShip(subtasks, mergedOf(comments));
     // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.
     const finding = findingOf(comments);
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, followUp: followUpOf(comments), finding }), files, briefs, ships };
+    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding }), files, briefs, ships };
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);

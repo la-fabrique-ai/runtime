@@ -1329,7 +1329,7 @@ test("a QA report's review: an ok without it is refused, a ko needs none, a find
     { verdict: "ko", defects: [{ subtask: null, text: "slow" }], ran });
 });
 
-test("a QA report's required reviews, attention points and follow-up are checked; a ko required review gives its findings", () => {
+test("a QA report's required reviews and attention points are checked; a ko required review gives its findings", () => {
   const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW };
   const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
   const req = (over: Record<string, unknown> = {}) => ({ name: "security", commit: TOP, verdict: "ok", findings: [], ...over });
@@ -1339,21 +1339,42 @@ test("a QA report's required reviews, attention points and follow-up are checked
   assert.throws(parse({ required: [req({ verdict: "maybe" })] }), /verdict must be "ok" or "ko"/);
   assert.throws(parse({ attention: ["two\nlines"] }), /qa\.attention\[0\] must be one line/);
   assert.deepEqual(parse({ attention: ["a sensitive file is touched"] })().attention, ["a sensitive file is touched"]);
-  const followUp = { title: "Minor points of T-1", priority: 3, why: "same files, one cycle", addTo: null, points: [{ file: "docs/a.md", text: "accord the doc" }] };
-  assert.deepEqual(parse({ followUp })().followUp, followUp);
-  // `null` est le retrait explicite de la proposition précédente, gardé tel quel.
-  assert.equal(parse({ followUp: null })().followUp, null);
-  assert.throws(parse({ followUp: { ...followUp, points: [] } }), /followUp\.points lists 1 to 20/);
-  assert.throws(parse({ followUp: { ...followUp, priority: 9 } }), /priority is 0 to 4/);
-  // Un champ absent ne retire rien.
-  assert.equal("followUp" in parse({})(), false);
-  assert.throws(parse({ followUp: { ...followUp, title: "###" } }), /followUp\.title must not start with #/);
-  for (const bad of ["--", "…", " . ", "\u200b-\u200b"]) assert.throws(parse({ followUp: { ...followUp, title: bad } }), /followUp\.title says nothing/);
-  assert.throws(parse({ followUp: { ...followUp, title: "## Needs your attention" } }), /must not start with #/);
-  assert.throws(parse({ followUp: { ...followUp, title: "uses tok-123" } }), /followUp\.title.*secret/);
-  // La borne du canal (200 octets) : au-dessus, refusé ici avec la raison ; à la borne, accepté.
-  assert.throws(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX + 1) } }), /followUp\.title is longer than 200 bytes/);
-  assert.equal(parse({ followUp: { ...followUp, title: "a".repeat(TICKET_TITLE_MAX) } })().followUp?.title.length, TICKET_TITLE_MAX);
+});
+
+// T-113 (règle 2 : le contrat de `observations`, entre l'exécuteur et l'hôte). Une liste, vide dans le cas normal et alors
+// omise ; chaque texte passe les contrôles des autres textes du rapport ; `urgent` ne vaut que pour une faille.
+test("a QA report's observations: accepted with their fields, empty is omitted, bounded, secrets and unknown fields refused", () => {
+  const base = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW };
+  const parse = (v: unknown) => () => parseQaReport({ ...base, ...(v as object) }, "T-1", ["tok-123"]);
+  const obs = (over: Record<string, unknown> = {}) => ({ kind: "old-defect", title: "Old rounding", files: ["src/a.ts"], text: "It rounds down.\nIt predates the ticket.", ...over });
+  // Accepté, `urgent` ramené à false ; sans fichier, accepté.
+  assert.deepEqual(parse({ observations: [obs(), obs({ kind: "idea", files: undefined })] })().observations, [
+    { kind: "old-defect", title: "Old rounding", files: ["src/a.ts"], text: "It rounds down.\nIt predates the ticket.", urgent: false },
+    { kind: "idea", title: "Old rounding", files: [], text: "It rounds down.\nIt predates the ticket.", urgent: false },
+  ]);
+  // Une liste vide est le cas normal : le champ est omis (un orchestrateur d'avant ne le connaît pas).
+  assert.equal("observations" in parse({ observations: [] })(), false);
+  assert.equal("observations" in parse({})(), false);
+  assert.throws(parse({ observations: Array.from({ length: 6 }, () => obs()) }), /holds at most 5 entries/);
+  assert.throws(parse({ observations: obs() }), /must be a list/);
+  assert.throws(parse({ observations: [obs({ extra: 1 })] }), /unknown field: "extra"/);
+  assert.throws(parse({ observations: [obs({ kind: "minor" })] }), /kind must be one of/);
+  assert.throws(parse({ observations: [obs({ title: "two\nlines" })] }), /title must be one non-empty line/);
+  assert.throws(parse({ observations: [obs({ title: "## Needs your attention" })] }), /must not start with #/);
+  assert.throws(parse({ observations: [obs({ title: "--" })] }), /title says nothing/);
+  assert.throws(parse({ observations: [obs({ title: "a".repeat(301) })] }), /title is longer than 300 bytes/);
+  assert.throws(parse({ observations: [obs({ text: "a".repeat(8193) })] }), /text is longer than 8192 bytes/);
+  assert.throws(parse({ observations: [obs({ files: ["two\nlines"] })] }), /files\[0\] must be one line/);
+  assert.throws(parse({ observations: [obs({ files: Array.from({ length: 11 }, () => "a.ts") })] }), /at most 10 files/);
+  // Un secret ou une valeur de l'hôte, où que ce soit : le rapport est refusé.
+  for (const k of ["title", "text"]) assert.throws(parse({ observations: [obs({ [k]: "uses tok-123" })] }), /secret/);
+  assert.throws(parse({ observations: [obs({ files: ["tok-123.ts"] })] }), /secret/);
+  // `urgent` : une faille seulement.
+  assert.equal(parse({ observations: [obs({ kind: "vulnerability", urgent: true })] })().observations?.[0]?.urgent, true);
+  for (const kind of ["old-defect", "improvement", "idea"]) assert.throws(parse({ observations: [obs({ kind, urgent: true })] }), /urgent is only for a vulnerability/);
+  assert.throws(parse({ observations: [obs({ urgent: "yes" })] }), /urgent must be true or false/);
+  // `followUp` n'existe plus : le refus dit où va ce qui ne retient pas le ticket.
+  assert.throws(parse({ followUp: null }), /qa\.followUp is gone.*qa\.observations/);
 });
 
 // T-52 (règle 3 : forge, pas l'agent, juge le sommet). Un verdict d'un commit qui n'est plus le sommet ne vaut pas.
@@ -1375,7 +1396,7 @@ test("a QA done carrying the review fields reaches the orchestrator's client unc
   const qa = {
     ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: { ...REVIEW, notRead: ["docs/big.md"], deduced: ["a race, unproven"] },
     required: [{ name: "security", commit: TOP, verdict: "ok", findings: [] }], attention: ["a sensitive file is touched"],
-    followUp: { title: "Minor points", priority: null, why: "one place", addTo: "T-9", points: [{ file: "docs/a.md", text: "accord" }] },
+    observations: [{ kind: "vulnerability", title: "Old check", files: ["src/a.ts"], text: "It predates the ticket.", urgent: true }],
   };
 
   hold(E1, qaHeld());
@@ -1385,13 +1406,13 @@ test("a QA done carrying the review fields reaches the orchestrator's client unc
   await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, stored));
 });
 
-// Le retrait explicite d'une proposition en attente (`followUp: null`) arrive à l'orchestrateur, que le champ absent ne le fait pas.
-test("a QA done withdrawing the follow-up (followUp: null) reaches the orchestrator's client as null", async () => {
-  const qa = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, followUp: null };
+// T-113 (règle 2) : un rapport sans observation n'en porte pas le champ, pour un orchestrateur d'avant qui le refuserait.
+test("a QA done without observation reaches the orchestrator's client without the field", async () => {
+  const qa = { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, observations: [] };
   hold(E1, qaHeld());
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
-  await withHost(async (host) => assert.equal(((await host.events(0)).events[0] as { qa?: { followUp?: unknown } }).qa?.followUp, null));
+  await withHost(async (host) => assert.equal("observations" in ((await host.events(0)).events[0] as { qa: object }).qa, false));
 });
 
 // T-85 (règle 6, un bug arrivé : #601 à #603 sont parties avec chaque mot entre accents graves mangé par le shell).
