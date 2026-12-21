@@ -125,6 +125,17 @@ the executor: delete it (`incus --project agent-forge delete <executor> --force`
 is kept on the host), then run `forge team converge`, which creates it again from the image. A VM
 executor changes nothing: the agent is root there, the VM is the boundary.
 
+### Containers no longer have a mode
+
+An instance used to carry a "mode" (`supervised`): the file `~/.claude/forge-mode`, the Incus key
+`user.forge.mode` and, in a VM, `~/.claude/forge-place`. Nothing read them any more, and forge no
+longer writes them. `forge list` shows the kind of each instance (`container` or `vm`) in place of
+the mode. `forge stop` and `forge delete` check only that a worktree has nothing uncommitted.
+The converge removes the key and the two files from the instances that still have them, as the
+agent's user; a removal that fails is a warning, and the next converge tries again (a file left
+there changes nothing). The repository's hook on your machine reads no marker in your home folder
+either: outside a forge instance its git, `gh` and `sudo` rules always apply.
+
 ## Release notes: the ticket-driven model
 
 The teams of agents (a lead, developers, a reviewer, a pilot that talked to the

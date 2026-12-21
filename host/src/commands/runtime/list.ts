@@ -8,12 +8,12 @@ import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts"
 import { forgeProject, listInstances } from "../../services/incus/incus.ts";
 import { effectiveEgress, egressNames } from "../../services/incus/objects.ts";
 import {
-  buildStatus, containerImageCommit, containerMode, containerRepo,
+  buildStatus, containerImageCommit, containerRepo,
   latestImageCommit, forgeContainerNames,
 } from "../../services/incus/containers.ts";
 import { runningTasks, taskNames } from "../../services/incus/worktrees.ts";
 
-const HEADER = ["REPO", "MODE", "EGRESS", "STATE", "BUILD"];
+const HEADER = ["REPO", "KIND", "EGRESS", "STATE", "BUILD"];
 
 type Entry = { cells: string[]; tasks: string[][] };
 
@@ -40,18 +40,17 @@ export async function cmdList(ctx: Context): Promise<number> {
 
   for (const name of forgeContainerNames(instances)) {
     const repo = await containerRepo(ctx, name);
-    const mode = await containerMode(ctx, name);
     const status = statuses.get(name) ?? "Unknown";
     // Dérivé de la NIC effective, pas du marqueur : une modification manuelle
     // doit se voir (« ? »).
     const egress = effectiveEgress(byName.get(name)?.expandedDevices ?? {}, names);
     const stamp = await containerImageCommit(ctx, name);
-    // Une VM d'exécuteur : son genre dans MODE, son image à elle pour BUILD.
+    // Le genre de l'instance dans KIND ; une VM d'exécuteur a son image à elle pour BUILD.
     const vm = byName.get(name)?.type === "virtual-machine";
 
     const entry: Entry = {
       // Un container sans métadonnée repo n'a que son nom comme identifiant.
-      cells: [repo || name, `${mode || "-"}${vm ? " (vm)" : ""}`, egress, status, buildLabel(buildStatus(stamp, vm ? latestVm : latest))],
+      cells: [repo || name, vm ? "vm" : "container", egress, status, buildLabel(buildStatus(stamp, vm ? latestVm : latest))],
       tasks: [],
     };
 

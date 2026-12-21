@@ -81,8 +81,8 @@ test("configGet trims and returns empty for an unset key", async () => {
 
 test("configSet issues the expected argv", async () => {
   const ctx = fakeContext();
-  await configSet(ctx, "agent-x", "user.forge.mode", "supervised");
-  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.mode=supervised"]);
+  await configSet(ctx, "agent-x", "user.forge.repo", "alice/project");
+  assert.deepEqual(ctx.calls[0], [...P, "config", "set", "agent-x", "user.forge.repo=alice/project"]);
 });
 
 test("imageProperty returns empty when the image is unstamped", async () => {

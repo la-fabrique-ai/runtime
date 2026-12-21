@@ -392,7 +392,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | `forge-host team briefs-versions <set>` | The version and file hashes of each brief of a set, as one JSON line (what `forge briefs pull` reads to record the version it saw) |
 | `forge-host team briefs-changed <n>` | Tell the orchestrator and the Pilot again of a recorded brief change, when a push could not reach them |
 | `forge-host rpc [--session]` | Answer one request of a screen: the request in JSON on stdin, one answer line on stdout ([the protocol](superpowers/specs/2026-12-06-host-rpc-design.md)). `forge call <verb>` reaches it from your machine. With `--session` (optional; the console's engine uses it), one connection serves several reads, one JSON line each with an `id`, and closes by itself ([reading](reading.md), « Cost of a call, and the session ») |
-| `forge-host list` | Every container: repository, mode, egress, state, image build |
+| `forge-host list` | Every container: repository, kind (container or vm), egress, state, image build |
 | `forge-host stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
 | `forge-host delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
 | `forge-host egress [<owner/repo>] [strict\|open]` | Show or switch a stopped container's egress |
