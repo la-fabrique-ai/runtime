@@ -7,8 +7,9 @@
 //   - the read (`git fetch`): writes only under refs/forge/mirror/ of the clone, and each reference by a
 //     transaction; a cut leaves a temporary pack that git removes;
 //   - the push: the host's receive-pack takes the objects into a quarantine and moves the references only once the
-//     whole pack is in; a cut before that changes nothing, and the push is forced and complete at every pass.
-//     `pushedAt` moves only when the host saw an `ok`, so a cut push is never counted.
+//     whole pack is in; a cut before that changes nothing. The reference updates are not atomic: a cut in the
+//     middle of them can leave some moved and some not, until the next pass, which is forced (`--force --prune`)
+//     and complete, so it brings the mirror to GitHub's state. `pushedAt` moves only when the host saw an `ok`.
 // So the skipped repository is said late, with its last refresh, and the next pass redoes it from the start.
 import type { Context, ExecOptions, ExecResult } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
