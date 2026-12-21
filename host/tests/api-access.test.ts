@@ -54,6 +54,22 @@ test("the orchestrator's container socket belongs to the orchestrator's user, an
   assert.equal(fake.files.has("agent-forge/agent-orchestrator/usr/local/bin/forge-team"), false);
 });
 
+// Rule 1: a channel already there is the wanted one or it is replaced; a failed list refuses.
+test("an existing forge-api device with another owner or a looser mode is replaced; a failed list refuses", async () => {
+  const { fake, ctx, device } = setup("agent-orchestrator");
+  await ensureApiChannel(ctx, "agent-orchestrator", ORCH_SOCKET);
+  const calls = () => ctx.calls.filter((c) => c.includes("device") && (c.includes("add") || c.includes("remove"))).length;
+  await ensureApiChannel(ctx, "agent-orchestrator", ORCH_SOCKET);
+  assert.equal(calls(), 1, "the same device is left alone");
+  for (const tweak of [{ uid: "0" }, { gid: "0" }, { mode: "0666" }]) {
+    Object.assign(device(), tweak);
+    await ensureApiChannel(ctx, "agent-orchestrator", ORCH_SOCKET);
+    assert.deepEqual([device().uid, device().gid, device().mode], ["1002", "1002", "0600"]);
+  }
+  const failing = fakeContext({ incus: fake, rules: [{ match: "list -f json", code: 1, stderr: "boom" }] });
+  await assert.rejects(ensureApiChannel(failing, "agent-orchestrator", ORCH_SOCKET), /incus list failed/);
+});
+
 test("restartApiService try-restarts the user service; a failure is a warning", async () => {
   const ok = fakeContext();
   await restartApiService(ok);

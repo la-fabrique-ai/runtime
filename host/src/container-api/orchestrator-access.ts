@@ -22,7 +22,7 @@ import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError, mustSucceed } from "../../../shared/src/system/context.ts";
 import { orchestratorSocketsRoot } from "../services/config/paths.ts";
 import { realPath, within } from "../services/config/host-paths.ts";
-import { forgeProject, incus, instanceCall, listInstances } from "../services/incus/incus.ts";
+import { forgeProject, incus, instanceCall, listInstances, listInstancesOrFail } from "../services/incus/incus.ts";
 import { pushFile } from "../services/project/provision-parts.ts";
 import { repoRoot } from "../services/config/paths.ts";
 
@@ -74,7 +74,8 @@ export function ensureSocketDir(): string {
 // la socket vue par l'hôte ne doit être à la portée d'aucun conteneur. Refusé avant tout device.
 export async function requireSocketDirUnshared(ctx: Context): Promise<void> {
   const dir = realPath(resolve(orchestratorSocketDir()));
-  for (const i of await listInstances(ctx)) {
+  // Une liste en échec refuse : elle ne se lit jamais comme « aucune instance », donc « aucun montage ».
+  for (const i of await listInstancesOrFail(ctx)) {
     for (const [name, device] of Object.entries({ ...i.devices, ...i.expandedDevices })) {
       if (device.type !== "disk" || !device.source?.startsWith(sep)) continue;
       const source = realPath(device.source);

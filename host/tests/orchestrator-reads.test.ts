@@ -7,6 +7,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { FakeIncus } from "../../tests/lib/fake-incus.ts";
+import { PROVISIONING_KEY } from "../src/services/incus/containers.ts";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { RpcError } from "../../shared/src/workstation-api/envelope.ts";
 import { humanClient, humanCall, readControl } from "../src/workstation-api/control.ts";
@@ -130,4 +133,39 @@ test("a host without the orchestrator's container reads the control as before", 
 
 test("the host announces the socket, for a console that asks before it relies on it", async () => {
   assert.ok((await declaredCapabilities()).includes("orchestrator.socket"));
+});
+
+// A socket file left by a container that is gone: the process that bound it died, nobody listens.
+function staleSocket(path: string): void {
+  mkdirSync(join(path, ".."), { recursive: true });
+  const r = spawnSync(process.execPath, ["-e",
+    "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))", path]);
+  assert.equal(r.signal, "SIGKILL");
+}
+const withOrchestrator = (config: Record<string, string>) => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-orchestrator", { config });
+  // A running control that would answer the old path: a fallback that is not closed would succeed.
+  fake.addInstance("agent-forge", "agent-control");
+  return fakeContext({ incus: fake, rules: [{ match: "forge-team tickets", stdout: '{"tickets":[],"problems":[]}' }] });
+};
+
+test("a socket file nobody listens on is not live: sealed, the incus exec fallback is closed and fails", async () => {
+  ensureSocketDir();
+  staleSocket(pilotSocketPath());
+  staleSocket(humanSocketPath());
+  const sealed = withOrchestrator({});
+  assert.equal(await code(readControl(sealed, { op: "tickets" })), "control-unreachable");
+  assert.equal(await code(humanCall(sealed, { op: "approve", id: "T-1" })), "control-unreachable");
+  assert.equal((await humanClient(sealed, { op: "approve", id: "T-1" })).code, 2);
+  assert.ok(!sealed.calls.some((c) => c.includes("exec")), "nothing was run in a container");
+  const provisioning = withOrchestrator({ [PROVISIONING_KEY]: "1" });
+  assert.deepEqual(await readControl(provisioning, { op: "tickets" }), { tickets: [], problems: [] });
+});
+
+test("a stale socket file with the orchestrator absent keeps the fallback", async () => {
+  ensureSocketDir();
+  staleSocket(pilotSocketPath());
+  // The fake has no control: the old path ran and failed on its own, not on the seal.
+  await assert.rejects(readControl(fakeContext({ incus: FakeIncus.withRuntime() }), { op: "tickets" }), (e: RpcError) => /agent-control is not running/.test(e.message));
 });
