@@ -186,11 +186,13 @@ one of those places, it is said in the report and a human reviews it.
     it travels one way.** Where it is born: the QA's report (`observations`,
     written by the orchestrator when it accepts the report), the Pilot
     (`forge-team notebook-add`, a point of the human's review), or a follow-up
-    proposal converted when forge is updated. What the host checks: the QA's
-    observations at `done`, and the Pilot's entry in the channel, with the
-    same bounds as the rest of the QA report (`shared/src/safe-text/`: counts,
-    lengths, one line where one is needed); a secret or a host value
-    refuses the report or the entry. Where it is written: the orchestrator's
+    proposal converted when forge is updated. What is checked: the QA's
+    observations, by the host at `done`, with the same bounds as the rest of
+    the QA report (counts, lengths, one line where one is needed; a secret or a
+    host value refuses the report); the Pilot's entry, by the channel, with the
+    same lengths and the same cleaning of control and invisible characters, but
+    no secret check (accepted: the Pilot holds no credential, and the entry
+    goes only to the human and, as kind and title, to a QA). Where it is written: the orchestrator's
     state (`notebook/`, one file per entry, taken by a backup of the forge's
     state), in a folder no agent writes and no instance mounts. Who reads it:
     the human, through the protocol (`notebook.read`, the human's channel); the
