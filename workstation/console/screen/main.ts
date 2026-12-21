@@ -4276,7 +4276,7 @@ export default class Console extends View {
         lists.team = reply.data;
         // The host says its Pilot runs on old instructions (the update kept it, T-62): the restart is offered, as after a new setting.
         if (reply.data.some((one) => one.kind === "control" && one.pilotStale === true)) this.pilotStaleHosts.add(host ?? "");
-        else this.pilotStaleHosts.delete(host ?? "");
+        else if (this.pilotStaleHosts.delete(host ?? "")) this.pilotToRestart.delete(host ?? ""); // restarted elsewhere (forge pilot --fresh)
         if (this.pilotStaleHosts.has(host ?? "")) this.pilotToRestart.add(host ?? "");
       }
       cx.notify();
