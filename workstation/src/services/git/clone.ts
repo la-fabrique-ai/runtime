@@ -2,6 +2,7 @@
 // its owner/repo, and the git remote that fetches the agents' branches from the
 // team mirror, through the forge host.
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { sanitizeContainerName, validateRepo } from "../../../../shared/src/safe-text/validate.ts";
 
 // scp-like (git@github.com:o/r), ssh:// and https:// forms; `.git` and a
@@ -29,7 +30,7 @@ export function addressLike(url: string, ownerRepo: string): string | null {
 export function originRefusal(
   at: { root: string; ownerRepo: string; url: string }, declared: string | null,
 ): string {
-  const named = `origin of ${at.root} names ${at.ownerRepo}`;
+  const named = `origin of ${printable(at.root)} names ${at.ownerRepo}`;
   const address = declared === null ? null : addressLike(at.url, declared);
   if (declared === null || address === null) {
     return `${named}, a repository the project does not declare. Either declare ${at.ownerRepo} in project.repositories on the host (then forge team up), ` +
