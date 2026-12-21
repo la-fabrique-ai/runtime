@@ -5,8 +5,7 @@
 // aucun credential GitHub, aucune clé de signature, aucun compte bot dans le
 // container. Les chemins hôte restent surchargeables par variable
 // d'environnement (paths.ts) pour que les tests ne touchent jamais un vrai home.
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
@@ -127,8 +126,18 @@ export async function pushOpencodeAuth(ctx: Context, container: string): Promise
   await pushToolLogin(ctx, container, { label: "OpenCode", source: requireOpencodeAuth(), dir: OPENCODE_DATA, file: CONTAINER_OPENCODE_AUTH, key: OPENCODE_AUTH_KEY });
 }
 
+// L'empreinte d'un login de l'hôte, sans que son contenu entre dans la mémoire
+// de forge-host : `sha256sum` lit le fichier sur son entrée, seul le condensé
+// revient (docs/security-principles.md, règle 7).
+async function fingerprint(ctx: Context, source: string): Promise<string> {
+  const r = await ctx.exec(["sha256sum"], { inputFile: source });
+  const sum = r.stdout.trim().split(/\s+/)[0] ?? "";
+  if (r.code !== 0 || !/^[0-9a-f]{64}$/.test(sum)) throw new ForgeError(`cannot fingerprint ${source}: ${r.stderr.trim() || "no digest"}`);
+  return sum;
+}
+
 async function pushToolLogin(ctx: Context, container: string, t: { label: string; source: string; dir: string; file: string; key: string }): Promise<void> {
-  const sum = createHash("sha256").update(readFileSync(t.source)).digest("hex");
+  const sum = await fingerprint(ctx, t.source);
   const present = (await execAsAgentArgv(ctx, container, ["test", "-s", t.file])).code === 0;
   const pushed = present ? await configGet(ctx, container, t.key) : "";
   if (present && pushed === sum) return;

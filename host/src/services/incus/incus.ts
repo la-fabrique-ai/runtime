@@ -1,6 +1,6 @@
 // Couche transport : parle à Incus, ne sait rien de forge. Tout ce qui est
 // spécifique au domaine vit dans containers.ts / worktrees.ts.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
@@ -411,7 +411,8 @@ function assertForgePath(path: string): void {
 // Le programme que l'utilisateur lance pour écrire son fichier : le contenu arrive sur stdin, jamais dans
 // un argv ni dans une chaîne de shell. Le fichier est écrit à côté puis renommé : un lien symbolique à sa
 // place est remplacé, jamais suivi. Le mode est le second argument (600 par défaut), le dossier parent
-// est créé 0700.
+// est créé 0700. Le troisième argument est le nombre d'octets attendus : une entrée plus courte (fichier
+// de l'hôte illisible, flux coupé) fait échouer la commande sans toucher à la destination.
 export const AGENT_WRITE_SCRIPT = `
 // forge:write-for-user
 const fs = require("fs");
@@ -419,9 +420,14 @@ const path = require("path");
 const file = process.argv[1];
 const mode = parseInt(process.argv[2] || "600", 8);
 fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+const expected = process.argv[3];
 const tmp = file + ".forge-" + process.pid;
 try {
-  fs.writeFileSync(tmp, fs.readFileSync(0), { mode, flag: "wx" });
+  const data = fs.readFileSync(0);
+  if (expected !== undefined && data.length !== Number(expected)) {
+    throw new Error("input is " + data.length + " bytes, expected " + expected);
+  }
+  fs.writeFileSync(tmp, data, { mode, flag: "wx" });
   fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, file);
 } catch (e) {
@@ -437,8 +443,15 @@ export async function writeForUser(
   assertAbsolute(file);
   const mode = opts.mode ?? "600";
   if (!/^[0-7]{3,4}$/.test(mode)) throw new ForgeError(`${file}: ${mode} is not an octal mode`);
+  // La taille attendue : un fichier de l'hôte illisible ou coupé en route ne remplace jamais la destination.
+  let size: number;
+  try {
+    size = typeof content === "string" ? Buffer.byteLength(content) : statSync(content.file).size;
+  } catch (e) {
+    return { code: 1, stdout: "", stderr: `${typeof content === "string" ? file : content.file}: ${String(e)}` };
+  }
   const args = ["exec", name, "--user", String(user.uid), "--group", String(user.gid), "--env", `HOME=${user.home}`, "--",
-    "node", "-e", AGENT_WRITE_SCRIPT, file, mode];
+    "node", "-e", AGENT_WRITE_SCRIPT, file, mode, String(size)];
   return instanceCall(ctx, name, args, {
     ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
     // Un fichier de l'hôte (un secret) est branché sur l'entrée de la commande : il ne passe ni par un argv

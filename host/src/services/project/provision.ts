@@ -183,8 +183,8 @@ async function installStudioCredential(ctx: Context, name: string, studio: Studi
     return;
   }
   const path = studioCredentialPath(studio.origin);
-  await mustSucceed("prepare the Studio credential folder", execArgv(ctx, name,
-    ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", STUDIO_DIR]));
+  // Le dossier est à forge-orch : root n'y crée rien (un `install -d` en root suivrait un lien qu'il y aurait
+  // planté). L'écriture ci-dessous le crée, en lui, 0700.
   // Écrit par forge-orch, le jeton sur l'entrée (la porte de l'utilisateur de l'instance : incus.ts).
   const result = await writeForUser(ctx, name, ORCH_ACCOUNT, path, token, { mode: "600" });
   if (result.code !== 0) throw new ForgeError("Could not install the Studio credential in the control container.");
@@ -206,15 +206,16 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
     await mustSucceed("unmount the ticket base", ctx.exec(incus("config", "device", "remove", name, TICKETS_DEVICE)));
     ctx.out(`The Markdown ticket base is no longer mounted in ${name}: its folder stays on the host${source ? ` (${source})` : ""}.`);
   }
-  for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
-    await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
-  }
+  // Seule la maison est créée en root (son parent, /var/lib, est à root) ; le dossier de l'adaptateur est créé
+  // par l'écriture de forge-orch, 0700 : un `install -d` en root suivrait un lien posé à sa place.
+  await mustSucceed(`prepare ${ORCH_HOME}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", ORCH_HOME]));
   // Le dossier est à forge-orch (le code de l'adaptateur vient d'un tiers et tourne sous lui) : ses fichiers
   // sont écrits par lui, jamais en root dans son dossier (la porte de l'utilisateur de l'instance : incus.ts).
   const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, writeForUser(ctx, name, ORCH_ACCOUNT, dest, { file: src }, { mode }));
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
-  else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
+  // En forge-orch, qui possède le dossier : un `rm` en root suivrait un lien posé à la place du dossier.
+  else await mustSucceed("remove the old adapter credential", instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_ACCOUNT.uid), "--group", String(ORCH_ACCOUNT.gid), "--", "rm", "-f", ADAPTER_CREDENTIAL]));
 }
 
 // Sans adaptateur dans la config, celui d'un converge d'avant quitte le

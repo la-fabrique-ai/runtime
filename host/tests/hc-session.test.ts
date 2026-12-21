@@ -7,7 +7,7 @@ import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
 import { cloneStates, forgetCloneStates } from "../src/container-api/missions.ts";
 import { parseConfig } from "../src/services/config/config.ts";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -39,7 +39,7 @@ test("startSession: old session removed, instruction written as aiuser from stdi
   const rm = calls.findIndex((c) => c.endsWith("-- hc rm agent"));
   // Écrite par aiuser (jamais par root dans son home), le texte sur stdin.
   const push = calls.findIndex((c) => c.includes(`exec ${DEV} --user 1001 --group 1001`) && c.includes("node -e") &&
-    c.endsWith("/home/aiuser/.forge/instruction.md 600"));
+    c.endsWith(`/home/aiuser/.forge/instruction.md 600 ${Buffer.byteLength(text)}`));
   const run = calls.findIndex((c) => c.includes("-- hc run --bg --name agent "));
   assert.ok(kill >= 0 && rm > kill && push > rm && run > push, calls.join("\n"));
   assert.ok(calls[run].includes(`forge-agent --forge-task ${DEV}-fix-login `), calls[run]);
@@ -209,6 +209,24 @@ test("the script that writes as aiuser replaces a planted symbolic link instead 
     assert.equal(readFileSync(path, "utf8"), "the instruction");
     assert.ok(!lstatSync(path).isSymbolicLink());
     assert.equal(statSync(path).mode & 0o777, 0o600);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the script that writes as aiuser keeps the destination when the input is shorter than announced or empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "forge-write-"));
+  try {
+    const path = join(dir, "token");
+    writeFileSync(path, "SECRET\n");
+    for (const input of ["", "SEC"]) {
+      const r = spawnSync("node", ["-e", AGENT_WRITE_SCRIPT, path, "600", "7"], { input, encoding: "utf8" });
+      assert.notEqual(r.status, 0);
+      assert.equal(readFileSync(path, "utf8"), "SECRET\n");
+    }
+    assert.deepEqual(readdirSync(dir), ["token"], "no temporary file left");
+    assert.equal(spawnSync("node", ["-e", AGENT_WRITE_SCRIPT, path, "600", "7"], { input: "NEW-TOK", encoding: "utf8" }).status, 0);
+    assert.equal(readFileSync(path, "utf8"), "NEW-TOK");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

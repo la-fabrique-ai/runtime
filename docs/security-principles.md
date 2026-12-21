@@ -65,9 +65,22 @@ one of those places, it is said in the report and a human reviews it.
    owns.** A repository an agent wrote can carry hooks and configuration;
    a path an agent owns can be a link to somewhere else. The host reads
    branches through bare mirrors and writes an agent's files as that
-   agent.
-   *Held by:* `host/src/services/git/mirror.ts`, `host/src/services/project/agent-files.ts`.
-   *Known gap:* `la-fabrique-ai/runtime#196`.
+   agent. This holds at every level of the path, not only at the file:
+   `incus file push` runs as root, follows a link planted anywhere in the
+   path and gives its target the owner it is asked for. So the host writes
+   into an instance by two doors and no other: a file of an instance's user
+   is written by that user (content on stdin, written beside and renamed);
+   a file of forge's own is written as root under a root-owned parent
+   (`/etc`, `/usr`, `/opt`, `/var/lib/forge`), and a destination elsewhere
+   is refused. A file read from an agent's folder is read as that user,
+   bounded in size and time, and never believed. The secrets (the Claude
+   token, the tools' logins) go on the standard input of the writing
+   command from the host's file, never through an argv, a journal or the
+   memory of `forge-host`. Claude Code's settings in an agent's home are the
+   agent's, like the other tools'; a setting imposed on it would live under
+   `/etc`, owned by root.
+   *Held by:* `host/src/services/git/mirror.ts`, `host/src/services/incus/incus.ts`
+   (`writeForUser`, `writeForgeFile`, `pullAsUser`), `host/src/services/project/agent-files.ts`.
 
 8. **What comes from outside is read entry by entry.** An archive of
    briefs, an answer of the protocol, a file of configuration: each field

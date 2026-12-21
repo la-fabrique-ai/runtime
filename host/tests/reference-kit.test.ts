@@ -56,7 +56,7 @@ test("a container with a reference kit gets its skills and sub-agents, after the
     let last = rm;
     for (const d of dests) {
       // Écrit PAR aiuser (jamais un file push en root dans son dossier), mode en dernier argument.
-      const i = l.findIndex((x) => x.includes("--user 1001 --group 1001") && x.includes("node -e") && x.endsWith(` ${d} 644`));
+      const i = l.findIndex((x) => x.includes("--user 1001 --group 1001") && x.includes("node -e") && new RegExp(` ${d.replace(/[.]/g, "\\.")} 644 \\d+$`).test(x));
       assert.ok(i > last, `${d}\n${l.join("\n")}`);
       last = i;
     }

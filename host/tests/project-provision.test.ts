@@ -1,3 +1,4 @@
+import { AIUSER, writeForUser } from "../src/services/incus/incus.ts";
 import { placeSection } from "../src/services/project/agent-files.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -657,7 +658,9 @@ test("with an adapter, the orchestrator gets its executable and credential, forg
   const cred = file("/var/lib/forge-orch/adapter/credential")!;
   assert.deepEqual([exe.uid, exe.gid, exe.mode, exe.content], ["1002", "1002", "700", "#!/bin/sh\necho '{}'\n"]);
   assert.deepEqual([cred.uid, cred.gid, cred.mode], ["1002", "1002", "600"]);
-  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch/adapter")), flat(ctx).join("\n"));
+  // T-114: root creates the home only; the adapter's folder is made by forge-orch's own write (a root `install -d` follows a planted link).
+  assert.ok(flat(ctx).some((c) => c.endsWith("-- install -d -o forge-orch -g forge-orch -m 0700 /var/lib/forge-orch")), flat(ctx).join("\n"));
+  assert.ok(!flat(ctx).some((c) => /-- install -d .*\/var\/lib\/forge-orch\/(adapter|studio)/.test(c)), flat(ctx).join("\n"));
   const exec = file(UNIT)!.content.split("\n").find((l) => l.startsWith("ExecStart="))!;
   assert.ok(exec.includes(" --adapter /var/lib/forge-orch/adapter/adapter --adapter-credential /var/lib/forge-orch/adapter/credential "), exec);
   assert.ok(!exec.includes("--base"), exec);
@@ -891,12 +894,12 @@ test("Studio installs a private origin-bound credential only in the orchestrator
   const transfers = ctx.calls.filter((_, i) => ctx.execOptions[i]?.input === sample);
   assert.equal(transfers.length, 1);
   const transfer = transfers[0]!;
-  assert.ok(transfer.at(-2)!.startsWith(studioDir + "/credential-"));
-  assert.match(transfer.at(-2)!, /[0-9a-f]{64}$/);
+  assert.ok(transfer.at(-3)!.startsWith(studioDir + "/credential-"));
+  assert.match(transfer.at(-3)!, /[0-9a-f]{64}$/);
   assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
-  assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-1) === "600");
+  assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-2) === "600" && transfer.at(-1) === String(sample.length));
   const calls = flat(ctx);
-  assert.ok(calls.some(c => c.endsWith(`-m 0700 ${studioDir}`)));
+  assert.ok(!calls.some(c => /-- install -d .*\/var\/lib\/forge-orch\/studio/.test(c)), "root creates no folder in forge-orch's home beyond the home itself (T-114)");
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
   const unit = fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content;
   assert.ok(unit.includes("--base ") && unit.includes("--studio "));
@@ -1039,7 +1042,7 @@ test("the Claude token and the Codex and OpenCode logins are written by aiuser, 
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "SECRET-CLAUDE\n");
   const cfg = config();
   // Neither login is in the container yet (the fake answers every probe with success otherwise).
-  const { fake, ctx } = setup([...NO_CLONE, { match: "test -s /home/aiuser/.codex/auth.json", code: 1 }, { match: "test -s /home/aiuser/.local/share/opencode/auth.json", code: 1 }]);
+  const { fake, ctx } = setup([...NO_CLONE, { match: "test -s /home/aiuser/.codex/auth.json", code: 1 }, { match: "test -s /home/aiuser/.local/share/opencode/auth.json", code: 1 }, { match: "sha256sum", stdout: `${"a".repeat(64)}  -\n` }]);
   const name = executorName(1);
   await provisionExecutor(ctx, cfg, member(cfg, name));
   const at = (p: string) => fake.files.get(`agent-forge/${name}${p}`);
@@ -1054,6 +1057,8 @@ test("the Claude token and the Codex and OpenCode logins are written by aiuser, 
   // The secrets arrive as the stdin of the command, read from the host file.
   const stdinFiles = ctx.execOptions.map((o) => o?.inputFile).filter((f): f is string => f !== undefined);
   for (const f of ["claude-token", "codex-auth.json", "opencode-auth.json"]) assert.ok(stdinFiles.some((s) => s.endsWith(f)), f);
+  // The fingerprint is taken by a command reading the file on its stdin, not by forge-host reading it.
+  assert.ok(ctx.execOptions.some((o, i) => o?.inputFile?.endsWith("codex-auth.json") && ctx.calls[i]?.[0] === "sha256sum"), "fingerprint not computed by a command");
   assert.ok(ctx.execOptions.every((o) => o?.input === undefined || !o.input.includes("SECRET-")), "a secret held in memory and sent as a string");
 });
 
@@ -1068,4 +1073,20 @@ test("the adapter and its credential are written by forge-orch, from the host fi
   assert.ok(calls.some((c) => c.includes("--user 1002 --group 1002") && c.includes("/var/lib/forge-orch/adapter/credential")), calls.join("\n"));
   assert.equal(fake.files.get(`agent-forge/${ORCHESTRATOR}/var/lib/forge-orch/adapter/credential`)?.content, "SECRET-LINEAR\n");
   assert.ok(ctx.execOptions.some((o) => o?.inputFile?.endsWith("linear-token")));
+});
+
+test("converging to an adapter without a credential removes the old one as forge-orch, never as root in its folder", async () => {
+  const cfg = adapterConfig(false);
+  const { fake, ctx } = setup([NO_OLD_ADAPTER]);
+  await ensureOrchestrator(ctx, cfg);
+  const rm = flat(ctx).filter((c) => c.includes("rm -f /var/lib/forge-orch/adapter/credential"));
+  assert.equal(rm.length, 1);
+  assert.match(rm[0]!, /--user 1002 --group 1002/);
+});
+
+test("a host input file that cannot be read fails the write without running anything in the instance", async () => {
+  const { ctx } = setup();
+  const r = await writeForUser(ctx, "agent-executor-1", AIUSER, "/home/aiuser/.claude-token", { file: join(home, "missing-token") });
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(flat(ctx).filter((c) => c.includes("forge:write-for-user")), []);
 });

@@ -146,6 +146,8 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     });
     let timedOut = false;
     let tooLarge = false;
+    // Le fichier d'entrée n'a pas pu être lu : la commande ne doit pas réussir sur une entrée vide ou coupée (un secret vide).
+    let inputFailed = false;
     const stop = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
@@ -212,11 +214,12 @@ function run(argv: string[], opts: ExecOptions = {}): Promise<ExecResult> {
       void flushed.then(() => resolve(
         tooLarge ? { code: 125, stdout, stderr, tooLarge }
           : timedOut ? { code: 124, stdout, stderr, timedOut }
-            : { code: exitCode(code, signal), stdout, stderr }));
+            : inputFailed ? { code: 1, stdout, stderr }
+              : { code: exitCode(code, signal), stdout, stderr }));
     });
     // Un enfant qui sort sans lire son entrée : son code dit déjà l'échec.
     child.stdin.on("error", () => {});
-    if (opts.inputFile !== undefined) createReadStream(opts.inputFile).on("error", (e) => { stderr += String(e); child.stdin.end(); }).pipe(child.stdin);
+    if (opts.inputFile !== undefined) createReadStream(opts.inputFile).on("error", (e) => { stderr += String(e); inputFailed = true; child.stdin.end(); }).pipe(child.stdin);
     else if (opts.input !== undefined) child.stdin.end(opts.input);
     else child.stdin.end();
   });
