@@ -50,7 +50,7 @@ export const SERVICE_STOP_MS = 120_000;
 // probe reads that one executor "unreadable", never a refusal of the whole team;
 // mustSucceed names it. Without it, the call gets INSTANCE_CALL_MS and either is
 // a refusal: a probe's code 124 or 125 must never read as "absent".
-export type InstanceCallOptions = { timeoutMs?: number; input?: string };
+export type InstanceCallOptions = { timeoutMs?: number; input?: string; inputFile?: string };
 
 // The words that name a call in a refusal: the command after `--`, a script
 // reduced to its first words, never its content (a node -e program, a shell line).
@@ -64,6 +64,7 @@ function callName(args: string[]): string {
 export async function instanceCall(ctx: Context, name: string, args: string[], opts: InstanceCallOptions = {}): Promise<ExecResult> {
   const r = await ctx.exec(incus(...args), {
     ...(opts.input === undefined ? {} : { input: opts.input }),
+    ...(opts.inputFile === undefined ? {} : { inputFile: opts.inputFile }),
     timeoutMs: opts.timeoutMs ?? INSTANCE_CALL_MS,
     maxOutputBytes: INSTANCE_OUTPUT_MAX,
   });
@@ -190,7 +191,7 @@ export async function deviceNames(ctx: Context, name: string): Promise<string[]>
 // Les mutateurs ci-dessous rendent leur ExecResult au lieu de le jeter :
 // c'est l'appelant qui décide (via mustSucceed) d'échouer bruyamment. Renvoyer
 // void revenait à avaler le code de sortie ET le stderr capturé.
-// `timeoutMs` (facultatif, ici et pour startInstance, configUnset, pushText) :
+// `timeoutMs` (facultatif, ici et pour startInstance, configUnset, writeForgeFile) :
 // un appel fait dans la file d'`exclusive()` de l'API, qu'un incus muet ne doit
 // pas bloquer ; le résultat porte alors `timedOut`, que l'appelant tranche.
 const withTimeout = (opts: { timeoutMs?: number }) => (opts.timeoutMs === undefined ? undefined : { timeoutMs: opts.timeoutMs });
@@ -431,14 +432,19 @@ try {
 
 // Porte 1 : écrit un fichier de l'utilisateur, en tant que lui. Root n'y touche jamais.
 export async function writeForUser(
-  ctx: Context, name: string, user: InstanceUser, file: string, content: string, opts: { mode?: string; timeoutMs?: number } = {},
+  ctx: Context, name: string, user: InstanceUser, file: string, content: string | { file: string }, opts: { mode?: string; timeoutMs?: number } = {},
 ): Promise<ExecResult> {
   assertAbsolute(file);
   const mode = opts.mode ?? "600";
   if (!/^[0-7]{3,4}$/.test(mode)) throw new ForgeError(`${file}: ${mode} is not an octal mode`);
   const args = ["exec", name, "--user", String(user.uid), "--group", String(user.gid), "--env", `HOME=${user.home}`, "--",
     "node", "-e", AGENT_WRITE_SCRIPT, file, mode];
-  return instanceCall(ctx, name, args, { ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }), input: content });
+  return instanceCall(ctx, name, args, {
+    ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+    // Un fichier de l'hôte (un secret) est branché sur l'entrée de la commande : il ne passe ni par un argv
+    // ni par la mémoire de forge-host.
+    ...(typeof content === "string" ? { input: content } : { inputFile: content.file }),
+  });
 }
 
 export function writeAsAgent(
@@ -463,18 +469,21 @@ export async function imageExists(ctx: Context, alias: string): Promise<boolean>
 // ce groupe lit), sous un parent à root. Refuse une destination sous le dossier d'un utilisateur de
 // l'instance. Le contenu passe par un fichier temporaire de l'hôte (répertoire neuf, retiré dans tous les cas).
 export async function writeForgeFile(
-  ctx: Context, instance: string, dest: string, content: string,
+  ctx: Context, instance: string, dest: string, content: string | { file: string },
   opts: { mode?: string; gid?: number; timeoutMs?: number } = {},
 ): Promise<ExecResult> {
   assertForgePath(dest);
+  const push = (src: string) => instanceCall(ctx, instance, [
+    "file", "push", src, `${instance}${dest}`,
+    "--uid", "0", "--gid", String(opts.gid ?? 0), "--mode", opts.mode ?? "644", "--create-dirs"],
+  opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs });
+  // Un fichier de l'hôte (le Node du relais, un brief) est poussé tel quel.
+  if (typeof content !== "string") return push(content.file);
   const dir = mkdtempSync(join(tmpdir(), "forge-push-"));
   try {
     const src = join(dir, "content");
     writeFileSync(src, content);
-    return await instanceCall(ctx, instance, [
-      "file", "push", src, `${instance}${dest}`,
-      "--uid", "0", "--gid", String(opts.gid ?? 0), "--mode", opts.mode ?? "644", "--create-dirs"],
-    opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs });
+    return await push(src);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -328,7 +328,7 @@ async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file
       const copy = join(copies, String(n));
       writeFileSync(copy, readStoreFile(b.store, b.path), { mode: 0o600 });
       await mustSucceed(`push the brief ${b.path}`, inTime(`push the brief ${b.path} to ${to}`, INCUS_MS,
-        instanceCall(ctx, to, ["file", "push", copy, `${to}${root}/${b.path}`, "--uid", "0", "--gid", "0", "--mode", "444"], { timeoutMs: INCUS_MS })));
+        writeForgeFile(ctx, to, `${root}/${b.path}`, { file: copy }, { mode: "444", timeoutMs: INCUS_MS })));
       rmSync(copy, { force: true });
     }
   } finally {

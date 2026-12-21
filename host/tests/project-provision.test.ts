@@ -126,7 +126,7 @@ test("an executor's provisioning and converge pre-accept Claude Code's trust for
   assert.equal(found.length, 1, flat(ctx).join("\n"));
   assert.ok(found[0].join(" ").includes("--user 1001 --group 1001"), found[0].join(" "));
   assert.deepEqual(found[0].slice(found[0].indexOf(TRUST_SCRIPT) + 1), [CLAUDE_JSON, "/workspace/web", "/workspace/api"]);
-  const pushed = ctx.calls.findIndex((c) => c.join(" ").includes("/home/aiuser/.claude.json") && c.includes("push"));
+  const pushed = ctx.calls.findIndex((c) => c.join(" ").includes("/home/aiuser/.claude.json") && c.join(" ").includes("forge:write-for-user"));
   assert.ok(pushed >= 0 && pushed < ctx.calls.indexOf(found[0]), "after the onboarding state, which it would otherwise lose");
 
   const { fake: fake2, ctx: ctx2 } = setup();
@@ -1027,4 +1027,45 @@ test("the VM section pushed to every project names neither pre-bash nor this rep
   assert.doesNotMatch(text, /pre-bash/);
   assert.doesNotMatch(text, /suppression récursive|privilégié|bind-mount/);
   assert.match(text, /sudo/);
+});
+
+// La règle de T-114 (docs/security-principles.md), voie par voie : les secrets, l'état d'accueil et l'adaptateur sont écrits
+// PAR l'utilisateur de l'instance (jamais un `file push` en root dans son dossier), et le fichier de l'hôte d'un secret
+// est branché sur l'entrée de la commande : ni argv, ni mémoire de forge-host.
+
+test("the Claude token and the Codex and OpenCode logins are written by aiuser, from the host file on stdin, never as root nor through an argv", async () => {
+  writeFileSync(join(home, ".config", "agent-forge", "codex-auth.json"), JSON.stringify({ tokens: { access_token: "SECRET-CODEX" } }));
+  writeFileSync(join(home, ".config", "agent-forge", "opencode-auth.json"), JSON.stringify({ anthropic: { type: "api", key: "SECRET-OPENCODE" } }));
+  writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "SECRET-CLAUDE\n");
+  const cfg = config();
+  // Neither login is in the container yet (the fake answers every probe with success otherwise).
+  const { fake, ctx } = setup([...NO_CLONE, { match: "test -s /home/aiuser/.codex/auth.json", code: 1 }, { match: "test -s /home/aiuser/.local/share/opencode/auth.json", code: 1 }]);
+  const name = executorName(1);
+  await provisionExecutor(ctx, cfg, member(cfg, name));
+  const at = (p: string) => fake.files.get(`agent-forge/${name}${p}`);
+  assert.deepEqual([at("/home/aiuser/.config/forge/claude-token")?.uid, at("/home/aiuser/.config/forge/claude-token")?.mode, at("/home/aiuser/.config/forge/claude-token")?.content], ["1001", "600", "SECRET-CLAUDE\n"]);
+  assert.equal(at("/home/aiuser/.codex/auth.json")?.uid, "1001");
+  assert.equal(at("/home/aiuser/.local/share/opencode/auth.json")?.uid, "1001");
+  // The onboarding state is aiuser's too.
+  assert.deepEqual([at("/home/aiuser/.claude.json")?.uid, at("/home/aiuser/.claude.json")?.mode], ["1001", "600"]);
+  const calls = flat(ctx);
+  assert.deepEqual(calls.filter((c) => c.includes("file push") && c.includes("/home/aiuser")), [], "no root push into the home");
+  assert.deepEqual(calls.filter((c) => c.includes("SECRET-")), [], "a secret in an argv");
+  // The secrets arrive as the stdin of the command, read from the host file.
+  const stdinFiles = ctx.execOptions.map((o) => o?.inputFile).filter((f): f is string => f !== undefined);
+  for (const f of ["claude-token", "codex-auth.json", "opencode-auth.json"]) assert.ok(stdinFiles.some((s) => s.endsWith(f)), f);
+  assert.ok(ctx.execOptions.every((o) => o?.input === undefined || !o.input.includes("SECRET-")), "a secret held in memory and sent as a string");
+});
+
+test("the adapter and its credential are written by forge-orch, from the host file on stdin; nothing is pushed in its folder as root", async () => {
+  const cfg = adapterConfig(true);
+  writeFileSync(join(home, "linear-token"), "SECRET-LINEAR\n");
+  const { fake, ctx } = setup(NO_CLONE);
+  await ensureOrchestrator(ctx, cfg);
+  const calls = flat(ctx);
+  assert.deepEqual(calls.filter((c) => c.includes("file push") && c.includes("/var/lib/forge-orch")), []);
+  assert.deepEqual(calls.filter((c) => c.includes("SECRET-LINEAR")), []);
+  assert.ok(calls.some((c) => c.includes("--user 1002 --group 1002") && c.includes("/var/lib/forge-orch/adapter/credential")), calls.join("\n"));
+  assert.equal(fake.files.get(`agent-forge/${ORCHESTRATOR}/var/lib/forge-orch/adapter/credential`)?.content, "SECRET-LINEAR\n");
+  assert.ok(ctx.execOptions.some((o) => o?.inputFile?.endsWith("linear-token")));
 });

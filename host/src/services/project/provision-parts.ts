@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Context, ExecResult } from "../../../../shared/src/system/context.ts";
 import { answerText, ForgeError, mustSucceed } from "../../../../shared/src/system/context.ts";
 import { BASE_IMAGE, provisioningMarker } from "../incus/containers.ts";
-import { configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, listObjects } from "../incus/incus.ts";
+import { AIUSER, configGet, configSet, deleteInstance, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, listObjects, writeForUser } from "../incus/incus.ts";
 import { HOST_GIT_CWD } from "../git/mirror.ts";
 import { CLAUDE_TOKEN_FILE, CODEX_AUTH_FILE, OPENCODE_AUTH_FILE } from "../../../../shared/src/config/agent.ts";
 import type { AgentKind } from "../../../../shared/src/config/agent.ts";
@@ -140,18 +140,18 @@ async function pushToolLogin(ctx: Context, container: string, t: { label: string
   }
   ctx.out(present ? `Replacing the ${t.label} login (a new one on the host)...` : `Pushing the ${t.label} login...`);
   await mustSucceed(`create ${t.dir}`, execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", t.dir]));
-  await pushFile(ctx, `push ${t.label} login`, t.source, container, t.file, 1001, "600");
+  await mustSucceed(`push ${t.label} login`, writeForUser(ctx, container, AIUSER, t.file, { file: t.source }, { mode: "600" }));
   await mustSucceed(`record the ${t.label} login pushed`, configSet(ctx, container, t.key, sum));
 }
 
-// Le token est poussé comme fichier (incus file push lit le fichier hôte) :
+// Le token est écrit par aiuser (T-114), le fichier de l'hôte branché sur l'entrée de la commande :
 // jamais dans un argv, un journal ou la mémoire de forge. Crée aussi ~/.claude.
 export async function pushClaudeToken(ctx: Context, container: string): Promise<void> {
   ctx.out("Pushing the Claude token...");
   await mustSucceed("create .claude directory", execAsAgent(ctx, container, "mkdir -p /home/aiuser/.claude"));
   await mustSucceed("create token directory",
     execAsAgentArgv(ctx, container, ["mkdir", "-p", "-m", "700", CONTAINER_TOKEN_DIR]));
-  await pushFile(ctx, "push Claude token", requireClaudeToken(), container, CONTAINER_TOKEN_PATH, 1001, "600");
+  await mustSucceed("push Claude token", writeForUser(ctx, container, AIUSER, CONTAINER_TOKEN_PATH, { file: requireClaudeToken() }, { mode: "600" }));
 }
 
 // Sondes : un code non nul veut dire « pas réglé ». Depuis HOST_GIT_CWD : lancé
@@ -190,13 +190,6 @@ export async function requireHostLfs(ctx: Context): Promise<void> {
     throw new ForgeError("git-lfs is not installed on this host, and a role asks for LFS (\"lfs\": true). " +
       "Install the package (the base role of host/ansible/site.yml does: run the playbook again, see host/ansible/README.md).");
   }
-}
-
-// `incus file push` avec propriétaire et mode. uid 0 : fichier que l'agent ne
-// peut pas modifier.
-export function pushFile(ctx: Context, step: string, source: string, container: string, dest: string, uid: 0 | 1001, mode: string) {
-  return mustSucceed(step, instanceCall(ctx, container, ["file", "push", source, `${container}${dest}`,
-    "--uid", String(uid), "--gid", String(uid), "--mode", mode]));
 }
 
 // La version de l'image fonctionne : un échec ici (réseau, dépôt) est un

@@ -294,3 +294,20 @@ test("vmSupport is ok only with the qemu driver and /dev/kvm", async () => {
   const ctx = fakeContext({ rules: [{ match: "incus query /1.0", code: 1, stderr: "not reachable" }] });
   assert.equal((await vmSupport(ctx, { kvm })).ok, false);
 });
+
+// T-114, « plus aucune autre voie » : un `incus file push` ou `file pull` ne s'écrit que dans incus.ts, derrière les deux portes.
+test("no code of the host runs `incus file push` or `file pull` outside the two doors of incus.ts", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const roots = [join(import.meta.dirname, "..", "src"), join(import.meta.dirname, "..", "..", "containers", "control", "src")];
+  const offenders: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (p.endsWith(".ts") && !p.endsWith(join("services", "incus", "incus.ts")) && /"file",\s*"(push|pull)"/.test(readFileSync(p, "utf8"))) offenders.push(p);
+    }
+  };
+  for (const r of roots) walk(r);
+  assert.deepEqual(offenders, []);
+});

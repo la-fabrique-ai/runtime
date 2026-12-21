@@ -18,12 +18,12 @@ import { pauseMarked } from "../../container-api/pause-marks.ts";
 import { withMissionLock } from "../../container-api/mission-lock.ts";
 import { markMemoryStopped, provisioningMarker, BASE_IMAGE, BASE_IMAGE_VM, latestImageCommit, PACKAGES_KEY, PROVISIONING_KEY, PROVISIONING_WORKSPACE_KEY, RESTART_FAILED_KEY, RESTART_KEY } from "../incus/containers.ts";
 import {
-  ORCH_ACCOUNT, writeForUser, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullForgeText, writeForgeFile, vmSupport, waitAgent, waitReady,
+  AIUSER, ORCH_ACCOUNT, writeForUser, configGet, configSet, configUnset, deleteInstance, deviceNames, deviceOverride, deviceSet, execArgv, execAsAgent, execAsAgentArgv, forgeProject, imageExists, incus, INSTANCE_LONG_MS, instanceCall, SERVICE_STOP_MS, listInstances, listInstancesOrFail, pullForgeText, writeForgeFile, vmSupport, waitAgent, waitReady,
   type Instance,
 } from "../incus/incus.ts";
 import { lfsMirrorConfig } from "../git/mirror.ts";
 import {
-  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, pushFile, refreshClaude,
+  hostGitIdentity, LFS_FILTERS_INSTALL, LFS_FILTERS_READ, hostHasCredential, pushClaudeToken, pushCodexAuth, pushOpencodeAuth, refreshClaude,
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./provision-parts.ts";
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
@@ -209,8 +209,9 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
   for (const dir of [ORCH_HOME, ADAPTER_DIR]) {
     await mustSucceed(`prepare ${dir}`, execArgv(ctx, name, ["install", "-d", "-o", ORCH_USER, "-g", ORCH_USER, "-m", "0700", dir]));
   }
-  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, instanceCall(ctx, name, ["file", "push", src, `${name}${dest}`,
-    "--uid", String(ORCH_SOCKET.uid), "--gid", String(ORCH_SOCKET.gid), "--mode", mode]));
+  // Le dossier est à forge-orch (le code de l'adaptateur vient d'un tiers et tourne sous lui) : ses fichiers
+  // sont écrits par lui, jamais en root dans son dossier (la porte de l'utilisateur de l'instance : incus.ts).
+  const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, writeForUser(ctx, name, ORCH_ACCOUNT, dest, { file: src }, { mode }));
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
   else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
@@ -285,8 +286,8 @@ async function pushAgentState(ctx: Context, name: string, opts: { converge?: boo
   await pushClaudeToken(ctx, name);
   if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
-  await pushFile(ctx, "push onboarding state", join(repoRoot(), "containers", "common", "claude.json"),
-    name, CLAUDE_JSON, 1001, "600");
+  await mustSucceed("push onboarding state",
+    writeForUser(ctx, name, AIUSER, CLAUDE_JSON, { file: join(repoRoot(), "containers", "common", "claude.json") }, { mode: "600" }));
 }
 
 // Claude Code demande, pour chaque dossier où il démarre, si on lui fait
@@ -962,9 +963,9 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
   }
   // Les filtres LFS du clone que l'aperçu fera depuis le miroir.
   await mustSucceed(`git-lfs filters in ${PREVIEW}`, execAsAgent(ctx, PREVIEW, lfsFilters(p)));
-  await pushFile(ctx, "push forge-preview-run", previewRunnerSource(), PREVIEW, PREVIEW_RUNNER, 0, "755");
-  await pushFile(ctx, "push forge-pipe", previewPipeSource(), PREVIEW, PREVIEW_PIPE, 0, "755");
-  await pushFile(ctx, "push forge-preview-env", previewEnvWriterSource(), PREVIEW, PREVIEW_ENV_WRITER, 0, "755");
+  await mustSucceed("push forge-preview-run", writeForgeFile(ctx, PREVIEW, PREVIEW_RUNNER, { file: previewRunnerSource() }, { mode: "755" }));
+  await mustSucceed("push forge-pipe", writeForgeFile(ctx, PREVIEW, PREVIEW_PIPE, { file: previewPipeSource() }, { mode: "755" }));
+  await mustSucceed("push forge-preview-env", writeForgeFile(ctx, PREVIEW, PREVIEW_ENV_WRITER, { file: previewEnvWriterSource() }, { mode: "755" }));
   await mustSucceed("stamp image commit", configSet(ctx, PREVIEW, "user.forge.image_commit", image));
   await mustSucceed("record the preview's settings", configSet(ctx, PREVIEW, PREVIEW_SPEC_KEY, spec));
   await mustSucceed("clear provisioning marker", configUnset(ctx, PREVIEW, PROVISIONING_KEY));
