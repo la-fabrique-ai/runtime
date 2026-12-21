@@ -101,26 +101,22 @@ test("the review names the fixes that went with a sub-task the human cancelled, 
   assert.ok(!other.includes("T-1.2"), other);
 });
 
-// T-52 : une proposition retirée reste dans le compte rendu avec ses points (elle n'en disparaît pas).
-test("the review report keeps a withdrawn follow-up proposal and its points", () => {
-  const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
-  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "withdrawn" } });
-  assert.ok(r.includes("## Follow-up proposal") && r.includes("a.ts: p1"), r);
+// T-113 (règle 5) : la QA ne propose plus de suite ; le compte rendu d'un ticket n'a plus de section de proposition.
+test("the review report has no follow-up proposal section", () => {
+  const r = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
+  assert.ok(!r.includes("Follow-up proposal"), r);
 });
 
-// T-67 (règle 3) : le rapport stocké garde l'état d'écriture ; relu, il montre l'état courant de la proposition.
-test("the stored review read later shows the proposal's current state, not the one it was written with", () => {
+// T-67 (règle 3) : un compte rendu déjà écrit avec sa section de proposition, relu, en montre l'état courant.
+test("a stored review that holds a proposal section shows the proposal's current state when read later", () => {
   const f = { title: "Tidy", priority: 3, addTo: null, why: "w", points: [{ file: "a.ts", text: "p1" }], comment: "C-1", at: "x", event: "1", ticket: null };
-  const stored = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [], followUp: { ...f, state: "pending" } });
-  assert.ok(stored.includes("(waiting for the human)"));
-  for (const [state, ticket, said] of [["accepted", "T-9", "accepted: T-9"], ["refused", null, "refused:"], ["withdrawn", null, "withdrawn by the QA"]] as const) {
+  const bare = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
+  const stored = `${bare}\n## Follow-up proposal\n\nWritten by the QA, waiting for you.\n\nTidy (waiting for the human)\n`;
+  for (const [state, ticket, said] of [["accepted", "T-9", "accepted: T-9"], ["refused", null, "refused:"], ["withdrawn", null, "closed, not decided"]] as const) {
     const now = withCurrentFollowUp(stored, { ...f, state, ticket });
     assert.ok(now.includes(said) && !now.includes("waiting for the human"), state);
-    // Everything above the proposal is the stored text, untouched.
     assert.equal(now.slice(0, now.lastIndexOf("## Follow-up proposal")), stored.slice(0, stored.lastIndexOf("## Follow-up proposal")));
   }
-  // No proposal section stored, or no proposal now: the stored text as it is.
-  const bare = assembleReview({ ticket: "T-1", subtasks: subs, comments: [], qa: null, notes: [] });
   assert.equal(withCurrentFollowUp(bare, { ...f, state: "refused", ticket: null }), bare);
   assert.equal(withCurrentFollowUp(stored, null), stored);
 });

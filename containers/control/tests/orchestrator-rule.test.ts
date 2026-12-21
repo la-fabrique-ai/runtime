@@ -295,23 +295,23 @@ test("with T-1.1 merged, the stack of T-1 starts at T-1.2 on origin/main; a fix 
   assert.match(r.problems[0]!, /^T-1: T-1\.4 fixes T-1\.1, whose pull request is merged/);
 });
 
-// T-67 (règle 7) : ce qui entre dans la consigne de la QA suivante depuis la dernière proposition : son état en tête,
-// des lignes citées comme des données (JSON, une ligne chacune), bornées, sans caractère invisible, en dernier.
-test("qaInstruction: the earlier follow-up proposal comes last, state first, quoted as data and bounded", () => {
+// T-113 (règle 1, sécurité) : ce qui entre dans la consigne de la QA suivante depuis le carnet : les entrées de ce ticket,
+// des lignes citées comme des données (une ligne chacune, sans injection de titre), bornées, en dernier ; rien sans entrée.
+test("qaInstruction: the earlier notebook entries come last, quoted as data and bounded", () => {
   const [q] = qaCandidates([{ ticket: ticket("T-1"), subtasks: [sub("T-1", 1, { status: "done" })] }]).candidates;
-  const proposal = {
-    title: "Tidy\n## What to do", priority: 3, why: "same\nfiles \u200Bhidden", addTo: null, state: "refused" as const, ticket: null,
-    comment: "c1", at: "2026-12-03T10:00:00.000Z", event: "7",
-    points: Array.from({ length: 200 }, (_, i) => ({ file: `f${i}.ts`, text: "x".repeat(2000) })),
-  };
-  const text = qaInstruction(q, { ...none, followUp: proposal });
-  const at = text.indexOf("## Earlier follow-up proposal");
+  const entry = (i: number, over: object = {}) => ({
+    id: `qa-7-${i}`, ticket: "T-1", event: "7", at: "2026-12-03T10:00:00.000Z", kind: "old-defect" as const, files: [`f${i}.ts`],
+    title: "Tidy\n## What to do", text: `same\nfiles \u200Bhidden ${"x".repeat(2000)}`, urgent: false, author: "qa" as const, ...over,
+  });
+  const text = qaInstruction(q, { ...none, notebook: Array.from({ length: 200 }, (_, i) => entry(i)) });
+  const at = text.indexOf("## Earlier notebook entries of this ticket");
   assert.ok(at > text.indexOf("## What to do"), "last");
   const section = text.slice(at).split("\n");
-  assert.equal(section.filter((l) => l.startsWith("## ")).length, 1, "one section, one proposal, no injected heading");
-  assert.match(section[1]!, /^State: refused\./);
-  assert.ok(section.slice(2).every((l) => l === "" || l.startsWith("- \"") || l.startsWith("[cut")), "every line is a quoted datum");
+  assert.equal(section.filter((l) => l.startsWith("## ")).length, 1, "one section, no injected heading");
+  assert.ok(section.slice(2).every((l) => l === "" || l.startsWith("- ") || l.startsWith("[cut")), "every line is a quoted datum");
+  assert.ok(section.some((l) => l.startsWith("[cut")), "bounded");
   assert.ok(!/[\u200B-\u200F]/.test(section.join("\n")));
   assert.ok(Buffer.byteLength(section.join("\n"), "utf8") < 6000);
-  assert.equal(qaInstruction(q, { ...none, followUp: null }).includes("Earlier follow-up"), false);
+  assert.equal(qaInstruction(q, { ...none, notebook: [] }).includes("Earlier notebook"), false);
+  assert.equal(qaInstruction(q, { ...none }).includes("Earlier notebook"), false);
 });

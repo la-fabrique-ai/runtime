@@ -57,16 +57,27 @@ export type PrText = { subtask: string; title: string; body: string };
 // n'en a pas) : `review` est la relecture du sommet, `required` les verdicts des
 // relectures que le dépôt exige, chacun avec le commit qu'il couvre (une valeur que
 // l'hôte compare au sommet, jamais une phrase) ; `attention` les points pour l'humain,
-// le plus important d'abord ; `followUp` la proposition de ticket de suite, un texte
-// d'agent que seul l'humain transforme en ticket. `followUp: null` retire explicitement la
-// proposition en attente ; un champ absent ne retire rien.
+// le plus important d'abord ; `observations` ce que la QA voit et qui ne retient pas le
+// ticket (T-113) : des entrées du carnet, des textes d'agent que l'orchestrateur garde et que
+// l'humain lit, jamais du travail. Vide ou absent dans le cas normal.
 export type QaFinding = { subtask: string | null; file: string; line: number; text: string };
 export type QaReview = { commit: string; findings: QaFinding[]; notRead: string[]; deduced: string[] };
 export type QaRequired = { name: string; commit: string; verdict: "ok" | "ko"; findings: QaFinding[] };
-export type QaFollowUp = { title: string; priority: number | null; why: string; points: { file: string; text: string }[]; addTo: string | null };
+// Le genre d'une entrée du carnet : un défaut qui existait avant le ticket, une faille, une amélioration, une idée.
+export const NOTEBOOK_KINDS = ["old-defect", "vulnerability", "improvement", "idea"] as const;
+export type NotebookKind = (typeof NOTEBOOK_KINDS)[number];
+// Une observation de la QA : un titre d'une ligne, les fichiers concernés, un texte qui se comprend seul.
+// `urgent` n'est valide que pour une faille (l'hôte refuse le rapport sinon).
+export type QaObservation = { kind: NotebookKind; title: string; files: string[]; text: string; urgent: boolean };
+// Les bornes d'une observation : l'hôte les applique au `done`, l'orchestrateur les relit avant d'écrire.
+export const OBSERVATIONS_MAX = 5;
+export const OBSERVATION_TITLE_MAX = 300;
+export const OBSERVATION_TEXT_MAX = 8_192;
+export const OBSERVATION_FILES_MAX = 10;
+export const OBSERVATION_FILE_MAX = 500;
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
-  review?: QaReview; required?: QaRequired[]; attention?: string[]; followUp?: QaFollowUp | null;
+  review?: QaReview; required?: QaRequired[]; attention?: string[]; observations?: QaObservation[];
 };
 
 // Les défauts d'un rapport : ceux qu'elle a trouvés en lançant, puis les constats prouvés

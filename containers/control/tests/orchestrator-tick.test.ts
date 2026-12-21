@@ -14,11 +14,12 @@ import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
 import type { Arrived, AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, Overlap, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
-import { clearWaits, closedSinceVerdict, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, IDLE_RELEASE_AFTER_MS, IDLE_SAMPLE_MS, IDLE_SESSION_MS, type IdleRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
+import { clearWaits, closedSinceVerdict, convertAllPending, convertPendingProposals, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, IDLE_RELEASE_AFTER_MS, IDLE_SAMPLE_MS, IDLE_SESSION_MS, type IdleRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
 import { CONTAINS_MAX, mirrorStale } from "../src/orchestrator/waits.ts";
 import { hashBrief, writeLinks } from "../../../shared/src/ticket/brief-links.ts";
-import { acceptedText, followUpLines, followUpOf, refusedText, withdrawnText } from "../../../shared/src/ticket/follow-up.ts";
+import { acceptedText, followUpOf, proposedText, refusedText } from "../../../shared/src/ticket/follow-up.ts";
+import { fileNotebook } from "../src/orchestrator/notebook.ts";
 import { isBriefChange } from "../src/orchestrator/brief-change.ts";
 import type { Cursor } from "../src/orchestrator/tick.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
@@ -1184,112 +1185,122 @@ test("QA ko : un constat de la relecture de la pile, sans défaut lancé, crée 
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
 });
 
-// T-52 (règle 3) : la proposition de suite se garde dans le ticket, une fois, sans ticket créé ; un ko
-// qui crée des correctifs la garde aussi (les points mineurs ne se perdent pas).
-const FOLLOW = { title: "Minor points", priority: 3, why: "one place", addTo: null, points: [{ file: "docs/a.md", text: "align" }] };
-test("QA ok avec une proposition de suite : gardée une fois, montrée au rapport de revue, aucun ticket créé", async () => {
-  const { tickets, host, cursor } = await inQa();
-  host.qaDone("a", { verdict: "ok", defects: [], followUp: FOLLOW });
-  await turn({ tickets, host, cursor });
-  const { comments } = await tickets.listComments({ ticket: "T-2" });
-  assert.equal(followUpOf(comments)?.state, "pending");
-  assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
-  // Le rapport porte les lignes de la proposition gardée (pas ses mots).
-  const reportLines = reviewOf(comments)!.text.split("\n");
-  assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
-  assert.equal((await tickets.listTickets({})).tickets.some((t) => t.title === "Minor points"), false);
-});
-
 const allTexts = async (tickets: Connector) => (await tickets.listSubtasks({ ticket: "T-2" })).filter((x) => x.status !== "cancelled").map((x) => ({ subtask: x.id, title: `feat: ${x.id}`, body: `Body of ${x.id}` }));
-test("QA 1 ko avec proposition, correctifs, QA 2 ok sans proposition : la proposition reste en attente et visible", async () => {
-  const { tickets, host, cursor } = await inQa();
-  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-  await turn({ tickets, host, cursor });
-  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
-  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)?.state, "pending");
-  await backInQa(tickets, host);
-  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets) });
-  await turn({ tickets, host, cursor });
-  const { comments } = await tickets.listComments({ ticket: "T-2" });
-  assert.equal(followUpOf(comments)?.state, "pending");
-  // Le rapport porte les lignes de la proposition gardée (pas ses mots).
-  const reportLines = reviewOf(comments)!.text.split("\n");
-  assert.ok(followUpLines(followUpOf(comments)!).every((l) => reportLines.includes(l)));
-});
 
-test("une QA qui reformule des points après un refus ou un accord n'écrit pas une seconde proposition", async () => {
-  for (const decision of ["refused", "accepted"]) {
+// T-113 (règles 2 et 5) : une QA dépose au carnet à l'acceptation de son rapport, quel que soit le verdict ; rien n'entre
+// dans la base des tickets (ni commentaire, ni ticket, ni rapport de revue) : le carnet est un dossier que seul l'orchestrateur écrit.
+const OBS = [
+  { kind: "vulnerability" as const, title: "Old token check", files: ["src/auth.ts"], text: "The token check compares with ==.\nIt predates the ticket.", urgent: true },
+  { kind: "idea" as const, title: "Cache the list", files: [], text: "The list is rebuilt on every call.", urgent: false },
+];
+const aNotebook = () => fileNotebook(join(mkdtempSync(join(tmpdir(), "forge-notebook-")), "notebook"));
+
+for (const verdict of ["ok", "ko"] as const) {
+  test(`QA ${verdict} avec observations : écrites au carnet une fois, rien dans le ticket ; rejouée, rien de plus`, async () => {
     const { tickets, host, cursor } = await inQa();
-    host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-    await turn({ tickets, host, cursor });
-    const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
-    await tickets.addComment({
-      ticket: "T-2", author: "orchestrator", kind: "note",
-      text: decision === "refused" ? refusedText(first.comment) : acceptedText(first.comment, "T-9"),
-    });
-    await backInQa(tickets, host);
-    host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: { ...FOLLOW, title: "Same, reworded", points: [{ file: "docs/a.md", text: "make it consistent" }] } });
-    await turn({ tickets, host, cursor });
+    const notebook = aNotebook();
+    host.qaDone("a", verdict === "ok" ? { verdict, defects: [], observations: OBS } : { ...KO("empty list"), observations: OBS });
+    await turn({ tickets, host, cursor, notebook });
+    const entries = notebook.list("T-2");
+    assert.deepEqual(entries.map((e) => [e.id, e.kind, e.urgent, e.author, e.event]), [
+      ["qa-1-0", "vulnerability", true, "qa", "1"],
+      ["qa-1-1", "idea", false, "qa", "1"],
+    ]);
+    assert.deepEqual(entries[0]!.files, ["src/auth.ts"]);
+    // Rien du carnet dans la base des tickets : ni note, ni compte rendu de revue, ni ticket de suite.
     const { comments } = await tickets.listComments({ ticket: "T-2" });
-    assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1, decision);
-    assert.equal(followUpOf(comments)?.state, decision);
-  }
+    assert.ok(!comments.some((c) => c.text.includes("Old token check") || c.text.includes("Cache the list")));
+    assert.equal((await tickets.listTickets({})).tickets.length, 2);
+    // Rejouée (curseur perdu) : les mêmes identifiants, rien de plus.
+    cursor.value = 0;
+    await turn({ tickets, host, cursor, notebook });
+    assert.equal(notebook.list().length, 2);
+  });
+}
+
+test("QA ok sans observation : le carnet reste vide ; un rapport refusé (ok sans texte de PR) n'écrit rien", async () => {
+  const { tickets, host, cursor } = await inQa();
+  const notebook = aNotebook();
+  host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn({ tickets, host, cursor, notebook });
+  assert.deepEqual(notebook.list(), []);
+  const refused = await inQa();
+  refused.host.qaDone("a", { verdict: "ok", defects: [], prs: [], observations: OBS });
+  await turn({ ...refused, notebook });
+  assert.equal((await refused.tickets.getTicket({ id: "T-2" })).status, "qa", "the report was refused");
+  assert.deepEqual(notebook.list(), []);
 });
 
-// T-52 (règle 3) : un retrait explicite (`followUp: null`) écrit une note ; la proposition n'est plus en attente
-// mais le rapport de revue la garde (état « retirée ») ; sans retrait (champ absent), elle reste en attente.
-test("QA 2 qui retire la proposition (followUp null) : retirée une fois, plus en attente, gardée au rapport de revue ; une proposition décidée ne se retire pas", async () => {
+test("une observation hors bornes dans un évènement journalisé est sautée, sans retenir le tour", async () => {
   const { tickets, host, cursor } = await inQa();
-  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-  await turn({ tickets, host, cursor });
-  const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
-  await backInQa(tickets, host);
-  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: null });
-  await turn({ tickets, host, cursor });
+  const notebook = aNotebook();
+  host.qaDone("a", { verdict: "ok", defects: [], observations: [{ ...OBS[1]!, title: "x".repeat(400) }, { ...OBS[1]!, urgent: true }, OBS[1]!] });
+  const r = await turn({ tickets, host, cursor, notebook });
+  assert.deepEqual(notebook.list().map((e) => e.id), ["qa-1-2"]);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+  assert.equal(r.problems.filter((x) => x.code !== "notice").length, 0, "two notices, no problem");
+});
+
+// T-113 (règle 1, sécurité) : la QA du ticket reçoit les entrées de CE ticket, jamais celles d'un autre, comme information.
+test("la mission de QA reçoit les entrées déjà déposées de son ticket, et d'aucun autre", async () => {
+  const { tickets } = await setup();
+  await tickets.setSubtaskStatus({ id: "T-1.1", status: "done" });
+  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
+  const notebook = aNotebook();
+  const base = { event: "7", at: "2026-12-03T10:00:00.000Z", files: [], urgent: false, author: "qa" as const, kind: "idea" as const };
+  notebook.add({ ...base, id: "qa-7-0", ticket: "T-1", title: "Mine", text: "of this ticket" });
+  notebook.add({ ...base, id: "qa-8-0", ticket: "T-2", title: "Other", text: "of another ticket" });
+  const host = new FakeHost(["a"]);
+  await turn({ tickets, host, cursor: memCursor(), notebook });
+  const [m] = host.assigned;
+  assert.match(m!.mission.instruction, /## Earlier notebook entries of this ticket\n[^\n]*\n- idea: "Mine"/);
+  assert.ok(!m!.mission.instruction.includes("Other"));
+});
+
+// T-113 (règle 3) : une proposition en attente à la mise à jour devient des entrées, une par point, une seule fois ;
+// une proposition acceptée ou refusée ne bouge pas.
+const FOLLOW = { title: "Minor points", priority: 3, why: "one place", addTo: null, points: [{ file: "docs/a.md", text: "align" }, { file: "docs/b.md", text: "rename" }] };
+test("une proposition en attente devient des entrées du carnet, une par point, une seule fois, même rejouée", async () => {
+  const { tickets } = await inQa();
+  const notebook = aNotebook();
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: proposedText("7", FOLLOW) });
+  const pending = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+  assert.equal(await convertPendingProposals(tickets, notebook, "T-2", "2026-12-21T00:00:00.000Z"), 2);
+  assert.deepEqual(notebook.list("T-2").map((e) => [e.id, e.files[0], e.author]).sort(), [[`fu-${pending.comment}-0`, "docs/a.md", "follow-up"], [`fu-${pending.comment}-1`, "docs/b.md", "follow-up"]]);
   const { comments } = await tickets.listComments({ ticket: "T-2" });
-  assert.equal(followUpOf(comments)?.state, "withdrawn");
-  assert.equal(comments.filter((c) => c.text === withdrawnText(first.comment)).length, 1);
-  assert.ok(reviewOf(comments)!.text.includes("## Follow-up proposal"));
-  // Rejouée, la QA ne réécrit pas le retrait.
-  cursor.value = 0;
-  await turn({ tickets, host, cursor });
-  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge follow-up] withdrawn")).length, 1);
-  // Une proposition déjà tranchée (refusée ou acceptée) ne se retire pas : `followUp: null` n'écrit rien.
+  assert.equal(followUpOf(comments)?.state, "withdrawn", "closed, no longer acceptable");
+  assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] dropped")).length, 1);
+  assert.equal(await convertPendingProposals(tickets, notebook, "T-2", "2026-12-21T00:00:00.000Z"), 0);
+  assert.equal(notebook.list().length, 2);
+  assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.startsWith("[forge follow-up] dropped")).length, 1);
+});
+
+test("un arrêt entre les entrées et la note de fermeture se rejoue sans doublon", async () => {
+  const { tickets } = await inQa();
+  const notebook = aNotebook();
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: proposedText("7", FOLLOW) });
+  const failing: Connector = Object.create(tickets, { addComment: { value: async () => { throw new Error("stopped"); } } });
+  await assert.rejects(convertPendingProposals(failing, notebook, "T-2", "2026-12-21T00:00:00.000Z"), /stopped/);
+  assert.equal(notebook.list().length, 2);
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)?.state, "pending");
+  await convertPendingProposals(tickets, notebook, "T-2", "2026-12-21T00:00:00.000Z");
+  assert.equal(notebook.list().length, 2);
+  assert.equal(followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)?.state, "withdrawn");
+});
+
+test("une proposition acceptée ou refusée ne bouge pas à la mise à jour", async () => {
   for (const decision of ["refused", "accepted"]) {
-    const d = await inQa();
-    d.host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-    await turn(d);
-    const proposed = followUpOf((await d.tickets.listComments({ ticket: "T-2" })).comments)!;
-    await d.tickets.addComment({
-      ticket: "T-2", author: "orchestrator", kind: "note",
-      text: decision === "refused" ? refusedText(proposed.comment) : acceptedText(proposed.comment, "T-9"),
-    });
-    await backInQa(d.tickets, d.host);
-    d.host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(d.tickets), followUp: null });
-    await turn(d);
-    const { comments: after } = await d.tickets.listComments({ ticket: "T-2" });
-    assert.equal(followUpOf(after)?.state, decision);
-    assert.equal(after.filter((c) => c.text.startsWith("[forge follow-up] withdrawn")).length, 0, decision);
+    const { tickets } = await inQa();
+    const notebook = aNotebook();
+    await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: proposedText("7", FOLLOW) });
+    const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
+    await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: decision === "refused" ? refusedText(first.comment) : acceptedText(first.comment, "T-9") });
+    assert.equal(await convertAllPending(tickets, notebook), 0);
+    assert.deepEqual(notebook.list(), []);
+    const { comments } = await tickets.listComments({ ticket: "T-2" });
+    assert.equal(followUpOf(comments)?.state, decision);
+    assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] dropped")).length, 0);
   }
-});
-
-// T-52 (règle 3) : un point dont le fichier est dans une proposition déjà tranchée n'est pas reproposé,
-// mais il n'est pas perdu : la relecture de l'humain le liste, avec la proposition qui l'a écarté.
-test("un nouveau point dans le fichier d'une proposition acceptée : pas de seconde proposition, listé dans l'attention de l'humain", async () => {
-  const { tickets, host, cursor } = await inQa();
-  host.qaDone("a", { ...KO("empty list"), followUp: FOLLOW });
-  await turn({ tickets, host, cursor });
-  const first = followUpOf((await tickets.listComments({ ticket: "T-2" })).comments)!;
-  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", text: acceptedText(first.comment, "T-9") });
-  await backInQa(tickets, host);
-  host.qaDone("a", { verdict: "ok", defects: [], prs: await allTexts(tickets), followUp: { ...FOLLOW, title: "Later", points: [{ file: "docs/a.md", text: "a new minor point" }] } });
-  await turn({ tickets, host, cursor });
-  const { comments } = await tickets.listComments({ ticket: "T-2" });
-  assert.equal(comments.filter((c) => c.text.startsWith("[forge follow-up] proposed")).length, 1);
-  const report = reviewOf(comments)!.text;
-  const attention = report.slice(report.indexOf("## Needs your attention"), report.indexOf("## What was done"));
-  assert.ok(attention.includes("docs/a.md: a new minor point"), attention);
-  assert.ok(attention.includes("Minor points") && attention.includes("T-9"), attention);
 });
 
 test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne change rien", async () => {
