@@ -186,8 +186,10 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       rebase,
       "Solve a conflict as the sub-task's text and the mission files say. If they do not settle it, run git rebase --abort, " +
         "then ask as in any mission. Check what you touched, not the whole suite: the types, and the tests of the files that conflicted " +
-        "(the QA runs the whole suite once, on the top of the stack). Then: forge-team done --report-file <file> " +
-        "(what conflicted, how you solved it, what you ran, what you leave to the QA).",
+        "(the QA runs the whole suite once, on the top of the stack). Never run a whole test file that takes longer than a foreground command may: " +
+        "run the tests that touch the conflict (by name), or none, and say so. Then: forge-team done --report-file <file> " +
+        "(what conflicted, how you solved it, what you ran, what you leave to the QA). " +
+        "The program, not your report, tells the QA what changed in your commits: say in `## Needs your attention` a conflict that changed what a commit does, not one of position.",
       "",
     ].join("\n");
   const parts: Parts = { text: subtask.text };
@@ -380,6 +382,8 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
     "3. Try the ticket where what arrived touches what it changes, and only there.",
     "4. The reviews the repository requires (a security reviewer, for example) run again only if a critical file of the repository (its own lists name them; you decide, the program does not) is among the changed commits or the files in common, and on those commits; " +
       "otherwise the verdict of the earlier QA stands, and you say so. If you cannot tell, the verdict is `full QA`.",
+    "5. A conflict of substance (a resolution that changed what a commit does, in a branch below the top) goes under `## Needs your attention` of your report " +
+      "and in the pull request text of that branch; a conflict of position (tests added at the end of the same file, an import line) does not.",
     "Change no file and commit nothing. Write your report in a file outside the clone (mktemp -d). Its first line is exactly one of: " +
       "`Verdict: ok` (the ticket goes back to the human), `Verdict: ko` (a defect: name it and its sub-task, as in any QA), " +
       "`Verdict: full QA` (you doubt, or what arrived changes the substance of the ticket: say why in the next lines). " +

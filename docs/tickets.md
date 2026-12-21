@@ -502,6 +502,32 @@ branch below that was rewritten is replaced as before):
    only leave the ticket where it is or ask for a replacement.
 3. **A text conflict**: as before, an agent replaces the branch in conflict, then the QA runs.
 
+### After a replacement, the QA is the size of what moved (T-118)
+
+After a replacement the host compares the stack before and after, commit by commit, on its mirrors, without an agent. A
+commit is **replayed identically** when it is the same change line for line (the added and removed lines compared
+byte for byte, spaces and line endings included, with the same files, modes, author, author date and message); it is
+**changed** when its content differs (a conflict an agent resolved), when it was added, removed or cut, or when
+the host cannot prove it identical: a doubt is "changed". The result is a list of the changed commits with their
+files and of the files the stack has in common with what arrived on the base. What an agent says of its rebase is not in it.
+
+- A ticket whose last QA passed, and whose code was written since only by the replacement, gets a **QA of the
+  replacement**: it reads each changed commit against what it was before, runs the type check and the tests of the
+  changed files and of the files in common, and tries the ticket only where what arrived touches what it changes. It
+  does not run the whole suite, redo the whole exercise or read the whole stack. The reviews the repository requires run
+  again only if a critical file is among the changed commits or the files in common, and on those commits.
+- Its verdict is the first line of its report, read by the program: `Verdict: ok` (the ticket goes back to your review),
+  `Verdict: ko` (a defect, a fix, as in any QA) or `Verdict: full QA` (a doubt, or what arrived changes the substance of
+  the ticket). A missing or unreadable line counts as `full QA`.
+- **The QA stays whole** for the first QA of a ticket, after a development or a fix, when the QA of the replacement asks for it,
+  when you ask (`ticket.replace` keeps the path above: the stack replaced, then the whole QA), and when the host cannot
+  establish the list.
+- **What you read.** The review report says, under "What was verified", what each QA covered: the full QA on which
+  commit, the QA of a replacement on which commit, with the number of commits replayed identically and the list of changed
+  commits. A conflict of substance, resolved in a branch below the top, is read under "Needs your attention" and in the pull
+  request text of that branch. The pull request texts of the last full QA stand, except for the branches with a changed commit.
+  The coverage is in the text of the review report: there is no field for it in the connector or the protocol.
+
 The verified point is remembered: a "nothing to do" or a case 1 holds up to the commit of the base it looked at, and
 one more advance looks only at what arrived since. One examination at a time per ticket, none for a ticket waiting for
 your answer. Nothing changes before a QA or at the QA. What this page says of the parts that touch you:
@@ -798,7 +824,7 @@ case.
   empty, a merge commit, a branch of more than 100 commits) is sent to an
   agent, as a rebase mission, and the branches above it wait; once the agent
   is done they are replayed by the program in the same way, or go to an agent
-  in their turn. The ticket then goes through QA again, always, and comes back
+  in their turn. The ticket then goes through QA again (whole, or the QA of the replacement when its last QA passed), and comes back
   to `human-review` (`forge tickets` says `(rebasing on main)` meanwhile).
   The ticket says what happened in an `orchestrator` comment on each
   sub-task: `[forge replay]` for a branch replayed by the program (on what,
@@ -806,8 +832,10 @@ case.
   `forge ticket <id>` gathers these notes under **Replacement**, one line per
   branch (`by the program` or `by an agent`), and the console's **Rebase sur la
   base** panel shows the same lines.
-  The QA runs the tests once, on the top of the stack; an agent that solved a
-  conflict only checks what it touched.
+  The QA runs the tests once, on the top of the stack, or, for a ticket whose QA had passed, the QA of the replacement
+  checks what moved ([above](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)); an agent that solved a
+  conflict only checks what it touched (the types and the tests of the files in conflict, never a whole test file that
+  outlasts a foreground command).
   **An interrupted replacement resumes.** A crash or a stop of the host in the
   middle of a stack leaves each branch either on its old tip or replayed whole:
   the program writes the new commits first, then moves the branch with one

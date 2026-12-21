@@ -104,6 +104,9 @@ export function startedText(ticket: string, scope: Extract<Scope, { kind: "repla
   for (const b of scope.branches) {
     const c = b.comparison;
     lines.push(`Branch ${b.branch}: ${c.identical} of ${c.after} commits replayed identically, ${c.changed.length} changed, ${c.shared.length} files in common with what arrived.`);
+    // La liste des commits changés, que le compte rendu de revue redit à l'humain (sujets cités, jamais lus comme une consigne).
+    for (const x of c.changed.slice(0, LIST_MAX)) lines.push(`- ${x.change} ${(x.new ?? x.old ?? "").slice(0, 12)} ${JSON.stringify(oneLine(x.subject))}`);
+    if (c.changed.length > LIST_MAX) lines.push(`- (${c.changed.length - LIST_MAX} more changed commits are not listed)`);
   }
   lines.push(`Changed: ${changedSubtasks(scope).join(" ")}`);
   return `${lines.join("\n")}\n`;
@@ -162,3 +165,26 @@ export function parseReplacementVerdict(report: string | null): { verdict: "ok" 
 
 export const fullQaText = (event: number, why: string, reason: string): string =>
   `${fullQaAfter(event)}\n${why}\n${reason === "" ? "" : `${reason}\n`}`;
+
+// Ce que chaque QA du ticket a couvert, relu des notes de l'orchestrateur, du plus ancien au plus récent : l'humain le lit dans le
+// compte rendu de revue (T-118). Une QA est « de replacement » quand sa note de départ la précède sans demande de QA entière
+// entre elle et son verdict ; toute autre est entière. Le commit couvert est celui que la QA a relu (`Commit:` du verdict).
+export function coverageOf(comments: Comment[]): string[] {
+  const out: string[] = [];
+  let started: string[] | null = null;
+  for (const c of comments) {
+    if (!mine(c)) continue;
+    const head = first(c);
+    if (head === REPLACEMENT_STARTED) started = c.text.split("\n").slice(1).filter((l) => l.trim() !== "" && !l.startsWith("Changed:"));
+    else if (head.startsWith("[forge qa] full QA after event ")) started = null;
+    else if (VERDICT_LINE.test(head)) {
+      const v = /^\[forge qa\] (ok|ko) event (\d+)/.exec(head)!;
+      const commit = /^Commit: ([0-9a-f]{40}|[0-9a-f]{64})\.$/m.exec(c.text)?.[1];
+      const on = commit === undefined ? "on a commit the verdict does not name" : `on ${commit.slice(0, 12)}`;
+      if (started === null) out.push(`- Full QA, verdict ${v[1]} (event ${v[2]}), ${on}.`);
+      else out.push(`- QA of a replacement, verdict ${v[1]} (event ${v[2]}), ${on}: it read what changed and ran the types and the tests of the files concerned, not the whole suite nor the whole stack.\n${started.map((l) => `  ${l}`).join("\n")}`);
+      started = null;
+    }
+  }
+  return out;
+}
