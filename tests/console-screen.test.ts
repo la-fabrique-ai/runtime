@@ -6471,3 +6471,23 @@ test("a ticket held back says by which tickets, with their subjects; only a tick
   // Someone at work, or waiting for the human, comes before it.
   assert.equal(situationOf({ ...held([{ key: "T-1", satisfied: false }]), waits: "review" }, list).tone, "human");
 });
+
+// The notebook's banner (T-113): the urgent entries, in the order the host sent them, and nothing when there is none.
+test("the banner names the urgent entries of the notebook only, and counts them", () => {
+  const { urgentEntries, bannerHeading } = inboxRules;
+  const entry = (id: string, urgent: boolean) => ({ id, ticket: "T-1", event: "1", at: "2026-12-20T10:00:00.000Z", kind: urgent ? "vulnerability" : "idea", files: [], title: id, text: "", urgent, author: "qa" });
+  assert.deepEqual(urgentEntries([entry("a", true), entry("b", false), entry("c", true)]).map((e: { id: string }) => e.id), ["a", "c"]);
+  assert.deepEqual(urgentEntries(undefined), []);
+  assert.equal(bannerHeading(1), "1 entrée urgente au carnet");
+  assert.equal(bannerHeading(2), "2 entrées urgentes au carnet");
+});
+
+// The notebook's authors (T-113): the Pilot's entries, and the older `human-review` value, read as the Pilot's work from the human's review.
+test("the notebook entry's author is labelled: the Pilot for its own entries and the old value, the others unchanged", () => {
+  const { authorLabel } = inboxRules;
+  assert.equal(authorLabel("pilot"), "Pilote, d’après votre revue");
+  assert.equal(authorLabel("human-review"), authorLabel("pilot"));
+  assert.equal(authorLabel("qa"), "QA");
+  assert.equal(authorLabel("follow-up"), "proposition de suite convertie");
+  assert.equal(authorLabel("other"), "other");
+});

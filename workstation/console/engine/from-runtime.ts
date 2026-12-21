@@ -4,12 +4,13 @@
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
-import { stripHidden } from "../../../shared/src/safe-text/title.ts";
-import { followUpLines } from "../../../shared/src/ticket/follow-up.ts";
+import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
+import { printableText } from "../../../shared/src/safe-text/printable.ts";
+import type { NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import type { Development, IssueSummary, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
+import type { Development, IssueSummary, NotebookEntryView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -285,11 +286,6 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (detail.delivery !== undefined && (whole.prProposals ?? []).length > 0) {
     detail.prProposals = (whole.prProposals ?? []).map((x) => ({ subtask: x.subtask, title: x.title, body: x.body }));
   }
-  if (whole.followUp != null) {
-    const f = whole.followUp;
-    // addToTitle is an agent's text: no invisible characters, one line, 40 at most (the screen file is installed alone and imports nothing outside its folder).
-    detail.followUp = { comment: f.comment, state: f.state, ticket: f.ticket, title: f.title, why: f.why, priority: f.priority, addTo: f.addTo, addToTitle: f.addToTitle == null ? null : stripHidden(f.addToTitle).replace(/\s+/g, " ").trim().slice(0, 40), points: f.points.map((p) => ({ file: p.file, text: p.text })), lines: followUpLines(f, false) };
-  }
   if (host && control && ["idle", "working", "blocked", "done"].includes(control.session)) {
     detail.pilotTerminal = { machine: machineName(host, control.name), name: "agent" };
   }
@@ -325,4 +321,19 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     detail.development = development;
   }
   return detail;
+}
+
+// The notebook as the screen reads it (T-113). Every text is an agent's: the screen is installed alone and cleans nothing, so
+// the control and invisible characters go here (a terminal escape, a hidden mention), the title is one line, and the files and
+// the texts keep the bounds the host wrote them with. Urgent entries first, then the most recent, whatever order the host used.
+const ENTRY_TITLE = 300, ENTRY_TEXT = 8_192, ENTRY_FILES = 10, ENTRY_FILE = 500;
+export function notebookOf(reply: NotebookReply): { entries: NotebookEntryView[]; truncated: boolean } {
+  const line = (t: string, max: number) => stripHidden(t.replace(/\s+/g, " ")).trim().slice(0, max);
+  const entries = reply.entries.map((e): NotebookEntryView => ({
+    id: line(e.id, 80), ticket: line(e.ticket, 40), event: e.event === null ? null : line(e.event, 80), at: line(e.at, 40), kind: line(e.kind, 40),
+    files: e.files.slice(0, ENTRY_FILES).map((f) => line(f, ENTRY_FILE)).filter((f) => f !== ""),
+    title: line(e.title, ENTRY_TITLE), text: printableText(e.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT), urgent: e.urgent, author: line(e.author, 40),
+  }));
+  entries.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { entries, truncated: reply.truncated };
 }
