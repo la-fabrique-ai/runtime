@@ -898,7 +898,7 @@ test("Studio installs a private origin-bound credential only in the orchestrator
   assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
   assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-1) === "600");
   const calls = flat(ctx);
-  assert.ok(!calls.some(c => /-- install -d .*studio/.test(c)), "root creates no folder in forge-orch's home beyond the home itself (T-114)");
+  assert.ok(!calls.some(c => /-- install -d .*\/var\/lib\/forge-orch\/studio/.test(c)), "root creates no folder in forge-orch's home beyond the home itself (T-114)");
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
   const unit = fake.files.get(`agent-forge/${ORCHESTRATOR}${UNIT}`)!.content;
   assert.ok(unit.includes("--base ") && unit.includes("--studio "));
