@@ -689,7 +689,7 @@ test("a legacy Pilot lock with a live PID gives the operator a path and a proces
 test("a failed clock probe exits 2 before a second SSH command on fresh", withProject(async () => {
   saveHost({ name: "forge-local", kind: "remote", address: "203.0.113.10", port: 22, user: "u", admin: "ubuntu", adminKey: "/k", exposure: "public", done: [] });
   const calls = join(dataHome, "calls");
-  writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
+  writeFileSync(join(dataHome, "ssh"), '#!/bin/sh\n# The door\'s `ssh -O check <host>` (gate.ts) answers alive and is not a call the test counts.\n[ "$1" = "-O" ] && [ "$2" = "check" ] && [ "$#" -eq 3 ] && exit 0\necho "$*" >> "$CALLS"\nexit "$PROBE_EXIT"\n', { mode: 0o700 });
   for (const [args, probeExit] of [[["T-3", "--fresh"], "1"]] as const) {
     writeFileSync(calls, "");
     const result = spawnSync(process.execPath, [join(import.meta.dirname, "../workstation/src/forge.ts"), "pilot", ...args, "--bounded-pilot", "--host", "forge-local"], {
@@ -743,6 +743,8 @@ test("a silent clock probe killed by the real deadline reports an unreachable ho
       const ctx = setup([]), real = createContext();
       let probes = 0;
       ctx.exec = (argv, opts) => {
+        // The door's bare `ssh -O check <host>` (gate.ts) answers alive; only the probe is counted.
+        if (argv.length === 4 && argv[0] === "ssh" && argv[1] === "-O" && argv[2] === "check") return Promise.resolve({ code: 0, stdout: "", stderr: "" });
         assert.match(argv.at(-1)!, /'cat'.*'\/proc\/uptime'/);
         probes++;
         return real.exec([process.execPath, "-e", "setInterval(() => {}, 60000)"], opts);
