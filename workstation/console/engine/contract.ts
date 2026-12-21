@@ -419,7 +419,7 @@ export interface NotebookEntryView {
   title: string;
   text: string;
   urgent: boolean;
-  /** qa, human-review, or follow-up (a proposal converted at the update that introduced the notebook). */
+  /** qa, pilot (the Pilot, from the human's review; `human-review` in an older notebook), or follow-up (a proposal converted at the update that introduced the notebook). */
   author: string;
 }
 

@@ -6481,3 +6481,13 @@ test("the banner names the urgent entries of the notebook only, and counts them"
   assert.equal(bannerHeading(1), "1 entrée urgente au carnet");
   assert.equal(bannerHeading(2), "2 entrées urgentes au carnet");
 });
+
+// The notebook's authors (T-113): the Pilot's entries, and the older `human-review` value, read as the Pilot's work from the human's review.
+test("the notebook entry's author is labelled: the Pilot for its own entries and the old value, the others unchanged", () => {
+  const { authorLabel } = inboxRules;
+  assert.equal(authorLabel("pilot"), "Pilote, d’après votre revue");
+  assert.equal(authorLabel("human-review"), authorLabel("pilot"));
+  assert.equal(authorLabel("qa"), "QA");
+  assert.equal(authorLabel("follow-up"), "proposition de suite convertie");
+  assert.equal(authorLabel("other"), "other");
+});

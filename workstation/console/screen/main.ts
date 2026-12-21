@@ -484,7 +484,7 @@ export function bannerHeading(count: number): string {
 }
 
 const KIND_LABEL: Record<string, string> = { "old-defect": "Défaut ancien", vulnerability: "Faille", improvement: "Amélioration", idea: "Idée" };
-const AUTHOR_LABEL: Record<string, string> = { qa: "QA", "human-review": "revue de l’humain", "follow-up": "proposition de suite convertie" };
+const AUTHOR_LABEL: Record<string, string> = { qa: "QA", pilot: "Pilote, d’après votre revue", "human-review": "Pilote, d’après votre revue", "follow-up": "proposition de suite convertie" };
 /** A kind or an author this console does not know (a newer host) is shown as the host said it. */
 export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? kind;
 export const authorLabel = (author: string): string => AUTHOR_LABEL[author] ?? author;
