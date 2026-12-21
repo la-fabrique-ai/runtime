@@ -50,14 +50,14 @@ test("a container with a reference kit gets its skills and sub-agents, after the
     // Les dossiers sont créés en aiuser, après le retrait et avant le premier push.
     const mk = l.findIndex((x) => x.includes("--user 1001") && x.includes("mkdir -p /home/aiuser/.claude/skills ") &&
       x.includes("/home/aiuser/.claude/skills/tdd") && x.includes("/home/aiuser/.claude/agents"));
-    assert.ok(mk > rm && mk < l.findIndex((x) => x.includes("file push")), l.join("\n"));
+    assert.ok(mk > rm && mk < l.findIndex((x) => x.includes("node -e")), l.join("\n"));
     const dests = ["/home/aiuser/.claude/skills/tdd/SKILL.md", "/home/aiuser/.claude/skills/diagnose/SKILL.md",
       "/home/aiuser/.claude/agents/scout.md", KIT_MANIFEST];
     let last = rm;
     for (const d of dests) {
-      const i = l.findIndex((x) => x.includes("file push") && x.includes(`agent-x${d}`));
+      // Écrit PAR aiuser (jamais un file push en root dans son dossier), mode en dernier argument.
+      const i = l.findIndex((x) => x.includes("--user 1001 --group 1001") && x.includes("node -e") && x.endsWith(` ${d} 644`));
       assert.ok(i > last, `${d}\n${l.join("\n")}`);
-      assert.ok(l[i]!.includes("--uid 1001 --gid 1001 --mode 644"), l[i]);
       last = i;
     }
   } finally {
@@ -70,10 +70,10 @@ test("an unchanged kit is left alone", async () => {
   try {
     const hash = createHash("sha256");
     for (const rel of Object.keys(FILES).sort()) hash.update(`${rel}\0${FILES[rel]}\0`);
-    const rules: ExecRule[] = [{ match: `file pull agent-x${KIT_MANIFEST}`, stdout: `${hash.digest("hex")}\n` }];
+    const rules: ExecRule[] = [{ match: `head -c 1048577 -- ${KIT_MANIFEST}`, stdout: `${hash.digest("hex")}\n` }];
     const c = fakeContext({ rules });
     assert.equal(await installReferenceKit(c, DEV), false);
-    assert.ok(!lines(c).some((x) => removal(x) || x.includes("file push")), lines(c).join("\n"));
+    assert.ok(!lines(c).some((x) => removal(x) || x.includes("file push") || x.includes("node -e")), lines(c).join("\n"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

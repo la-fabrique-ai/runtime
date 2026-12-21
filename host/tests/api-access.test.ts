@@ -81,12 +81,12 @@ test("restartApiService try-restarts the user service; a failure is a warning", 
 });
 
 // Raison 2 : le fichier que forge-team lit dans une VM, et à qui il est.
-test("a VM executor gets /var/lib/forge/api.json (host, port, its secret), aiuser's and private, and forge-team; no proxy device", async () => {
+test("a VM executor gets /var/lib/forge/api.json (host, port, its secret), root's, read by aiuser's group only, and forge-team; no proxy device", async () => {
   const { fake, ctx, device } = setup("agent-executor-1");
   await ensureApiAccessVm(ctx, "agent-executor-1", { host: "10.77.0.1", port: 7070 }, "ab".repeat(32));
   const file = fake.files.get("agent-forge/agent-executor-1/var/lib/forge/api.json")!;
   assert.deepEqual(JSON.parse(file.content), { host: "10.77.0.1", port: 7070, secret: "ab".repeat(32) });
-  assert.deepEqual([file.uid, file.gid, file.mode], ["1001", "1001", "600"]);
+  assert.deepEqual([file.uid, file.gid, file.mode], ["0", "1001", "640"]);
   assert.ok(fake.files.has("agent-forge/agent-executor-1/usr/local/bin/forge-team"));
   assert.equal(device(), undefined);
 });

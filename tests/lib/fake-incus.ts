@@ -200,7 +200,7 @@ export class FakeIncus {
       case "delete": return this.deleteInstance(p, rest);
       case "rename": return this.renameInstance(p, rest);
       case "config": return this.config(p, rest);
-      case "exec": return this.exec(p, rest);
+      case "exec": return this.exec(p, rest, input);
       case "file": return this.file(p, rest);
       case "publish": return this.publish(p, rest);
       case "image": return this.image(p, rest);
@@ -537,11 +537,26 @@ export class FakeIncus {
     return unsupported(["file", ...rest]);
   }
 
-  private exec(p: string, rest: string[]): ExecResult {
+  // `exec` runs nothing, except the two shapes the host uses to touch a user's files (T-114):
+  //   node -e <script marked forge:write-for-user> <file> <mode>   (content on stdin): the file is written
+  //     with the --user/--group the call ran as;
+  //   [timeout <s>] head -c <n> -- <file>: the file's first n bytes, or exit 1.
+  private exec(p: string, rest: string[], input?: string): ExecResult {
     const inst = this.instances.get(p)!.get(rest[0]);
     if (!inst) return fail("Instance not found");
     if (inst.status !== "Running") return fail("Instance is not running");
-    const command = rest.slice(rest.indexOf("--") + 1).join(" ");
+    const argv = rest.slice(rest.indexOf("--") + 1);
+    const flag = (name: string) => { const i = rest.indexOf(name); return i < 0 || i > rest.indexOf("--") ? undefined : rest[i + 1]; };
+    if (argv[0] === "node" && argv[1] === "-e" && argv[2]?.includes("forge:write-for-user")) {
+      this.files.set(`${p}/${rest[0]}${argv[3]}`, { content: input ?? "", uid: flag("--user") ?? "0", gid: flag("--group") ?? "0", mode: argv[4] ?? "600" });
+      return ok();
+    }
+    const head = argv[0] === "timeout" ? argv.slice(2) : argv;
+    if (head[0] === "head" && head[1] === "-c" && head[3] === "--") {
+      const f = this.files.get(`${p}/${rest[0]}${head[4]}`);
+      return f ? ok(f.content.slice(0, Number(head[2]))) : fail("head: cannot open: No such file or directory");
+    }
+    const command = argv.join(" ");
     if (command === "systemctl is-system-running --wait") return ok("running\n");
     return ok();
   }
