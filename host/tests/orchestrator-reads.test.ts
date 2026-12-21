@@ -177,3 +177,26 @@ test("a failed incus list does not open the fallback", async () => {
   assert.equal(await code(readControl(f, { op: "tickets" })), "control-unreachable");
   assert.ok(!f.calls.some((c) => c.includes("exec")));
 });
+
+// T-113, règle 1 (un texte d'agent) et règle 2 (un contrat) : le carnet se lit par le canal de l'humain seul, et le poste est
+// prévenu par une capacité.
+test("the host announces the notebook read, and the notebook is read from the human's socket only", async () => {
+  assert.ok((await declaredCapabilities()).includes("notebook.read"));
+  ensureSocketDir();
+  const entry = { id: "qa-1-0", ticket: "T-1", event: "1", at: "2026-12-21T10:00:00.000Z", kind: "vulnerability", files: [], title: "Old hole", text: "Detail.", urgent: true, author: "qa" };
+  let asked = "";
+  await serve(humanSocketPath(), (l, s) => { asked = l; reply({ ok: true, entries: [entry], truncated: false })(l, s); });
+  let pilotAsked = false;
+  await serve(pilotSocketPath(), (l, s) => { pilotAsked = true; reply({ ok: false, error: "no" })(l, s); });
+  const { readNotebook } = await import("../src/workstation-api/reads.ts");
+  assert.deepEqual(await readNotebook(fakeContext()), { entries: [entry], truncated: false });
+  assert.deepEqual(JSON.parse(asked), { op: "notebook" });
+  assert.equal(pilotAsked, false);
+});
+
+test("an answer of the notebook that is not a list of entries is unreadable, never passed on", async () => {
+  ensureSocketDir();
+  await serve(humanSocketPath(), reply({ ok: true, entries: "x" }));
+  const { readNotebook } = await import("../src/workstation-api/reads.ts");
+  assert.equal(await code(readNotebook(fakeContext())), "control-unreachable");
+});

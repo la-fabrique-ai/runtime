@@ -21,7 +21,7 @@ import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
-import { followUpOf, withTargetTitle } from "../../../shared/src/ticket/follow-up.ts";
+import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
 import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
@@ -35,7 +35,7 @@ import type { Params, Result } from "../../../shared/src/workstation-api/verbs.t
 import { TICKET_STATUSES, type Comment, type Preparation, type Request, type Revision, type Run, type Subtask, type Ticket } from "../../../shared/src/ticket/model.ts";
 import type { HeldMission } from "../../../shared/src/container-api/missions.ts";
 import type { ProjectMemberStatus } from "../../../shared/src/workstation-api/results.ts";
-import { readControl } from "./control.ts";
+import { humanCall, readControl } from "./control.ts";
 import { currentDiskProblems } from "../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
@@ -297,9 +297,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const { awaits, waitingSince } = awaitsAndSince(tk.status, held, prep, [...reply.requests, ...questions], revisions, comments);
   // Un contrôle d'avant le lot 3 : ni passages, ni titres, ni date (null, jamais deviné).
   const runs = reply.runs ?? [];
-  // Le titre du ticket où la proposition de la QA ajoute ses points : l'humain décide en le voyant, pas en lisant un numéro.
+  // Une proposition de suite d'avant le carnet (T-113) : seule la section d'un compte rendu déjà écrit en montre l'état courant ;
+  // `ticket.read` ne la rend plus (un poste d'avant ne la trouve pas : le champ est facultatif).
   const proposal = followUpOf(comments);
-  const followUp = proposal === null || proposal.addTo === null ? proposal : withTargetTitle(proposal, await titleOf(ctx, proposal.addTo));
   return {
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
@@ -337,23 +337,20 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     qa: qaPasses(comments),
     // Le compte rendu de relecture de la dernière entrée en human-review, et la proposition de titre et de corps
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
-    reviewReport: ((r) => (r === null ? null : { ...r, text: withCurrentFollowUp(r.text, followUp) }))(reviewOf(comments)),
+    reviewReport: ((r) => (r === null ? null : { ...r, text: withCurrentFollowUp(r.text, proposal) }))(reviewOf(comments)),
     prProposals: proposalsOf(comments),
-    // La proposition de ticket de suite de la QA et ce que l'humain en a fait (T-52) ; null sans proposition.
-    followUp,
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
     preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
   };
 }
 
-// Le titre d'un ticket, ou null s'il ne se lit pas (supprimé, contrôle injoignable) : un titre manquant ne fait pas échouer la lecture.
-async function titleOf(ctx: Context, id: string): Promise<string | null> {
-  try {
-    const t = (await readControl(ctx, { op: "ticket", id })) as { ticket?: { title?: unknown } };
-    return typeof t.ticket?.title === "string" ? t.ticket.title : null;
-  } catch {
-    return null;
-  }
+// `notebook.read` (T-113) : les entrées du carnet, lues dans l'état de l'orchestrateur par le canal de l'humain, jamais par
+// celui du Pilote ni par le contrôle. Une entrée est un texte d'agent : rendue telle quelle, sans rien en faire ; la forme est
+// revérifiée par le schéma du verbe avant de partir pour le poste.
+export async function readNotebook(ctx: Context): Promise<Result<"notebook.read">> {
+  const reply = await humanCall(ctx, { op: "notebook" });
+  if (!Array.isArray(reply.entries) || typeof reply.truncated !== "boolean") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  return { entries: reply.entries, truncated: reply.truncated } as Result<"notebook.read">;
 }
 
 // `ticket.revision` : une version entière (lot 4, §7).

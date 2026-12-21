@@ -77,10 +77,7 @@ test("a ticket in dev offers to cancel each live sub-task not done; the ones sta
   assert.equal(verbs(reading({ status: "qa", subtasks: [sub("T-1.1", 1, "in-dev")] })).includes("ticket.cancel-subtask"), false);
 });
 
-test("a follow-up proposal of the QA not yet decided can be accepted or refused, on the comment the human saw; a decided one cannot (T-52)", () => {
-  const pending = reading({ status: "human-review", followUp: { comment: "000004", state: "pending" } });
-  assert.deepEqual(actionsOf(pending).filter((a) => a.verb.startsWith("ticket.follow-up")).map((a) => [a.verb, a.params]), [
-    ["ticket.follow-up-accept", { proposal: "000004" }], ["ticket.follow-up-refuse", { proposal: "000004" }],
-  ]);
-  assert.ok(!verbs(reading({ status: "human-review", followUp: { comment: "000004", state: "refused" } })).includes("ticket.follow-up-accept"));
+test("a pending follow-up proposal of an older ticket offers no gesture: the verbs are gone (T-113)", () => {
+  const pending = reading({ status: "human-review", followUp: { comment: "000004", state: "pending" } } as never);
+  assert.deepEqual(actionsOf(pending).filter((a) => a.verb.includes("follow-up")), []);
 });

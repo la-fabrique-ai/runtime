@@ -25,8 +25,6 @@ const LABELS: Record<string, string> = {
   "ticket.cancel": "Cancel the ticket",
   "ticket.replace": "Replace the stack on its base, then run the QA again",
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
-  "ticket.follow-up-accept": "Accept the QA's follow-up proposal (creates a ticket, or adds its points to the ticket it names)",
-  "ticket.follow-up-refuse": "Refuse the QA's follow-up proposal (creates nothing)",
   "ticket.retry": "Retry what is stuck",
 };
 const NO_CONFIRMATION = new Set(["ticket.retry"]);

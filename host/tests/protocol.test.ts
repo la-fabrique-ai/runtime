@@ -21,8 +21,8 @@ import { markPushed, markPushReceived } from "../src/services/project/pushed.ts"
 
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
-    "agents.read", "agents.write", "brief.read", "briefs.list", "contributor.check", "contributor.key", "contributor.link", "contributor.remove", "contributor.set", "contributor.state", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "preview-env.forget", "preview-env.orphans", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.depends-add", "ticket.depends-remove", "ticket.follow-up-accept", "ticket.follow-up-refuse", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.replace", "ticket.request-change",
+    "agents.read", "agents.write", "brief.read", "briefs.list", "contributor.check", "contributor.key", "contributor.link", "contributor.remove", "contributor.set", "contributor.state", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "notebook.read", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "preview-env.forget", "preview-env.orphans", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
+    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.depends-add", "ticket.depends-remove", "ticket.new", "ticket.note", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.replace", "ticket.request-change",
     "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
@@ -88,6 +88,13 @@ test("without a project, agents.read answers and a ticket's verb is refused", as
   const handlers = { ...HANDLERS, "agents.read": async () => ({ settings: { roles: {}, tickets: {} }, credentials: {}, running: {} }) };
   assert.equal((await line({ v: 1, verb: "agents.read" }, { project: () => null, handlers })).ok, true);
   assert.equal((await line({ v: 1, verb: "tickets.list" }, { project: () => null })).error.code, "refused");
+});
+// T-113: a console that still sends the verbs of the follow-up proposals gets an unknown verb, rendered as a refusal, never a crash.
+test("the retired follow-up verbs are unknown verbs", async () => {
+  for (const verb of ["ticket.follow-up-accept", "ticket.follow-up-refuse"]) {
+    const a = await line({ v: 1, verb, params: { id: "T-1", proposal: "000001" } });
+    assert.deepEqual([a.ok, a.error.code], [false, "unknown-verb"]);
+  }
 });
 test("a malformed request is usage, another version is version, an unknown verb is unknown-verb", async () => {
   for (const bad of ["", "not json", "[]", '{"v":1}', JSON.stringify({ v: 1, verb: "hello", extra: 1 }), JSON.stringify({ v: 1, verb: "hello", params: "x" })]) {

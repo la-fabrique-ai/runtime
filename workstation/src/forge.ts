@@ -45,7 +45,6 @@ import { cmdPilotLaptop } from "./commands/pilot/open.ts";
 
 import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
-import { cmdTicketFollowUp } from "./commands/ticket/follow-up.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { cmdTicketMerged } from "./commands/ticket/merged.ts";
 import { cmdTicketReplace } from "./commands/ticket/replace.ts";
@@ -75,8 +74,6 @@ type LaptopOptions = {
   agent?: string;
   // forge call.
   by?: string; paramsFile?: string;
-  // forge ticket <id> follow-up accept|refuse.
-  proposal?: string;
 };
 type CommandArgs = { json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string; appId?: string; branch?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -168,10 +165,6 @@ async function dispatch(
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> merged [--host <name>]");
         return cmdTicketMerged(ctx, a, { host: laptop.host });
       }
-      if (b === "follow-up") {
-        if (positionals.length !== 4) throw new UsageError("forge ticket <id> follow-up accept|refuse [--proposal <id>] [--json] [--host <name>]");
-        return cmdTicketFollowUp(ctx, a, positionals[3], { host: laptop.host, json: args.json, proposal: laptop.proposal });
-      }
       if (b !== undefined) throw new UsageError(`forge ticket takes one ticket id: forge ticket <id>\n${usage()}`);
       return cmdTicket(ctx, a, { host: laptop.host, json: args.json, file: laptop.file });
     }
@@ -238,7 +231,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, reinstall: { type: "boolean" }, fingerprint: { type: "boolean" }, yes: { type: "boolean" },
       agent: { type: "string" },
-      by: { type: "string" }, proposal: { type: "string" },
+      by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "app-id": { type: "string" }, branch: { type: "string" },
       "params-file": { type: "string" },
@@ -304,7 +297,6 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
-  if (values.proposal !== undefined && cmd !== "ticket") throw new ForgeError("--proposal only goes with ticket: forge ticket <id> follow-up accept --proposal <id>");
   if (values.yes && !(cmd === "preview" || ((cmd === "pilot" || cmd === "start") && values.fresh) || (cmd === "project" && positionals[1] === "app-remove"))) throw new ForgeError("--yes only goes with preview (and preview forget), pilot --fresh, start --fresh and project app-remove: forge preview <ticket> --yes, forge pilot --fresh --yes, forge project app-remove --yes");
   if (values.watch && !["sync", "tickets", "team"].includes(cmd)) throw new ForgeError("--watch only goes with sync, tickets and team status: forge sync --watch 10, forge tickets --watch, forge team status --watch");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
@@ -324,7 +316,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
     reinstall: values.reinstall === true, fingerprint: values.fingerprint === true,
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true, agent: values.agent,
-    by: values.by, paramsFile: values["params-file"], proposal: values.proposal,
+    by: values.by, paramsFile: values["params-file"],
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort, appId: values["app-id"], branch: values.branch },

@@ -166,7 +166,7 @@ async function main(): Promise<number> {
     let channel: Promise<void> = Promise.resolve();
     if (args.channel !== null) {
       channel = serveChannel({
-        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host,
+        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] channel: ${line}`), briefs: args.briefs, host, notebook,
       }, { path: args.channel, group: args.channelGroup }, stopChannel.signal);
       // Un canal qui ne s'ouvre pas arrête le processus : systemd le relance.
       channel.catch((e) => {
@@ -178,7 +178,7 @@ async function main(): Promise<number> {
     let human: Promise<void> = Promise.resolve();
     if (args.human !== null) {
       human = serveChannel({
-        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host,
+        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host, notebook,
         retry: (id) => clearWaits(refusals, why, id, restarts, unreturned, errors),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),

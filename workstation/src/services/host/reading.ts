@@ -9,6 +9,7 @@ import type { Params, VerbName } from "../../../../shared/src/workstation-api/ve
 import { answerLine, failure, HostAnswered, onProtocol } from "./answered.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { callHost } from "./rpc-client.ts";
+import { readCapabilities, requireCapability } from "./capability.ts";
 import type { LaptopHost } from "./state.ts";
 
 export type TicketLine = {
@@ -266,6 +267,23 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   const m = v.mission;
   if (!isObj(m) || !strOrNull(m.spec) || !strOrNull(m.answers) || !strOrNull(m.split)) throw bad();
   return { raw, reply: v as unknown as TicketWhole };
+}
+
+// An entry of the notebook (T-113): the text of an agent, to be shown as text and never obeyed. A kind this forge does not know
+// (a newer host) is kept and shown as it is.
+export type NotebookEntryLine = {
+  id: string; ticket: string; event: string | null; at: string; kind: string; files: string[]; title: string; text: string; urgent: boolean; author: string;
+};
+export type NotebookReply = { entries: NotebookEntryLine[]; truncated: boolean };
+
+// The notebook, urgent entries first and then the most recent. A host without the capability does not know the notebook: the
+// answer says to run forge update --host, and nothing is sent. An older console never asks: it does not know the verb.
+export async function readNotebook(ctx: Context, host: LaptopHost): Promise<{ raw: string; reply: NotebookReply }> {
+  requireCapability(await readCapabilities(ctx, host), "notebook.read", "the notebook");
+  const { raw, value: v } = await ask(ctx, host, "notebook.read", {});
+  if (typeof v.truncated !== "boolean" || !list(v.entries, (e): e is NotebookEntryLine => isObj(e) && str(e.id) && str(e.ticket) && strOrNull(e.event) && str(e.at) &&
+    str(e.kind) && list(e.files, str) && str(e.title) && str(e.text) && typeof e.urgent === "boolean" && str(e.author))) throw unlike(host, "the notebook");
+  return { raw, reply: v as unknown as NotebookReply };
 }
 
 // One version of a ticket's spec or split, whole (lot 4).
