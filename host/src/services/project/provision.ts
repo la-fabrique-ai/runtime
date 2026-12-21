@@ -1067,7 +1067,10 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await ensureRunning(ctx, m.name);
   await applyMemory(ctx, m.name, p.control.memory);
   await applyBoot(ctx, m.name, true);
-  const legacy = await holdsOrchestrator(ctx, m.name);
+  // Migré (le conteneur de l'orchestrateur est scellé) : le Pilote a son canal, même si le nettoyage de l'ancien
+  // orchestrateur (forge-api, etc.) a échoué et reste à finir au converge suivant.
+  const migrated = (await listInstancesOrFail(ctx)).some((i) => i.name === ORCHESTRATOR && i.config[PROVISIONING_KEY] === undefined);
+  const legacy = !migrated && await holdsOrchestrator(ctx, m.name);
   if (legacy) ctx.out(`NOTE: ${m.name} still runs the orchestrator (an installation of before the orchestrator's own container): it is left as it is.`);
   await ensureControlWorkspace(ctx, p, m.name);
   await ensureBriefStore(ctx, p, m.name, "control");
@@ -1384,9 +1387,17 @@ export async function ensureOrchestrator(ctx: Context, cfg: ForgeConfig): Promis
   return created ? "created" : "updated";
 }
 
+// Les chemins des deux sockets de l'hôte tiennent dans une adresse de socket : sinon la première erreur viendrait
+// après la création du conteneur (ou, en migration, après l'arrêt de l'ancien service). Lève avant tout geste.
+function requireSocketPaths(): void {
+  humanSocketPath();
+  pilotSocketPath();
+}
+
 // Le conteneur, lancé de l'image de base avec sa limite et son marqueur de provisionnement. Ce qu'il ne peut pas
 // tenir, ou un montage qui ne convient pas : il est retiré, rien n'y est monté.
 async function createOrchestratorContainer(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
+  requireSocketPaths();
   await requireRuntime(ctx);
   await launch(ctx, name, ["-c", `${PROVISIONING_KEY}=${name}`, "-c", "user.forge.role=orchestrator", "-c", `${BOOT_KEY}=true`,
     "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], []);
@@ -1452,6 +1463,14 @@ type Snapshot = { devices: Record<string, Record<string, string>>; wasActive: bo
 // L'état de la base, sans en lire les fichiers : chemins, tailles et dates de modification. Ce que chgrp, chmod
 // et setfacl changent (le groupe, le mode, l'ACL) n'y entre pas ; un ticket ajouté, retiré ou réécrit, si.
 function baseFingerprint(dir: string): string {
+  try {
+    return fingerprintOf(dir);
+  } catch (e) {
+    if (e instanceof ForgeError) throw e;
+    throw new ForgeError(`the ticket base ${dir} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+function fingerprintOf(dir: string): string {
   const hash = createHash("sha256");
   if (!existsSync(dir)) return hash.digest("hex");
   const walk = (folder: string, rel: string): void => {
@@ -1468,6 +1487,47 @@ function baseFingerprint(dir: string): string {
   };
   walk(dir, "");
   return hash.digest("hex");
+}
+
+// L'enregistrement relu dans la config du conteneur peut avoir été écrit par autre chose que forge-host : il n'est
+// rejoué que s'il est exactement ce que la migration écrit (devices de MOVED_DEVICES, type disk, ses sources et
+// points de montage, aucune autre clé). Sinon rien n'est rejoué : le converge le dit.
+function parseMigrationRecord(recorded: string, p: ProjectConfig): Snapshot {
+  const bad = (why: string) => new ForgeError(`${ORCHESTRATOR} holds an invalid migration record (${MIGRATION_KEY}: ${why}): it is not replayed. ` +
+    `Delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
+  let rec: unknown;
+  try {
+    rec = JSON.parse(recorded);
+  } catch {
+    throw new ForgeError(`${ORCHESTRATOR} holds an unreadable migration record (${MIGRATION_KEY}): delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
+  }
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(rec) || typeof rec.wasActive !== "boolean" || !isObject(rec.devices)) throw bad("wrong shape");
+  const expected: Record<string, { source: () => string; path: string; readonly?: string }> = {
+    [TICKETS_DEVICE]: { source: () => ticketsBase(p), path: TICKETS_MOUNT },
+    [STATE_DEVICE]: { source: orchestratorStateDir, path: ORCH_STATE },
+    "briefs-orch": { source: () => briefsDir(p), path: BRIEFS_ORCH_MOUNT, readonly: "true" },
+  };
+  const devices: Snapshot["devices"] = {};
+  for (const [device, props] of Object.entries(rec.devices)) {
+    const want = MOVED_DEVICES.includes(device) ? expected[device] : undefined;
+    if (want === undefined) throw bad(`device ${JSON.stringify(device)} is not one of ${MOVED_DEVICES.join(", ")}`);
+    if (!isObject(props) || Object.values(props).some((v) => typeof v !== "string")) throw bad(`device ${device} is not a set of strings`);
+    const got = props as Record<string, string>;
+    if (got.type !== "disk") throw bad(`device ${device} is not a disk`);
+    const extra = Object.keys(got).filter((k) => !["type", "source", "path", "readonly"].includes(k));
+    if (extra.length > 0) throw bad(`device ${device} has unexpected keys (${extra.join(", ")})`);
+    if (got.path !== want.path || got.readonly !== want.readonly) throw bad(`device ${device} has an unexpected mount point or mode`);
+    let source: string | undefined;
+    try {
+      source = got.source === undefined ? undefined : realPath(got.source);
+      if (source !== realPath(want.source())) throw bad(`device ${device} has an unexpected source`);
+    } catch (e) {
+      throw e instanceof ForgeError && e.message.includes("invalid migration record") ? e : bad(`device ${device} has an unexpected source`);
+    }
+    devices[device] = { ...got };
+  }
+  return { devices, wasActive: rec.wasActive };
 }
 
 // Ce qui remet l'hôte dans son état d'avant, dans cet ordre et sans sauter d'étape : le conteneur de
@@ -1586,6 +1646,7 @@ export async function migrateOrchestrator(ctx: Context, cfg: ForgeConfig): Promi
     const studioToken = requireTickets(p);
     briefsDir(p);
     ensureSocketDir();
+    requireSocketPaths();
     await requireSocketDirUnshared(ctx);
     await ensureRunning(ctx, CONTROL);
     const control = (await listInstancesOrFail(ctx)).find((i) => i.name === CONTROL);
@@ -1609,8 +1670,11 @@ export async function migrateOrchestrator(ctx: Context, cfg: ForgeConfig): Promi
     snapshot = { devices, wasActive: (await orchestratorState(ctx, CONTROL)) === "active" };
     await migrationSteps(ctx, cfg, p, snapshot, studioToken, (s) => { step = s; });
     return { status: "migrated" };
-  } catch (e) {
-    if (!(e instanceof ForgeError)) throw e;
+  } catch (cause) {
+    // Une erreur simple (un appel fs brut) une fois le snapshot pris : l'ancien service est peut-être arrêté, la
+    // migration est défaite comme pour une ForgeError. Avant le snapshot (« check »), rien n'a bougé : elle sort telle quelle.
+    if (!(cause instanceof ForgeError) && snapshot === null) throw cause;
+    const e = cause instanceof ForgeError ? cause : new ForgeError(cause instanceof Error ? cause.message : String(cause));
     if (snapshot !== null) await rollbackMigration(ctx, snapshot);
     ctx.err(`WARNING: the orchestrator's migration to ${ORCHESTRATOR} failed at "${step}" and was undone: ${e.message}. ` +
       `${CONTROL} keeps the orchestrator; the next converge tries again.`);
@@ -1669,11 +1733,7 @@ export async function convergeOrchestrator(ctx: Context, cfg: ForgeConfig): Prom
     const recorded = orchestrator.config[MIGRATION_KEY];
     let snapshot: Snapshot = { devices: {}, wasActive: false };
     if (recorded !== undefined) {
-      try {
-        snapshot = JSON.parse(recorded) as Snapshot;
-      } catch {
-        throw new ForgeError(`${ORCHESTRATOR} holds an unreadable migration record (${MIGRATION_KEY}): delete ${ORCHESTRATOR} by hand, check that ${CONTROL} still mounts ${MOVED_DEVICES.join(", ")}, then converge again`);
-      }
+      snapshot = parseMigrationRecord(recorded, requireProject(cfg));
     }
     ctx.out(`An earlier migration of the orchestrator did not finish: undoing it.`);
     await rollbackMigration(ctx, snapshot);
