@@ -6391,6 +6391,40 @@ test("Briefs: the entries are computed from the files and tickets the page alrea
   assert.equal(seen["briefs.entries"]!.length, 2);
 });
 
+test("Briefs: a visit reads again the files of a folder the list says changed, once, and not those of an unchanged one", async () => {
+  const h = harness();
+  let set = { set: "docs", files: 1, bytes: 1, modified: "2026-12-01", pilot: 0 };
+  let listed = [{ path: "a.md", bytes: 1, text: true }];
+  const seen: Record<string, number> = {};
+  h.state.engine = (action: string, payload: any) => {
+    seen[action] = (seen[action] ?? 0) + 1;
+    if (action === "briefs.sets") return { data: { host: payload.host, sets: [set] } };
+    if (action === "briefs.list") return { data: { host: payload.host, set: "docs", files: listed } };
+    if (action === "briefs.tickets") return { data: { host: payload.host, tickets: [], unread: 0 } };
+    if (action === "briefs.entries") return { data: { host: payload.host, set: "docs", entries: [], gone: [] } };
+    if (action === "briefs.file") return { data: { host: payload.host, path: payload.path, text: `text ${seen["briefs.file"]}`, bytes: 1 } };
+    return failed;
+  };
+  const page = twoServers(h);
+  const visit = async () => { h.act(page, () => page.readBriefs("forge-a", h.cx, true)); await flush(); };
+  await visit();
+  assert.equal(seen["briefs.list"], 1);
+  // Unchanged: not read again.
+  await visit();
+  assert.equal(seen["briefs.list"], 1);
+  // A file added on the host: read at the next visit, and the text read before falls.
+  page.briefTexts.set("forge-a\ndocs/a.md", { text: "old", bytes: 1 });
+  set = { ...set, files: 2, bytes: 3, modified: "2026-12-02" };
+  listed = [...listed, { path: "b.md", bytes: 2, text: true }];
+  await visit();
+  assert.equal(seen["briefs.list"], 2);
+  assert.deepEqual(page.briefFiles.get("forge-a\ndocs")!.files, listed);
+  assert.notEqual(page.briefTexts.get("forge-a\ndocs/a.md")?.text, "old");
+  // Once: the next visit finds it unchanged.
+  await visit();
+  assert.equal(seen["briefs.list"], 2);
+});
+
 // ---- T-38.5: fewer readings, nothing read for a page that is not on screen (rule 3) ----------------------------------
 
 const mission729 = { issueKey: "T-1", host: "a", title: "Un", stage: "develop", crew: [] };
