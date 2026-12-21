@@ -1042,7 +1042,7 @@ test("the Claude token and the Codex and OpenCode logins are written by aiuser, 
   writeFileSync(join(home, ".config", "agent-forge", "claude-token"), "SECRET-CLAUDE\n");
   const cfg = config();
   // Neither login is in the container yet (the fake answers every probe with success otherwise).
-  const { fake, ctx } = setup([...NO_CLONE, { match: "test -s /home/aiuser/.codex/auth.json", code: 1 }, { match: "test -s /home/aiuser/.local/share/opencode/auth.json", code: 1 }]);
+  const { fake, ctx } = setup([...NO_CLONE, { match: "test -s /home/aiuser/.codex/auth.json", code: 1 }, { match: "test -s /home/aiuser/.local/share/opencode/auth.json", code: 1 }, { match: "sha256sum", stdout: `${"a".repeat(64)}  -\n` }]);
   const name = executorName(1);
   await provisionExecutor(ctx, cfg, member(cfg, name));
   const at = (p: string) => fake.files.get(`agent-forge/${name}${p}`);
@@ -1057,6 +1057,8 @@ test("the Claude token and the Codex and OpenCode logins are written by aiuser, 
   // The secrets arrive as the stdin of the command, read from the host file.
   const stdinFiles = ctx.execOptions.map((o) => o?.inputFile).filter((f): f is string => f !== undefined);
   for (const f of ["claude-token", "codex-auth.json", "opencode-auth.json"]) assert.ok(stdinFiles.some((s) => s.endsWith(f)), f);
+  // The fingerprint is taken by a command reading the file on its stdin, not by forge-host reading it.
+  assert.ok(ctx.execOptions.some((o, i) => o?.inputFile?.endsWith("codex-auth.json") && ctx.calls[i]?.[0] === "sha256sum"), "fingerprint not computed by a command");
   assert.ok(ctx.execOptions.every((o) => o?.input === undefined || !o.input.includes("SECRET-")), "a secret held in memory and sent as a string");
 });
 
