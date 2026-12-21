@@ -63,6 +63,17 @@ test("what forge sync --watch runs before the pushes is bounded too: the host's 
   assert.match((await ghReady(hung)) ?? "", /timed out/);
 });
 
+test("gh that is absent and gh that times out are told apart, on its version and on its token", async () => {
+  const absent = (await ghReady(fakeContext({ rules: [{ match: "gh --version", code: 127 }] }))) ?? "";
+  assert.match(absent, /not installed/);
+  const slowVersion = (await ghReady(fakeContext({ rules: [{ match: "gh --version", code: 124, timedOut: true }] }))) ?? "";
+  assert.match(slowVersion, /timed out/);
+  assert.doesNotMatch(slowVersion, /not installed/);
+  const slowToken = (await ghReady(fakeContext({ rules: [{ match: "gh auth token", code: 124, timedOut: true }] }))) ?? "";
+  assert.match(slowToken, /timed out/);
+  assert.doesNotMatch(slowToken, /not (installed|logged)/);
+});
+
 test("the branch agent is left out of the push like agent/*: the host refuses both, so they have one fate", async () => {
   const ctx = fakeContext({ rules: [{ match: "--get-url ssh://", stdout: "ssh://forge-local/web\n" }, { match: "for-each-ref", stdout: "refs/forge/mirror/heads/agent\nrefs/forge/mirror/heads/agent/T-1\nrefs/forge/mirror/heads/agents\n" },
     { match: "ls-remote", stdout: "ref: refs/heads/main\tHEAD\nabc\tHEAD\n" }] });
@@ -86,9 +97,18 @@ test("no program is asked for a password by the git runs in the clone", async ()
 });
 
 test("a pushInsteadOf rule of the clone that covers the host's address gets no push either", async () => {
-  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof ssh://forge-local/\n" }, ...OK] });
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof\nssh://forge-local/\0" }, ...OK] });
   assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
   assert.ok(!ctx.calls.some((c) => c.includes("push")));
+});
+
+test("a pushInsteadOf rule whose base address holds a space is read whole, not cut at its first space", async () => {
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/a b/.pushinsteadof\nssh://forge-local/\0" }, ...OK] });
+  assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
+  assert.ok(!ctx.calls.some((c) => c.includes("push")));
+  // A rule on another prefix, even with a space, lets the push through.
+  const other = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://x y/.pushinsteadof\nssh://other-host/\0" }, ...OK] });
+  assert.equal(await pushRepository(other, host, WEB, "/clones/web"), null);
 });
 
 test("the reads and the push set the switches the security page lists: hooks, fsmonitor, askPass, and no extra http header", async () => {
@@ -100,6 +120,6 @@ test("the reads and the push set the switches the security page lists: hooks, fs
 });
 
 test("a pushInsteadOf rule with an empty prefix covers every address, so it gets no push", async () => {
-  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof \n" }, ...OK] });
+  const ctx = fakeContext({ rules: [{ match: "--get-regexp", stdout: "url.ssh://elsewhere.example/.pushinsteadof\n\0" }, ...OK] });
   assert.match(await pushRepository(ctx, host, WEB, "/clones/web") ?? "", /insteadOf/);
 });
