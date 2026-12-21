@@ -1,3 +1,4 @@
+import { AIUSER, writeForUser } from "../src/services/incus/incus.ts";
 import { placeSection } from "../src/services/project/agent-files.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -893,10 +894,10 @@ test("Studio installs a private origin-bound credential only in the orchestrator
   const transfers = ctx.calls.filter((_, i) => ctx.execOptions[i]?.input === sample);
   assert.equal(transfers.length, 1);
   const transfer = transfers[0]!;
-  assert.ok(transfer.at(-2)!.startsWith(studioDir + "/credential-"));
-  assert.match(transfer.at(-2)!, /[0-9a-f]{64}$/);
+  assert.ok(transfer.at(-3)!.startsWith(studioDir + "/credential-"));
+  assert.match(transfer.at(-3)!, /[0-9a-f]{64}$/);
   assert.ok(transfer.join(" ").includes("--user 1002 --group 1002"));
-  assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-1) === "600");
+  assert.ok(transfer.some(arg => arg.includes("renameSync")) && transfer.at(-2) === "600" && transfer.at(-1) === String(sample.length));
   const calls = flat(ctx);
   assert.ok(!calls.some(c => /-- install -d .*\/var\/lib\/forge-orch\/studio/.test(c)), "root creates no folder in forge-orch's home beyond the home itself (T-114)");
   assert.ok(![...calls, ...ctx.err_lines, ...ctx.out_lines].some(c => c.includes(sample)));
@@ -1079,4 +1080,11 @@ test("converging to an adapter without a credential removes the old one as forge
   const rm = flat(ctx).filter((c) => c.includes("rm -f /var/lib/forge-orch/adapter/credential"));
   assert.equal(rm.length, 1);
   assert.match(rm[0]!, /--user 1002 --group 1002/);
+});
+
+test("a host input file that cannot be read fails the write without running anything in the instance", async () => {
+  const { ctx } = setup();
+  const r = await writeForUser(ctx, "agent-executor-1", AIUSER, "/home/aiuser/.claude-token", { file: join(home, "missing-token") });
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(flat(ctx).filter((c) => c.includes("forge:write-for-user")), []);
 });
