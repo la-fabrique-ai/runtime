@@ -1071,3 +1071,12 @@ test("the adapter and its credential are written by forge-orch, from the host fi
   assert.equal(fake.files.get(`agent-forge/${ORCHESTRATOR}/var/lib/forge-orch/adapter/credential`)?.content, "SECRET-LINEAR\n");
   assert.ok(ctx.execOptions.some((o) => o?.inputFile?.endsWith("linear-token")));
 });
+
+test("converging to an adapter without a credential removes the old one as forge-orch, never as root in its folder", async () => {
+  const cfg = adapterConfig(false);
+  const { fake, ctx } = setup([NO_OLD_ADAPTER]);
+  await ensureOrchestrator(ctx, cfg);
+  const rm = flat(ctx).filter((c) => c.includes("rm -f /var/lib/forge-orch/adapter/credential"));
+  assert.equal(rm.length, 1);
+  assert.match(rm[0]!, /--user 1002 --group 1002/);
+});

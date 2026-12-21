@@ -214,7 +214,8 @@ async function ensureAdapter(ctx: Context, p: ProjectConfig, name: string): Prom
   const push = (src: string, dest: string, mode: string) => mustSucceed(`push ${dest}`, writeForUser(ctx, name, ORCH_ACCOUNT, dest, { file: src }, { mode }));
   await push(files.command, ADAPTER_PATH, "700");
   if (files.credential !== null) await push(files.credential, ADAPTER_CREDENTIAL, "600");
-  else await mustSucceed("remove the old adapter credential", execArgv(ctx, name, ["rm", "-f", ADAPTER_CREDENTIAL]));
+  // En forge-orch, qui possède le dossier : un `rm` en root suivrait un lien posé à la place du dossier.
+  else await mustSucceed("remove the old adapter credential", instanceCall(ctx, name, ["exec", name, "--user", String(ORCH_ACCOUNT.uid), "--group", String(ORCH_ACCOUNT.gid), "--", "rm", "-f", ADAPTER_CREDENTIAL]));
 }
 
 // Sans adaptateur dans la config, celui d'un converge d'avant quitte le
