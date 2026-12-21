@@ -213,6 +213,15 @@ test("protège (règle 1) : un commit coupé en deux est un commit retiré et de
   assert.deepEqual(r.changed.map((c) => c.change).sort(), ["added", "added", "removed"]);
 });
 
+test("protège (règle 1) : deux commits dont l'ordre a changé ne sont pas tous deux identiques", async () => {
+  const r = await known(stack({ redo: (_nb, old) => {
+    write("c.txt", "c\n"); commit(old[1]!.msg, old[1]!.date);
+    write("a.txt", lines(20, "a") + "own1\n"); commit(old[0]!.msg, old[0]!.date);
+  } }));
+  assert.equal(r.identical, 1);
+  assert.equal(r.changed.length, 1);
+});
+
 test("un fichier binaire : le même contenu est identique, un autre contenu est changé", async () => {
   const bin = (b: number[]) => writeFileSync(join(work, "img.bin"), Buffer.from(b));
   const mk = (second: number[]) => {

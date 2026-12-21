@@ -85,12 +85,16 @@ async function compare(
   const taken = new Set<number>();
   const changed: ChangedCommit[] = [];
   let identical = 0;
+  // Un commit qui passe avant un commit d'avant déjà apparié a changé de place : ses états intermédiaires diffèrent.
+  let last = -1;
   for (const n of after) {
     const i = before.findIndex((o, j) => !taken.has(j) && o.key === n.key);
     if (i < 0) { changed.push(item("added", null, n)); continue; }
     taken.add(i);
     const o = before[i]!;
-    if (o.print !== null && o.print === n.print) identical++;
+    const inOrder = i > last;
+    last = Math.max(last, i);
+    if (inOrder && o.print !== null && o.print === n.print) identical++;
     else changed.push({ change: "changed", old: o.sha, new: n.sha, subject: n.subject, files: [...new Set([...o.files, ...n.files])].sort() });
   }
   before.forEach((o, j) => { if (!taken.has(j)) changed.push(item("removed", o, null)); });
