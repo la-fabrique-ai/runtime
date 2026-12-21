@@ -280,7 +280,7 @@ that reaches it, or with `forge connection open`; no reinstall.
 | `~/.config/agent-forge/known_hosts` | forge's own `known_hosts`: the hosts' keys, for the alias and for Ansible | Written by ssh | No |
 | `~/.local/share/agent-forge/collections` | The Ansible collections the playbook needs | Written by `ansible-galaxy` | No |
 | `~/.ssh/config.d/agent-forge.config` | forge's own SSH file: one block per host, rewritten on every run | 0600; 0700 for a directory forge creates | No |
-| `~/.ssh/forge-cm/` | The sockets of the shared SSH connections (see `ControlMaster` below) | 0700 | No |
+| `~/.ssh/forge-cm/` | The sockets of the shared SSH connections (see `ControlMaster` below), each host's open lock, and its retry ladder (`<host>.ladder`, 0600) shared by forge's processes | 0700 | No |
 | `~/.ssh/config` | One line at the top, `Include config.d/agent-forge.config`, and a blank line before your own first line, only when no `Include` there reads forge's file for every host with forge's values in effect. Nothing else changes | Kept; 0600 if forge creates it | Yes |
 | `~/.config/herdr-app/settings.json` | `"telemetry": false`, the file's other settings kept; a file that is not a JSON object is left alone | 0644 if forge creates it | Yes |
 | `~/.local/bin/forge` | A link to the checkout's `cli/forge` | A link | Yes |

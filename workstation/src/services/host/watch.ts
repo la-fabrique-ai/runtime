@@ -96,7 +96,7 @@ export async function watch(ctx: Context, host: LaptopHost, opts: WatchOptions):
     } catch (e) {
       if (!opts.unreachable(e)) throw e;
       failures += 1;
-      silent = printableText((e as Error).message).split("\n")[0] ?? "";
+      silent = oneLine((e as Error).message);
       const key = frame === null ? [] : keys(frame.lines);
       if (frame === null) {
         ctx.out(`${HOME_AND_CLEAR}${host.name} does not answer, and nothing was read yet: ${silent}`);
@@ -110,6 +110,12 @@ export async function watch(ctx: Context, host: LaptopHost, opts: WatchOptions):
     await pause(Math.max(WATCH_INTERVAL_MS, retryDelayMs(failures)));
     if (opts.stop?.aborted) return 0;
   }
+}
+
+// The failure as the one line the screen shows: the message's lines joined, so that the sentence
+// banHint adds after the first line (the firewall may block this address; stop retrying) is not lost.
+export function oneLine(message: string): string {
+  return printableText(message).split("\n").map((l) => l.trim()).filter((l) => l !== "").join(" ");
 }
 
 function draw(ctx: Context, f: Frame, k: string[], marked: Map<string, { line: string; until: number }>, note: string | null, ring: boolean): void {

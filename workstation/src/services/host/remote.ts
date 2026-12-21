@@ -10,6 +10,7 @@ import { sshOption } from "../install/ssh-config.ts";
 import { sshDir } from "../install/paths.ts";
 import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 import { passGate } from "./gate.ts";
+import { banHint } from "./ssh-failure.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
 // A host that does not answer (ssh's 255, ansible-playbook's 4): the laptop
@@ -26,15 +27,7 @@ export function answered<T extends { code: number; stderr?: string }>(host: { na
 
 export { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
 
-// A public host that refuses the connection on the SSH port may have banned this machine's address
-// (fail2ban, docs/troubleshooting.md): the sentence says how to check and lift it, instead of
-// letting a healthy host pass for down. Empty for any other host or failure.
-export function banHint(host: { name: string; exposure?: string }, stderr: string): string {
-  if (host.exposure !== "public" || !/connection refused/i.test(stderr)) return "";
-  return `\n${host.name} is public and refused the connection: this machine's address may be banned by fail2ban. `
-    + "From another address, as the admin account, run `fail2ban-client status sshd` as root to see the banned addresses, "
-    + "then `fail2ban-client unban <address>` (see docs/troubleshooting.md, \"The host refuses the connection\").";
-}
+export { banHint } from "./ssh-failure.ts";
 
 // ssh joins its arguments with spaces and hands them to the remote shell: each
 // word is quoted so it arrives as one.

@@ -69,3 +69,15 @@ test("forge team status --watch draws the host's reading, and stops when the con
   assert.equal(await cmdTeamLaptop(closed, ["status"], { host: "forge-local", watch: true, tty: true }), 1);
   assert.ok(!closed.calls.some((c) => c.join(" ").includes("'status'")));
 });
+
+test("the watch's failure line keeps the firewall sentence that follows the first line (T-111)", async () => {
+  const { oneLine } = await import("../src/services/host/watch.ts");
+  const { banHint } = await import("../src/services/host/remote.ts");
+  const stderr = "ssh: connect to host h port 22: Connection timed out";
+  const message = `h does not answer: ssh h failed (exit code 255)${banHint({ name: "h", exposure: "public" }, stderr)}`;
+  const line = oneLine(message);
+  assert.ok(!line.includes("\n"));
+  assert.ok(line.startsWith("h does not answer"));
+  assert.ok(line.includes("firewall may be blocking"));
+  assert.ok(line.includes("stop retrying"));
+});

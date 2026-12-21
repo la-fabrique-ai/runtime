@@ -18,6 +18,7 @@ import { answerText, ForgeError, type Context } from "../../../../shared/src/sys
 import { sshDir } from "../install/paths.ts";
 import { ConnectionLadder } from "./connection-ladder.ts";
 import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
+import { banHint, connectionTimedOut } from "./ssh-failure.ts";
 import type { LaptopHost } from "./state.ts";
 
 // A touch can take a while to come: another forge waits this long for the one that opens.
@@ -67,11 +68,11 @@ function tryLock(path: string): boolean {
 // output is captured, so that "agent refused operation" can be told from a host that never answered;
 // a PIN or a host-key question is still asked in the terminal (ssh reads /dev/tty), and what ssh
 // printed is shown, cleaned. `failure` makes the error of an ssh that failed for another reason.
-export async function spawnMaster(ctx: Context, argv: string[], name: string, failure: (code: number) => Error): Promise<void> {
+export async function spawnMaster(ctx: Context, argv: string[], name: string, failure: (code: number, stderr: string) => Error): Promise<void> {
   const r = await ctx.exec(argv);
   if (r.stderr.trim() !== "") ctx.err(answerText(r.stderr));
   if (r.code === 255 && agentRefused(r.stderr)) throw new ForgeError(agentRefusedSentence(name));
-  if (r.code !== 0) throw failure(r.code);
+  if (r.code !== 0) throw failure(r.code, r.stderr);
 }
 
 // An open that the ladder forbids for now: the previous one failed, and ssh is not asked again before its rung.
@@ -104,7 +105,8 @@ export async function openMaster(ctx: Context, host: LaptopHost, o: OpenOptions 
       // With no terminal on stdin (the console's engine) nothing can be typed: BatchMode.
       const batch = (o.interactive ?? process.stdin.isTTY) ? [] : ["-o", "BatchMode=yes"];
       await spawnMaster(ctx, ["ssh", ...batch, "-o", "ForwardAgent=no", "-o", "ControlMaster=yes", "-fN", host.name], host.name,
-        (code) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})`));
+        // ssh's own words for a connection that got no answer ride along: `answered` (remote.ts) reads them.
+        (code, stderr) => new ForgeError(`could not open the connection to ${host.name} (ssh exit code ${code})${connectionTimedOut(stderr) ? ": connection timed out" : ""}${connectionTimedOut(stderr) ? banHint(host, stderr) : ""}`));
       if (!(await connectionOpen(ctx, host))) throw new ForgeError(`the connection to ${host.name} opened but does not answer: ssh -O check ${host.name} fails`);
     } catch (e) {
       ladder.failed();

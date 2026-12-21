@@ -1113,6 +1113,15 @@ over the session already open starts none, and waits for nothing. Before T-54.4 
 paid at least a second whatever the host did, hot or cold. The first real run (page 1692 ms hot, 1426 ms cold) carried
 that wait; the second, after the fix, confirms it (hot page 447 ms).
 
+**The door, between processes.** `HostGate` is memory: it spaces nothing between the engine, `forge hc-via` (Herdr App's
+machines) and the commands, which are separate processes. Every `ssh` by the alias (`remote.ts`, the engine's session,
+`hc-via`) first asks the shared connection (`ssh -O check`); if it is gone, one process reopens it under the lock, the
+others wait (bounded by their own timeout) and reuse it, and a failed open sets the next rung of T-6's ladder
+(2, 5, 15, 60 s) in `~/.ssh/forge-cm/<host>.ladder` (0600), read by every process. A caller with no keyboard never opens
+a connection that asks for a hardware-key gesture (T-10), and a command at the keyboard is not held by the ladder.
+A connection that times out (not a refusal) is told apart by `ssh`'s text: on a public host the line says the firewall
+may be blocking this address and to stop retrying.
+
 **What was measured, and the budget is not held yet.** Two runs from the maintainer's machine against a remote host, on
 18 December, from the copy of the branch at `013a9d4d`, then at `a28bbe6a`, the shared connection open, ticket T-52. The
 host's three executors were working (a fix and two QA runs, most probably tests), so it was busy: load 9.5 then 16.3 on

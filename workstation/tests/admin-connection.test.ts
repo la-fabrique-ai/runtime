@@ -75,3 +75,13 @@ test("opening a master the agent refuses says so, not that the host does not ans
   await assert.rejects(ensureAdminConnection(ctx, host("adm-refused"), "203.0.113.10"),
     (e: Error) => !(e instanceof HostUnreachable) && /agent refused operation/.test(e.message));
 }));
+
+// Rule 6 (forge install and update open this connection; a port 22 the firewall drops said nothing of it).
+test("an admin open that times out says the firewall may block this address, on a public host only", () => withSshDir(async () => {
+  const ctx = fakeContext();
+  ctx.exec = async (argv) => argv.includes("-fN")
+    ? { code: 255, stdout: "", stderr: "ssh: connect to host h port 22: Operation timed out\n" }
+    : { code: 255, stdout: "", stderr: "" };
+  await assert.rejects(ensureAdminConnection(ctx, { ...host("adm-ban-pub"), exposure: "public" }, "203.0.113.10"), /firewall may be blocking/);
+  await assert.rejects(ensureAdminConnection(ctx, { ...host("adm-ban-lan"), exposure: "lan" }, "203.0.113.11"), (e: Error) => !/firewall/.test(e.message));
+}));
