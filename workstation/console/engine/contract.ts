@@ -43,8 +43,6 @@ export interface IssueSummary extends OnHost {
   waitingSince?: string;
   /** The sprint its tracker put it in (`state` "active", "planned", or a newer word): absent outside any sprint. */
   sprint?: { name: string; state: string };
-  /** How many proofs only the human can make the ticket still leaves to them (`proofsLeft`); absent when none or from an older host. */
-  proofsLeft?: number;
   /** Its priority, from 0 (none) to 4 (1 the most urgent); absent when forge did not say. */
   priority?: number;
   /** The priority the hand-out gives it (T-79) when it differs from its own: that of a ticket that waits for it, `for` its key. Absent otherwise. */

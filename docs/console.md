@@ -205,11 +205,6 @@ the menu, each with who has it in hand and, when forge dates it, since when;
 click one to open it. Any other ticket, opened from the project's page or from
 a brief, has no line of its own in the menu.
 
-On a ticket's line, when it waits for you and its spec leaves proofs only you
-can make (a `[humain]` line of its required checks, not yet said done or
-abandoned), the line adds `N preuve(s) pour toi`; it shows nothing when forge
-reports none, or from an older host.
-
 **Briefs.** Each card is a brief: an entry of a brief set, a file at the
 set's root or a sub-folder with its main text and annexes ([Working with
 briefs](briefs.md#what-a-brief-is-in-a-set)). A set only groups: with several

@@ -92,14 +92,6 @@ export async function cmdShip(
     throw new ForgeError(`${t.id} is ${printable(t.status)}: its stack still moves, nothing shipped${moved}`);
   }
   if (t.subtasks.length === 0) throw new ForgeError(`${t.id} has no sub-task in ${team}: nothing shipped`);
-  // #380: what the human still owes the ticket, and what was waived, said before anything is asked. Nothing is refused.
-  for (const [what, list] of [["Proofs left for you", t.proofsLeft], ["Checks you waived", t.dispensed]] as const) {
-    if (list.length === 0) continue;
-    ctx.out(`${what} (${list.length}):`);
-    // The lines come from notes a container wrote: their number and length are bounded.
-    for (const l of list.slice(0, SAID_LINES)) ctx.out(`  ${printable(l).slice(0, SAID_WIDTH)}`);
-    if (list.length > SAID_LINES) ctx.out(`  ... and ${list.length - SAID_LINES} more`);
-  }
   // T-56: what is shipped may be behind its base: forge left it where it was because what arrived does not touch it, or an
   // agent read it and found nothing to do. Said, with the reasons noted since the last QA; nothing is refused (GitHub
   // merges a pull request without a text conflict, and its CI tests the merged result).
