@@ -6425,6 +6425,30 @@ test("Briefs: a visit reads again the files of a folder the list says changed, o
   assert.equal(seen["briefs.list"], 2);
 });
 
+test("Briefs: a visit sends briefs.file again for a changed single-document folder, never for an unchanged one", async () => {
+  const h = harness();
+  let set = { set: "docs", files: 1, bytes: 1, modified: "2026-12-01", pilot: 0 };
+  const seen: Record<string, number> = {};
+  h.state.engine = (action: string, payload: any) => {
+    seen[action] = (seen[action] ?? 0) + 1;
+    if (action === "briefs.sets") return { data: { host: payload.host, sets: [set] } };
+    if (action === "briefs.list") return { data: { host: payload.host, set: "docs", files: [{ path: "a.md", bytes: 1, text: true }] } };
+    if (action === "briefs.tickets") return { data: { host: payload.host, tickets: [], unread: 0 } };
+    if (action === "briefs.entries") return { data: { host: payload.host, set: "docs", entries: [{ name: "a.md", main: "a.md" }], gone: [] } };
+    if (action === "briefs.file") return { data: { host: payload.host, path: payload.path, text: "t", bytes: 1 } };
+    return failed;
+  };
+  const page = twoServers(h);
+  const visit = async () => { h.act(page, () => page.readBriefs("forge-a", h.cx, true)); await flush(); };
+  await visit();
+  assert.equal(seen["briefs.file"], 1);
+  await visit();
+  assert.equal(seen["briefs.file"], 1);
+  set = { ...set, bytes: 2, modified: "2026-12-02" };
+  await visit();
+  assert.equal(seen["briefs.file"], 2);
+});
+
 // ---- T-38.5: fewer readings, nothing read for a page that is not on screen (rule 3) ----------------------------------
 
 const mission729 = { issueKey: "T-1", host: "a", title: "Un", stage: "develop", crew: [] };

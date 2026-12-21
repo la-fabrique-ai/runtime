@@ -7519,7 +7519,7 @@ export default class Console extends View {
       if ("data" in tickets) { lists.briefTickets = tickets.data.tickets; lists.briefUnread = tickets.data.unread; }
       else lists.briefTickets = undefined; // a failed reading leaves no older list to build the entries on
       cx.notify();
-      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx, again);
+      for (const one of lists.briefSets ?? []) void this.readBriefEntries(host ?? "", one.set, cx);
     });
   }
 
@@ -7544,7 +7544,7 @@ export default class Console extends View {
         if (!("data" in reply)) this.briefEntriesBy.delete(key);
         cx.notify();
       } finally { this.inflight.delete(name); }
-      await this.readBriefEntries(host, set, cx, again);
+      await this.readBriefEntries(host, set, cx);
     });
   }
 
@@ -7554,7 +7554,7 @@ export default class Console extends View {
    * titled by its text as before, a longer one by its names. The mark stays until the call has answered, so two readings
    * of the same set never cross.
    */
-  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">, again = false) {
+  async readBriefEntries(host: string, set: string, cx: Spawner & Pick<Context, "notify">) {
     const key = `${host}\n${set}`, name = `brief-entries:${key}`;
     const lists = this.hostLists.get(host);
     const read = this.briefFiles.get(key);
@@ -7569,10 +7569,10 @@ export default class Console extends View {
         this.briefEntriesBy.set(key, "data" in entries ? { entries: entries.data.entries, gone: entries.data.gone } : { error: entries.error.message });
         main = "data" in entries ? (entries.data.entries.length === 1 ? entries.data.entries[0]!.main : null) : mainDocument(read.files) ?? null;
       } else main = read.files ? mainDocument(read.files) ?? null : null; // the tickets did not read: the set whole
-      if (main) this.readBriefText(host, `${set}/${main}`, cx, again);
+      if (main) this.readBriefText(host, `${set}/${main}`, cx); // a changed folder's texts were dropped: only those are read again
       cx.notify();
     } finally { this.inflight.delete(name); }
-    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx, again);
+    if (this.entriesAgain.delete(name)) await this.readBriefEntries(host, set, cx);
   }
 
   /** The entries' readings asked for again while one was under way. */
