@@ -59,10 +59,6 @@ export async function provisioningMarker(
   return { repo, workspace: workspace === "new" ? "new" : "kept" };
 }
 
-export function containerMode(ctx: Context, name: string): Promise<string> {
-  return configGet(ctx, name, "user.forge.mode");
-}
-
 // Ne lit que des clés de config : aucun `incus exec`, pour rester assez rapide
 // à alimenter une complétion sous TAB ou un menu interactif. Un container à
 // moitié provisionné (marqueur, pas de user.forge.repo) compte aussi : sans

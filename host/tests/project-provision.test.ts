@@ -109,7 +109,7 @@ test("an executor of a two-repository project: both device pairs, both clones as
   assert.ok(fake.files.get(`agent-forge/${name}/usr/local/bin/forge-team`));
 
   const conf = fake.instances.get("agent-forge")!.get(name)!.config;
-  assert.equal(conf["user.forge.mode"], "supervised");
+  assert.equal(conf["user.forge.mode"], undefined);
   assert.equal(conf["user.forge.image_commit"], "IMGSHA");
   assert.equal(conf["user.forge.provisioning"], undefined);
   assert.equal(conf["user.forge.provisioning_workspace"], undefined);

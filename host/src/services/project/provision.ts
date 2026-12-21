@@ -46,8 +46,6 @@ import { ensureRunning } from "../incus/session.ts";
 import { installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 
-const MODE = "supervised";
-
 // Dans un exécuteur : les miroirs de chaque dépôt, en lecture seule, et son clone.
 export const ORIGINS_MOUNT = "/forge/origins";
 export const TEAMS_MOUNT = "/forge/teams";
@@ -336,22 +334,19 @@ async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: 
     execAsAgentArgv(ctx, name, ["node", "-e", TRUST_SCRIPT, CLAUDE_JSON, ...extra, ...trustedDirs(p)]));
 }
 
-// Le lieu : le hook accorde `sudo` dans une VM d'exécuteur seulement (pre-bash.sh).
-// Posé à la création et à chaque converge : une VM d'avant ce marqueur le reçoit sans être recréée.
-async function recordPlace(ctx: Context, name: string): Promise<void> {
-  await mustSucceed("record forge place marker",
-    execAsAgent(ctx, name, "echo vm > /home/aiuser/.claude/forge-place"));
+// Un « mode » de container n'existe plus (T-116) : une instance d'avant en garde la clé Incus et deux fichiers
+// du dossier de l'agent, que plus rien ne lit. Retirés à chaque converge, comme aiuser (jamais en root dans
+// son dossier) ; un retrait qui échoue est un avertissement, l'instance sera reprise au converge suivant.
+async function dropModeMarkers(ctx: Context, name: string): Promise<void> {
+  const key = await configUnset(ctx, name, "user.forge.mode");
+  const files = await execAsAgentArgv(ctx, name, ["rm", "-f", "--", "/home/aiuser/.claude/forge-mode", "/home/aiuser/.claude/forge-place"]);
+  if (key.code !== 0 || files.code !== 0) ctx.err(`WARNING: could not remove the old mode markers of ${name}; the next converge retries (nothing reads them).`);
 }
 
 // `workspace` : le marqueur du workspace a été posé au lancement (exécuteur).
 async function finish(ctx: Context, m: AgentFiles, workspace: boolean, kind: "container" | "vm" = "container"): Promise<void> {
   await refreshClaude(ctx, m.name, m.strict);
   await installPlugins(ctx, m);
-  ctx.out("Recording forge mode marker...");
-  await mustSucceed("record forge mode marker",
-    execAsAgent(ctx, m.name, `echo '${MODE}' > /home/aiuser/.claude/forge-mode`));
-  if (kind === "vm") await recordPlace(ctx, m.name);
-  await mustSucceed("record forge mode", configSet(ctx, m.name, "user.forge.mode", MODE));
   ctx.out(`Stamping the image build this ${kind === "vm" ? "VM" : "container"} came from...`);
   await mustSucceed("stamp image commit", configSet(ctx, m.name, "user.forge.image_commit", await latestImageCommit(ctx, kind)));
   ctx.out("Recording forge metadata...");
@@ -493,7 +488,7 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   const member = agentFiles(p, m);
   // Une connexion arrivée sur l'hôte depuis la création du container.
   await pushAgentState(ctx, m.name, { converge: true });
-  if (vm) await recordPlace(ctx, m.name);
+  await dropModeMarkers(ctx, m.name);
   await trustClones(ctx, repos, m.name);
   // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
   let failure: unknown = null;
@@ -1078,6 +1073,7 @@ export async function convergeControl(ctx: Context, cfg: ForgeConfig, m: Project
   await ensureBriefStore(ctx, p, m.name, "control");
   const member = agentFiles(p, m);
   await pushAgentState(ctx, m.name, { converge: true });
+  await dropModeMarkers(ctx, m.name);
   await trustClones(ctx, p, m.name, ["/workspace"]);
   return installAgentFiles(ctx, member, legacy ? ORCH_SOCKET : "pilot", ["/workspace", ...trustedDirs(p)]);
 }

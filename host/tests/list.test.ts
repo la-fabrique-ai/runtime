@@ -15,10 +15,8 @@ function ctx() {
       { match: "image get-property", stdout: "bbbb2222" },
       { match: "agent-alice-project user.forge.image_commit", stdout: "aaaa1111" },
       { match: "agent-alice-project user.forge.repo", stdout: "alice/project" },
-      { match: "agent-alice-project user.forge.mode", stdout: "autonomous" },
       { match: "agent-acme-super-long-repository-name user.forge.image_commit", stdout: "bbbb2222" },
       { match: "agent-acme-super-long-repository-name user.forge.repo", stdout: "acme/super-long-repository-name" },
-      { match: "agent-acme-super-long-repository-name user.forge.mode", stdout: "supervised" },
       { match: "incus --project agent-forge list", stdout: LIST },
       { match: "git worktree list", stdout: "worktree /workspace\nworktree /workspace/.trees/cli\nworktree /workspace/.trees/docs\nworktree /workspace/.trees/api\n" },
       { match: "ps -u 1001 -o args=", stdout: "/bin/bash /usr/local/bin/forge-agent --forge-task agent-alice-project-cli\n" },
@@ -29,7 +27,7 @@ function ctx() {
 test("a behind container is reported without the two sha", async () => {
   const c = ctx();
   await cmdList(c);
-  assert.match(c.out_lines[1], /^alice\/project\s+autonomous\s+\?\s+Running\s+behind$/);
+  assert.match(c.out_lines[1], /^alice\/project\s+container\s+\?\s+Running\s+behind$/);
 });
 
 test("the two task states are distinguished", async () => {
@@ -43,7 +41,7 @@ test("the two task states are distinguished", async () => {
 test("a stopped container yields no task rows and is not inspected", async () => {
   const c = ctx();
   await cmdList(c);
-  assert.match(c.out_lines[5], /^acme\/super-long-repository-name\s+supervised\s+\?\s+Stopped\s+ok$/);
+  assert.match(c.out_lines[5], /^acme\/super-long-repository-name\s+container\s+\?\s+Stopped\s+ok$/);
   assert.equal(c.out_lines.length, 6);
 });
 
@@ -62,7 +60,7 @@ test("a container with no repo metadata falls back to its name", async () => {
     ],
   });
   await cmdList(c);
-  assert.match(c.out_lines[1], /^agent-orphan\s+-\s+\?\s+Stopped\s+unknown$/);
+  assert.match(c.out_lines[1], /^agent-orphan\s+container\s+\?\s+Stopped\s+unknown$/);
 });
 
 test("every container is compared against agent-base, read once", async () => {
@@ -85,9 +83,9 @@ test("the EGRESS column comes from the effective NIC", async () => {
     ],
   });
   await cmdList(c);
-  assert.match(c.out_lines[1], /^agent-a\s+-\s+strict\s+Stopped/);
-  assert.match(c.out_lines[2], /^agent-b\s+-\s+open\s+Stopped/);
-  assert.match(c.out_lines[3], /^agent-c\s+-\s+\?\s+Stopped/);
+  assert.match(c.out_lines[1], /^agent-a\s+container\s+strict\s+Stopped/);
+  assert.match(c.out_lines[2], /^agent-b\s+container\s+open\s+Stopped/);
+  assert.match(c.out_lines[3], /^agent-c\s+container\s+\?\s+Stopped/);
 });
 
 test("forge list runs no host git", async () => {

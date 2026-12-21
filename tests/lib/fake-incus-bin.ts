@@ -7,11 +7,11 @@ import { FakeIncus } from "./fake-incus.ts";
 const fake = FakeIncus.withRuntime();
 fake.addInstance("agent-forge", "agent-alice-project", {
   status: "Running",
-  config: { "user.forge.repo": "alice/project", "user.forge.mode": "supervised" },
+  config: { "user.forge.repo": "alice/project" },
 });
 fake.addInstance("agent-forge", "agent-acme-widgets", {
   status: "Stopped",
-  config: { "user.forge.repo": "acme/widgets", "user.forge.mode": "supervised" },
+  config: { "user.forge.repo": "acme/widgets" },
 });
 
 const argv = process.argv.slice(2);

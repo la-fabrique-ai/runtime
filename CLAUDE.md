@@ -45,8 +45,8 @@ Les règles de la carte :
   `forge` ne touche jamais l'OS hôte.
 - Containers `supervised` uniquement : pas de PAT, pas de `gh`, pas de clé de
   signature, pas de compte bot. Les modes `autonomous` et `super` sont des
-  non-objectifs de la v2.0. Le concept de mode reste (marqueur
-  `~/.claude/forge-mode`, règles autonomous de `containers/common/pre-bash.sh`).
+  non-objectifs de la v2.0. Un container n'a pas de mode : « mode » ne dit plus que
+  supervisé ou contributeur, pour un projet.
 - Les commits de l'agent portent l'identité git de l'hôte (`user.name` et
   `user.email` du `git config --global` de l'utilisateur forge) et sont non
   signés (`commit.gpgsign=false`). L'utilisateur les re-signe en publiant.
