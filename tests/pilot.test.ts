@@ -1046,3 +1046,53 @@ test("update: a restart out of bypass-permissions says that the new session is i
   await restartPilotForUpdate(plain, fast);
   assert.equal(bypass.out_lines.length, plain.out_lines.length + 1, "one more line, said only when the mode changes");
 }));
+
+// T-62 — what is guaranteed of a line sent around a restart: from the moment it starts until the new session took
+// what was waiting, a line is accepted, kept and typed once; it does not matter that the new session is not yet
+// ready to receive (rule 3).
+test("a line that arrives while the new session is not yet receiving is kept and typed once, after the one that was waiting", withProject(async () => {
+  markPilotInstructionsStale();
+  const sends = (c: ReturnType<typeof fakeContext>) => lines(c).filter((l) => l.includes(" hc send "));
+  const ctx = setup([state("idle"), { match: " hc send --json", stdout: '{"turn":1}' }]);
+  ctx.sleep = async () => {};
+  const inner = ctx.exec;
+  let ran = false;
+  let notReady = 0;
+  let late: unknown;
+  ctx.exec = async (argv, opts) => {
+    const line = argv.join(" ");
+    if (line.includes("-- hc kill ")) assert.equal(await tellPilot(ctx, "[forge] first"), "told");
+    if (line.includes("-- hc run ")) ran = true;
+    // The first line is being typed (the transcript probe of the delivery, never made again after the start): the new
+    // session does not receive yet, and a second line comes now.
+    if (ran && line.includes("--input-type=module-typescript") && late === undefined) {
+      notReady = 1;
+      late = "pending";
+      late = await tellPilot(ctx, "[forge] late");
+    }
+    if (ran && line.includes("-- hc get agent") && notReady > 0) {
+      notReady--;
+      ctx.calls.push(argv);
+      return { code: 0, stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"unknown"}}', stderr: "" };
+    }
+    return inner(argv, opts);
+  };
+  assert.equal(await restartPilotForUpdate(ctx, fast), "restarted");
+  assert.equal(late, "told", "accepted inside the window: the caller does not send it again");
+  assert.equal(sends(ctx).length, 2, "each once");
+  assert.ok(sends(ctx)[0].endsWith("[forge] first") && sends(ctx)[1].endsWith("[forge] late"), sends(ctx).join("\n"));
+  // The window is closed: a line now goes straight to the session.
+  assert.equal(await tellPilot(ctx, "[forge] after"), "told");
+  assert.equal(sends(ctx).length, 3);
+}));
+
+// T-62 — the contract with the console: `status` says `pilotStale` while the marker stands, and only then.
+test("status carries pilotStale while the Pilot's instructions are stale, and not otherwise", withProject(async () => {
+  const { parseConfig } = await import("../host/src/services/config/config.ts");
+  const { readStatus } = await import("../host/src/workstation-api/reads.ts");
+  const project = parseConfig("/c.json", { project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 }, tickets: { base: "~/tickets" } } }).project!;
+  const ctx = setup([state("idle")]);
+  assert.equal("pilotStale" in await readStatus(ctx, project), false);
+  markPilotInstructionsStale();
+  assert.equal((await readStatus(ctx, project)).pilotStale, true);
+}));

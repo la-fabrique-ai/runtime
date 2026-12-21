@@ -30,6 +30,8 @@ export const statusResult = z.looseObject({
   members: z.array(loose),
   problems: z.array(str).nullable(),
   tickets: z.array(loose).nullable(),
+  // Le Pilote tourne avec d'anciennes instructions (le marqueur de converge) : absent sinon, et d'un hôte plus ancien.
+  pilotStale: z.literal(true).optional(),
 });
 
 export const ticketsListResult = z.looseObject({

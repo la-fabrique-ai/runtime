@@ -142,26 +142,45 @@ async function ensureSession(ctx: Context, opts: EnsureOptions): Promise<"starte
   budget?.remaining();
   if (!opts.fresh && await running(ctx, { budget, timeoutMs: 7_000, confirmRunning: opts.confirmRunning })) return "running";
   budget?.remaining();
-  const outcome = await withPilotLock(async () => {
-    if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running" as const;
-    // Le regard est sous le verrou, juste avant de couper : un oui donné sur un regard plus ancien ne coupe pas
-    // un tour que l'humain n'a pas vu ; l'humain n'est interrogé que si le Pilote travaille à cet instant.
-    if (opts.fresh && !opts.cut) {
-      const info = await sessionInfo(sessionCtx, CONTROL, 7_000);
-      if (!pilotSessionAbsent(info.state) && info.state !== "idle" && info.state !== "done") return "working" as const;
-    }
-    // Pendant le départ, une ligne que forge veut taper au Pilote est gardée, puis tapée une fois à la session neuve.
-    setRestarting(true);
-    try {
+  // La fenêtre de relance (le marqueur `restarting`) est ouverte sous le verrou et fermée ici, une fois les lignes
+  // gardées tapées : voir `closeRestartWindow`.
+  let opened = false;
+  let outcome: "running" | "working" | "started" = "running";
+  try {
+    outcome = await withPilotLock(async () => {
+      if (!opts.fresh && await running(ctx, { budget, confirmRunning: opts.confirmRunning })) return "running" as const;
+      // Le regard est sous le verrou, juste avant de couper : un oui donné sur un regard plus ancien ne coupe pas
+      // un tour que l'humain n'a pas vu ; l'humain n'est interrogé que si le Pilote travaille à cet instant.
+      if (opts.fresh && !opts.cut) {
+        const info = await sessionInfo(sessionCtx, CONTROL, 7_000);
+        if (!pilotSessionAbsent(info.state) && info.state !== "idle" && info.state !== "done") return "working" as const;
+      }
+      // Pendant le départ, une ligne que forge veut taper au Pilote est gardée, puis tapée une fois à la session neuve.
+      setRestarting(true);
+      opened = true;
       await startFresh(sessionCtx, !!opts.bypassPermissions);
-    } finally {
-      setRestarting(false);
-    }
-    return "started" as const;
-  }, budget === undefined);
-  // Les lignes gardées pendant un départ qui n'a pas fini (T-31) vont à la session qui vient de démarrer, une fois.
-  if (outcome === "started") await drainQueued(ctx);
+      return "started" as const;
+    }, budget === undefined);
+  } finally {
+    // Les lignes gardées pendant un départ qui n'a pas fini (T-31) vont à la session qui vient de démarrer, une fois.
+    if (opened) await closeRestartWindow(ctx, outcome === "started");
+  }
   return outcome;
+}
+
+// Ce que forge garantit d'une ligne qu'il veut taper au Pilote autour d'un départ (T-62) : la fenêtre s'ouvre
+// quand le départ commence (sous le verrou) et ne se ferme qu'après que la session neuve a reçu les lignes
+// gardées, ou que `drainQueued` y a renoncé (douze regards) ; au plus RESTART_MAX_MS, le marqueur d'un hôte tombé
+// en plein départ ne retenant rien au-delà. Toute ligne qui arrive dans la fenêtre est acceptée (`told`), gardée
+// et tapée une fois ; celle qui arrive avant ou après va droit à la session, avec l'issue que l'appelant lit.
+// Un dernier passage, la fenêtre fermée, prend ce qui a été gardé entre le dernier passage et la fermeture.
+async function closeRestartWindow(ctx: Context, started: boolean): Promise<void> {
+  try {
+    if (started) await drainQueued(ctx);
+  } finally {
+    setRestarting(false);
+  }
+  if (started) await drainQueued(ctx, { tries: 1 });
 }
 
 // Le démarrage d'une session neuve, sous le verrou du Pilote.
@@ -252,23 +271,25 @@ export async function restartPilotForUpdate(
 }
 
 async function restartAtRest(ctx: Context, seen: Awaited<ReturnType<typeof sessionInfo>>): Promise<boolean> {
-  const restarted = await withPilotLock(async () => {
-    // Le marqueur d'abord : une ligne qui arrive à partir de là est gardée. Puis un dernier regard :
-    // une ligne tapée avant lui a mis le Pilote au travail, et le départ n'a pas lieu.
-    setRestarting(true);
-    try {
+  let opened = false;
+  let restarted = false;
+  try {
+    restarted = await withPilotLock(async () => {
+      // Le marqueur d'abord : une ligne qui arrive à partir de là est gardée. Puis un dernier regard :
+      // une ligne tapée avant lui a mis le Pilote au travail, et le départ n'a pas lieu.
+      setRestarting(true);
+      opened = true;
       const again = await sessionInfo(ctx, CONTROL, 7_000);
       if ((again.state !== "idle" && again.state !== "done") || again.pid !== seen.pid || again.address !== seen.address) return false;
       await startFresh(ctx, false);
       return true;
-    } finally {
-      setRestarting(false);
-    }
-  }).catch((e) => {
-    if (e instanceof PilotRefusal || e instanceof NoticeRefused) return false;
-    throw e;
-  });
-  if (restarted) await drainQueued(ctx);
+    }).catch((e) => {
+      if (e instanceof PilotRefusal || e instanceof NoticeRefused) return false;
+      throw e;
+    });
+  } finally {
+    if (opened) await closeRestartWindow(ctx, restarted);
+  }
   return restarted;
 }
 
@@ -283,7 +304,7 @@ async function drainQueued(ctx: Context, opts: { tries?: number; pollMs?: number
     let result: SendResult | "changed" = "not told";
     for (let n = opts.tries ?? DRAIN_TRIES; n > 0 && (result === "not told" || result === "not running"); n--) {
       // Une erreur ne se retente pas : la ligne a pu être tapée, la retaper la doublerait.
-      try { result = await tellPilot(ctx, line); } catch { result = "not told"; n = 0; }
+      try { result = await sendNotice(ctx, line, undefined, undefined, true); } catch { result = "not told"; n = 0; }
       if ((result === "not told" || result === "not running") && n > 1) await (ctx.sleep ? ctx.sleep(opts.pollMs ?? DRAIN_POLL_MS) : new Promise<void>((r) => setTimeout(r, opts.pollMs ?? DRAIN_POLL_MS)));
     }
     if (result === "not told" || result === "not running" || result === "blocked") queueNotice(line);
@@ -303,7 +324,13 @@ function receiverState(state: SessionState) {
 // On a starting retry, keep the original terminal, launcher and Claude conversation.
 export function tellPilot(ctx: Context, notice: string): Promise<SendResult>;
 export function tellPilot(ctx: Context, notice: string, conversation: string | undefined, expiresAt?: number): Promise<SendResult | "changed">;
-export async function tellPilot(ctx: Context, notice: string, conversation?: string, expiresAt?: number): Promise<SendResult | "changed"> {
+export function tellPilot(ctx: Context, notice: string, conversation?: string, expiresAt?: number): Promise<SendResult | "changed"> {
+  return sendNotice(ctx, notice, conversation, expiresAt, false);
+}
+
+// `direct` : la ligne va à la session sans passer par la fenêtre de relance (c'est `drainQueued` qui tape les
+// lignes gardées : les garder encore les ferait tourner sans fin).
+async function sendNotice(ctx: Context, notice: string, conversation: string | undefined, expiresAt: number | undefined, direct: boolean): Promise<SendResult | "changed"> {
   const budget = conversation !== undefined || expiresAt !== undefined ? pilotOperation(ctx, expiresAt) : undefined;
   const sessionCtx = budget?.bounded ?? ctx;
   const lookup = () => sessionInfo(sessionCtx, CONTROL, 7_000);
@@ -349,7 +376,7 @@ export async function tellPilot(ctx: Context, notice: string, conversation?: str
   budget?.remaining(); // A delayed SSH command must expire before taking the lock.
   // Pendant un départ, la ligne est acceptée et gardée pour la session neuve, qui la tape une fois : « told »,
   // pour que l'appelant ne la renvoie pas (elle serait tapée deux fois).
-  if (conversation === undefined && restarting()) {
+  if (!direct && conversation === undefined && restarting()) {
     queueNotice(notice);
     return "told";
   }
