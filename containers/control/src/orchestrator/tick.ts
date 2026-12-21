@@ -2685,6 +2685,8 @@ async function launchQa(
       const lines = ships.filter((id) => changed.has(id));
       mission = { ...heldOf(q), instruction: replacementQaInstruction(q, { handed: handed(scope), files, briefs, finding, ships: lines }), files, briefs, ships: lines };
     } else {
+      // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
+      if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });
       mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding }), files, briefs, ships };
     }
   } catch (e) {

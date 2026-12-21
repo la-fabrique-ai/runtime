@@ -376,8 +376,8 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
       "the resolution keeps what the sub-task did and what the base brought. An added or removed commit is read as a whole.",
     "2. Run the type check, and the tests of the changed files and of the files in common. Do not run the whole suite, do not redo the whole exercise of the ticket, do not read the whole stack.",
     "3. Try the ticket where what arrived touches what it changes, and only there.",
-    "4. The reviews the repository requires (a security reviewer, for example) run again only if a critical file of the repository is among the changed commits or the files in common, and on those commits; " +
-      "otherwise the verdict of the earlier QA stands, and you say so.",
+    "4. The reviews the repository requires (a security reviewer, for example) run again only if a critical file of the repository (its own lists name them; you decide, the program does not) is among the changed commits or the files in common, and on those commits; " +
+      "otherwise the verdict of the earlier QA stands, and you say so. If you cannot tell, the verdict is `full QA`.",
     "Change no file and commit nothing. Write your report in a file outside the clone (mktemp -d). Its first line is exactly one of: " +
       "`Verdict: ok` (the ticket goes back to the human), `Verdict: ko` (a defect: name it and its sub-task, as in any QA), " +
       "`Verdict: full QA` (you doubt, or what arrived changes the substance of the ticket: say why in the next lines). " +
