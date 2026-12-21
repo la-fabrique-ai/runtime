@@ -693,9 +693,10 @@ clone), and the login when the container has none (Codex refreshes it in
 place, so converge never overwrites it). An executor runs Codex with
 `--dangerously-bypass-approvals-and-sandbox`, the Pilot with
 `--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
-Code, the container is the boundary. Codex has no plugins and no sub-agents
-(their descriptions are in `~/.codex/forge-agents`, for the agent to follow
-itself). This is experimental.
+Code, the container is the boundary. Codex has no plugins; the reference kit's
+sub-agents are Codex roles in `~/.codex/agents/<name>.toml`. Codex cannot take
+`apply_patch` away from a role, so a sub-agent's "no writing" is not held under
+Codex (its text says it). This is experimental.
 
 OpenCode needs no login: without one, it runs only its free models
 (`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them
@@ -724,7 +725,8 @@ OpenCode's `build` agent. Converge gives each container OpenCode's files: the
 instructions as `~/.config/opencode/AGENTS.md`, its settings in
 `~/.config/opencode/opencode.json` (no update check, no session sharing, the
 chrome-devtools MCP server) and the reference kit's sub-agents as OpenCode
-sub-agents in `~/.config/opencode/agents`; OpenCode reads the skills from
+sub-agents in `~/.config/opencode/agents`, their shell and write bounds set as
+OpenCode permissions; OpenCode reads the skills from
 `~/.claude/skills` itself. The Pilot's chat reads its conversation in
 OpenCode's database (`~/.local/share/opencode/opencode.db`). On strict
 executors, a mission set to OpenCode is refused until the allowlist reaches

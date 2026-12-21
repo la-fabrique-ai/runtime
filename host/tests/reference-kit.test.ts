@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
+import { parseAgentSource, renderAgent } from "../src/services/project/kit-agents.ts";
 import { installReferenceKit, KIT_MANIFEST, referenceDir, referenceKit } from "../src/services/project/reference-kit.ts";
 
 const realRoot = process.env.FORGE_REPO_DIR;
@@ -17,7 +18,7 @@ afterEach(() => {
 const FILES: Record<string, string> = {
   "skills/tdd/SKILL.md": "tdd text",
   "skills/diagnose/SKILL.md": "diagnose text",
-  "agents/scout.md": "scout text",
+  "agents/scout.md": '---\nname: scout\ndescription: "Explores."\nsize: small\nshell: true\nwrite: false\nrequired: none\n---\nscout text\n',
 };
 
 function kitRoot(): string {
@@ -69,7 +70,10 @@ test("an unchanged kit is left alone", async () => {
   const root = kitRoot();
   try {
     const hash = createHash("sha256");
-    for (const rel of Object.keys(FILES).sort()) hash.update(`${rel}\0${FILES[rel]}\0`);
+    for (const rel of Object.keys(FILES).sort()) {
+      const text = rel.startsWith("agents/") ? renderAgent("claude", parseAgentSource(rel, FILES[rel]))! : FILES[rel];
+      hash.update(`${rel}\0${text}\0`);
+    }
     const rules: ExecRule[] = [{ match: `head -c 1048577 -- ${KIT_MANIFEST}`, stdout: `${hash.digest("hex")}\n` }];
     const c = fakeContext({ rules });
     assert.equal(await installReferenceKit(c, DEV), false);
