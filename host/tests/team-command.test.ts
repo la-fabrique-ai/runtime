@@ -105,6 +105,8 @@ test("converge updates an executor that runs and only waits for its pause", asyn
   assert.ok(ctx.calls.some((c) => c.includes("agent-executor-1") && c.includes("exec")), "the draining executor converges");
 });
 
+// The look at the human's last message in the Pilot's session (T-62): nobody spoke.
+const NOBODY_SPOKE: ExecRule = { match: "human: t.messages", stdout: '{"current":true,"human":null}' };
 const LIVE_IDLE: ExecRule = { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' };
 // systemctl is-active sort en 3 pour un service en échec, et en écrit l'état.
 const ORCH_FAILED: ExecRule = { match: "systemctl is-active forge-orchestrator", code: 3, stdout: "failed\n" };
@@ -399,7 +401,7 @@ test("converge: a Pilot whose instructions changed restarts at rest, is never cu
   assert.equal(pilotInstructionsStale(), true);
   assert.equal(startsOf(mid).length, 0, "a turn in progress is never cut");
   // At rest: the same converge starts it on a new session; nothing stale is left.
-  const idle = project(fake, [LIVE_IDLE]).ctx;
+  const idle = project(fake, [NOBODY_SPOKE, LIVE_IDLE]).ctx;
   assert.equal(await cmdTeam(idle, ["converge"], { hostMemory: 2 ** 40 }), 0);
   assert.equal(pilotInstructionsStale(), false);
   assert.equal(startsOf(idle).length, 1);

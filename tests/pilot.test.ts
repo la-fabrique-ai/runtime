@@ -7,7 +7,7 @@ import { FakeIncus } from "./lib/fake-incus.ts";
 import { randomUUID } from "node:crypto";
 import { createContext } from "../shared/src/system/context.ts";
 import { apiDataDir } from "../host/src/services/config/paths.ts";
-import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot } from "../host/src/services/sessions/pilot.ts";
+import { ensurePilot, markPilotInstructionsStale, pilotInstructionsStale, PILOT_INSTRUCTION, restartPilotForUpdate, tellPilot, EXCHANGE_IDLE_MS } from "../host/src/services/sessions/pilot.ts";
 import { queueNotice, setRestarting } from "../host/src/services/sessions/pilot-queue.ts";
 import { NoticeRefused } from "../host/src/services/sessions/hc-session.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -73,6 +73,8 @@ function setup(rules: ExecRule[]) {
   const ctx = fakeContext({ incus: fake, rules: [
     ...rules,
     { match: "forge-team ticket ", stdout: '{"preparation":null}' },
+    // The exchange look (T-62): by default no human spoke in the session.
+    { match: "human: t.messages", stdout: JSON.stringify({ current: true, human: null }) },
     { match: "--input-type=module-typescript", stdout: JSON.stringify("00000000-0000-4000-8000-000000000001") },
   ] });
   const inner = ctx.exec;
@@ -984,4 +986,58 @@ test("a line forge just typed delays the restart: the tool's idle state lags beh
   await tellPilot(ctx, "[forge] hello");
   assert.equal(await restartPilotForUpdate(ctx, fast), "kept", "the line was typed less than a minute ago");
   assert.deepEqual(runs(ctx), []);
+}));
+
+// T-62 — a Pilot at rest in the middle of an exchange is not restarted; the rule is the human's last message.
+const spoke = (agoMs: number): ExecRule => ({ match: "human: t.messages", stdout: JSON.stringify({ current: true, human: new Date(Date.now() - agoMs).toISOString() }) });
+
+test("update: a Pilot at rest that the human spoke to a moment ago keeps its session, says so, and stays stale", withProject(async () => {
+  markPilotInstructionsStale();
+  const talking = setup([state("idle"), spoke(60_000)]);
+  assert.equal(await restartPilotForUpdate(talking, fast), "talking");
+  assert.deepEqual(runs(talking), []);
+  assert.ok(!lines(talking).some((l) => l.includes("-- hc kill ")), "no kill");
+  assert.ok(pilotInstructionsStale(), "the wait stays readable");
+
+  // A conversation the human left long ago does not hold the update.
+  const old = setup([state("idle"), spoke(EXCHANGE_IDLE_MS + 60_000)]);
+  assert.equal(await restartPilotForUpdate(old, fast), "restarted");
+
+  // A transcript that cannot be read is a doubt, and a doubt keeps the session.
+  markPilotInstructionsStale();
+  const unreadable = setup([state("idle"), { match: "human: t.messages", code: 1 }]);
+  assert.equal(await restartPilotForUpdate(unreadable, fast), "talking");
+  assert.deepEqual(runs(unreadable), []);
+}));
+
+test("update: a convergence that changed nothing looks once, does not wait, and announces nothing it does not do", withProject(async () => {
+  markPilotInstructionsStale();
+  const working = setup([state("working")]);
+  const slept: number[] = [];
+  working.sleep = async (ms) => { slept.push(ms); };
+  assert.equal(await restartPilotForUpdate(working, { waitMs: 100, pollMs: 1, changed: false }), "kept");
+  assert.deepEqual(slept, [], "one look, no wait");
+  assert.deepEqual(working.out_lines, [], "no restart announced");
+  assert.ok(pilotInstructionsStale());
+
+  const talking = setup([state("idle"), spoke(1000)]);
+  assert.equal(await restartPilotForUpdate(talking, { ...fast, changed: false }), "talking");
+  assert.deepEqual(talking.out_lines, []);
+
+  // At rest, the retry brings the Pilot up to date, and says so as it does.
+  const rest = setup([state("idle")]);
+  assert.equal(await restartPilotForUpdate(rest, { ...fast, changed: false }), "restarted");
+  assert.ok(rest.out_lines.some((l) => l.includes("will restart")), rest.out_lines.join("\n"));
+}));
+
+test("update: a restart out of bypass-permissions says that the new session is in automatic mode", withProject(async () => {
+  markPilotInstructionsStale();
+  const bypass = setup([{ match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent","--permission-mode","bypassPermissions"],"state":"live","address":"t7","pid":21,"status":{"state":"idle"}}' }]);
+  assert.equal(await restartPilotForUpdate(bypass, fast), "restarted");
+  assert.ok(bypass.out_lines.some((l) => l.includes("bypass-permissions") && l.includes("automatic")), bypass.out_lines.join("\n"));
+  assert.ok(runs(bypass)[0].includes("--permission-mode auto"), runs(bypass)[0]);
+  markPilotInstructionsStale();
+  const plain = setup([state("idle")]);
+  await restartPilotForUpdate(plain, fast);
+  assert.ok(!plain.out_lines.some((l) => l.includes("bypass")), "said only when it changes something");
 }));

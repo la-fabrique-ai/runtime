@@ -136,17 +136,19 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
 }
 
 // La session du Pilote : lancée si elle ne tourne pas ; si ses consignes ont changé, elle repart sur une
-// session neuve (T-31), après la fin d'un tour en cours, sans question. Un tour qui dure au-delà d'un délai
-// court n'est pas coupé : le Pilote garde ses anciennes consignes, la station le lit dans
+// session neuve (T-31), après la fin d'un tour en cours, sans question, sauf au milieu d'un échange avec l'humain
+// (T-62). Toute convergence tente la reprise tant que le marqueur reste, mais seule celle qui change les consignes
+// attend ; les autres regardent une fois. Un tour qui dure au-delà d'un délai court n'est pas coupé : le Pilote garde ses anciennes consignes, la station le lit dans
 // `forge team status --json` (pilotStale) et laisse le geste à l'humain (`forge pilot --fresh`).
 // Une session qui ne démarre pas est un avertissement : le reste du projet tourne.
 async function pilotSession(ctx: Context, instructionsChanged: boolean): Promise<void> {
   try {
     if (instructionsChanged) markPilotInstructionsStale();
-    const outcome = await restartPilotForUpdate(ctx);
+    const outcome = await restartPilotForUpdate(ctx, { changed: instructionsChanged });
     if (outcome === "started") ctx.out(`Started the Pilot's session in ${CONTROL}.`);
     else if (outcome === "restarted") ctx.out("The Pilot restarted on a new session: it reads its new instructions.");
     else if (outcome === "gone") ctx.out("The Pilot's session is not running: the next one reads the new instructions.");
+    else if (outcome === "talking") ctx.out("The Pilot did not restart: you spoke with it a short while ago, and a restart would cut that exchange. It keeps its old instructions until you give it a new session (forge pilot --fresh).");
     else if (outcome === "kept") ctx.out("The Pilot did not restart: it was still working. It keeps its old instructions until you give it a new session (forge pilot --fresh).");
   } catch (e) {
     if (!(e instanceof ForgeError)) throw e;

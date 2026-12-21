@@ -29,7 +29,11 @@ install did not finish is refused, with the command that resumes it.
 When what the Pilot receives changed (its prompt, its skills, its settings), the update starts it on a
 new session, so that it reads the new instructions: it says before, "The Pilot will restart: its
 instructions changed", and after, with the result. It asks nothing, and an update that changes nothing the
-Pilot reads does not touch it. It never cuts a turn: if the Pilot is answering or handling a message at that
+Pilot reads does not touch it. It never cuts an exchange either: a Pilot at rest that you spoke to in the last 30 minutes (or whose conversation cannot be read) is
+kept on its old instructions, with the same notice and the same gesture, because a decision you gave orally and the Pilot has not yet
+written down would be lost. Any later convergence (`forge team up`, `start`, `init`, `connect studio`) tries again while the Pilot is
+stale, but only the one that changed the instructions waits; the others look once and say nothing unless the restart happens. The new
+session is always in automatic mode: if the old one ran with `--bypass-permissions`, the update says so. It never cuts a turn: if the Pilot is answering or handling a message at that
 moment, the update waits for the end of the turn, a short and bounded time (two minutes); past that, it
 leaves the session as it is, says so, and the final block lists `forge pilot --fresh`, the human's
 gesture (also the console's **Relancer le Pilote**), which gives it a new session. Until then
