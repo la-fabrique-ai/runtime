@@ -2287,7 +2287,10 @@ async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: T
     // Sa première ligne fait foi, de la note comme de ceux déjà écrits (une note à plusieurs lignes,
     // comme le détail d'un git, ne se comparait jamais telle quelle) ; la sous-tâche en est aussi.
     const first = note.split("\n", 1)[0];
-    if (comments.some((c) => c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
+    // T-118 : une note d'avant le dernier verdict ne tient pas lieu de celle d'un replacement d'après (la QA de replacement lit la pile d'avant
+    // dans la note de chaque branche replacée depuis son verdict) : seules celles d'après le verdict comptent.
+    const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+    if (comments.some((c, k) => k > verdict && c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
     await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
     return true;
   } catch (e) {

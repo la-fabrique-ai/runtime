@@ -350,8 +350,8 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
   const parts = { title: ticket.title, stack: q.subtasks.map((s) => `${s.id}: ${firstLine(s.text)}`).join("\n") };
   const all = extra.handed.flatMap((h) => [
     `${h.branch}: ${h.identical} of ${h.after} commits replayed identically by the program (same lines, spaces included), ${h.changed.length} changed${h.cut ? " (the list is cut: read the rest with git)" : ""}.`,
-    ...h.changed.map((c) => `- ${c.change} ${short(c.old)} -> ${short(c.new)} ${JSON.stringify(c.subject)}: ${c.files.join(", ")}`),
-    `  Files in common with what arrived on the base: ${h.shared.length === 0 ? "none" : h.shared.join(", ")}`,
+    ...h.changed.map((c) => `- ${c.change} ${short(c.old)} -> ${short(c.new)} ${JSON.stringify(c.subject)}: ${c.files.map((f) => JSON.stringify(f)).join(", ")}`),
+    `  Files in common with what arrived on the base: ${h.shared.length === 0 ? "none" : h.shared.map((f) => JSON.stringify(f)).join(", ")}`,
   ]);
   // La liste est bornée en octets : ce qui ne tient pas dans MAX_BYTES se relit avec git, jamais une mission refusée par l'hôte.
   let list: string[] = [];

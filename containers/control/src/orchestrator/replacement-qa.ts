@@ -75,6 +75,12 @@ export async function scopeOf(input: ScopeInput): Promise<Scope> {
     }
     if (!firsts.has(sub)) firsts.set(sub, { oldBase: m[1]!, oldTip: m[2]! });
   }
+  // La pile d'avant du sommet doit être celle que la dernière QA a relue : l'hôte a vérifié le commit de son verdict. Sans lui,
+  // ou si le sommet d'avant est un autre commit, rien ne prouve que « l'avant » est ce qui a été testé.
+  const tested = new RegExp(`^Commit: (${SHA})\\.$`, "m").exec(comments[at]!.text)?.[1];
+  if (tested === undefined) return full("the last passed QA does not name the commit it covered");
+  const top = input.stack.at(-1)!;
+  if (firsts.get(top.subtask)?.oldTip !== tested) return full("the stack before the replacement is not the one the last QA covered");
   const branches: Extract<Scope, { kind: "replacement" }>["branches"] = [];
   for (const s of input.stack) {
     const before = firsts.get(s.subtask);
@@ -130,8 +136,8 @@ export type Handed = { branch: string; identical: number; after: number; changed
 export function handed(scope: Extract<Scope, { kind: "replacement" }>): Handed {
   return scope.branches.map((b) => ({
     branch: b.branch, identical: b.comparison.identical, after: b.comparison.after,
-    changed: b.comparison.changed.slice(0, LIST_MAX).map((c) => ({ ...c, subject: oneLine(c.subject), files: c.files.slice(0, FILES_MAX) })),
-    shared: b.comparison.shared.slice(0, FILES_MAX),
+    changed: b.comparison.changed.slice(0, LIST_MAX).map((c) => ({ ...c, subject: oneLine(c.subject), files: c.files.slice(0, FILES_MAX).map(oneLine) })),
+    shared: b.comparison.shared.slice(0, FILES_MAX).map(oneLine),
     cut: b.comparison.changed.length > LIST_MAX || b.comparison.shared.length > FILES_MAX,
   }));
 }
