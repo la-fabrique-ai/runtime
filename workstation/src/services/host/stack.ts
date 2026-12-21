@@ -28,9 +28,6 @@ export type TicketStack = {
   // The last commit the human previewed in this repository (null: none), and whether this repository has a launch
   // list (an older host answers one for the project). A host older than the preview answers neither: none, and no list.
   previewed: string | null; launch: boolean;
-  // #380: the proofs left for the human (`V<n>: text`) and the checks the human waived (`V<n> [who] text`);
-  // [] from a host that does not say.
-  proofsLeft: string[]; dispensed: string[];
   // T-56: how many commits the base of the first branch has gained since the QA tested it (null: the host does not say), and
   // the "nothing to do" reasons noted since that QA (a commit and the agent's words, as data). [] from a host that does not say.
   behind: number | null; nothingToDo: { tip: string; reason: string }[];
@@ -63,7 +60,6 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (typeof launch !== "boolean") return bad();
   const id = raw.id;
   // Absent from an older host: none. Only shown, never a reason to refuse the ticket.
-  const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
   // Absent from an older host: no proposal. Never a reason to refuse the ticket: the pull requests get the mechanical text.
   const proposals = !Array.isArray(raw.prProposals) ? [] : raw.prProposals.flatMap((p: unknown) =>
     isObj(p) && isStr(p.subtask) && SUBTASK_ID.test(p.subtask) && p.subtask.startsWith(`${id}.`) && isStr(p.title) && isStr(p.body)
@@ -112,7 +108,6 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
-    proofsLeft: lines(raw.proofsLeft), dispensed: lines(raw.dispensed),
     behind: mine.behind,
     nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),
   };

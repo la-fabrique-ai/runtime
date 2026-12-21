@@ -23,8 +23,6 @@ export type TicketLine = {
   heldReason?: HeldReason | null;
   // How many fixes of a human review are deposited and not yet created (T-26); absent from an older host.
   pendingFixes?: number; pendingWait?: string | null;
-  // The proofs the ticket still leaves to the human, counted by the orchestrator (#380); absent from an older host.
-  proofsLeft?: number;
   // How many reviews were refused and neither redeposited nor discarded (T-45); absent from an older host.
   refusedFixes?: number;
   // A value this forge does not know (a newer host) is kept and shown as it is (lot 4).
@@ -224,7 +222,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.sprint === undefined || t.sprint === null || (isObj(t.sprint) && str(t.sprint.name) && str(t.sprint.state))) &&
   (t.rank === undefined || strOrNull(t.rank)) && (t.briefs === undefined || list(t.briefs, str)) &&
   (t.working === undefined || (Array.isArray(t.working) && t.working.every(working))) &&
-  (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) && (t.proofsLeft === undefined || int(t.proofsLeft)) &&
+  (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
   (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot)) &&
   (t.paused === undefined || list(t.paused, pausedLine));
@@ -321,10 +319,8 @@ export function waitsFor(t: TicketLine): string | null {
   // A value of a newer host: shown as it is, never dropped.
   if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;
   if (t.waiting > 0) return `waits for ${t.waiting} ${t.waiting === 1 ? "answer" : "answers"}`;
-  // The proofs left for the human are told in review and in PR review alike: they stay until the Pilot notes them.
-  const proofs = typeof t.proofsLeft === "number" && t.proofsLeft > 0 ? `, ${t.proofsLeft} ${t.proofsLeft === 1 ? "proof" : "proofs"} left for you` : "";
-  if (t.status === "human-review") return `waits for your review${proofs}`;
-  if (t.status === "pr-review") return `waits for the merge${proofs}`;
+  if (t.status === "human-review") return "waits for your review";
+  if (t.status === "pr-review") return "waits for the merge";
   return null;
 }
 

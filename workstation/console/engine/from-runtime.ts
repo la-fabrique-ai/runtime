@@ -61,7 +61,7 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "proofsLeft" | "paused">>, opened = false): IssueSummary {
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
   const waits = waitsOf(line);
   // The title is cleaned here, where it enters the screen data: the screen is installed as one file and imports nothing of the repo.
   return { key: line.id, title: stripHidden(line.title), status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
@@ -71,7 +71,6 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.pilot ? { pilot: { state: line.pilot.state, on: line.pilot.on, since: line.pilot.since } } : {}),
     ...(line.sprint ? { sprint: { name: line.sprint.name, state: line.sprint.state } } : {}), ...(line.rank ? { rank: line.rank } : {}),
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
-    ...(typeof line.proofsLeft === "number" && line.proofsLeft > 0 ? { proofsLeft: line.proofsLeft } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
     ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };

@@ -1154,8 +1154,8 @@ export function blockersOf(t: { host?: string; phase?: string; retained?: boolea
   });
 }
 
-export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; proofsLeft?: number; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
-  if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}${t.proofsLeft ? ` · ${t.proofsLeft} ${t.proofsLeft === 1 ? "preuve" : "preuves"} pour toi` : ""}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
+export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
+  if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
   const work = t.working?.[0];
   if (work) {

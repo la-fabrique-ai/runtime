@@ -716,8 +716,8 @@ test("what a ticket waits for is forge's own word: held first, then `awaits`; an
   assert.equal(waitsOf({ status: "in-dev", waiting: 0 }), undefined);
   const waiting = issueOf({ id: "T-1", title: "Un", status: "in-dev", waiting: 1, awaits: "answer", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.deepEqual([waiting.waits, waiting.waitingSince], ["answer", "2026-12-01T09:00:00.000Z"]);
-  assert.equal(issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 2 } as any).proofsLeft, 2);
-  assert.equal(issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 0 } as any).proofsLeft, undefined);
+  // A host from before still says `proofsLeft`: it is read without a trace (T-115).
+  assert.equal("proofsLeft" in issueOf({ id: "T-6", title: "Six", status: "human-review", proofsLeft: 2 } as any), false);
   const quiet = issueOf({ id: "T-2", title: "Deux", status: "in-dev", waitingSince: "2026-12-01T09:00:00.000Z" } as any);
   assert.equal("waits" in quiet || "waitingSince" in quiet, false);
   // The sprint and the rank pass to the screen as forge says them; outside a sprint, neither is set.
