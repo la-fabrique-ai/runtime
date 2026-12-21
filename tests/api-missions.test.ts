@@ -1672,6 +1672,19 @@ test("replace: a branch already on its base is current, the verb is journaled; a
   assert.deepEqual(await call(CONTROL, { op: "replace", ...REPLACE, repository: "nope" }), { ok: false, error: "repository nope is not declared in the project" });
 });
 
+// T-118 : le verbe `compare` est du contrôle seul, en lecture ; sans fiche de base, la liste est inconnue (la QA entière).
+test("compare: a verb of the control only, with exact fields and commit ids; a branch with no record gives an unknown list", async () => {
+  const COMPARE = { repository: "web", branch: "agent/T-1.2", oldBase: SHA, oldTip: SHA };
+  setup([{ match: "rev-parse", stdout: `${SHA}\n` }]);
+  assert.deepEqual(await call(E1, { op: "compare", ...COMPARE }), { ok: false, error: "compare is not a verb of the executor container" });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, extra: 1 }), { ok: false, error: 'compare: unknown field: "extra"' });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, oldTip: "--output=x" }), { ok: false, error: "compare: oldBase and oldTip must be commit ids" });
+  assert.deepEqual(await call(CONTROL, { op: "compare", ...COMPARE, branch: "main" }), { ok: false, error: "compare: branch must be agent/<sub-task>" });
+  const r = await call(CONTROL, { op: "compare", ...COMPARE }) as { ok: boolean; comparison: { kind: string } };
+  assert.equal(r.ok, true);
+  assert.equal(r.comparison.kind, "unknown");
+});
+
 // T-65 : le geste `replace` appelle `refuseReplace` (les tests de la fonction ne le prouvent pas) ; un refus ne touche à rien.
 test("replace: a base that is not the noted one, and a branch an executor holds, are refused by the verb itself, with no git call", async () => {
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "origin/main", executor: E1 });

@@ -26,7 +26,8 @@ import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.
 import { inTurn } from "./channel.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
-import { devInstruction, missionFiles, qaInstruction, rebaseInstruction, recheckInstruction } from "./instruction.ts";
+import { devInstruction, missionFiles, qaInstruction, rebaseInstruction, recheckInstruction, replacementQaInstruction } from "./instruction.ts";
+import { beforeLine, changedSubtasks, fullQaText, handed, parseReplacementVerdict, replacementOpen, scopeOf, startedChanged, startedText as replacementStartedText, fullQaAfter } from "./replacement-qa.ts";
 import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite, reviewOf, REPORT_AUTHOR, toShip, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
@@ -1721,10 +1722,33 @@ async function onQaDone(
   if (ticket.status !== "qa" || ev.qa === null) return;
   const qa = ev.qa;
   const text = ev.report ?? `QA verdict: ${qa.verdict} (no report).`;
+  // T-118 : une QA de replacement rend son verdict en première ligne, que le programme lit. « QA entière », une ligne
+  // illisible ou absente, ou un verdict qui contredit le rapport : aucun verdict ne compte, la QA entière repart.
+  const before = (await tickets.listComments({ ticket: ev.ticket })).comments;
+  if (before.some((c) => c.author === VERDICT_AUTHOR && c.text.split("\n", 1)[0] === fullQaAfter(Number(ev.id)))) {
+    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+    const holder = (await host.status()).find((e) => e.name === ev.executor);
+    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+    return;
+  }
+  const lighter = replacementOpen(before);
+  if (lighter) {
+    const v = parseReplacementVerdict(ev.report);
+    if (v === null || v.verdict === "full" || v.verdict !== qa.verdict) {
+      const why = v === null ? "its verdict line is absent or unreadable" : v.verdict === "full" ? "it asked for the full QA" : "its verdict line and its report disagree";
+      await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(Number(ev.id), `The QA of the replacement did not settle: ${why}; the full QA runs.`, v?.reason ?? "") });
+      await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+      const holder = (await host.status()).find((e) => e.name === ev.executor);
+      if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+      return;
+    }
+  }
   // Une QA réussie sans texte pour une sous-tâche à livrer est refusée (T-49) : l'hôte a
   // vérifié leur forme, lui seul ne connaît pas la pile. Aucun verdict ne compte, le ticket
   // reste en `qa` et la QA repasse ; la note dit ce qui manque.
-  const pile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
+  const fullPile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
+  // Une QA de replacement refait le texte des seules branches dont un commit a changé ; les autres gardent celui de la dernière QA entière.
+  const pile = lighter ? fullPile.filter((id) => startedChanged(before).includes(id)) : fullPile;
   const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
   if (missing.length > 0) {
     const what = `the pull request text of ${missing.join(", ")}`;
@@ -2146,7 +2170,9 @@ async function replaceFrom(
       return "closed";
     }
     if (out.kind === "needs-agent") {
-      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.`);
+      // La pile d'avant, lue par l'hôte avant que l'agent n'y touche : la QA qui suit la compare à celle d'après (T-118).
+      const before = out.oldBase !== undefined && out.oldTip !== undefined ? `\n${beforeLine({ oldBase: out.oldBase, oldTip: out.oldTip })}` : "";
+      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.${before}`);
       return "agent";
     }
     if (out.kind === "current") {
@@ -2158,7 +2184,8 @@ async function replaceFrom(
     }
     if (out.kind === "replaced") {
       await noteOnce(tickets, q, i, report,
-        `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.`);
+        `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.` +
+        (out.oldBase === undefined ? "" : `\n${beforeLine({ oldBase: out.oldBase, oldTip: out.oldTip })}`));
       report.replaced.push(b.branch);
     }
   }
@@ -2645,7 +2672,21 @@ async function launchQa(
     const ships = toShip(subtasks, mergedOf(comments));
     // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.
     const finding = findingOf(comments);
-    mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding }), files, briefs, ships };
+    // T-118 : après un replacement d'un ticket dont la QA était réussie, la QA est à la mesure de ce qui a bougé ; à tout doute, entière.
+    const scope = await scopeOf({
+      comments, runs: await tickets.listRuns({ ticket: q.ticket.id }),
+      stack: q.stack.map((b, i) => ({ subtask: q.subtasks[i]!.id, branch: b.branch })),
+      compare: (branch, before) => host.compare(q.stack.find((b) => b.branch === branch)!, before),
+    });
+    if (scope.kind === "replacement") {
+      const changed = new Set(changedSubtasks(scope));
+      const started = replacementOpen(comments) ? null : replacementStartedText(q.ticket.id, scope);
+      if (started !== null) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: started });
+      const lines = ships.filter((id) => changed.has(id));
+      mission = { ...heldOf(q), instruction: replacementQaInstruction(q, { handed: handed(scope), files, briefs, finding, ships: lines }), files, briefs, ships: lines };
+    } else {
+      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding }), files, briefs, ships };
+    }
   } catch (e) {
     if (!local(e)) throw e;
     say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
