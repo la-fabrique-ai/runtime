@@ -28,6 +28,7 @@ A change to a critical file is said in the report and needs a human review.
   `~/.codex/agents/<name>.toml`. Adding a sub-agent is writing one source. A small sub-agent's file carries a
   `# forge:small-model` line: `forge-agent` writes the profile's small model after it at each session start
   (`--forge-small-model`; `haiku` under Claude Code without a setting, none under OpenCode and Codex).
+  A sub-agent the repository defines (`.claude/agents/`) is not part of the kit and is not translated: the notes forge adds for Codex and OpenCode (`agent-files.ts`) tell the QA to run it in the tool's general sub-agent and to say how the review ran.
 - `settings.json`, `claude.json`, `opencode-status.js`: the tools' settings.
 - `pre-bash.sh`: the hook of the sessions on the developer's machine and on the contributor's dev
   VM (`.claude/settings.json` applies it). It does not apply inside a Runtime container or VM: the

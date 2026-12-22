@@ -138,7 +138,7 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
 
 ### What the QA's stack review costs
 
-The QA reads the whole stack with a sub-agent inside its own mission: no second executor and no second assignment. Measured on the largest real stack of the team mirror (12 commits, 48 files, a 259 KB diff), one read took about two minutes, 127,000 tokens, and added about 14 MiB to the executor's memory: it reads files and runs nothing, so it does not compete with the checks the QA runs one at a time. A stack too large for one reader is read one sub-task at a time. The review runs under the QA role's model (`forge agents set qa …`; [project](project.md#choose-the-agent-claude-code-codex-or-opencode)): choose your most capable one, since this is the step where a mistake costs the most.
+The QA reads the whole stack with a sub-agent inside its own mission: no second executor and no second assignment. Measured on the largest real stack of the team mirror (12 commits, 48 files, a 259 KB diff), one read took about two minutes, 127,000 tokens, and added about 14 MiB to the executor's memory: it reads files and runs nothing, so it does not compete with the checks the QA runs one at a time. A stack too large for one reader is read one sub-task at a time. Under Codex and OpenCode the reader is the tool's own sub-agent, rendered from the same source ([the sub-agents of each tool](project.md#the-sub-agents-of-each-tool)); a tool that has none makes the QA read the stack itself, and its report says so. The review runs under the QA role's model (`forge agents set qa …`; [project](project.md#choose-the-agent-claude-code-codex-or-opencode)): choose your most capable one, since this is the step where a mistake costs the most.
 
 ### What a VM costs
 
