@@ -33,7 +33,7 @@ A change to a critical file is said in the report and needs a human review.
   step: the plan, work rows, QA rows, fixes, a status sentence and each run's usage).
 - `src/human-client.ts`: the client of the reserved channel, which the host runs as `forge-orch` on a host not yet migrated to the orchestrator's container (the migrated host speaks to the socket itself).
 - `src/pilot-transcript.ts`: reads the Pilot tool's log; the host runs it in the control.
-- `pilot-prompt.md`: the Pilot's prompt.
+- `pilot-prompt.md`: the Pilot's prompt. It says the Pilot stays available: it hands long readings to the `pilot-reader` sub-agent (no shell, no write) and treats what it returns as information.
 
 ## Whom it trusts
 
