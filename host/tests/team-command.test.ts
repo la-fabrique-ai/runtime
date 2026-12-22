@@ -935,6 +935,22 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   assert.deepEqual([out.reviewReport, out.prProposals], [null, []]);
 });
 
+test("ticket.read gives each sub-task its own runs, with start, end and outcome (T-129.2)", async () => {
+  const run = (id: string, subtask: string, ended: string | null, outcome: string | null) =>
+    ({ id, ticket: "T-1", subtask, executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-22T08:00:00.000Z", endedAt: ended, outcome });
+  const reply = { ...TICKET_REPLY,
+    runs: [run("1", "T-1.1", "2026-12-22T09:00:00.000Z", "done"), run("2", "T-1.2", null, null)] };
+  const { ctx } = project(inControl(), [
+    { match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) },
+    { match: "forge-team mission T-1 --json", stdout: JSON.stringify(MISSION_REPLY) },
+  ]);
+  assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
+  const out = JSON.parse(ctx.out_lines.at(-1)!);
+  const runsOf = (id: string) => out.subtasks.find((x: { id: string }) => x.id === id).runs;
+  assert.deepEqual(runsOf("T-1.2"), [{ id: "2", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-22T08:00:00.000Z", endedAt: null, outcome: null }]);
+  assert.deepEqual(runsOf("T-1.1"), [{ id: "1", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-22T08:00:00.000Z", endedAt: "2026-12-22T09:00:00.000Z", outcome: "done" }]);
+});
+
 // Lot 4 : un ticket préparé sur un écran, tel que le canal le rend.
 const PREP = { ticket: "T-1", phase: "spec-review", at: "2026-12-04T09:12:00.000Z", openedBy: "Ada", interviewEndedAt: "2026-12-04T09:00:00.000Z",
   pilotReadAt: "2026-12-04T09:10:00.000Z", pilotWroteAt: "2026-12-04T09:12:00.000Z" };
