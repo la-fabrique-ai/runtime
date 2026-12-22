@@ -10,7 +10,7 @@
 // `assign`, `release` et `done` passent un à la fois (`exclusive()`), et l'id
 // d'un `done` se prend en l'écrivant au journal, dans cette file : un
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
-import { isSha, replayBranch } from "../services/git/replay.ts";
+import { changesInBase, isSha, replayBranch } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
 import { compareStacks } from "../services/git/stack-comparison.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
@@ -74,7 +74,15 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   hostMemory?: number;
   // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
   tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string> };
-export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
+// `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
+// sans lire la phrase. `base-not-merged` : le replacement est refusé parce que la branche du dessous n'est pas encore
+// prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
+export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string; code?: string };
+export const BASE_NOT_MERGED = "base-not-merged";
+export class CodedRefusal extends ForgeError {
+  code: string;
+  constructor(message: string, code: string) { super(message); this.code = code; }
+}
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
 // appelants confondus (l'orchestrateur, un exécuteur) : deux demandes au même
@@ -859,6 +867,7 @@ export async function handleMission(d: ApiDeps, caller: ProjectMember, line: str
   } catch (e) {
     const why = e instanceof ForgeError ? e.message : "internal error";
     d.journal.append(entryFields(caller, req, "refused", why), d.now());
+    if (e instanceof CodedRefusal) return { ok: false, error: why, code: e.code };
     if (e instanceof ForgeError) return { ok: false, error: why };
     throw e;
   }
@@ -1088,6 +1097,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         // La branche par défaut ne se lit que si la base demandée est `origin/<b>` : sinon l'ascendance n'a rien à prouver.
         const home = changed && req.base.startsWith("origin/") ? await knownBase(d.ctx, p, req.repository, repoOriginMirror(req.repository)) : null;
         const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
+          || await bottomRewritten(d.ctx, req.repository, record.base, req.base)
           || await bottomInBase(d.ctx, req.repository, record.base, req.base));
         refuseReplace(req, holders, record, moved);
         // La pile d'avant (T-118) : la base de la fiche et la pointe, lues avant que rien ne bouge, pour que `compare` la retrouve.
@@ -2087,7 +2097,11 @@ export function refuseReplace(
   // Une base autre que la note n'est acceptée que si le socle noté (la branche du bas) est prouvé fusionné dans
   // elle : le replacement de la suite sur `origin/<b>` après la fusion du bas (T-65).
   if (record !== null && record.base !== req.base && !bottomMerged) {
-    throw new ForgeError(`replace ${req.branch}: its base is ${record.base}, not ${req.base}`);
+    const message = `replace ${req.branch}: its base is ${record.base}, not ${req.base}`;
+    // La branche du dessous n'est pas (encore) prouvée dans `origin/<b>` : un refus que l'orchestrateur attend (il ne
+    // part pas chez un agent). Toute autre base demandée reste un refus ordinaire.
+    throw record.base.startsWith("agent/") && req.base.startsWith("origin/")
+      ? new CodedRefusal(`${message} (its bottom branch is not proven merged yet)`, BASE_NOT_MERGED) : new ForgeError(message);
   }
 }
 
@@ -2118,6 +2132,20 @@ export async function bottomInBase(ctx: Context, repository: string, noted: stri
   } finally {
     rmSync(objects, { recursive: true, force: true });
   }
+}
+
+// La branche du bas est-elle dans `origin/<b>` sous des commits que GitHub a réécrits à la fusion ? Chaque commit
+// propre du bas a son pareil dans ce que `origin/<b>` a reçu (changesInBase, replay.ts : lecture seule, les objets
+// d'origine se lisent par le miroir d'origine, sans rien y écrire). Faux au moindre doute.
+export async function bottomRewritten(ctx: Context, repository: string, noted: string, base: string): Promise<boolean> {
+  if (!noted.startsWith("agent/") || !base.startsWith("origin/")) return false;
+  const origin = repoOriginMirror(repository);
+  const team = repoTeamMirror(repository);
+  const bottom = await mirrorTip(ctx, team, `refs/heads/${noted}`);
+  const onto = await mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`);
+  if (bottom === null || onto === null) return false;
+  const found = await changesInBase(ctx, team, { tip: bottom, onto, builtOn: branchRecord(repository, noted)?.builtOn ?? null, alternates: [join(origin, "objects")] });
+  return found.proved;
 }
 
 // Les exécuteurs en parallèle : le délai de l'orchestrateur (30 s) borne la

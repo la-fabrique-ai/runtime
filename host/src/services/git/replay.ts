@@ -17,6 +17,9 @@
 // Atomique : les objets nouveaux s'écrivent d'abord, sans réf (un échec n'en
 // laisse que des objets sans réf) ; la branche ne bouge que par un seul
 // `update-ref` avec l'ancienne valeur attendue : à l'ancien état, ou replacée en entier.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { branchRecord, setBuiltOn } from "./branch-records.ts";
@@ -62,11 +65,16 @@ const SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT
 const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false"];
 
 export function gitIn(ctx: Context, mirror: string) {
-  return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string>; maxOutputBytes?: number } = {}) =>
+  return (timeoutMs: number, args: string[], extra: { input?: string; env?: Record<string, string>; maxOutputBytes?: number; inputFile?: string; stdoutFile?: string } = {}) =>
     ctx.exec(["git", `--git-dir=${mirror}`, ...CONFIG, ...args], {
-      cwd: HOST_GIT_CWD, timeoutMs, env: { ...SAFE_ENV, ...extra.env }, unsetEnv: UNSET,
+      // `unsetEnv` s'applique après `env` : un appelant qui pose lui-même les objets en lecture seule d'un autre miroir
+      // (`changesInBase`) les garde.
+      cwd: HOST_GIT_CWD, timeoutMs, env: { ...SAFE_ENV, ...extra.env },
+      unsetEnv: extra.env?.GIT_ALTERNATE_OBJECT_DIRECTORIES === undefined ? UNSET : UNSET.filter((v) => v !== "GIT_ALTERNATE_OBJECT_DIRECTORIES"),
       ...(extra.input === undefined ? {} : { input: extra.input }),
       ...(extra.maxOutputBytes === undefined ? {} : { maxOutputBytes: extra.maxOutputBytes }),
+      ...(extra.inputFile === undefined ? {} : { inputFile: extra.inputFile }),
+      ...(extra.stdoutFile === undefined ? {} : { stdoutFile: extra.stdoutFile }),
     });
 }
 
@@ -103,6 +111,95 @@ function parseCommit(text: string): Commit | "encoding" | null {
   }
   if (!isSha(tree) || author === null || committer === null || parents.some((p) => !isSha(p))) return null;
   return { tree, parents, author, committer, message };
+}
+
+// La voie « chaque commit a son pareil » (T-126) : une pile fusionnée une pull request après l'autre est réécrite
+// par GitHub, les commits de la base ne sont plus ceux du miroir (l'ascendance échoue) et un commit retouché
+// plus haut dans la même pile entre en conflit avec sa propre suite (le rejeu échoue). Chaque commit propre de la
+// branche (`builtOn` à sa pointe) doit avoir, dans ce que la base a reçu depuis que la branche en est partie
+// (du meilleur ancêtre commun à la pointe de la base), un commit au même identifiant de changement
+// (`git patch-id --verbatim` : au caractère près, espaces compris, binaires compris). Un seul commit sans pareil, un
+// commit propre vide ou de fusion, aucun commit propre, un historique ou un temps au-delà des bornes : faux, et la
+// suite (le rejeu) décide. Jamais une erreur : un échec de git est « pas prouvé ».
+// Frontière : en lecture seule dans le miroir (aucune réf, aucun objet écrit), sans arbre de travail, sans
+// attributs des arbres comparés (`GIT_ATTR_SOURCE` = arbre vide : un `-diff` ou un pilote posé par un agent ne
+// change pas le texte du changement), sans filtre ni programme externe (`--no-ext-diff --no-textconv`).
+// Jamais une preuve venue de l'agent : ni message, ni nom de branche, ni compte rendu n'y entrent.
+export const EQUIVALENT_BASE_MAX_COMMITS = 1000;
+const EQUIVALENT_BUDGET_MS = 30_000;
+const PATCHES_MAX_BYTES = 32 * 1024 * 1024;
+
+export async function changesInBase(
+  ctx: Context, mirror: string,
+  q: { tip: string; onto: string; builtOn: string | null; alternates?: string[] },
+): Promise<{ proved: boolean; commits: number }> {
+  const no = { proved: false, commits: 0 };
+  if (!isSha(q.tip) || !isSha(q.onto) || (q.builtOn !== null && !isSha(q.builtOn))) return no;
+  const git = gitIn(ctx, mirror);
+  const started = Date.now();
+  const left = () => Math.min(GIT_MS, EQUIVALENT_BUDGET_MS - (Date.now() - started));
+  const alt = q.alternates === undefined || q.alternates.length === 0 ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: q.alternates.join(":") };
+  const run = async (args: string[], extra: Parameters<typeof git>[2] = {}) => {
+    const timeoutMs = left();
+    if (timeoutMs <= 0) return null;
+    const r = await git(timeoutMs, args, { ...extra, env: { ...alt, ...extra.env } });
+    return r.timedOut || r.code !== 0 || r.tooLarge === true ? null : r;
+  };
+  // Les changements passent par des fichiers, jamais par une chaîne : un octet qui n'est pas de l'UTF-8 ne doit pas
+  // être remplacé (deux changements différents y deviendraient le même texte).
+  const scratch = mkdtempSync(join(tmpdir(), "forge-patches-"));
+  try {
+    const empty = await run(["hash-object", "-t", "tree", "--stdin"], { input: "" });
+    const emptyTree = empty?.stdout.trim() ?? "";
+    if (!isSha(emptyTree)) return no;
+    const env = { GIT_ATTR_SOURCE: emptyTree };
+    // Où la branche est partie de la base : le meilleur ancêtre commun (absent : rien ne se prouve).
+    const fork = await run(["merge-base", q.tip, q.onto]);
+    const forkAt = fork?.stdout.trim() ?? "";
+    if (!isSha(forkAt)) return no;
+    // Les commits propres : ceux de `builtOn` à la pointe (sans `builtOn`, tous ceux que la base n'a pas).
+    let own: string[];
+    if (q.builtOn !== null) {
+      if ((await run(["merge-base", "--is-ancestor", q.builtOn, q.tip])) === null) return no;
+      own = ["--not", q.builtOn];
+    } else own = ["--not", q.onto];
+    const ownRange = [q.tip, ...own];
+    const listed = await run(["rev-list", `--max-count=${REPLAY_MAX_COMMITS + 1}`, ...ownRange]);
+    const ownCommits = listed?.stdout.split("\n").filter((l) => l !== "") ?? [];
+    if (ownCommits.length === 0 || ownCommits.length > REPLAY_MAX_COMMITS || !ownCommits.every(isSha)) return no;
+    const merges = await run(["rev-list", "--merges", "--max-count=1", ...ownRange]);
+    if (merges === null || merges.stdout.trim() !== "") return no;
+    const received = await run(["rev-list", `--max-count=${EQUIVALENT_BASE_MAX_COMMITS + 1}`, q.onto, "--not", forkAt]);
+    const receivedCount = received?.stdout.split("\n").filter((l) => l !== "").length ?? 0;
+    if (received === null || receivedCount > EQUIVALENT_BASE_MAX_COMMITS) return no;
+    // L'identifiant du changement de chaque commit, lu par `patch-id` : « <changement> <commit> » par ligne.
+    const ids = async (range: string[], name: string): Promise<Map<string, string> | null> => {
+      const file = join(scratch, name);
+      const log = await run(["log", "--patch", "--binary", "--no-renames", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--format=commit %H", ...range], { env, maxOutputBytes: PATCHES_MAX_BYTES, stdoutFile: file });
+      if (log === null) return null;
+      const out = await run(["patch-id", "--verbatim"], { inputFile: file });
+      if (out === null) return null;
+      const byCommit = new Map<string, string>();
+      for (const line of out.stdout.split("\n")) {
+        const [change, commit] = line.split(" ");
+        if (change !== undefined && commit !== undefined && isSha(change) && isSha(commit)) byCommit.set(commit, change);
+      }
+      return byCommit;
+    };
+    const mine = await ids(ownRange, "own");
+    if (mine === null) return no;
+    const theirs = await ids([q.onto, "--not", forkAt], "base");
+    if (theirs === null) return no;
+    const there = new Set(theirs.values());
+    // Un commit propre sans identifiant (un changement vide) n'a pas de pareil : pas prouvé.
+    return ownCommits.every((c) => { const id = mine.get(c); return id !== undefined && there.has(id); })
+      ? { proved: true, commits: ownCommits.length } : no;
+  } catch {
+    return no;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 // Replace `branch` (de `repository`) sur la pointe de sa base `base`
@@ -162,6 +259,10 @@ export async function replayBranch(
     const usable = counted.code === 0 && !counted.timedOut;
     if (!usable || counted.stdout.trim() !== "0") return { kind: "no-object", onto, commits: 0 };
   }
+  // Une fusion que GitHub a réécrite (T-126) : chaque commit propre a son pareil dans ce que la base a reçu.
+  // Sans objet comme la fusion par écrasement ci-dessous, mais sans rejouer rien : la branche ne bouge pas.
+  const equivalent = await changesInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null });
+  if (equivalent.proved) return { kind: "no-object", onto, commits: equivalent.commits };
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un
