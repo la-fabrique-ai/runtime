@@ -402,9 +402,9 @@ export function projectLine(project: Pick<Project, "host" | "reachable" | "forge
 }
 
 /** What a reading says of its host: a host that runs another forge answered, so it is up, and outdated. */
-export function hostAnswer(reply: object): { up: boolean; outdated: boolean; waiting: boolean } {
+export function hostAnswer(reply: object): { up: boolean; outdated: boolean; waiting?: true } {
   const code = "error" in reply && isRecord(reply.error) ? reply.error.code : undefined;
-  return { up: !("error" in reply) || code === "host_outdated", outdated: code === "host_outdated", waiting: code === "awaiting_human" };
+  return { up: !("error" in reply) || code === "host_outdated", outdated: code === "host_outdated", ...(code === "awaiting_human" ? { waiting: true as const } : {}) };
 }
 
 /**
