@@ -210,6 +210,8 @@ export function assembleReview(a: {
   dropped?: DroppedGroup[];
   // Ce que chaque QA du ticket a couvert (T-118), en tête de « What was verified » : l'humain sait quelle QA a lu quoi.
   coverage?: string[];
+  // La vérification de CI avant la QA (T-127.3, ci-notes.ts) : ce qui demande l'attention en tête (la base rouge, une retenue), puis une ligne par branche.
+  ci?: { attention: string[]; verified: string[] };
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -223,6 +225,7 @@ export function assembleReview(a: {
     return fixes.length === 0 ? [] : [`- ${x.id}: you cancelled this sub-task; ${fixes.map((f) => `${f.id} (${f.status})`).join(", ")}, ${fixes.length === 1 ? "its fix" : "its fixes"}, went with it.`];
   });
   const attention: string[] = [
+    ...(a.ci?.attention ?? []).map((n) => `- ${indent(n)}`),
     ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
     ...goneWith,
     ...a.notes.map((n) => `- ${indent(n)}`),
@@ -237,6 +240,7 @@ export function assembleReview(a: {
   }
   const done: string[] = [];
   const verified: string[] = (a.coverage ?? []).length === 0 ? [] : [`### What each QA covered\n\n${(a.coverage ?? []).join("\n")}`];
+  if ((a.ci?.verified ?? []).length > 0) verified.push(`### CI command, branch by branch\n\n${a.ci!.verified.join("\n")}`);
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
   if (a.qa !== null) entries.push({ label: a.qa.subtask === null ? "QA" : `QA of ${a.qa.subtask}`, text: a.qa.text });
   for (const e of entries) {

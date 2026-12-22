@@ -21,6 +21,7 @@ import { applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
 import { replayPending } from "./advance.ts";
+import { ciGate, ciHeldExecutors, type CiBusy } from "./ci-check.ts";
 import { fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
 import {
   type DueExam,
@@ -445,6 +446,8 @@ type TickDeps = {
   settled?: Set<string>;
   // L'instant du dernier contrôle « tout est fusionné » de chaque ticket (T-126, en mémoire).
   mergeChecked?: Map<string, number>;
+  // T-127.3 : les exécuteurs que la vérification de CI tient (en mémoire) : ils ne reçoivent rien d'autre.
+  ciBusy?: CiBusy;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -646,6 +649,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const qaStopping = d.qaStopping ?? new Map<string, number>();
   const settled = d.settled ?? new Set<string>();
   const prep = d.prep ?? new Map<string, PrepareFault>();
+  const ciBusy: CiBusy = d.ciBusy ?? new Map();
   const now = d.now ?? Date.now;
 
   // 0. Les miroirs des dépôts qui ont une clé de déploiement (décision 51) :
@@ -962,7 +966,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       f.skip = (f.skip ?? 0) - 1;
     }
   }
-  const free = executors.filter((e) => e.mission === null && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name)).map((e) => e.name).sort();
+  const ciHeld = ciHeldExecutors(ciBusy, t);
+  const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name)).map((e) => e.name).sort();
   for (const [id, until] of refusals) {
     if (until <= t) {
       refusals.delete(id);
@@ -1062,6 +1067,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
       // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
       if ((await replaceFrom(tickets, host, q, stale, report, held, settled)) !== "all") continue;
+    }
+    // La commande de CI du dépôt, sans agent, sur la base puis sur chaque branche (T-127.3) : la QA ne part que si elle est tenue.
+    const gate = await ciGate({ tickets, host, q, states, free, busy: ciBusy, report, now: t });
+    if (gate !== "go") {
+      if (gate === "stopped") touched.add(q.ticket.id);
+      continue;
     }
     // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
     for (;;) {

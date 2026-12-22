@@ -10,6 +10,7 @@ import {
   HostTimeout,
   type BriefSynced,
 } from "../src/orchestrator/host-client.ts";
+import type { CiState } from "../../../shared/src/container-api/ci.ts";
 import type { StackComparison } from "../../../shared/src/ticket/stack-comparison.ts";
 import type {
   ExecutorStatus,
@@ -210,6 +211,24 @@ export class FakeHost implements HostApi {
   async compare(b: StackBranch): Promise<StackComparison> {
     this.calls.push(`compare ${b.branch}`);
     return this.comparisons.get(b.branch) ?? { kind: "unknown", reason: "not set by the test" };
+  }
+  // T-127 : la vérification de CI. Par défaut, un hôte qui ne connaît pas le verbe (rien ne change) ; `ci` donne l'état
+  // de chaque branche (clé : la branche), `ciMode` : un hôte sans le verbe, un dépôt sans réglage, ou avec. `ciRuns` : ce qu'on a lancé, et où.
+  ciMode: "unsupported" | "unset" | "set" = "unsupported";
+  ci = new Map<string, CiState>();
+  ciRuns: { to: string; branch: string }[] = [];
+  failCiRun: HostError | null = null;
+  async ciResult(_repository: string, branch: string): Promise<CiState | "unset" | "unsupported"> {
+    this.calls.push(`ci-result ${branch}`);
+    if (this.ciMode !== "set") return this.ciMode;
+    return this.ci.get(branch) ?? { state: "none" };
+  }
+  async ciRun(to: string, _repository: string, branch: string): Promise<CiState> {
+    this.calls.push(`ci-run ${to} ${branch}`);
+    if (this.failCiRun) throw this.failCiRun;
+    this.ciRuns.push({ to, branch });
+    this.ci.set(branch, { state: "running" });
+    return { state: "running" };
   }
   // T-74.3 : ce que l'hôte répond à `align` (une erreur : un hôte qui ne le sait pas), et ce qu'on lui a présenté.
   alignReply: AlignOutcome | HostError = { kind: "current" };

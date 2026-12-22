@@ -2,6 +2,7 @@ import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
+import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
   Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -73,6 +74,13 @@ export interface HostApi {
   // seule) : `oldBase` et `oldTip` sont ceux que `replace` a rendus. Une liste que l'hôte ne sait pas établir, ou un hôte
   // qui ne connaît pas le verbe (une HostError), vaut « inconnue » : la QA entière.
   compare(branch: StackBranch, before: { oldBase: string; oldTip: string; byProgram?: boolean }): Promise<StackComparison>;
+  // T-127 : l'état de la vérification de CI d'une branche (`agent/<sous-tâche>`) ou de la base (`origin/<branche>`) :
+  // rien, en cours, ou un résultat que l'hôte a établi sur le code de sortie. `unset` : le dépôt n'a pas de commande de CI ;
+  // `unsupported` : un hôte qui ne connaît pas le verbe. Dans les deux cas, rien ne change pour le ticket.
+  ciResult(repository: string, branch: string): Promise<CiState | "unset" | "unsupported">;
+  // T-127 : lance la commande sur la branche, dans l'exécuteur libre `to`, sans attendre (l'hôte la lance sans agent) ;
+  // rend l'état (`running`, ou `done` quand le résultat est déjà gardé). Une HostError : l'exécuteur n'est pas libre, le suivant.
+  ciRun(to: string, repository: string, branch: string): Promise<CiState>;
   // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
   // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
   // répond par une erreur (HostError) : rien n'a bougé.
@@ -144,6 +152,12 @@ function parseSynced(r: Obj): BriefSynced {
     change = { number: c.number, tickets: c.tickets as { ticket: string; paths: string[] }[] };
   }
   return { outcome: r.outcome as BriefSynced["outcome"], hash: r.hash as string | null, change };
+}
+
+function parseCiReply(r: Obj): CiState {
+  const c = parseCiState(r.ci);
+  if (c === null || !exact(r, ["ok", "ci"])) throw new Error("réponse ci invalide");
+  return c;
 }
 
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
@@ -472,6 +486,19 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       if (c === null || !exact(r, ["ok", "comparison"])) throw new Error("réponse compare invalide");
       return c;
     }),
+    ciResult: async (repository, branch) => {
+      try {
+        return await run({ op: "ci-result", repository, branch }, parseCiReply);
+      } catch (e) {
+        // Un dépôt sans réglage, ou un hôte d'avant le verbe : rien ne change. Tout autre échec remonte.
+        if (e instanceof HostError && !(e instanceof HostLost)) {
+          if (/has no ci setting/.test(e.message)) return "unset";
+          if (/is not a verb of the control container/.test(e.message)) return "unsupported";
+        }
+        throw e;
+      }
+    },
+    ciRun: (to, repository, branch) => run({ op: "ci-run", to, repository, branch }, parseCiReply),
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),

@@ -59,6 +59,7 @@ import {
   askedByLive,
   finished,
 } from "./rule.ts";
+import { ciReviewOf } from "../../../../shared/src/ticket/ci-notes.ts";
 import {
   coverageOf,
   fullQaText,
@@ -467,7 +468,7 @@ export async function enterHumanReview(
   const { comments } = await tickets.listComments({ ticket });
   // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
   const shared = await sharedLine(tickets, host, ticket);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }
