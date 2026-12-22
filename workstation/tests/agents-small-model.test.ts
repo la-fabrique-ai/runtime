@@ -31,14 +31,14 @@ const hello = (capabilities: string[]) => rpcAnswers("hello", { protocol: 1, com
 
 // Règle 5 : set avec un petit modèle l'envoie dans le profil, à un hôte qui le déclare ; forge agents le montre par profil.
 test("set --small-model sends it in the profile; forge agents shows each profile's small model", async () => {
-  const set = fakeContext({ rules: [hello(["agents.small-model"]), rpcAnswers("agents.write", SETTINGS)] });
+  const set = fakeContext({ rules: [hello(["agents.small-model"]), rpcAnswers("agents.read", SETTINGS), rpcAnswers("agents.write", SETTINGS)] });
   assert.equal(await cmdAgents(set, ["set", "dev", "codex"], { host: "forge-local", smallModel: "gpt-6.2-mini" }), 0);
   assert.deepEqual(requests(set).find((r) => r.verb === "agents.write")!.params,
     { target: "dev", profile: { agent: "codex", model: null, effort: null, smallModel: "gpt-6.2-mini" } });
-  // Sans l'option, le champ ne part pas : un hôte d'avant accepte la demande.
-  const plain = fakeContext({ rules: [rpcAnswers("agents.write", SETTINGS)] });
+  // Sans l'option, le champ gardé est celui de l'hôte, et ne demande aucune capacité.
+  const plain = fakeContext({ rules: [rpcAnswers("agents.read", SETTINGS), rpcAnswers("agents.write", SETTINGS)] });
   await cmdAgents(plain, ["set", "dev", "codex"], { host: "forge-local" });
-  assert.deepEqual(requests(plain)[0]!.params.profile, { agent: "codex", model: null, effort: null });
+  assert.deepEqual(requests(plain).find((r) => r.verb === "agents.write")!.params.profile, { agent: "codex", model: null, effort: null, smallModel: "gpt-6.2-mini" });
   // La lecture : le petit modèle réglé, haiku sous Claude Code, le modèle de la session ailleurs.
   const read = fakeContext({ rules: [rpcAnswers("agents.read", { ...SETTINGS, settings: { ...SETTINGS.settings, roles: { ...SETTINGS.settings.roles,
     qa: { agent: "opencode", model: null, effort: null } } } })] });

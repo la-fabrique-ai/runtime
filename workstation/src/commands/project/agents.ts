@@ -13,7 +13,7 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { UsageError } from "../../../../shared/src/workstation-api/envelope.ts";
 import {
-  AGENT_KINDS, describeProfile, EFFORTS_OF, isAgentKind, MODEL, modelFits, parseTarget, ROLES, type AgentProfile, type Effort,
+  AGENT_KINDS, describeProfile, EFFORTS_OF, isAgentKind, MODEL, modelFits, parseTarget, ROLES, type AgentKind, type AgentProfile, type Effort, type TicketRole,
 } from "../../../../shared/src/config/agent.ts";
 import type { AgentsRead } from "../../../../shared/src/workstation-api/results.ts";
 import { request } from "../../services/host/answered.ts";
@@ -44,7 +44,6 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
   if (sub !== "set" && sub !== "unset") throw new UsageError(USAGE);
   if (target === undefined) throw new UsageError(USAGE);
   parseTarget(target);
-  let profile: AgentProfile | null = null;
   if (sub === "set") {
     if (!isAgentKind(tool) || rest.length > 0) throw new UsageError(USAGE);
     if (opts.model !== undefined && !modelFits(tool, opts.model)) {
@@ -58,19 +57,61 @@ export async function cmdAgents(ctx: Context, args: string[], opts: AgentsOption
     if (opts.effort !== undefined && !(EFFORTS_OF[tool] as readonly string[]).includes(opts.effort)) {
       throw new UsageError(`--effort for ${tool} is one of ${EFFORTS_OF[tool].join(", ")}`);
     }
-    profile = { agent: tool, model: opts.model ?? null, effort: (opts.effort as Effort | undefined) ?? null,
-      ...(opts.smallModel === undefined ? {} : { smallModel: opts.smallModel }) };
     // Un hôte d'avant refuserait le champ : il ne part qu'à un hôte qui le déclare.
     if (opts.smallModel !== undefined) requireCapability(await readCapabilities(ctx, host), "agents.small-model", "the small-model setting");
+    // `set` ne change que ce qu'on lui dit : le reste vient du profil en vigueur sur l'hôte (agents.read), jamais d'un
+    // fichier du poste. Le verbe garde son sens (il remplace le profil entier : la console en envoie un) ; l'hôte
+    // valide chaque nom et chaque niveau, ceux d'ici comme ceux qui sont gardés.
+    const current = (await request(ctx, host, "agents.read", {})) as unknown as AgentsRead;
+    const targetOf = parseTarget(target);
+    const roles = "role" in targetOf ? [targetOf.role] : targetOf.roles;
+    const merged = roles.map((r) => {
+      const entry = "role" in targetOf ? undefined : current.settings.tickets[targetOf.ticket]?.[r as TicketRole];
+      return mergeProfile(entry ?? current.settings.roles[r], tool, opts);
+    });
+    // Un ticket dont le développement et la QA diffèrent ne reçoit pas un même profil : un envoi par rôle.
+    const same = merged.every((m) => JSON.stringify(m.profile) === JSON.stringify(merged[0]!.profile));
+    const writes: { target: string; profile: AgentProfile; reset: string[] }[] = same
+      ? [{ target, profile: merged[0]!.profile, reset: merged[0]!.reset }]
+      : roles.map((r, i) => ({ target: `${(targetOf as { ticket: string }).ticket}/${r}`, profile: merged[i]!.profile, reset: merged[i]!.reset }));
+    let data: unknown = null;
+    for (const w of writes) {
+      data = await request(ctx, host, "agents.write", { target: w.target, profile: w.profile }, { json: opts.json });
+      if (data === null) continue; // --json: the answer line is printed (one per write)
+      if (w.reset.length > 0) ctx.out(`${w.target}: the tool changed, so ${w.reset.join(" and ")} went back to the default.`);
+    }
+    return data === null ? 0 : shown(ctx, host.name, target, data as AgentsRead);
   } else if (tool !== undefined) {
     throw new UsageError(USAGE);
   }
-  const data = await request(ctx, host, "agents.write", { target, profile }, { json: opts.json });
+  const data = await request(ctx, host, "agents.write", { target, profile: null }, { json: opts.json });
   if (data === null) return 0;
-  printSettings(ctx, data as unknown as AgentsRead);
-  if (target === "pilot") ctx.out(`The Pilot's session keeps its tool until it starts again: forge start --fresh --host ${host.name} switches it now (its conversation starts over).`);
+  return shown(ctx, host.name, target, data as unknown as AgentsRead);
+}
+
+function shown(ctx: Context, host: string, target: string, read: AgentsRead): number {
+  printSettings(ctx, read);
+  if (target === "pilot") ctx.out(`The Pilot's session keeps its tool until it starts again: forge start --fresh --host ${host} switches it now (its conversation starts over).`);
   else ctx.out("Running missions keep their tool; the next ones take this setting.");
   return 0;
+}
+
+// Le profil d'après `set` : les options données, puis ce que le profil en vigueur garde. Un autre outil ne garde
+// ni le modèle ni le petit modèle (un nom ne vaut que pour un fournisseur), ni un effort qu'il n'a pas.
+function mergeProfile(cur: AgentProfile, tool: AgentKind, opts: AgentsOptions): { profile: AgentProfile; reset: string[] } {
+  const same = cur.agent === tool;
+  const reset: string[] = [];
+  const keep = <T>(given: T | undefined, kept: T | null | undefined, label: string, fits: boolean): T | null => {
+    if (given !== undefined) return given;
+    if (kept === null || kept === undefined) return null;
+    if (same || fits) return kept;
+    reset.push(label);
+    return null;
+  };
+  const model = keep(opts.model, cur.model, "the model", false);
+  const effort = keep(opts.effort as Effort | undefined, cur.effort, "the effort", cur.effort !== null && (EFFORTS_OF[tool] as readonly string[]).includes(cur.effort));
+  const small = keep(opts.smallModel, cur.smallModel, "the small model", false);
+  return { profile: { agent: tool, model, effort, ...(small === null ? {} : { smallModel: small }) }, reset };
 }
 
 // Le petit modèle des sous-agents du kit : celui du réglage, haiku sous Claude Code sans réglage, sinon le modèle de la session.
