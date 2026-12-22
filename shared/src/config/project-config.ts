@@ -13,6 +13,10 @@ export const cloneDir = (repo: string) => `/workspace/${repo}`;
 // Un membre du projet : le contrôle, ou l'exécuteur n (index 1 à N).
 export type ProjectMember = { name: string; kind: "control" | "executor"; index: number | null };
 
+// Le réglage `ci` d'un dépôt, écrit par l'humain (forge project) : une commande (une ligne, lancée par
+// `sh -c` dans un exécuteur) et son temps en secondes. Aucun texte d'un ticket ou du dépôt ne la donne.
+export type CiSetting = { command: string; timeoutSeconds: number };
+
 export type ProjectConfig = {
   // `specDir` : le dossier du dépôt où `forge ship` copie la spec d'un ticket
   // (`<specDir>/<ticket>.md`), null : pas de copie. `deployKey` : une clé de
@@ -22,7 +26,8 @@ export type ProjectConfig = {
   // lue chez le distant (repo-base.ts).
   // `contributor` : le dépôt est en mode contributeur (l'hôte publie avec la GitHub App) ; faux : la
   // livraison par l'humain (absent). Il ne se pose que par `forge project contributor`, après « prêt ? ».
-  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean }>;
+  // `ci` : la commande que la CI du dépôt lance et le temps qu'on lui laisse ; absent : forge ne la lance pas.
+  repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null; contributor?: boolean; ci?: CiSetting }>;
   // `kind` : des containers (le défaut) ou des VM Incus où l'agent est root
   // (#347). `packages` : les paquets apt que l'image VM ajoute ; `disk` : la
   // taille du disque racine de la VM, null : celle du profil. Les deux, et
@@ -57,6 +62,16 @@ export const PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
 export const MAX_PACKAGES = 64;
 export const DEFAULT_BRIEFS_DIR = "~/.local/share/agent-forge/briefs";
 
+export const DEFAULT_CI_TIMEOUT_SECONDS = 1800;
+export const MAX_CI_TIMEOUT_SECONDS = 7200;
+export const MAX_CI_COMMAND_BYTES = 1000;
+
+// Une commande de CI : une ligne de texte imprimable, non vide, 1000 octets au plus.
+export const isCiCommand = (v: unknown): v is string =>
+  typeof v === "string" && v.trim() !== "" && Buffer.byteLength(v, "utf8") <= MAX_CI_COMMAND_BYTES && !/[\u0000-\u001f\u007f]/.test(v);
+export const isCiTimeout = (v: unknown): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_CI_TIMEOUT_SECONDS;
+
 // Un dossier relatif d'un dépôt : des segments de [A-Za-z0-9._-], ni « / » en
 // tête, ni « . » ni « .. », ni segment vide ; 200 octets au plus.
 export function isSpecDir(v: unknown): v is string {
@@ -74,7 +89,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
   for (const [name, value] of Object.entries(reposRaw)) {
     const at = `project.repositories.${name}`;
     if (!REPO_NAME.test(name)) throw invalid(at, "a repository name such as web or api-2 ([a-z0-9], dashes)", name);
-    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor"]);
+    const r = fields(value, at, ["repo", "lfs", "specDir", "deployKey", "base", "contributor", "ci"]);
     if (typeof r.repo !== "string") throw invalid(`${at}.repo`, "an owner/repo string", r.repo);
     try {
       validateRepo(r.repo);
@@ -91,8 +106,16 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     }
     const base = r.base ?? null;
     if (base !== null && !isGitRef(base)) throw invalid(`${at}.base`, "null or a branch name, such as develop", r.base);
+    let ci: CiSetting | undefined;
+    if (r.ci !== undefined && r.ci !== null) {
+      const c = fields(r.ci, `${at}.ci`, ["command", "timeoutSeconds"]);
+      if (!isCiCommand(c.command)) throw invalid(`${at}.ci.command`, `a one-line command of at most ${MAX_CI_COMMAND_BYTES} bytes, such as pnpm test`, c.command);
+      const timeoutSeconds = c.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS;
+      if (!isCiTimeout(timeoutSeconds)) throw invalid(`${at}.ci.timeoutSeconds`, `an integer number of seconds from 1 to ${MAX_CI_TIMEOUT_SECONDS}`, c.timeoutSeconds);
+      ci = { command: c.command, timeoutSeconds };
+    }
     repositories[name] = { repo: r.repo, lfs: bool(invalid, `${at}.lfs`, r.lfs), specDir, deployKey: deployKey as string | null, base: base as string | null,
-      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }) };
+      ...(bool(invalid, `${at}.contributor`, r.contributor) && { contributor: true }), ...(ci && { ci }) };
   }
   // Un dépôt GitHub déclaré deux fois aurait deux miroirs et deux piles.
   const seen = new Map<string, string>();

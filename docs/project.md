@@ -833,6 +833,16 @@ and `forge team sync`, with the command to run; the other repositories
 converge. No ticket and no stack is created on a base the host's mirror does
 not have.
 
+### The CI command
+
+A repository can declare the command its CI runs, and the time it is given: `project.repositories.<name>.ci`,
+`{"command": "pnpm test", "timeoutSeconds": 1800}`. It is optional. Without it nothing changes for the
+repository. `command` is one line of text (at most 1000 bytes, no control character), run by `sh -c` in an
+executor; `timeoutSeconds` is a whole number from 1 to 7200 and defaults to 1800. Only you write it, with
+`forge project` ("the CI command"; an empty answer removes it) or in the configuration file: no ticket, brief,
+spec or repository text gives or changes it. The host refuses anything outside this form, naming the key, before
+writing. On its own the setting runs nothing: it is what forge will run on each branch of a stack before the QA.
+
 ### Contributor mode
 
 A repository can be set so that the team publishes its own pull requests, with a
