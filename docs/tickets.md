@@ -511,6 +511,19 @@ byte for byte, spaces and line endings included, with the same files, modes, aut
 the host cannot prove it identical: a doubt is "changed". The result is a list of the changed commits with their
 files and of the files the stack has in common with what arrived on the base. What an agent says of its rebase is not in it.
 
+**What "identical" proves (T-125).** Outside the files the base changed on arriving, a commit is identical only if,
+for each of its files, the content before and after the commit is the same in the stack before and after, byte for
+byte: a line put somewhere else changes it, so the commit is "changed". A faithful replay always passes. In a file the
+base changed the contents differ anyway and the place of the lines cannot be proven by content: there, only a replay
+by the program (no agent, no conflict) is believed, and a commit with the same lines counts as identical. After a rebase
+by an agent (or when the branch already stood on its base, or the host's answer was lost, or the notes do not say by
+whom) such a commit is not "identical" but **to re-read in the files in common**: the QA reads it against what it was
+before, in those files only. Who replaced each branch is read in the orchestrator's notes, which an agent does not
+write; a missing or ambiguous note counts as an agent. The mission of the QA of the replacement gives three lists per
+branch (changed commits, commits to re-read in the files in common, the number of commits proven identical), and
+only the last are not to be re-read. The start note and the review report say, per branch, who replaced it and how many
+commits were re-read for that reason; they never say "replayed identically" of a branch an agent resolved.
+
 - A ticket whose last QA passed, and whose code was written since only by the replacement, gets a **QA of the
   replacement**: it reads each changed commit against what it was before, runs the type check and the tests of the
   changed files and of the files in common, and tries the ticket only where what arrived touches what it changes. It

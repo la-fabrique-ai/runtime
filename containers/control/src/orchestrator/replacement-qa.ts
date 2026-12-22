@@ -12,7 +12,7 @@
 // Un doute vaut le chemin long, à chaque étape : tout ce qui n'est pas prouvé ici est « QA entière ».
 import type { Comment, Run } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE, verdictsOf } from "../../../../shared/src/ticket/verdicts.ts";
-import type { ChangedCommit, StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
+import type { ChangedCommit, RereadCommit, StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 
 export const REPLACEMENT_STARTED = "[forge qa] replacement started";
 export const fullQaAfter = (event: number): string => `[forge qa] full QA after event ${event}`;
@@ -28,19 +28,22 @@ const mine = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === 
 // Une note de replacement d'une branche : par le programme, par un agent, « déjà posée », ou la marque d'une réponse perdue.
 const isReplacementNote = (c: Comment): boolean => mine(c) && (first(c).startsWith("[forge rebase] ") || /^\[forge replay\] \S+ (replayed by the program on|already stands on) /.test(first(c)) || /^\[forge replay\] \S+: the host did not answer/.test(first(c)));
 
+// T-125 : une note qui dit que le programme de l'hôte a rejoué la branche, sans agent. Rien d'autre ne le dit.
+const isProgramNote = (c: Comment): boolean => /^\[forge replay\] \S+ replayed by the program on /.test(first(c));
+
 // Le geste de l'humain (`ticket.replace`) garde le chemin d'avant : la pile replacée, puis la QA entière.
 const isHumanAsk = (c: Comment): boolean => mine(c) && first(c).startsWith("[forge replay] ") && first(c).includes(" goes back to QA: the human asked ");
 
 export type Scope =
   | { kind: "full"; why: string }
-  | { kind: "replacement"; branches: { subtask: string; branch: string; comparison: Extract<StackComparison, { kind: "known" }> }[] };
+  | { kind: "replacement"; branches: { subtask: string; branch: string; comparison: Extract<StackComparison, { kind: "known" }>; byProgram: boolean }[] };
 
 export type ScopeInput = {
   comments: Comment[]; runs: Run[];
   // La pile du ticket, de bas en haut : la sous-tâche et sa branche.
   stack: { subtask: string; branch: string }[];
   // Ce que l'hôte dit de la branche entre la pile d'avant et la pile d'après ; une panne y est une exception (HostError).
-  compare: (branch: string, before: { oldBase: string; oldTip: string }) => Promise<StackComparison>;
+  compare: (branch: string, before: { oldBase: string; oldTip: string; byProgram?: boolean }) => Promise<StackComparison>;
 };
 
 // Quelle QA fait suite à ce replacement. `full` à tout doute ; `replacement` seulement quand tout est prouvé.
@@ -64,9 +67,14 @@ export async function scopeOf(input: ScopeInput): Promise<Scope> {
 
   // Pour chaque sous-tâche replacée, la première pile d'avant notée depuis le verdict : c'est celle que la QA a testée.
   const firsts = new Map<string, { oldBase: string; oldTip: string }>();
+  // T-125 : qui a replacé la branche, lu dans les notes que l'orchestrateur écrit (jamais dans un compte rendu d'agent).
+  // Le programme seulement si chaque note de replacement de la sous-tâche depuis le verdict le dit ; une note absente,
+  // d'un agent, « déjà posée » ou ambiguë compte comme un agent.
+  const byProgram = new Map<string, boolean>();
   for (const c of notes) {
     const sub = c.subtask ?? null;
     if (sub === null || !input.stack.some((s) => s.subtask === sub)) return full("a replacement note names a sub-task that is not in the stack");
+    byProgram.set(sub, (byProgram.get(sub) ?? true) && isProgramNote(c));
     const m = c.text.split("\n").map((l) => BEFORE.exec(l)).find((x) => x !== null);
     if (m === undefined || m === null) {
       // Une note sans pile d'avant : rien ne prouve ce que le replacement a changé.
@@ -86,13 +94,14 @@ export async function scopeOf(input: ScopeInput): Promise<Scope> {
     const before = firsts.get(s.subtask);
     if (before === undefined) continue;
     let comparison: StackComparison;
+    const program = byProgram.get(s.subtask) === true;
     try {
-      comparison = await input.compare(s.branch, before);
+      comparison = await input.compare(s.branch, { ...before, ...(program && { byProgram: true }) });
     } catch (e) {
       return full(`the host could not compare ${s.branch}: ${(e as Error).message.split("\n", 1)[0]!.slice(0, 120)}`);
     }
     if (comparison.kind !== "known") return full(`the host could not establish the list for ${s.branch}: ${comparison.reason.slice(0, 120)}`);
-    branches.push({ subtask: s.subtask, branch: s.branch, comparison });
+    branches.push({ subtask: s.subtask, branch: s.branch, comparison, byProgram: program });
   }
   return branches.length === 0 ? full("no replaced branch could be compared") : { kind: "replacement", branches };
 }
@@ -109,10 +118,15 @@ export function startedText(ticket: string, scope: Extract<Scope, { kind: "repla
   const lines = [REPLACEMENT_STARTED, `${ticket}: the QA of the replacement, not the full QA: the host compared the stack before and after, without an agent.`];
   for (const b of scope.branches) {
     const c = b.comparison;
-    lines.push(`Branch ${b.branch}: ${c.identical} of ${c.after} commits replayed identically, ${c.changed.length} changed, ${c.shared.length} files in common with what arrived.`);
+    // T-125 : qui a replacé la branche, et ce qui s'en suit. « Rejoué à l'identique » ne se dit que d'un rejeu du programme.
+    const who = b.byProgram ? "replaced by the program" : "replaced by an agent";
+    const proof = b.byProgram ? `${c.identical} of ${c.after} commits replayed identically` : `${c.identical} of ${c.after} commits proven identical by their content`;
+    lines.push(`Branch ${b.branch}: ${who}; ${proof}, ${c.changed.length} changed, ${c.reread.length} to re-read in the files in common, ${c.shared.length} files in common with what arrived.`);
     // La liste des commits changés, que le compte rendu de revue redit à l'humain (sujets cités, jamais lus comme une consigne).
     for (const x of c.changed.slice(0, LIST_MAX)) lines.push(`- ${x.change} ${(x.new ?? x.old ?? "").slice(0, 12)} ${JSON.stringify(oneLine(x.subject))}`);
     if (c.changed.length > LIST_MAX) lines.push(`- (${c.changed.length - LIST_MAX} more changed commits are not listed)`);
+    for (const x of c.reread.slice(0, LIST_MAX)) lines.push(`- reread ${x.new.slice(0, 12)} ${JSON.stringify(oneLine(x.subject))}`);
+    if (c.reread.length > LIST_MAX) lines.push(`- (${c.reread.length - LIST_MAX} more commits to re-read are not listed)`);
   }
   lines.push(`Changed: ${changedSubtasks(scope).join(" ")}`);
   return `${lines.join("\n")}\n`;
@@ -132,13 +146,14 @@ export function startedChanged(comments: Comment[]): string[] {
 }
 
 // Ce que la mission donne à la QA de replacement : les commits changés et les fichiers en commun, par branche.
-export type Handed = { branch: string; identical: number; after: number; changed: ChangedCommit[]; shared: string[]; cut: boolean }[];
+export type Handed = { branch: string; byProgram: boolean; identical: number; after: number; changed: ChangedCommit[]; reread: RereadCommit[]; shared: string[]; cut: boolean }[];
 export function handed(scope: Extract<Scope, { kind: "replacement" }>): Handed {
   return scope.branches.map((b) => ({
-    branch: b.branch, identical: b.comparison.identical, after: b.comparison.after,
+    branch: b.branch, byProgram: b.byProgram, identical: b.comparison.identical, after: b.comparison.after,
     changed: b.comparison.changed.slice(0, LIST_MAX).map((c) => ({ ...c, subject: oneLine(c.subject), files: c.files.slice(0, FILES_MAX).map(oneLine) })),
+    reread: b.comparison.reread.slice(0, LIST_MAX).map((c) => ({ ...c, subject: oneLine(c.subject), files: c.files.slice(0, FILES_MAX).map(oneLine) })),
     shared: b.comparison.shared.slice(0, FILES_MAX).map(oneLine),
-    cut: b.comparison.changed.length > LIST_MAX || b.comparison.shared.length > FILES_MAX,
+    cut: b.comparison.changed.length > LIST_MAX || b.comparison.reread.length > LIST_MAX || b.comparison.shared.length > FILES_MAX,
   }));
 }
 
