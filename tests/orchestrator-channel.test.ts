@@ -1619,6 +1619,17 @@ for (const status of ["dev", "qa", "human-review", "pr-review"] as const) {
   });
 }
 
+// T-126, règle 3 : la question restée ouverte sur du code fusionné n'a plus d'objet ; le ticket fini n'en garde pas.
+test("merge-ticket from dev closes the open request of a merged sub-task, with a note that says why", async () => {
+  const { d, tickets, s2 } = await mergedFrom("dev", async () => squashed);
+  const asked = await tickets.openRequest({ ticket: "T-1", subtask: s2, text: "Nothing to replay: what now?\n" });
+  await human(d, { op: "merge-ticket", id: "T-1", confirm: true });
+  const after = (await tickets.listRequests({ ticket: "T-1" })).find((r) => r.id === asked.id)!;
+  assert.notEqual(after.answer, null);
+  assert.deepEqual((await tickets.listRequests({ ticket: "T-1", open: true })).length, 0);
+  assert.ok(after.answer!.includes("merged"));
+});
+
 test("merge-ticket refuses, naming the branch that is not in the base, and writes nothing, with or without the yes", async () => {
   const { d, tickets, released, s2 } = await mergedFrom("dev", async (b) => (b.branch === `agent/${"T-1.1"}` ? squashed : notIn));
   for (const req of [{ op: "merge-ticket", id: "T-1" }, { op: "merge-ticket", id: "T-1", confirm: true }]) {

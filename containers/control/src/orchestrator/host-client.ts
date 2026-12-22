@@ -148,7 +148,12 @@ function parseSynced(r: Obj): BriefSynced {
 
 export type Refreshed = { refreshed: string[]; failed: { repository: string; error: string }[] };
 
-export class HostError extends Error {}
+// `code` (T-126, optionnel : un hôte plus ancien n'en donne pas) : un refus que l'orchestrateur reconnaît sans lire la phrase.
+export const BASE_NOT_MERGED = "base-not-merged";
+export class HostError extends Error {
+  code: string | undefined;
+  constructor(message?: string, code?: string) { super(message); this.code = code; }
+}
 // Une requête dont la réponse ne s'est pas lue (délai, connexion fermée, ligne illisible ou invalide) :
 // l'hôte a pu l'appliquer. Un refus de l'hôte est une réponse, et n'en est pas une.
 export class HostLost extends HostError {}
@@ -393,7 +398,8 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
       if (err) reject(err);
       else resolve(value as Obj);
     };
-    const fail = (why: string, replied = false): void => finish(new (replied ? HostError : HostLost)(`hôte, ${op} : ${why}`));
+    const fail = (why: string, replied = false, code?: string): void =>
+      finish(replied ? new HostError(`hôte, ${op} : ${why}`, code) : new HostLost(`hôte, ${op} : ${why}`));
     const timer = setTimeout(() => {
       if (!done) finish(new HostTimeout(`hôte, ${op} : délai de ${timeoutMs} ms dépassé`));
     }, timeoutMs);
@@ -412,7 +418,7 @@ function call(path: string, timeoutMs: number, request: Obj): Promise<Obj> {
         return fail("réponse illisible");
       }
       if (!isObj(parsed) || typeof parsed.ok !== "boolean") return fail("réponse invalide");
-      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message", true);
+      if (!parsed.ok) return fail(isStr(parsed.error) ? parsed.error : "refus sans message", true, isStr(parsed.code) ? parsed.code : undefined);
       finish(null, parsed);
     });
     socket.on("error", (e) => fail(e.message));

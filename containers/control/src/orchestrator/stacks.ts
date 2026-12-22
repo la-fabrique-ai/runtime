@@ -2,6 +2,7 @@ import type {
   Connector,
 } from "../tickets/connector.ts";
 import {
+  BASE_NOT_MERGED,
   HostError,
   HostLost,
 } from "./host-client.ts";
@@ -24,8 +25,13 @@ import {
 } from "../../../../shared/src/ticket/aligned.ts";
 import {
   allMerged,
+  branchInBase,
+  releaseQa,
   retireMerged,
 } from "./merge-learned.ts";
+import {
+  live,
+} from "../../../../shared/src/ticket/model.ts";
 import type {
   QaCandidate,
 } from "./rule.ts";
@@ -81,6 +87,9 @@ export async function replaceFrom(
         await markLostReplay(tickets, q, i, report, b);
         return "failed";
       }
+      // La branche du dessous n'est pas encore prouvée fusionnée (T-126) : aucun agent n'y peut rien (il n'aurait
+      // rien à rejouer, et ne pourrait pas rendre sa mission). Le tour suivant redemande à l'hôte.
+      if (e.code === BASE_NOT_MERGED) return "failed";
       await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
       return "agent";
     }
@@ -308,6 +317,56 @@ export async function alignShipped(tickets: Connector, host: HostApi, report: Ti
         if (!local(e)) throw e;
         say(report, codeOf(e), `${ticket.id}: align note: ${message(e)}`);
       }
+    }
+  }
+}
+
+// Un ticket dont toutes les sous-tâches d'implémentation vivantes sont prouvées fusionnées se ferme, où qu'il en soit
+// (T-126) : `dev` (une question ouverte sur du code déjà fusionné), `qa`, `human-review` ou `pr-review`. La preuve est
+// celle de l'hôte (`branchInBase`), jamais la parole du poste ni d'un agent ; une seule branche non prouvée, ou une
+// erreur de l'hôte, et rien n'est écrit. Les sous-tâches livrées seules (elles ont une pull request) sont lues, et
+// chaque ticket au plus une fois par `CLOSE_CHECK_MS` : la preuve coûte un appel de l'hôte par branche.
+export const CLOSE_CHECK_MS = 5 * 60_000;
+export async function closeMergedTickets(
+  tickets: Connector, host: HostApi, report: TickReport, checked: Map<string, number>, t: number,
+): Promise<void> {
+  let listed;
+  try {
+    listed = await tickets.listTickets({ status: ["dev", "qa", "human-review", "pr-review"] });
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `merged tickets: ${message(e)}`);
+    return;
+  }
+  for (const ticket of listed.tickets) {
+    const last = checked.get(ticket.id);
+    if (last !== undefined && t - last < CLOSE_CHECK_MS) continue;
+    checked.set(ticket.id, t);
+    try {
+      const subtasks = await tickets.listSubtasks({ ticket: ticket.id });
+      const impl = live(subtasks).filter((s) => s.kind === "implementation");
+      if (impl.length === 0 || impl.some((s) => s.pr === null)) continue;
+      const known = mergedOf((await tickets.listComments({ ticket: ticket.id })).comments);
+      const fresh: string[] = [];
+      let proved = true;
+      for (const s of impl) {
+        if (known.has(s.id)) continue;
+        if ((await branchInBase(host, ticket, s)).merged) fresh.push(s.id);
+        else { proved = false; break; }
+      }
+      if (!proved) continue;
+      if (fresh.length > 0) {
+        await tickets.addComment({ ticket: ticket.id, author: "orchestrator", kind: "note", subtask: fresh.length === 1 ? fresh[0]! : null, text: mergedText(fresh) });
+        for (const x of fresh) known.add(x);
+      }
+      await retireMerged(tickets, host, ticket.id, subtasks, impl.map((s) => s.id));
+      if (ticket.status === "qa") await releaseQa(host, ticket.id);
+      await tickets.setTicketStatus({ id: ticket.id, status: "done" });
+      ticket.status = "done";
+    } catch (e) {
+      if (!local(e) && !(e instanceof HostError)) throw e;
+      // Un ticket illisible est déjà signalé par la lecture du tour : une base qui ne répond pas ici n'est pas redite.
+      if (e instanceof HostError) say(report, "host-error", `${ticket.id}: merged: ${message(e)}`);
     }
   }
 }
