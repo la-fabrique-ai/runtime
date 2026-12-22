@@ -31,3 +31,14 @@ test("le compte rendu : la base rouge en tête de l'attention, jamais de ligne s
   assert.equal(r.attention.length, 1);
   assert.match(r.attention[0]!, /red on the ticket's base/);
 });
+
+test("une base rouge puis une branche vérifiée : le compte rendu ne dit plus la base rouge", () => {
+  const base = ciNoteText({ kind: "base-red", branch: "origin/main", tip, base: null, reason: null, exitCode: 1 });
+  const green = ciNoteText({ kind: "green", branch: "agent/T-1.1", tip, base: tip, reason: null, exitCode: null });
+  const r = ciReviewOf([c("orchestrator", "note", base, 1), c("orchestrator", "note", green, 2)]);
+  assert.deepEqual(r.attention, []);
+  assert.equal(r.verified.length, 1);
+  assert.match(r.verified[0]!, /agent\/T-1\.1: green/);
+  // une base rouge plus récente que la branche reste dite
+  assert.match(ciReviewOf([c("orchestrator", "note", green, 1), c("orchestrator", "note", base, 2)]).attention[0]!, /red on the ticket's base/);
+});

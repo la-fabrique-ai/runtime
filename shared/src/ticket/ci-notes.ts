@@ -95,7 +95,11 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
   if (entries.length === 0) return { attention: [], verified: [] };
   const attention: string[] = [];
   const verified: string[] = [];
-  const base = entries.filter((e) => e.kind === "base-red" || e.kind === "base-unverified").at(-1);
+  // Une branche n'est vérifiée que sur une base verte (et la base verte ne laisse aucune note) : une note de branche
+  // plus récente que la dernière note de base rouge ou non vérifiée prouve que cette base-là n'est plus celle du ticket.
+  const lastBase = entries.findLastIndex((e) => e.kind === "base-red" || e.kind === "base-unverified");
+  const base = entries.slice(lastBase + 1).some((e) => e.branch !== null && e.kind !== "base-red" && e.kind !== "base-unverified")
+    ? undefined : entries[lastBase];
   if (base?.kind === "base-red") {
     attention.push(`The repository's CI command is red on the ticket's base (${base.branch} at ${short(base.tip)}): nothing proves a branch broke it, so no fix was opened for it and the branches were not checked one by one.`);
     verified.push(`- Every branch: not checked, the base is red.`);
