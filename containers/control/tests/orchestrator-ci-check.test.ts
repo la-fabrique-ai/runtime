@@ -188,3 +188,17 @@ test("la sortie donnée au correctif est bornée, nettoyée, et ne referme pas s
   assert.ok(Buffer.byteLength(t, "utf8") < 8000);
   assert.ok(t.includes("``````text"));
 });
+
+test("un rouge sur un commit qui n'a pas bougé compte quand même : le troisième retient le ticket", async () => {
+  const { tickets, host, cursor, busy } = await setUp();
+  host.ci.set("origin/main", result("origin/main", sha("0"), "green"));
+  host.ci.set(BRANCHES[0]!, result(BRANCHES[0]!, sha("1"), "red"));
+  await seed(tickets, entry({ kind: "red", branch: BRANCHES[0]!, tip: sha("1"), exitCode: 1 }));
+  await turn({ tickets, host, cursor, ciBusy: busy });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
+  assert.equal((await notes(tickets)).filter((e) => e.kind === "red").length, 2);
+  for (const s of await tickets.listSubtasks({ ticket: "T-2" })) await tickets.setSubtaskStatus({ id: s.id, status: "done" });
+  await tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  await turn({ tickets, host, cursor, ciBusy: busy });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
+});

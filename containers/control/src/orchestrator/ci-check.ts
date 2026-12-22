@@ -79,7 +79,9 @@ function already(entries: CiEntry[], e: CiEntry): boolean {
 }
 
 async function note(g: GateInput, entries: CiEntry[], e: CiEntry, subtask: string | null): Promise<void> {
-  if (e.kind !== "none" && e.kind !== "held" && already(entries, e)) return;
+  // Un rouge s'écrit toujours : le même rouge relu sur un commit qui n'a pas bougé (un correctif rendu sans rien changer)
+  // est un rouge de plus, sans quoi le compte n'atteint jamais la limite et le ticket n'est jamais retenu.
+  if (e.kind !== "none" && e.kind !== "held" && e.kind !== "red" && already(entries, e)) return;
   await g.tickets.addComment({
     ticket: g.q.ticket.id, author: "orchestrator", kind: "note", ...(subtask === null ? {} : { subtask }), text: ciNoteText(e),
   });
