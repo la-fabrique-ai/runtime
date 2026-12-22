@@ -7,17 +7,20 @@ import { ConsolidationRefusal } from "../../../../shared/src/ticket/subjects.ts"
 import { applyConsolidation, checkedResult } from "./consolidation.ts";
 import type { HostApi } from "./host-client.ts";
 import type { Notebook } from "./notebook.ts";
+import { noteFailure, noteSuccess, type ConsolidationControl } from "./consolidation-start.ts";
 import { say, type TickReport } from "./tick.ts";
 
-export async function onConsolidated(host: HostApi, ev: DoneEvent | AskEvent | NoObjectEvent, report: TickReport, notebook: Notebook | undefined): Promise<void> {
+export async function onConsolidated(host: HostApi, ev: DoneEvent | AskEvent | NoObjectEvent, report: TickReport, notebook: Notebook | undefined, control?: ConsolidationControl): Promise<void> {
   const release = (): Promise<unknown> => host.release(ev.executor);
   if (ev.kind !== "done") {
     say(report, "notice", `notebook consolidation: event ${ev.id}: the agent could not consolidate (${ev.text.split("\n", 1)[0]!.slice(0, 200)}): the notebook is unchanged`);
+    noteFailure(control);
     await release();
     return;
   }
   if (notebook === undefined || ev.consolidation === undefined || ev.consolidation === null) {
     say(report, "notice", `notebook consolidation: event ${ev.id}: no result to write: the notebook is unchanged`);
+    noteFailure(control);
     await release();
     return;
   }
@@ -25,10 +28,12 @@ export async function onConsolidated(host: HostApi, ev: DoneEvent | AskEvent | N
     const result = checkedResult(notebook, ev.consolidation);
     applyConsolidation(notebook, result, { event: String(ev.id), now: new Date().toISOString() });
     say(report, "notice", `notebook consolidation: event ${ev.id}: ${result.subjects.length} subjects, ${result.setAside.length} observations set aside`);
+    noteSuccess(control);
   } catch (e) {
     if (!(e instanceof ConsolidationRefusal)) throw e;
     // Le carnet ne change pas : les observations restent en attente.
     say(report, "notice", `notebook consolidation: event ${ev.id}: the result is refused, the notebook is unchanged: ${e.message}`);
+    noteFailure(control);
   }
   await release();
 }

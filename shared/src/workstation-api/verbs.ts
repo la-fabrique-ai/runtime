@@ -107,6 +107,9 @@ export const VERBS = {
   // le canal de l'humain seulement, annoncé par la capacité `notebook.read`. Aucun verbe d'écriture : rien de ce que contient le carnet
   // ne devient du travail par ce protocole.
   "notebook.read": read(30_000, z.strictObject({}), r.notebookReadResult, CONTROL),
+  // T-128.3 : « Consolider maintenant », annoncé par la capacité `notebook.consolidate` : la consolidation du carnet prend le premier
+  // exécuteur libre, devant tous les rangs ; refusé sans observation en attente. Rien du carnet ne devient du travail par là.
+  "notebook.consolidate": write(30_000, z.strictObject({}), r.notebookConsolidateResult, [...CONTROL, "refused"]),
   "ticket.retry": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // T-56 : l'humain demande le replacement d'un ticket relu que forge a laissé où il était (replacement, puis QA) ; refusé hors revue (`phase`).
   "ticket.replace": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),

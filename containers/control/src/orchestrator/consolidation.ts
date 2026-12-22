@@ -27,11 +27,11 @@ export type Consolidation = {
   subjects: Subject[];
 };
 
-export function consolidationOf(notebook: Notebook): Consolidation {
+export function consolidationOf(notebook: Notebook, limit: number = CONSOLIDATE_PENDING_MAX): Consolidation {
   const entries = notebook.list();
   const subjects = notebook.subjects();
   const all = pendingOf(entries, subjects, notebook.asides());
-  const pending = all.slice(0, CONSOLIDATE_PENDING_MAX);
+  const pending = all.slice(0, Math.min(limit, CONSOLIDATE_PENDING_MAX));
   const urgent = new Map(entries.map((e) => [e.id, e.urgent]));
   const known = new Map<string, boolean>(pending.map((e) => [e.id, e.urgent]));
   for (const s of subjects) for (const o of s.observations) known.set(o, urgent.get(o) ?? false);

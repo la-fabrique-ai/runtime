@@ -351,7 +351,16 @@ export async function readNotebook(ctx: Context): Promise<Result<"notebook.read"
   const reply = await humanCall(ctx, { op: "notebook" });
   if (!Array.isArray(reply.entries) || typeof reply.truncated !== "boolean") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
   // `notReturned` (T-128) : combien d'entrées la lecture n'a pas rendues ; absent d'un orchestrateur d'avant.
-  return { entries: reply.entries, truncated: reply.truncated, ...(typeof reply.notReturned === "number" ? { notReturned: reply.notReturned } : {}) } as Result<"notebook.read">;
+  // Le deuxième étage (T-128.3), tel que l'orchestrateur le rend ; la forme est revérifiée par le schéma du verbe.
+  const more = Object.fromEntries(["subjects", "subjectsNotReturned", "pending", "setAside", "setAsideNotReturned", "consolidation"].flatMap((k) => (reply[k] === undefined ? [] : [[k, reply[k]]])));
+  return { entries: reply.entries, truncated: reply.truncated, ...(typeof reply.notReturned === "number" ? { notReturned: reply.notReturned } : {}), ...more } as Result<"notebook.read">;
+}
+
+// `notebook.consolidate` (T-128.3) : la demande « Consolider maintenant », sur le canal de l'humain ; la consolidation part au tour suivant.
+export async function consolidateNotebook(ctx: Context): Promise<Result<"notebook.consolidate">> {
+  const reply = await humanCall(ctx, { op: "consolidate" });
+  if (typeof reply.pending !== "number") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
+  return { pending: reply.pending, running: reply.running === true, already: reply.already === true } as Result<"notebook.consolidate">;
 }
 
 // `ticket.revision` : une version entière (lot 4, §7).

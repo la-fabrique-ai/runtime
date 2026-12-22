@@ -39,6 +39,7 @@ export const HANDLERS: Handlers = {
   "briefs.list": async (_ctx, p) => (await reads()).readBriefSets(p),
   // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
   "notebook.read": async (ctx) => (await reads()).readNotebook(ctx),
+  "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),
   "project.read": async (ctx) => (await reads()).readProjectVerb(ctx),
   // Le clone d'un exécuteur : ce qu'il porte, et l'abandon de sa branche (irréversible, sur la pointe lue).
   "executor.branch": async (ctx, p, params) => (await executors()).readExecutorBranch(ctx, p, params),

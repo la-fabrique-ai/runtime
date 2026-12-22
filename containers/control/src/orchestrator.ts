@@ -16,6 +16,7 @@ import { spawnExec } from "./tickets/spawn.ts";
 import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
 import { clearWaits, convertAllPending, fileCursor, tick, type ErrorRun, type IdleRun, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
+import { fileControl } from "./orchestrator/consolidation-start.ts";
 import { fileNotebook } from "./orchestrator/notebook.ts";
 
 export type Args = {
@@ -141,6 +142,7 @@ async function main(): Promise<number> {
     const begun = new Set<string>();
     // Le carnet (T-113) : dans l'état de l'orchestrateur, que nul agent n'écrit ni ne monte.
     const notebook = fileNotebook(join(args.state, "notebook"));
+    const consolidation = fileControl(join(args.state, "consolidation.json"));
     // Les propositions de suite encore en attente deviennent des entrées, une fois (retentée tant qu'une passe n'a pas fini).
     let converted = false;
     const studio = args.studio && markdown
@@ -180,7 +182,7 @@ async function main(): Promise<number> {
     let human: Promise<void> = Promise.resolve();
     if (args.human !== null) {
       human = serveChannel({
-        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host, notebook,
+        tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host, notebook, consolidation,
         retry: (id) => clearWaits(refusals, why, id, restarts, unreturned, errors),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
@@ -221,7 +223,7 @@ async function main(): Promise<number> {
           console.log(`[orchestrator] notebook: conversion of pending proposals will be retried: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
-      const r = await tick({ tickets, host, cursor, notebook, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, notebook, consolidation, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);
