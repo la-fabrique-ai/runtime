@@ -142,10 +142,15 @@ function diffLines(a: string[], b: string[]): { removed: string[]; added: string
   return { removed, added };
 }
 
-function boundNames(imp: ts.ImportDeclaration): string[] {
+// What an import binds: the local name, and what it takes from the module (so a rebinding is not "already imported").
+function boundNames(imp: ts.ImportDeclaration): { local: string; from: string }[] {
   const c = imp.importClause;
   if (c === undefined) return [];
-  return [...(c.name ? [c.name.text] : []), ...(c.namedBindings ? (ts.isNamespaceImport(c.namedBindings) ? [c.namedBindings.name.text] : c.namedBindings.elements.map((e) => e.name.text)) : [])];
+  const nb = c.namedBindings;
+  return [
+    ...(c.name ? [{ local: c.name.text, from: "default" }] : []),
+    ...(nb === undefined ? [] : ts.isNamespaceImport(nb) ? [{ local: nb.name.text, from: "*" }] : nb.elements.map((e) => ({ local: e.name.text, from: (e.propertyName ?? e.name).text }))),
+  ];
 }
 
 export function prove(before: Record<string, string>, after: Record<string, string>, literals: Literals = {}): Proof {
@@ -226,7 +231,7 @@ export function prove(before: Record<string, string>, after: Record<string, stri
   // Imports: each name newly imported is used (one the file already imported from the same module is not
   // judged: it is not this move's), and none is a bare side effect.
   const had = new Set<string>();
-  for (const [f, p] of B) for (const imp of p.imports) for (const n of boundNames(imp)) had.add(`${f}|${(imp.moduleSpecifier as ts.StringLiteral).text}|${n}`);
+  for (const [f, p] of B) for (const imp of p.imports) for (const n of boundNames(imp)) had.add(`${f}|${(imp.moduleSpecifier as ts.StringLiteral).text}|${n.from}|${n.local}`);
   let imports = 0;
   let exports = 0;
   for (const [f, p] of A) {
@@ -234,7 +239,7 @@ export function prove(before: Record<string, string>, after: Record<string, stri
     for (const imp of p.imports) {
       imports++;
       if (imp.importClause === undefined) { refused.push(`${f}:${lineOf(imp.getSourceFile(), imp.getStart()) + 1}: import for its side effect`); continue; }
-      for (const n of boundNames(imp)) if (!p.used.has(n) && !had.has(`${f}|${(imp.moduleSpecifier as ts.StringLiteral).text}|${n}`)) refused.push(`${f}:${lineOf(imp.getSourceFile(), imp.getStart()) + 1}: import ${n} is not used`);
+      for (const n of boundNames(imp)) if (!p.used.has(n.local) && !had.has(`${f}|${(imp.moduleSpecifier as ts.StringLiteral).text}|${n.from}|${n.local}`)) refused.push(`${f}:${lineOf(imp.getSourceFile(), imp.getStart()) + 1}: import ${n.local} is not used`);
     }
   }
   // A file that exists on both sides keeps every name it exported (its importers do not change).
