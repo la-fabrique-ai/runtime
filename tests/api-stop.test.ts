@@ -139,7 +139,7 @@ test("stop: marks the executor, interrupts, types the line, kills at the deadlin
   assert.ok(keys(E1)[MISSION_KEY]);
   // Une mission en arrêt ne se confie ni ne se reprend : l'orchestrateur la lit « paused ».
   const rows = await call(CONTROL, { op: "status" });
-  assert.deepEqual((rows as { executors: { name: string; session: string }[] }).executors.find((e) => e.name === E1)?.session, "paused");
+  assert.deepEqual((rows as unknown as { executors: { name: string; session: string }[] }).executors.find((e) => e.name === E1)?.session, "paused");
   const assign = await call(CONTROL, { op: "assign", to: E1, mission: { ...MISSION, instruction: "x", files: { spec: null, answers: null, split: null }, briefs: [] } });
   assert.equal(assign.ok, false);
   await settleStops();

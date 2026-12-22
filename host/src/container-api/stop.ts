@@ -50,7 +50,6 @@ export function stopLine(reason?: StopReason): string {
     `${reason === undefined ? "" : `${REASON_TEXT[reason]} `}Commit now what holds together, and start nothing new.`;
 }
 
-// Le message du commit de travail en cours (sous-tâche 2) est fixe lui aussi.
 export type StopOps = {
   // La config de l'instance, relue à chaque regard.
   config(): Promise<Record<string, string>>;

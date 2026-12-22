@@ -41,8 +41,8 @@ import { currentDiskProblems } from "../services/project/disk-state.ts";
 import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
-import { readStop, STOP_KEY } from "../container-api/stop.ts";
 import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
+import { readStop, STOP_KEY } from "../container-api/stop.ts";
 import type { PauseLine, PauseState } from "../../../shared/src/workstation-api/results.ts";
 
 // La pause d'un exécuteur, faite ou demandée ; null sans marque.
