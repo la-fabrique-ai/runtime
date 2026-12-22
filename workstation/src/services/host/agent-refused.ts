@@ -1,4 +1,4 @@
-import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError } from "../../../../shared/src/system/context.ts";
 
 // What ssh says when the SSH agent was reached and refused to sign.
 // The agent was reached and said no: ssh prints "sign_and_send_pubkey: signing failed … agent refused
@@ -15,8 +15,9 @@ export const permissionDenied = (stderr: string): boolean => /Permission denied 
 // refuses the key. Never "the host does not answer": it did.
 export class SignatureMissed extends ForgeError {}
 
+// The methods list comes from the host: text from a stranger, bounded and made printable.
 export const permissionDeniedSentence = (name: string, stderr: string): string =>
-  `the host ${name} answered and the authentication failed (${/Permission denied \([^)]*\)/i.exec(stderr)?.[0] ?? "Permission denied"}): `
+  `the host ${name} answered and the authentication failed (${answerText(/Permission denied \([^)]*\)/i.exec(stderr)?.[0] ?? "Permission denied")}): `
   + "the SSH agent did not sign (a prompt left unanswered, a PIN not entered, a touch missed) or the host does not accept the key. "
   + "Run forge connection open, answer the agent's prompt, and if it fails again check that the key is the one installed on the host (ssh-add -L).";
 

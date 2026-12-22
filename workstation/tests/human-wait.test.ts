@@ -7,7 +7,7 @@ import { cmdHcVia } from "../src/commands/team/hc-via.ts";
 import { passGate } from "../src/services/host/gate.ts";
 import { ensureConnection, openMaster } from "../src/services/host/connection.ts";
 import { awaitingHuman, waitPath } from "../src/services/host/human-wait.ts";
-import { SignatureMissed } from "../src/services/host/agent-refused.ts";
+import { permissionDeniedSentence, SignatureMissed } from "../src/services/host/agent-refused.ts";
 import { callHost } from "../src/services/host/rpc-client.ts";
 import { answered, HostUnreachable, remoteExec, remoteExecForwarding } from "../src/services/host/remote.ts";
 import { resetSessions, sessionExec } from "../src/services/host/rpc-session.ts";
@@ -218,4 +218,21 @@ test("a background open that only gave up waiting for the lock does not leave th
   writeFileSync(join(lock, "pid"), String(process.pid));
   await assert.rejects(openMaster(machine().ctx, h, { interactive: false, waitMs: 50 }), /longer than this call may wait/);
   assert.ok(!awaitingHuman(h));
+}));
+
+// Rule 1: text a host wrote (its banner, its list of methods) reaches the terminal bounded and without control characters.
+const HOSTILE = `forge@h: Permission denied (publickey,\x1b[2J\x1b]0;x\x07${"m".repeat(5000)}).\n`;
+const clean = (m: string) => !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(m) && m.length < 2500;
+
+test("host text in an authentication failure or a wait is bounded and printable", () => withSshDir(async () => {
+  assert.throws(() => answered({ name: "h-hostile" }, { code: 255, stderr: HOSTILE }), (e: Error) => !(e instanceof HostUnreachable) && clean(e.message));
+  assert.ok(clean(permissionDeniedSentence("h-hostile", HOSTILE)));
+  const h = host("h-hostile-wait");
+  await waiting(h);
+  assert.throws(() => answered(h, { code: 255, stderr: HOSTILE }), (e: Error) => clean(e.message));
+  const ctx = machine().ctx;
+  const base = ctx.exec;
+  ctx.exec = async (argv, o) => argv.includes("-fN") || argv.includes("PreferredAuthentications=none") ? { code: 255, stdout: "", stderr: HOSTILE } : base(argv, o);
+  const a = await callHost(ctx, h, "hello" as never, {} as never);
+  assert.ok(!a.ok && a.error.code === "awaiting-human" && clean(a.error.message));
 }));

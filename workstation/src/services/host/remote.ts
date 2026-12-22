@@ -1,7 +1,7 @@
 // Commands run on the forge host from the laptop, over the SSH alias forge
 // wrote in ~/.ssh/config.d/agent-forge.config; and the admin's, by address,
 // on a machine that has no alias (yet).
-import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -24,7 +24,7 @@ export function answered<T extends { code: number; stderr?: string }>(host: { na
   if (r.code === 255 && agentRefused(r.stderr ?? "")) throw new ForgeError(agentRefusedSentence(host.name));
   // The host answered and the authentication failed (a signature not given, or a key it refuses), or forge waits for the
   // human to ask again (human-wait.ts): neither is a host that does not answer, and the text says what to do.
-  if (r.code === 255 && (permissionDenied(r.stderr ?? "") || awaitingHuman(host))) throw new ForgeError((r.stderr ?? "").trim() || waitingSentence(host.name));
+  if (r.code === 255 && (permissionDenied(r.stderr ?? "") || awaitingHuman(host))) throw new ForgeError(answerText(r.stderr ?? "") || waitingSentence(host.name));
   if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)${banHint(host, r.stderr ?? "")}`);
   return r;
 }

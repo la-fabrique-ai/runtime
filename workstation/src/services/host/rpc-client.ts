@@ -2,7 +2,7 @@
 // §3) : une requête sur l'entrée de `forge rpc` sur l'hôte, par SSH, et sa ligne de
 // réponse. Ce que seul un client peut dire a ses propres codes.
 import { pilotConversation } from "../../../../shared/src/workstation-api/pilot-reading.ts";
-import type { Context } from "../../../../shared/src/system/context.ts";
+import { answerText, type Context } from "../../../../shared/src/system/context.ts";
 import { parseAnswer, PROTOCOL, type ErrorCode } from "../../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -85,7 +85,7 @@ export async function callHost<V extends VerbName>(
   if (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr)) {
     return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "the protocol") } };
   }
-  if (r.code === 255 && awaitingHuman(host)) return { ok: false, error: { code: "awaiting-human", message: r.stderr.trim() } };
+  if (r.code === 255 && awaitingHuman(host)) return { ok: false, error: { code: "awaiting-human", message: answerText(r.stderr) } };
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
   const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}${banHint(host, r.stderr)}`;
