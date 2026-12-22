@@ -303,7 +303,7 @@ test("a ticket not behind is not asked; a conflict keeps today's path and is not
 // ------------------------------------------------- la QA de replacement (T-118)
 
 const known = (changed: Extract<StackComparison, { kind: "known" }>["changed"] = [], identical = 1): StackComparison =>
-  ({ kind: "known", before: identical + changed.length, after: identical + changed.length, identical, changed, shared: ["src/a.ts"] });
+  ({ kind: "known", before: identical + changed.length, after: identical + changed.length, identical, changed, reread: [], shared: ["src/a.ts"] });
 
 const replayedFrom = (n: number): ReplaceOutcome => ({ ...replayedOut(n), oldBase: "d".repeat(40) } as ReplaceOutcome);
 

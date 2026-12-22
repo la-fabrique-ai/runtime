@@ -98,8 +98,8 @@ const faithful = (edits?: Record<number, () => void>) => (_nb: string, old: Old[
   const own = [() => write("a.txt", lines(20, "a") + "own1\n"), () => write("c.txt", "c\n")];
   old.forEach((o, i) => { (edits?.[i] ?? own[i]!)(); commit(o.msg, o.date); });
 };
-const known = async (s: Stack) => {
-  const r = await compareStacks(ctx, REPO, s);
+const known = async (s: Stack, byProgram = false) => {
+  const r = await compareStacks(ctx, REPO, s, { byProgram });
   assert.equal(r.kind, "known", JSON.stringify(r));
   if (r.kind !== "known") throw new Error("unreachable");
   return r;
@@ -116,9 +116,12 @@ test("des fichiers en commun avec ce qui est arrivé sont listés, et les commit
     write("a.txt", "top\n" + lines(20, "a") + "own1\n"); commit(old[0]!.msg, old[0]!.date);
     write("c.txt", "c\n"); commit(old[1]!.msg, old[1]!.date);
   } });
-  const r = await known(s);
+  const r = await known(s, true);
   assert.equal(r.identical, 2);
   assert.deepEqual(r.shared, ["a.txt"]);
+  // Un agent a fait le rebase : le commit qui touche a.txt est à relire dans a.txt, l'autre (c.txt) reste identique.
+  const a = await known(s);
+  assert.deepEqual([a.identical, a.changed, a.reread.map((c) => [c.subject, c.files])], [1, [], [["feat: one", ["a.txt"]]]]);
 });
 
 test("règle 6 (T-113) : des tests ajoutés à la fin du même fichier des deux côtés, conflit résolu en gardant les deux, restent identiques", async () => {
@@ -135,8 +138,10 @@ test("règle 6 (T-113) : des tests ajoutés à la fin du même fichier des deux 
   commit("test: own", "2026-02-01T00:00:01+0100");
   const newTip = tipOf();
   push("t113-old-new"); g(work, "checkout", "-q", "-B", "oldn", oldTip); push("t113-old");
-  const r = await known({ oldBase, oldTip, newBase, newTip });
+  const r = await known({ oldBase, oldTip, newBase, newTip }, true);
   assert.deepEqual([r.identical, r.changed.length, r.shared], [1, 0, ["tests/t.test.ts"]]);
+  const a = await known({ oldBase, oldTip, newBase, newTip });
+  assert.deepEqual([a.identical, a.changed.length, a.reread.length], [0, 0, 1]);
 });
 
 test("règle 6 (T-113) : une ligne d'import ajoutée à la base et à la pile, résolue en gardant les deux, reste identique", async () => {
@@ -152,7 +157,7 @@ test("règle 6 (T-113) : une ligne d'import ajoutée à la base et à la pile, r
   commit("feat: own import", "2026-02-01T00:00:02+0100");
   const newTip = tipOf();
   push("imp-new"); g(work, "checkout", "-q", "-B", "oldi", oldTip); push("imp-old");
-  const r = await known({ oldBase, oldTip, newBase, newTip });
+  const r = await known({ oldBase, oldTip, newBase, newTip }, true);
   assert.deepEqual([r.identical, r.changed.length], [1, 0]);
 });
 
@@ -277,7 +282,7 @@ test("protège (règle 1) : après le rejeu du programme (replay.ts), la compara
   assert.equal(out.kind, "replaced");
   if (out.kind !== "replaced") return;
   const r = await known({ oldBase, oldTip, newBase: out.onto, newTip: out.tip });
-  assert.deepEqual([r.before, r.after, r.identical, r.changed], [2, 2, 2, []]);
+  assert.deepEqual([r.before, r.after, r.identical, r.changed, r.reread], [2, 2, 2, [], []]);
 });
 
 test("une liste que l'hôte ne sait pas établir est inconnue, jamais une liste vide", async () => {
@@ -306,13 +311,79 @@ test("protège (règle 2) : la forme de la liste est relue strictement ; toute a
   const r = await known(stack({ redo: faithful({ 0: () => write("a.txt", "x\n") }) }));
   assert.deepEqual(parseStackComparison(JSON.parse(JSON.stringify(r))), r);
   assert.deepEqual(parseStackComparison({ kind: "unknown", reason: "x" }), { kind: "unknown", reason: "x" });
+  const rr = { old: "a".repeat(40), new: "b".repeat(40), subject: "s", files: ["f"] };
   const one = { change: "changed", old: "a".repeat(40), new: "b".repeat(40), subject: "s", files: ["f"] };
-  const ok = { kind: "known", before: 1, after: 1, identical: 0, changed: [one], shared: [] };
+  const ok = { kind: "known", before: 1, after: 1, identical: 0, changed: [one], reread: [rr], shared: [] };
   assert.notEqual(parseStackComparison(ok), null);
   for (const bad of [
     null, [], "x", { kind: "known" }, { ...ok, extra: 1 }, { ...ok, identical: -1 }, { ...ok, shared: [1] },
     { ...ok, changed: [{ ...one, new: null }] }, { ...ok, changed: [{ ...one, change: "added" }] },
     { ...ok, changed: [{ ...one, change: "removed", old: null }] }, { ...ok, changed: [{ ...one, old: "nope" }] },
-    { ...ok, changed: [{ ...one, files: "f" }] }, { kind: "unknown" }, { kind: "known-ish" },
+    { ...ok, changed: [{ ...one, files: "f" }] }, { ...ok, reread: undefined }, { ...ok, reread: [{ ...rr, extra: 1 }] },
+    { ...ok, reread: [{ ...rr, old: null }] }, { ...ok, reread: [{ ...rr, files: [1] }] }, { kind: "unknown" }, { kind: "known-ish" },
   ]) assert.equal(parseStackComparison(bad), null, JSON.stringify(bad));
+});
+
+// Règle 6 (T-125) : le cas reproduit. Une ligne de contrôle ajoutée avant l'action, puis après : mêmes lignes ajoutées,
+// pas le même fichier. Dans un fichier que la base n'a pas touché, le commit est changé, par le programme comme par un agent.
+test("règle 6 (T-125) : une ligne déplacée dans un fichier que la base n'a pas touché rend le commit changé", async () => {
+  const fn = (guardFirst: boolean) => guardFirst ? "run() {\n  guard\n  act\n  done\n}\n" : "run() {\n  act\n  guard\n  done\n}\n";
+  const mk = () => {
+    const oldBase = fresh();
+    write("f.sh", "run() {\n  act\n  done\n}\n"); commit("feat: fn base", "2026-07-01T00:00:00+0100");
+    const mid = tipOf();
+    write("f.sh", fn(true)); commit("feat: guard", "2026-07-01T00:00:01+0100");
+    const oldTip = tipOf();
+    g(work, "checkout", "-q", "-B", `upm${n}`, oldBase);
+    write("b.txt", "moved\n");
+    const newBase = commit("base moves");
+    g(work, "checkout", "-q", "-B", `newm${n}`, newBase);
+    write("f.sh", "run() {\n  act\n  done\n}\n"); commit("feat: fn base", "2026-07-01T00:00:00+0100");
+    write("f.sh", fn(false)); commit("feat: guard", "2026-07-01T00:00:01+0100");
+    const newTip = tipOf();
+    push(`mv-new${n}`); g(work, "checkout", "-q", "-B", `oldm${n}`, oldTip); push(`mv-old${n}`);
+    void mid;
+    return { oldBase, oldTip, newBase, newTip };
+  };
+  for (const byProgram of [false, true]) {
+    const r = await known(mk(), byProgram);
+    assert.deepEqual([r.identical, r.changed.map((c) => c.subject), r.reread], [1, ["feat: guard"], []], `byProgram=${byProgram}`);
+  }
+});
+
+test("règle 1 (T-125) : un doute sur la place dans un fichier commun donne « à relire », un agent ou une note muette compte comme un agent", async () => {
+  const s = stack({ base: { file: "a.txt", text: "top\n" + lines(20, "a") }, redo: (_nb, old) => {
+    write("a.txt", "top\n" + lines(20, "a") + "own1\n"); commit(old[0]!.msg, old[0]!.date);
+    write("c.txt", "c\n"); commit(old[1]!.msg, old[1]!.date);
+  } });
+  for (const opts of [undefined, {}, { byProgram: false }]) {
+    const r = await compareStacks(ctx, REPO, s, opts);
+    if (r.kind !== "known") throw new Error("unreachable");
+    assert.deepEqual([r.identical, r.reread.length], [1, 1]);
+  }
+});
+
+// Règle 7 : un rejeu fidèle reste identique, quel qu'en soit l'auteur, hors des fichiers de la base.
+test("règle 7 (T-125) : un rejeu fidèle (fichier retiré, deux commits sur un même fichier, mode) reste identique par un agent", async () => {
+  const mk = (ops: (c: (f: string, t: string, m: string, d: string) => void) => void) => {
+    const oldBase = fresh();
+    const c = (f: string, t: string, m: string, d: string) => { if (t === "") g(work, "rm", "-q", f); else write(f, t); commit(m, d); };
+    ops(c);
+    const oldTip = tipOf();
+    g(work, "checkout", "-q", "-B", `upf${n}`, oldBase);
+    write("b.txt", "moved\n");
+    const newBase = commit("base moves");
+    g(work, "checkout", "-q", "-B", `newf${n}`, newBase);
+    ops(c);
+    const newTip = tipOf();
+    push(`f-new${n}`); g(work, "checkout", "-q", "-B", `oldf${n}`, oldTip); push(`f-old${n}`);
+    return known({ oldBase, oldTip, newBase, newTip });
+  };
+  const r = await mk((c) => {
+    c("n.txt", "one\n", "feat: add", "2026-08-01T00:00:00+0100");
+    c("n.txt", "one\ntwo\n", "feat: grow", "2026-08-01T00:00:01+0100");
+    c("n.txt", "one\ntwo\n", "feat: same", "2026-08-01T00:00:02+0100");
+    c("a.txt", "", "feat: remove", "2026-08-01T00:00:03+0100");
+  });
+  assert.deepEqual([r.identical, r.changed, r.reread], [4, [], []]);
 });
