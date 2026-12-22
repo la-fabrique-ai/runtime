@@ -228,6 +228,27 @@ export async function stopSession(ctx: Context, container: string, opts: { timeo
   return r.code === 0;
 }
 
+// Interrompt le tour en cours de la session (`hc interrupt` : la touche d'arrêt, esc pour un programme qui
+// dit son statut, sinon ctrl+c ; il n'escalade jamais et ne tue rien). `hc` regarde `watchSeconds` s ce qui
+// change, puis dit : `stopped` (le programme a cessé de travailler), `exited`, `still_working` (rien n'a
+// changé à temps) ou `unknown` (il ne dit pas son statut). Null : hc n'a rien pu dire (pas de terminal vivant,
+// réponse illisible, délai dépassé) ; l'appelant ne tape alors rien et passe à l'étape suivante.
+export type InterruptOutcome = "stopped" | "exited" | "still_working" | "unknown";
+const INTERRUPT_OUTCOMES: readonly string[] = ["stopped", "exited", "still_working", "unknown"];
+export const INTERRUPT_WATCH_S = 5;
+
+export async function interruptSession(ctx: Context, container: string, opts: { timeoutMs?: number } = {}): Promise<InterruptOutcome | null> {
+  const timeoutMs = opts.timeoutMs ?? (INTERRUPT_WATCH_S + 10) * 1000;
+  const r = await execMaybeTimed(ctx, hcArgv(container, ["interrupt", "--json", "--timeout", String(INTERRUPT_WATCH_S), SESSION], timeoutMs), timeoutMs);
+  if (r.timedOut || r.code !== 0) return null;
+  try {
+    const outcome = (JSON.parse(r.stdout) as { outcome?: unknown }).outcome;
+    return typeof outcome === "string" && INTERRUPT_OUTCOMES.includes(outcome) ? (outcome as InterruptOutcome) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Tape une ligne que forge a écrite dans la session `agent` du container : un
 // seul élément d'argv, jamais un shell. Rend le numéro de tour de hc.
 export interface NoticeTarget { address: string; ifStatus?: "idle" | "working" }

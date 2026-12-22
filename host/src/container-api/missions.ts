@@ -27,7 +27,7 @@ import type { Context, ExecResult } from "../../../shared/src/system/context.ts"
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
 import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/sessions/mission-tmp.ts";
-import { clearMessages, hcArgv, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
+import { AGENT_PROFILE_KEY, clearMessages, hcArgv, interruptSession, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
@@ -64,6 +64,7 @@ import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_WAIT_MS, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
@@ -75,6 +76,8 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   restartVm?: VmRestarter; restartWaitMs?: number;
   // La RAM de l'hôte contre laquelle une VM arrêtée est vérifiée avant de démarrer ; les tests la fixent.
   hostMemory?: number;
+  // L'arrêt d'une mission (stop.ts) : son délai et son pas de regard ; les tests les raccourcissent.
+  stopWaitMs?: number; stopPollMs?: number;
   // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
   tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string> };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
@@ -115,6 +118,8 @@ export type MissionRequest =
   | { op: "assign"; to: string; mission: MissionSpec }
   // `publish` (T-48.10) : avant de libérer, les commits de la mission tenue que le miroir d'équipe n'a pas y sont copiés (comme `ask`) : la sous-tâche redonnée à un autre exécuteur repart d'eux.
   | { op: "release"; to: string; publish?: true }
+  // T-132 : arrêter la mission tenue par l'exécuteur sans rien perdre (stop.ts). `reason` : un code de la liste fermée STOP_REASONS. Un verbe du contrôle seul.
+  | { op: "stop"; to: string; reason?: StopReason }
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
@@ -177,12 +182,12 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "notebook-check", "usage", "tell"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "notebook-check", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -472,6 +477,9 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     case "release":
       if (json.publish !== undefined && json.publish !== true) throw new ForgeError("release: publish must be true when present");
       return json.publish === true ? { op: "release", to: to(), publish: true } : { op: "release", to: to() };
+    case "stop":
+      if (json.reason !== undefined && !isStopReason(json.reason)) throw new ForgeError(`stop: reason must be one of ${STOP_REASONS.join(", ")}`);
+      return json.reason === undefined ? { op: "stop", to: to() } : { op: "stop", to: to(), reason: json.reason };
     case "stack":
       return { op: "stack", branches: parseStack(json.branches) };
     case "arrived": {
@@ -947,7 +955,7 @@ function entryFields(
     // Un brief écrit : son chemin et sa taille, jamais son texte.
     outcome, error, summary: req?.op === "replace" ? `${req.branch} on ${req.base}` : req?.op === "align" ? `${req.repository}: ${req.branches.map((b) => b.branch).join(" ")}` : req?.op === "brief-write" ? briefSummary(req) : req?.op === "brief-sync" ? syncSummary(req) : req?.op === "brief-links" ? linksSummary(req)
       // Un `tell` : ce qui est dit et de quel ticket, jamais la ligne tapée (l'hôte l'écrit, mais le journal garde des faits).
-      : req?.op === "tell" ? `${req.what} ${req.ticket}` : null,
+      : req?.op === "tell" ? `${req.what} ${req.ticket}` : req?.op === "stop" ? (req.reason ?? null) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
         : req.op === "done" ? req.report
@@ -1062,6 +1070,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       restartAfterRelease(restarter(d), member(p, to));
       return { reply: () => ({ ok: true }) };
     }
+    case "stop": {
+      requireExecutor(req.to);
+      const { to } = req;
+      // La décision de marquer se prend sous la file et le verrou ; l'attente, hors des deux.
+      const mark = await exclusive(() => withMissionLock(() => markStopping(bounded(d.ctx), to, req.reason, d.now()), { target: to }));
+      if (mark !== null) beginStop(d, to, mark, true);
+      return { reply: () => ({ ok: true, stopping: mark !== null }), ...(mark === null && { note: `${to} holds no mission: nothing to stop` }) };
+    }
     case "status":
       if (caller.kind === "executor") {
         const mine = readHeld(await configRead(d.ctx, caller.name, MISSION_KEY, { timeoutMs: STATUS_MS }));
@@ -1069,7 +1085,8 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         return { reply: () => ({ ok: true, mission: mine }), quiet: true };
       }
       {
-        const rows = await status(d.ctx, p);
+        // Un arrêt marqué que ce processus ne suit pas (l'hôte a redémarré) reprend ici, au tour de l'orchestrateur.
+        const rows = await status(d.ctx, p, (name, mark) => beginStop(d, name, mark, false));
         return { reply: () => ({ ok: true, executors: rows }), quiet: true };
       }
     case "events":
@@ -1341,6 +1358,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   // En pause, ou qui attend son repos pour s'y mettre : rien ne lui est confié,
   // pas même la reprise de ce qu'il tient (forge team resume la fait).
   if (pauseMarked(target.config)) throw new ForgeError(`${to} is paused: forge team resume ${to} first`);
+  if (readStop(target.config[STOP_KEY]) !== null) throw new ForgeError(`${to} is stopping its mission: it gets none until it is released`);
   const mine = readHeld(target.config[MISSION_KEY]);
   if (mine === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
   // Une vérification de CI en cours (ci-run.ts) tient l'exécuteur : rien ne lui est confié avant sa fin.
@@ -2056,6 +2074,10 @@ async function release(ctx: Context, to: string): Promise<void> {
   if ((await configRead(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await configUnset(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS });
   }
+  // Libéré, quel que soit le chemin (stop, release, done) : plus d'arrêt en cours.
+  if ((await configRead(ctx, to, STOP_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, STOP_KEY, { timeoutMs: INCUS_MS });
+  }
   // Un exécuteur en pause est arrêté : sa session n'est plus à reprendre (sa
   // mission vient de partir), et il n'y a rien à arrêter ni à vider dedans ;
   // le prochain assign remplace ses fichiers de mission.
@@ -2107,6 +2129,79 @@ async function refuseIfPausedAndStopped(ctx: Context, to: string): Promise<void>
   if (inst !== undefined && inst.status !== "Running" && pauseMarked(inst.config)) {
     throw new ForgeError(`${to} is stopped and paused: its commits are not copied and its mission is kept; it is released or returned once \`forge team resume ${to}\` has run`);
   }
+}
+
+// ---------------------------------------------------------------- l'arrêt d'une mission (stop.ts)
+
+// Sous la file et le verrou : marquer l'exécuteur. Null : rien à arrêter (libre). Déjà marqué : la marque
+// existante est rendue, sans en poser une seconde ni changer son heure (un arrêt demandé deux fois n'en fait qu'un).
+async function markStopping(ctx: Context, to: string, reason: StopReason | undefined, now: Date): Promise<Stopping | null> {
+  const inst = (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to);
+  if (inst === undefined) throw new ForgeError(`${to} does not exist: converge the project first`);
+  const m = readHeld(inst.config[MISSION_KEY]);
+  if (m === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
+  if (m === null) return null;
+  const already = readStop(inst.config[STOP_KEY]);
+  if (already !== null) return already;
+  // Un exécuteur arrêté et en pause n'a pas de session à interrompre : sa mission est gardée, comme pour `release`.
+  if (inst.status !== "Running" && pauseMarked(inst.config)) {
+    throw new ForgeError(`${to} is stopped and paused: its mission is kept; stop it once \`forge team resume ${to}\` has run`);
+  }
+  await mustSucceed("mark the stop", inTime(`marking the stop of ${to}`, INCUS_MS, configSet(ctx, to, STOP_KEY, stopValue(now, reason), { timeoutMs: INCUS_MS })));
+  return { at: now.toISOString(), ...(reason === undefined ? {} : { reason }) };
+}
+
+// Le suivi d'un arrêt : l'attente tourne ici, hors de la file et du verrou. Chaque décision, elle, les reprend.
+function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void {
+  if (isTracked(to)) return;
+  const ctx = d.ctx;
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const read = async () => (await listInstancesOrFail(ctx, { timeoutMs: INCUS_MS })).find((i) => i.name === to)?.config ?? {};
+  const fail = (e: unknown) => {
+    const why = e instanceof ForgeError ? e.message : "internal error";
+    ctx.err(`WARNING: stopping ${to}'s mission failed: ${why}`);
+    d.journal.append({ caller: "host", op: "stop", to, task: null, outcome: "refused", error: why, summary: null, text: null }, d.now(), 0);
+  };
+  trackStop(to, {
+    config: read,
+    // Un outil qu'on ne sait pas interrompre passe de la marque à la mort de la session : ni touche, ni ligne.
+    interrupt: async () => {
+      const config = await read();
+      let tool: unknown;
+      try { tool = (JSON.parse(config[AGENT_PROFILE_KEY] ?? "null") as { agent?: unknown } | null)?.agent; } catch { tool = undefined; }
+      if (typeof tool !== "string" || !INTERRUPTIBLE.includes(tool)) return;
+      const outcome = await interruptSession(ctx, to, { timeoutMs: INCUS_MS });
+      // Rien de vivant à qui parler : pas de ligne.
+      if (outcome === null || outcome === "exited") return;
+      await typeNotice(ctx, to, stopLine(mark.reason)).catch(() => {});
+    },
+    sessionGone: async () => {
+      const s = (await sessionInfo(ctx, to, STATUS_MS)).state;
+      return s === "exited" || s === "none" || s === "lost";
+    },
+    finish: () => exclusive(() => withMissionLock(async () => {
+      const config = await read();
+      // Déjà libérée, ou marque levée, pendant l'attente : plus rien à décider.
+      if (readStop(config[STOP_KEY]) === null || readHeld(config[MISSION_KEY]) === null) return;
+      const c = bounded(ctx);
+      try {
+        await stopSession(c, to, { timeoutMs: INCUS_MS });
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+      }
+      try {
+        // Sous-tâche 2 : le commit « travail en cours » vient ici. Jusque-là, la copie et la libération sont celles de `release` avec `publish`.
+        await publishHeldWork(c, to);
+      } catch (e) {
+        // Rien n'est perdu : la mission reste tenue, le clone aussi, la session est morte (l'orchestrateur la reprend comme
+        // une session perdue). La marque est levée pour que le tour suivant ne recommence pas sans fin, et le refus est dit.
+        await configUnset(ctx, to, STOP_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
+        throw e;
+      }
+      await release(c, to);
+    }, { target: to })),
+    sleep, now: () => d.now().getTime(),
+  }, mark, fresh, d.stopWaitMs ?? STOP_WAIT_MS, d.stopPollMs ?? STOP_POLL_MS, fail);
 }
 
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
@@ -2260,7 +2355,7 @@ export async function bottomRewritten(ctx: Context, repository: string, noted: s
 // L'exécuteur dont la mission change en ce moment (le verrou le nomme) est
 // `unknown` : sa session est en train d'être remplacée, rien ne doit la
 // reprendre (#190, point 11).
-async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]> {
+async function status(ctx: Context, p: ProjectConfig, onStopping?: (name: string, mark: Stopping) => void): Promise<ExecutorStatus[]> {
   const instances = await listInstancesOrFail(ctx, { timeoutMs: LIST_MS });
   const changing = missionChangeTarget();
   return Promise.all(executors(p).map(async (m): Promise<ExecutorStatus> => {
@@ -2273,6 +2368,12 @@ async function status(ctx: Context, p: ProjectConfig): Promise<ExecutorStatus[]>
     }
     if (m.name === changing) return { name: m.name, mission, session: "unknown" };
     const running = inst?.status === "Running";
+    // Une mission en arrêt (stop.ts) : rien ne la reprend ni ne lui confie rien, comme pour une pause.
+    const stopping = mission === null ? null : readStop(inst?.config[STOP_KEY]);
+    if (stopping !== null) {
+      onStopping?.(m.name, stopping);
+      return { name: m.name, mission, session: "paused" };
+    }
     // En pause : ni libre, ni perdu ; rien ne le reprend que forge team resume.
     if (pausedFor(inst?.config, mission !== null, running)) return { name: m.name, mission, session: "paused" };
     return { name: m.name, mission, session: await executorSession(ctx, p, m.name, running, mission !== null) };
