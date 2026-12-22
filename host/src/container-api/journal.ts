@@ -4,6 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join } from "node:path";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { apiDataDir } from "../services/config/paths.ts";
+import type { ConsolidationResult } from "../../../shared/src/ticket/subjects.ts";
 import type { HeldMission, QaReport } from "../../../shared/src/container-api/missions.ts";
 import type { MissionVerb } from "./missions.ts";
 
@@ -32,6 +33,8 @@ export type Entry = {
   recommended?: string;
   // Le compte rendu structuré du `done` d'une QA.
   qa?: QaReport;
+  // Le résultat vérifié du `done` d'une consolidation (T-128).
+  consolidation?: ConsolidationResult;
 };
 
 export type NewEntry = Omit<Entry, "id" | "time">;

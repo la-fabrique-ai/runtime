@@ -55,6 +55,8 @@ export class FakeHost implements HostApi {
   constructor(names: string[]) {
     this.executors = names.map((name) => ({ name, mission: null, session: "none" as SessionState }));
   }
+  // Le contrôle des secrets du carnet est celui de l'hôte : ce faux n'en refuse aucun.
+  async checkNotebookEntry(): Promise<void> {}
   async status(): Promise<ExecutorStatus[]> {
     this.calls.push("status");
     if (this.failStatus) throw this.failStatus;

@@ -12,6 +12,7 @@ import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
 import { HostError } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { Notebook } from "./notebook.ts";
+import { onConsolidated } from "./consolidation-return.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { askedByLive, byPriority, candidates, qaCandidates, RuleError, finished } from "./rule.ts";
@@ -701,7 +702,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     let ok = true;
     if (!seen.has(ev.id)) {
       try {
-        if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
+        if (ev.mission === "consolidate") await onConsolidated(host, ev, report, d.notebook);
+        else if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
         else if (ev.mission === "recheck") await onRecheckDone(tickets, host, ev, report);
@@ -733,7 +735,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
 
   // 2. Photographie.
   const begun = d.begun ?? new Set<string>();
-  const executors = await host.status();
+  // Une consolidation du carnet (T-128) n'a pas de ticket : aucune règle de ce tour (reprise, libération, ticket annulé) ne la
+  // concerne, et son exécuteur n'est pas libre : il n'est pas dans la liste.
+  const executors = (await host.status()).filter((e) => e.mission?.kind !== "consolidate");
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
   for (const p of listed.problems) say(report, "base-error", `${p.id}: ${p.message}`);

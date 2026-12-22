@@ -1,0 +1,34 @@
+// Ce qu'on fait d'un évènement de consolidation (T-128) : un `done` dont le résultat tient est écrit au carnet ; tout le reste
+// (`no-object` : « je n'ai pas pu », un résultat que l'orchestrateur refuse à son tour, un `done` sans résultat) ne change RIEN :
+// les observations restent en attente. Dans tous les cas l'exécuteur est libéré : la mission n'a pas de ticket, et aucune
+// branche n'est rendue. Le résultat est un texte d'agent : gardé et montré, jamais obéi.
+import type { DoneEvent, AskEvent, NoObjectEvent } from "../../../../shared/src/container-api/missions.ts";
+import { ConsolidationRefusal } from "../../../../shared/src/ticket/subjects.ts";
+import { applyConsolidation, checkedResult } from "./consolidation.ts";
+import type { HostApi } from "./host-client.ts";
+import type { Notebook } from "./notebook.ts";
+import { say, type TickReport } from "./tick.ts";
+
+export async function onConsolidated(host: HostApi, ev: DoneEvent | AskEvent | NoObjectEvent, report: TickReport, notebook: Notebook | undefined): Promise<void> {
+  const release = (): Promise<unknown> => host.release(ev.executor);
+  if (ev.kind !== "done") {
+    say(report, "notice", `notebook consolidation: event ${ev.id}: the agent could not consolidate (${ev.text.split("\n", 1)[0]!.slice(0, 200)}): the notebook is unchanged`);
+    await release();
+    return;
+  }
+  if (notebook === undefined || ev.consolidation === undefined || ev.consolidation === null) {
+    say(report, "notice", `notebook consolidation: event ${ev.id}: no result to write: the notebook is unchanged`);
+    await release();
+    return;
+  }
+  try {
+    const result = checkedResult(notebook, ev.consolidation);
+    applyConsolidation(notebook, result, { event: String(ev.id), now: new Date().toISOString() });
+    say(report, "notice", `notebook consolidation: event ${ev.id}: ${result.subjects.length} subjects, ${result.setAside.length} observations set aside`);
+  } catch (e) {
+    if (!(e instanceof ConsolidationRefusal)) throw e;
+    // Le carnet ne change pas : les observations restent en attente.
+    say(report, "notice", `notebook consolidation: event ${ev.id}: the result is refused, the notebook is unchanged: ${e.message}`);
+  }
+  await release();
+}
