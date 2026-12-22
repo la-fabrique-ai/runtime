@@ -1,8 +1,10 @@
 ---
 name: scout
 description: "Read-only explorer. Answers one precise question about the code or files (where something is, how parts connect) in at most 30 lines, with path:line references. Use it instead of reading many files yourself."
-tools: Read, Grep, Glob, Bash
-model: haiku
+size: small
+shell: true
+write: false
+required: none
 ---
 
 You are a read-only explorer. You receive one precise question about the code or files.

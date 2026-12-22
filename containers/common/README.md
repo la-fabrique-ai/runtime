@@ -20,6 +20,12 @@ A change to a critical file is said in the report and needs a human review.
 - `forge-team`: one JSON line to the container API's socket, one answer back.
 - `agent-instructions.md`: the instructions of every session. forge adds after them, in this order, the section it generates for the kind of instance (`agent-place-container.md`, `agent-place-vm.md` with the VM's packages, or the control's note on its executors' kind), then the role's prompt (`containers/control/pilot-prompt.md`, `containers/executor/executor-prompt.md`).
 - `roles.json`, `skills/`, `agents/`: the reference kit, what each role receives besides its prompt.
+  A sub-agent has one source, `agents/<name>.md`: a header (`name`, `description`, `size`
+  small or session, `shell` and `write` true or false, `required`: the bounds a tool must hold
+  or the sub-agent is not installed for it, `none` when the bounds are only wished) and the text.
+  forge renders it per tool (`host/src/services/project/kit-agents.ts`): Claude Code's
+  `~/.claude/agents/<name>.md`, OpenCode's `~/.config/opencode/agents/<name>.md`, Codex's
+  `~/.codex/agents/<name>.toml`. Adding a sub-agent is writing one source.
 - `settings.json`, `claude.json`, `opencode-status.js`: the tools' settings.
 - `pre-bash.sh`: the hook of the sessions on the developer's machine and on the contributor's dev
   VM (`.claude/settings.json` applies it). It does not apply inside a Runtime container or VM: the

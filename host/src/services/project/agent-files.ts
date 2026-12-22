@@ -165,9 +165,10 @@ const CODEX_NOTE = `## Running as Codex
 You are OpenAI's Codex CLI, not Claude Code. These instructions were written for
 Claude Code: read "CLAUDE.md" as "AGENTS.md". Skills named here are in
 ~/.codex/skills/<name>/SKILL.md: read the one a step names and follow it.
-Sub-agents (such as spec-reader) do not exist in Codex: where these instructions
-tell you to ask one, read their description in ~/.codex/forge-agents/<name>.md
-and do that work yourself. Run forge-team as these instructions say.
+The sub-agents named here (such as spec-reader) are your sub-agents, roles in
+~/.codex/agents/<name>.toml: where these instructions tell you to ask one,
+start it with your spawn_agent tool (agent_type set to its name) and hand it
+its question. Run forge-team as these instructions say.
 `;
 
 // Ce qu'OpenCode doit savoir de plus que Claude Code en lisant containers/common/agent-instructions.md.
