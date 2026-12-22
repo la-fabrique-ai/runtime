@@ -274,7 +274,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: await writePreviewEnv(forge, repositoryOf(repository), env) };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
-      "sync.run": async () => { liftHumanWait({ name: forge.host }); return { data: await syncNow(forge) }; },
+      // Not a lift: its pass forwards the agent in a connection of its own, which would be a second request after the first.
+      "sync.run": async () => ({ data: await syncNow(forge) }),
       "host.reconnect": async () => ({ data: { connection: await reconnect(forge.host) } }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });

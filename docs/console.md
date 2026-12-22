@@ -133,7 +133,7 @@ background (the engine's reads, `forge sync --watch`, the agents' terminals) ask
 a wake of the computer or the return of the network. The Issues page then shows a line and the **Se reconnecter**
 button for that host: it makes one request (answer your agent's prompt when it comes); if it fails the same way, the
 wait starts again. A gesture of yours in the console aimed at that host (a message to the Pilot, an answer, an
-approval, a retry or any other write, the sync button, a brief deposit) does the same without the button: it lifts the
+approval, a retry or any other write, a brief deposit) does the same without the button: it lifts the
 wait of that host only, and makes one request. A command in a terminal, `forge connection open` included, lifts it
 too. `sync-<host>.log` says the wait once, then nothing until it is lifted. The state is a file next to the sockets
 (`<host>.waiting`); one that is unreadable stays a wait, so that the loop of requests never restarts by itself.

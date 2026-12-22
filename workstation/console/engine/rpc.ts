@@ -121,8 +121,8 @@ export const hostMessage = (e: unknown): string | undefined => (e as { hostMessa
 export async function reconnect(host: string): Promise<"connected" | "unreachable" | "awaiting-human"> {
   const known = loadHosts().find((h) => h.name === host);
   if (!known) throw new CommandError("Hôte inconnu.");
-  liftHumanWait(known);
   try {
+    liftHumanWait(known);
     await openMaster(createContext(), known, { interactive: false, lift: true });
   } catch {
     // The wait file says which failure it was: a signature not given sets it again, a host that does not answer does not.
