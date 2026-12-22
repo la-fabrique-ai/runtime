@@ -138,7 +138,7 @@ export async function changesInBase(
   const git = gitIn(ctx, mirror);
   const started = Date.now();
   const left = () => Math.min(GIT_MS, EQUIVALENT_BUDGET_MS - (Date.now() - started));
-  const alt = q.alternates === undefined || q.alternates.length === 0 ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: q.alternates.join(":") };
+  const alt: Record<string, string> = q.alternates === undefined || q.alternates.length === 0 ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: q.alternates.join(":") };
   const run = async (args: string[], extra: Parameters<typeof git>[2] = {}) => {
     const timeoutMs = left();
     if (timeoutMs <= 0) return null;
