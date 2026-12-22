@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
+import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
@@ -779,8 +780,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           let since = waitingSince(awaits, open[i]!, comments);
           // Les demandes d'une sous-tâche annulée n'attendent plus (T-55) : la lecture du ticket préparé les écarte aussi.
           if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, askedByLive(subsOf.get(t.id) ?? [], p.requests), p.revisions, comments));
+          const dependsOn = waitLines(t, byId);
+          // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
+          const retained = !placedOf.get(t.id) && (isRetained(t, dependsOn, beganOf(t, i)) || mirrorWaitOf(t, i) !== null);
+          const subs = subsOf.get(t.id) ?? [];
+          // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur, que le contrôle ne voit pas, s'y ajoute côté hôte.
+          const stageState = stageAndState({
+            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
+            comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused: [],
+            ready: more[i]!.subtasks.ready, working: working[i]!.length,
+          });
           return {
-            id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i],
+            id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], ...stageFields(stageState),
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
@@ -791,9 +802,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             // Son sprint et son rang dans le backlog, tels que son gestionnaire les dit (le pont du Studio) ; null sinon.
             sprint: t.sprint ?? null, rank: t.rank ?? null,
             // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux, sans exécuteur.
-            dependsOn: waitLines(t, byId),
-            // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
-            retained: !placedOf.get(t.id) && (isRetained(t, waitLines(t, byId), more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0) || mirrorWaitOf(t, i) !== null),
+            dependsOn, retained,
             // T-28.2 : retenu par son miroir, que l'hôte rafraîchit seul (une attente) ; null sinon.
             mirrorWait: mirrorWaitOf(t, i),
             startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,

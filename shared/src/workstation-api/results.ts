@@ -68,6 +68,8 @@ export const ticketReadResult = z.looseObject({
   requests: z.array(loose),
   comments: z.array(loose),
   preparation: loose.nullable().optional(),
+  // T-131, absents d'un hôte d'avant : l'étape et l'état du ticket, le même calcul que la ligne de `tickets.list` ; le poste valide leur forme.
+  stage: str.optional(), state: strOrNull.optional(), stateReason: loose.nullable().optional(), stateSince: strOrNull.optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
@@ -186,6 +188,8 @@ export type StatusTicketLine = {
   startsFrom?: { ticket: string; branch: string } | null;
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
+  // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.
+  stage?: string; state?: string | null; stateReason?: { code: string; id?: string } | null; stateSince?: string | null;
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
 // `contributor` : les dépôts en mode contributeur (leurs noms) ; absent sans aucun, et d'un hôte plus ancien.
