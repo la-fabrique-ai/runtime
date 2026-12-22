@@ -20,17 +20,27 @@ const host = (name: string): LaptopHost => ({
 // A machine's ssh: `-O check` answers while a master is there; an `-fN` open takes a moment and is
 // counted; any other ssh with no master opens a connection of its own (ControlMaster auto), counted too.
 // `agentKeys`: what `ssh-add -L` prints. `failOpens`: the opens that fail (the host does not answer).
-function machine(o: { agentKeys?: string; failOpens?: boolean } = {}) {
+// `signature`: the host answers, and the agent does not sign: an open fails as ssh says it. A probe (no authentication) counts in
+// `probes`, never makes a connection of its own, and fails like an open when `failOpens` (the host does not answer).
+function machine(o: { agentKeys?: string; failOpens?: boolean; signature?: "refused" | "unanswered" } = {}) {
   const ctx = fakeContext();
-  const state = { master: false, connections: 0, opens: 0, checks: 0 };
+  const state = { master: false, connections: 0, opens: 0, checks: 0, probes: 0 };
   const own = async () => { if (!state.master) { state.connections++; await new Promise((r) => setTimeout(r, 30)); state.master = true; } };
   ctx.exec = async (argv) => {
     ctx.calls.push(argv);
     if (argv[0] === "ssh-add") return { code: o.agentKeys ? 0 : 1, stdout: o.agentKeys ?? "", stderr: "" };
     if (argv.includes("-O")) { state.checks++; return { code: state.master ? 0 : 255, stdout: "", stderr: "" }; }
+    if (argv.includes("PreferredAuthentications=none")) {
+      state.probes++;
+      return o.failOpens
+        ? { code: 255, stdout: "", stderr: "ssh: connect to host h port 22: Operation timed out\n" }
+        : { code: 255, stdout: "", stderr: "forge@h: Permission denied (publickey).\n" };
+    }
     if (argv.includes("-fN")) {
       state.opens++; state.connections++;
       await new Promise((r) => setTimeout(r, 30));
+      if (o.signature === "refused") return { code: 255, stdout: "", stderr: "sign_and_send_pubkey: signing failed for ED25519 \"k\" from agent: agent refused operation\nforge@h: Permission denied (publickey).\n" };
+      if (o.signature === "unanswered") return { code: 255, stdout: "", stderr: "forge@h: Permission denied (publickey).\n" };
       if (o.failOpens) return { code: 255, stdout: "", stderr: "ssh: connect to host h port 22: Operation timed out\n" };
       state.master = true;
       return { code: 0, stdout: "", stderr: "" };
@@ -90,13 +100,13 @@ test("after a failed open the next try waits for the rung, even from another pro
   assert.equal(other.state.opens, 0, "inside the first rung (2 s): no connection");
   now += 1_500;
   assert.equal((await passGate(other.ctx, h, { now: clock, interactive: false }))?.code, 255);
-  assert.equal(other.state.opens, 1, "past the first rung: one try");
+  assert.deepEqual([other.state.probes, other.state.opens], [1, 0], "past the first rung: one probe that does not authenticate, no signature asked");
   now += 4_000;
   assert.equal((await passGate(other.ctx, h, { now: clock, interactive: false }))?.code, 255);
-  assert.equal(other.state.opens, 1, "the second failure waits 5 s, not 2");
+  assert.equal(other.state.probes, 1, "the second failure waits 5 s, not 2");
   now += 1_500;
   await passGate(other.ctx, h, { now: clock, interactive: false });
-  assert.equal(other.state.opens, 2);
+  assert.deepEqual([other.state.probes, other.state.opens], [2, 0]);
 }));
 
 test("a success starts the ladder over", () => withSshDir(async () => {

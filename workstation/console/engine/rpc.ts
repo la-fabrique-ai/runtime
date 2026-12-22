@@ -50,6 +50,7 @@ export function says(code: ProtocolCode | ClientCode, message: string, pilot = f
   const refusal = code.replaceAll("-", "_") as PilotSendRefusal;
   if (Object.hasOwn(SEND_REFUSED, refusal)) return new CommandError(SEND_REFUSED[refusal]!, refusal as ErrorCode);
   if (code === "control-unreachable" && write) return new CommandError(UNREACHABLE, "outcome_unknown");
+  if (code === "awaiting-human") return new CommandError("Forge attend un geste de votre part : lancez forge connection open pour reconnecter l’hôte.");
   if (code === "unreachable" || code === "control-unreachable") return new CommandError(UNREACHABLE);
   if (code === "host-outdated" || code === "unknown-verb" || code === "version") {
     return outdated("forge doit être mis à jour sur l’hôte : lancez forge update --host depuis cette machine.");

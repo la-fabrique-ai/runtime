@@ -41,6 +41,11 @@ export class ConnectionLadder {
     return s === null ? 0 : Math.min(MAX_WAIT_MS, Math.max(0, s.retryAt - this.now()));
   }
 
+  /** The last open failed for want of an answer from the host: the next one asks whether it answers before it signs. */
+  failing(): boolean {
+    return this.read() !== null;
+  }
+
   /** An open failed: the next one waits for the next rung. Called under the open's lock. */
   failed(): void {
     const n = (this.read()?.failures ?? 0) + 1;

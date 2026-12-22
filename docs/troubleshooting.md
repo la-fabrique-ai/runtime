@@ -142,6 +142,26 @@ entered, or its touch was missed. forge says so instead of "does not answer".
 Run the command again, enter the PIN if one is asked and touch the key when it
 blinks (`ssh-add -L` shows whether the agent still holds the key).
 
+### A signature was asked and never answered (requests waiting in your agent when you come back)
+
+Your SSH agent asks for a confirmation at each signature (a password manager, a hardware key that wants a touch).
+When forge opens the shared connection to a host in the background and the signature is refused, or no one answers it,
+forge does not ask again: the host is **waiting for you**. No background process (the console, `forge sync --watch`,
+the terminals of Herdr App's machines through `forge hc-via`) runs `ssh` for it any more, whatever the time, a wake of
+your machine or the return of the network; each says at once, `... waits for you ... run forge connection open`. It is
+kept in a file next to the sockets (`~/.ssh/forge-cm/<host>.waiting`), so it survives a restart of any process.
+
+Run `forge connection open` in a terminal and answer the agent's prompt: it makes one request and lifts the wait. If it
+fails the same way (the prompt is refused again, or the host does not accept the key), the wait starts again. Any
+other command typed in a terminal does the same, once. A host that does not answer (network, machine) is another
+case: nothing was signed, forge probes it without authenticating, on the ladder of 2 s, 5 s, 15 s, 60 s, and opens the
+connection, once, when it answers. If the file `<host>.waiting` is unreadable it still counts as a wait; delete it, or
+run `forge connection open`.
+
+A refusal of the key is not told as "does not answer": `Permission denied (publickey)` means the host is there and the
+authentication failed, because the signature did not come or the host does not accept the key (`ssh-add -L` shows the
+keys the agent holds).
+
 ### An agent ended its turn without handing in
 
 `forge tickets` or `forge team status` shows the problem `agent-silent`: the agent's

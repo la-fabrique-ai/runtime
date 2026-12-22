@@ -1,15 +1,16 @@
 // Commands run on the forge host from the laptop, over the SSH alias forge
 // wrote in ~/.ssh/config.d/agent-forge.config; and the admin's, by address,
 // on a machine that has no alias (yet).
-import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
+import { answerText, ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
 import { shellQuote } from "../../../../shared/src/safe-text/shell.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { sshOption } from "../install/ssh-config.ts";
 import { sshDir } from "../install/paths.ts";
-import { agentRefused, agentRefusedSentence } from "./agent-refused.ts";
-import { passGate } from "./gate.ts";
+import { agentRefused, agentRefusedSentence, permissionDenied } from "./agent-refused.ts";
+import { awaitingHuman, waitingSentence } from "./human-wait.ts";
+import { failedGate, passGate } from "./gate.ts";
 import { banHint } from "./ssh-failure.ts";
 import { knownHostsPath, type LaptopHost } from "./state.ts";
 
@@ -21,6 +22,9 @@ export class HostUnreachable extends ForgeError {}
 // other result as it is.
 export function answered<T extends { code: number; stderr?: string }>(host: { name: string; exposure?: string }, r: T): T {
   if (r.code === 255 && agentRefused(r.stderr ?? "")) throw new ForgeError(agentRefusedSentence(host.name));
+  // The host answered and the authentication failed (a signature not given, or a key it refuses), or forge waits for the
+  // human to ask again (human-wait.ts): neither is a host that does not answer, and the text says what to do.
+  if (r.code === 255 && (permissionDenied(r.stderr ?? "") || awaitingHuman(host))) throw new ForgeError(answerText(r.stderr ?? "") || waitingSentence(host.name));
   if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)${banHint(host, r.stderr ?? "")}`);
   return r;
 }
@@ -104,6 +108,8 @@ export function remoteAttachForwarding(ctx: Context, host: LaptopHost, argv: str
 // lines). BatchMode: nothing to type; an agent key that wants a touch still asks for it.
 // `input` and `timeoutMs` as remoteExec takes them (forge call).
 export function remoteExecForwarding(ctx: Context, host: LaptopHost, argv: string[], input?: string, timeoutMs?: number): Promise<ExecResult> {
+  // A background process (no terminal) does not ask for a signature of a host that waits for the human, on this path either.
+  if (!process.stdin.isTTY && awaitingHuman(host)) return Promise.resolve(failedGate(waitingSentence(host.name)));
   const cmd = ["ssh", "-A", "-o", "ControlPath=none", "-o", "BatchMode=yes", host.name, "--", remoteCommand(argv)];
   if (input === undefined && timeoutMs === undefined) return ctx.exec(cmd).then((r) => olderHost(host, argv, r));
   return ctx.exec(cmd, { ...(input === undefined ? {} : { input }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).then((r) => olderHost(host, argv, r));
