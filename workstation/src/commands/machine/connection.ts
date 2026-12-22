@@ -16,11 +16,12 @@ export async function aliasedHosts(ctx: Context, wanted?: string): Promise<Lapto
   return hosts.filter((h) => forgeSshConfigDefines(h.name));
 }
 
-// Alias up to date, then the connections open. Old connections closed when the alias changed.
+// Alias up to date, then the connections open. This is the human's gesture (T-130): a host that waits for
+// them (services/host/human-wait.ts) gets the one request, and waits again if it fails the same way. Old connections closed when the alias changed.
 export async function openConnections(ctx: Context, wanted?: string): Promise<void> {
   const before = await aliasedHosts(ctx, wanted);
   if (refreshForgeSshConfig()) for (const h of before) await closeConnection(ctx, h);
-  for (const h of await aliasedHosts(ctx, wanted)) await ensureConnection(ctx, h);
+  for (const h of await aliasedHosts(ctx, wanted)) await ensureConnection(ctx, h, { lift: true });
 }
 
 export async function cmdConnection(ctx: Context, args: string[], opts: { host?: string }): Promise<number> {

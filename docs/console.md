@@ -115,8 +115,11 @@ instead of forty-five.
 
 When that shared connection falls, the engine, the bar, `forge hc-via` (Herdr App's machines) and the commands do
 not all reconnect at once: a door in front of every `ssh` by the alias lets one connection reopen it, the others wait
-and reuse it, and after a failure the next tries follow the ladder of 2 s, 5 s, 15 s, 60 s, kept in a file next to
-the sockets so that separate processes share it. On a public host the firewall refuses new connections beyond 10 a
+and reuse it, and after a failure of the host to answer the next tries follow the ladder of 2 s, 5 s, 15 s, 60 s, kept in a file next to
+the sockets so that separate processes share it; a try on the ladder first asks whether the host answers, without
+authenticating (nothing is signed), and only when it does is the connection opened, once. A request for a signature
+that got no answer is not on the ladder: it is not followed by another (see "A signature was asked and never answered"
+in [troubleshooting](troubleshooting.md)). On a public host the firewall refuses new connections beyond 10 a
 minute; a connection that times out says so (see "The host does not answer the connection" in
 [troubleshooting](troubleshooting.md)). Nothing in the background asks for a touch of a hardware key: the open
 that needs one waits for a command at the keyboard.

@@ -9,11 +9,14 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { banHint, remoteExec, remoteExecForwarding } from "./remote.ts";
 import { closeSession, sessionExec } from "./rpc-session.ts";
 import type { LaptopHost } from "./state.ts";
+import { awaitingHuman } from "./human-wait.ts";
 import { askHello, lacking, ownStamp, stampText } from "./capability.ts";
 
 // L'hôte n'a pas répondu (une lecture), ne dit pas si l'écriture a eu lieu, ou parle
 // autre chose que ce protocole.
-export type ClientCode = "unreachable" | "outcome-unknown" | "host-outdated";
+// `awaiting-human`: a signature was asked of the human and not given; forge asks no more until a gesture of theirs
+// (human-wait.ts). Nothing was sent: neither "the host does not answer" nor an unknown outcome.
+export type ClientCode = "unreachable" | "outcome-unknown" | "host-outdated" | "awaiting-human";
 export type Called<V extends VerbName> =
   | { ok: true; data: Result<V> }
   | { ok: false; error: { code: ErrorCode | ClientCode; message: string; current?: number } };
@@ -82,6 +85,7 @@ export async function callHost<V extends VerbName>(
   if (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr)) {
     return { ok: false, error: { code: "host-outdated", message: lacking({ host: host.name, commit: null, date: null }, "the protocol") } };
   }
+  if (r.code === 255 && awaitingHuman(host)) return { ok: false, error: { code: "awaiting-human", message: r.stderr.trim() } };
   const how = r.timedOut ? `no answer in ${Math.round(timeoutMs / 1000)} s` : r.code === 255 ? "ssh failed (exit code 255)" : `exit code ${r.code}, no answer line`;
   const said = printableText(r.stderr.trim().split("\n").at(-1) ?? "");
   const message = `${host.name} did not answer ${verb}: ${how}${said ? ` (${said})` : ""}${banHint(host, r.stderr)}`;
