@@ -1,6 +1,6 @@
 // L'étape et l'état d'un ticket (T-131) : où il en est, et qui doit agir. Un seul calcul, que la liste du
 // canal et le ticket entier de l'hôte appellent avec ce que le ticket porte déjà ; rien n'est enregistré.
-// Il réutilise les règles qui existent (`awaitsAndSince`, `isRetained`, `replacementOf`) sans les refaire.
+// Il réutilise `awaitsAndSince` et `replacementOf` sans les refaire ; `retained` (`isRetained`, miroir compris) et `held` (`heldForHuman`) sont calculés par l'appelant.
 import { isExecutorName, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
 import { awaitsAndSince } from "./waiting.ts";
 import type { WaitLine } from "./depends.ts";
@@ -66,7 +66,7 @@ export type StateInput = StageInput & {
   refusedFixes: number;
   problems: { code: string }[];
   // Ce qu'il attend : les lignes de `waitLines`, et `retained` tel que la lecture le dit (miroir compris).
-  dependsOn: WaitLine[]; retained: boolean; mirrorWait: string | null;
+  dependsOn: WaitLine[]; retained: boolean;
   subtasks: ReplaceSubtask[];
   // Les missions qui attendent derrière la pause d'un exécuteur (`paused` de la lecture).
   paused: { executor: string }[];

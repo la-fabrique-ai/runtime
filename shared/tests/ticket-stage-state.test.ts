@@ -10,7 +10,7 @@ const prep = (phase: Preparation["phase"], over: Partial<Preparation> = {}): Pre
   ({ ticket: "T-1", phase, at: "2026-12-01T10:00:00Z", openedBy: null, interviewEndedAt: null, pilotReadAt: null, pilotWroteAt: null, ...over });
 const base = (over: Partial<StateInput> = {}): StateInput => ({
   status: "dev", prep: null, held: false, requests: [], revisions: [], comments: [], refusedFixes: 0, problems: [],
-  dependsOn: [], retained: false, mirrorWait: null, subtasks: [], paused: [], ready: 0, working: 1, ...over,
+  dependsOn: [], retained: false, subtasks: [], paused: [], ready: 0, working: 1, ...over,
 });
 const req = (over: Partial<Request> = {}): Request =>
   ({ id: "1", ticket: "T-1", subtask: "T-1.1", text: "?", recommended: null, answer: null, at: "2026-12-01T10:00:00Z", context: null, revision: 0, answeredAt: null, answeredBy: null, ...over });
