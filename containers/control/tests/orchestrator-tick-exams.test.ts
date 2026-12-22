@@ -337,7 +337,7 @@ test("after a replacement of a ticket whose QA passed, the QA is the one of the 
   const { host } = await replacedAfterOk([["agent/T-2.1", known([changedCommit], 2)], ["agent/T-2.2", known()]]);
   const m = lastQa(host);
   assert.ok(m.instruction.includes("QA of a replacement"), m.instruction);
-  assert.ok(m.instruction.includes("2 of 3 commits replayed identically"), m.instruction);
+  assert.ok(m.instruction.includes("2 of 3 commits proven identical"), m.instruction);
   assert.ok(m.instruction.includes("1 changed"), m.instruction);
   // Only the branch with a changed commit has its pull request text redone.
   assert.deepEqual(m.ships, ["T-2.1"]);
