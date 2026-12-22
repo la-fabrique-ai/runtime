@@ -25,7 +25,9 @@ A change to a critical file is said in the report and needs a human review.
   or the sub-agent is not installed for it, `none` when the bounds are only wished) and the text.
   forge renders it per tool (`host/src/services/project/kit-agents.ts`): Claude Code's
   `~/.claude/agents/<name>.md`, OpenCode's `~/.config/opencode/agents/<name>.md`, Codex's
-  `~/.codex/agents/<name>.toml`. Adding a sub-agent is writing one source.
+  `~/.codex/agents/<name>.toml`. Adding a sub-agent is writing one source. A small sub-agent's file carries a
+  `# forge:small-model` line: `forge-agent` writes the profile's small model after it at each session start
+  (`--forge-small-model`; `haiku` under Claude Code without a setting, none under OpenCode and Codex).
 - `settings.json`, `claude.json`, `opencode-status.js`: the tools' settings.
 - `pre-bash.sh`: the hook of the sessions on the developer's machine and on the contributor's dev
   VM (`.claude/settings.json` applies it). It does not apply inside a Runtime container or VM: the

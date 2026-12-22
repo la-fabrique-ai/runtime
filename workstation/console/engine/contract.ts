@@ -165,7 +165,7 @@ export type Tool = "claude" | "codex" | "opencode";
 export type AgentRole = "pilot" | "dev" | "qa";
 export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
 /** model and effort null: the tool's own default. */
-export interface AgentProfile { agent: Tool; model: string | null; effort: AgentEffort | null }
+export interface AgentProfile { agent: Tool; model: string | null; effort: AgentEffort | null; smallModel?: string | null }
 export interface AgentsView {
   host: string;
   roles: Record<AgentRole, AgentProfile>;

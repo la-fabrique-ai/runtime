@@ -42,6 +42,8 @@ const PILOT_AGENT: readonly ErrorCode[] = ["pilot-agent-credential", "agent-sett
 // Une cible des réglages des agents : un rôle, un ticket, ou le rôle d'un ticket (parseTarget).
 const agentProfile = z.strictObject({
   agent: z.enum(["claude", "codex", "opencode"]), model: z.string().min(1).max(100).nullable(), effort: z.string().min(1).max(20).nullable(),
+  // Le petit modèle des sous-agents du kit (T-121) : optionnel, un poste d'avant ne l'envoie pas.
+  smallModel: z.string().min(1).max(100).nullable().optional(),
 });
 // L'id d'une conversation du Pilote, celui d'isConversationId (containers/control/src/pilot-transcript.ts) :
 // un UUID (Claude Code, Codex) ou une session OpenCode.

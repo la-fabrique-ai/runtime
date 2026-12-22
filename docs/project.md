@@ -653,8 +653,19 @@ forge agents models                            # the models on offer (any name t
 forge agents set dev codex --model gpt-6.2-sol --effort high
 forge agents set T-3/qa claude --model opus    # this ticket's QA only
 forge agents set qa opencode --model anthropic/claude-sonnet-5-5 --effort high
+forge agents set dev codex --small-model gpt-6.2-mini   # the small model of the kit's sub-agents
 forge agents unset T-3                         # the ticket follows the roles again
 ```
+
+The kit's sub-agents say a model *size*, not a name: `scout` is small, the other three
+take the session's model. The name of the small model is your setting, one per profile
+(role and tool), written by `forge agents set --small-model <name>` and checked like the
+role's model (an OpenCode one is `provider/model`). It is read when a session starts, so
+it needs no converge: the next mission takes it. Without it, the small model is `haiku`
+under Claude Code, and the session's own model under OpenCode and Codex: forge does not
+guess a name at a provider it does not know. `forge agents` shows each profile's small
+model. The host announces the field as the `agents.small-model` capability: a workstation
+sends it only to a host that has it, and an older host's `agents.read` simply lacks it.
 
 The QA role's model is also the one of the QA's stack review (it reads the whole ticket against its brief): give `qa` your most capable model.
 

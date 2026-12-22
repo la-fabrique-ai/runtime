@@ -73,7 +73,7 @@ Start
   agents [models] [--json] [--host <name>]
                                     The tool (claude, codex or opencode), model and effort of the Pilot, development, QA
                                     and of tickets; what each container runs; the models on offer
-  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] | agents unset <target>
+  agents set <target> <claude|codex|opencode> [--model <name>] [--effort <level>] [--small-model <name>] | agents unset <target>
                                     Target: pilot, dev, qa, T-3 (its development and QA), T-3/dev, T-3/qa;
                                     an OpenCode model is provider/model (anthropic/claude-sonnet-5-5)
   team up [--host <name>]           Converge the project on the host, then add each container as a Herdr App machine
