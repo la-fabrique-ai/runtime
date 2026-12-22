@@ -64,6 +64,7 @@ import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
+import { commitWorkInProgress } from "./stop-commit.ts";
 import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_WAIT_MS, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
@@ -2190,8 +2191,7 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
         if (!(e instanceof ForgeError)) throw e;
       }
       try {
-        // Sous-tâche 2 : le commit « travail en cours » vient ici. Jusque-là, la copie et la libération sont celles de `release` avec `publish`.
-        await publishHeldWork(c, to);
+        await keepStoppedWork(d, c, to);
       } catch (e) {
         // Rien n'est perdu : la mission reste tenue, le clone aussi, la session est morte (l'orchestrateur la reprend comme
         // une session perdue). La marque est levée pour que le tour suivant ne recommence pas sans fin, et le refus est dit.
@@ -2202,6 +2202,32 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
     }, { target: to })),
     sleep, now: () => d.now().getTime(),
   }, mark, fresh, d.stopWaitMs ?? STOP_WAIT_MS, d.stopPollMs ?? STOP_POLL_MS, fail);
+}
+
+// Ce que l'arrêt garde, selon le genre de la mission tenue (sous `exclusive()` et le verrou, la session morte) :
+// - dev ou correctif : le commit « travail en cours » (stop-commit.ts, `git` dans l'instance sous le compte de l'agent),
+//   la copie dans le miroir d'équipe, puis la preuve que le clone n'a plus de changement suivi ;
+// - replacement : ni commit ni copie. Un rebase arrêté au milieu est abandonné (`rebase --abort`, ce que fait `prepareBranch`
+//   à la reprise), la branche revient où elle était et la marque REPLACING la laisse reprendre seule ;
+// - QA ou examen : rien n'est commité ni copié ; ce qu'elle a rendu est déjà dans le ticket, et elle repart entière.
+// Une panne lève, avant la libération : la mission, le clone et ses changements restent (jamais de nettoyage forcé).
+async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<void> {
+  const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
+  if (m === null || readsOnly(m.kind)) return;
+  const git = gitIn(ctx, to, m.repository);
+  if (m.kind === "rebase") {
+    await git(GIT_MS, "rebase", "--abort").catch((e: unknown) => { if (!(e instanceof ForgeError)) throw e; });
+    return;
+  }
+  const wip = await commitWorkInProgress(git, (argv, timeoutMs) => execAsAgentArgv(ctx, to, argv, { timeoutMs }), cloneDir(m.repository), m.branch)
+    .catch((e: unknown) => { throw e instanceof ForgeError && !(e instanceof CloneFault) ? new CloneFault(`${to}: ${e.message}`) : e; });
+  if (wip.skipped > 0) ctx.err(`WARNING: ${to}'s stop left ${wip.skipped} changed file(s) out of the work-in-progress commit (too large, too many, or a nested repository): they stay in the clone.`);
+  await publishHeldWork(ctx, to);
+  forgetCloneStates(to);
+  for (const c of await cloneStates(ctx, to, requireProject(d), STATUS_MS, { fresh: true })) {
+    if (c.state !== "clean") throw new ForgeError(`${to}: ${cloneDir(c.repository)} still has changes the stop could not commit: the mission and the clone are kept`);
+  }
 }
 
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {

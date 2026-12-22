@@ -1017,6 +1017,10 @@ case.
 A ticket over several repositories, or built on another ticket's stack, is
 not handled yet.
 
+### A "work in progress" commit
+
+When forge stops a mission (see "Stopping a mission" in [executors.md](executors.md)) and the agent left changes in the clone, the host commits them with the fixed message `chore: work in progress (mission stopped by forge)`. It is a normal commit on the sub-task's branch, copied to the team mirror like any other: a ticket that is stopped keeps everything that was done. The next mission of the sub-task starts from that branch and keeps the commit or folds it into its own. `forge fetch` shows it in the list of commits like any other, so you see it in your review; `forge ship` does not treat it differently, so read it (or ask for it to be reworded) before you ship.
+
 ## Rules for getting work back
 
 - **Never run git yourself in `~/workspaces/<container>` on the host,** and do
