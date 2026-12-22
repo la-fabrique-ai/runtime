@@ -37,7 +37,7 @@ import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
-import { ARRIVED_SHARED_MAX, NOTEBOOK_KINDS, OBSERVATIONS_MAX, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, OVERLAP_OTHERS_MAX, readsOnly, type NotebookKind, type QaObservation } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX, NOTEBOOK_KINDS, OBSERVATIONS_MAX, OBSERVATION_FILES_MAX, OVERLAP_OTHERS_MAX, readsOnly, type NotebookKind, type QaObservation } from "../../../shared/src/container-api/missions.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -59,7 +59,7 @@ import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
-import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
+import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
@@ -154,6 +154,8 @@ export type MissionRequest =
   // brief du Pilote, et les liens d'un ticket.
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
   | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // Le contrôle des secrets pour ce que le Pilote dépose au carnet : la liste est à l'hôte, l'orchestrateur la lui demande.
+  | { op: "notebook-check"; title: unknown; text: unknown; files: unknown }
   // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
   | { op: "brief-sync"; set: unknown; path: unknown; text: unknown; expect: unknown }
   // Ce qu'a consommé la session Claude Code d'un exécuteur qui tenait une mission
@@ -170,13 +172,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "notebook-check", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -527,6 +529,8 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       return { op: "brief-write", set: json.set, path: json.path, text: json.text };
     case "brief-links":
       return { op: "brief-links", ticket: json.ticket, briefs: json.briefs };
+    case "notebook-check":
+      return { op: "notebook-check", title: json.title, text: json.text, files: json.files };
     case "brief-sync":
       return { op: "brief-sync", set: json.set, path: json.path, text: json.text, expect: json.expect };
     case "usage": {
@@ -741,19 +745,18 @@ function parseObservations(v: unknown, secrets: readonly string[]): QaObservatio
       throw new ForgeError(`done: ${at}.kind must be one of ${NOTEBOOK_KINDS.join(", ")}`);
     }
     if (typeof o.title !== "string" || o.title.trim() === "" || /[\r\n]/.test(o.title)) throw new ForgeError(`done: ${at}.title must be one non-empty line`);
-    checkText(o.title, OBSERVATION_TITLE_MAX, `${at}.title`, secrets);
     // Un titre qui ne dit rien (une ponctuation) ou qui commence par un dièse (un titre markdown à l'affichage) n'est pas un titre.
     if (o.title.trimStart().startsWith("#")) throw new ForgeError(`done: ${at}.title must not start with #`);
     if (isEmptyTitle(o.title)) throw new ForgeError(`done: ${at}.title says nothing: once cleaned it is empty or only punctuation; write the title itself`);
     if (typeof o.text !== "string" || o.text.trim() === "") throw new ForgeError(`done: ${at}.text must be a text that stands alone`);
-    checkText(o.text, OBSERVATION_TEXT_MAX, `${at}.text`, secrets);
     const rawFiles = o.files ?? [];
     if (!Array.isArray(rawFiles) || rawFiles.length > OBSERVATION_FILES_MAX) throw new ForgeError(`done: ${at}.files is a list of at most ${OBSERVATION_FILES_MAX} files`);
     const files = rawFiles.map((f: unknown, j: number) => {
       if (typeof f !== "string" || f.trim() === "" || /[\r\n]/.test(f)) throw new ForgeError(`done: ${at}.files[${j}] must be one line`);
-      checkText(f, OBSERVATION_FILE_MAX, `${at}.files[${j}]`, secrets);
       return f;
     });
+    // Le contrôle des textes (bornes, secrets) est celui que `notebook-check` applique au dépôt du Pilote.
+    checkObservationTexts({ title: o.title, text: o.text, files }, at, secrets);
     const urgent = o.urgent ?? false;
     if (typeof urgent !== "boolean") throw new ForgeError(`done: ${at}.urgent must be true or false`);
     if (urgent && o.kind !== "vulnerability") throw new ForgeError(`done: ${at}.urgent is only for a vulnerability: an old and serious security hole`);
@@ -1213,6 +1216,15 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-links": {
       const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);
       return { reply: () => ({ ok: true, links }) };
+    }
+    case "notebook-check": {
+      // Les mêmes bornes et la même liste de secrets que le rapport de QA ; un refus ne répète jamais le texte.
+      const { title, text, files } = req;
+      if (typeof title !== "string" || typeof text !== "string" || !Array.isArray(files) || !files.every((f) => typeof f === "string")) {
+        throw new ForgeError("notebook-check: title and text are texts, files a list of texts");
+      }
+      checkObservationTexts({ title, text, files: files as string[] }, "entry", d.secrets);
+      return { reply: () => ({ ok: true }) };
     }
     case "seen": {
       for (const b of req.branches) {

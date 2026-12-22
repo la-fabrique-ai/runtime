@@ -94,7 +94,7 @@ export const briefReadResult = z.union([
 export const notebookEntry = z.looseObject({
   id: str, ticket: str, event: strOrNull, at: str, kind: str, files: z.array(str), title: str, text: str, urgent: z.boolean(), author: str,
 });
-export const notebookReadResult = z.looseObject({ entries: z.array(notebookEntry), truncated: z.boolean() });
+export const notebookReadResult = z.looseObject({ entries: z.array(notebookEntry), truncated: z.boolean(), notReturned: z.number().int().min(0).optional() });
 
 export const gestureResult = z.looseObject({
   ticket: str,
