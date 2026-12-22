@@ -350,9 +350,9 @@ export async function closeMergedTickets(
       const fresh: string[] = [];
       let proved = true;
       for (const s of impl) {
-        if (known.has(s.id)) continue;
-        if ((await branchInBase(host, ticket, s)).merged) fresh.push(s.id);
-        else { proved = false; break; }
+        // Une note de fusion peut venir de la parole du poste (`pr-states` en `pr-review`) : elle ne dispense pas de la preuve.
+        if (!(await branchInBase(host, ticket, s)).merged) { proved = false; break; }
+        if (!known.has(s.id)) fresh.push(s.id);
       }
       if (!proved) continue;
       if (fresh.length > 0) {

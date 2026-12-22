@@ -90,3 +90,11 @@ test("a sub-task without a pull request is never read as merged by the turn", as
   assert.ok(!host.calls.some((c) => c.startsWith("in-base ")));
 });
 
+
+test("a merged note the poste wrote does not replace the host's proof: noted but not proven, the ticket stays", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  await withPrs(tickets);
+  await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: null, text: "[forge pr] merged: T-2.1 T-2.2\n" });
+  await turn({ tickets, host, cursor });
+  assert.notEqual((await tickets.getTicket({ id: "T-2" })).status, "done");
+});
