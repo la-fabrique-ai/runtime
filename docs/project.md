@@ -657,6 +657,15 @@ forge agents set dev codex --small-model gpt-6.2-mini   # the small model of the
 forge agents unset T-3                         # the ticket follows the roles again
 ```
 
+`forge agents set` changes only what it is given. With the tool the target already runs,
+an option you leave out keeps the value the host holds (the two `dev` lines above leave
+the model and effort of the first in place when the second runs). With another tool, the
+model and the small model go back to the default, since a model name is only good for one
+provider, and so does an effort the new tool does not have; the command says so in one
+line. To empty a single field without changing the tool, there is no option: `forge agents
+unset <target>` puts the whole profile back to the default, and `set` again names what you
+want. The console sends whole profiles and is not changed.
+
 The kit's sub-agents say a model *size*, not a name: `scout` is small, the other three
 take the session's model. The name of the small model is your setting, one per profile
 (role and tool), written by `forge agents set --small-model <name>` and checked like the
