@@ -143,3 +143,13 @@ test("the request and the failures survive a restart of the orchestrator", () =>
   const b = fileControl(file).read();
   assert.deepEqual([b.requested, b.failures, b.given, b.running], ["2026-12-22T10:00:00.000Z", 2, ["qa-1-0"], false]);
 });
+
+test("one at a time, within a turn too: a request that starts leaves no second start alone on another free executor", async () => {
+  const { tickets, host, cursor } = await quiet(["a", "b"]);
+  const notebook = notebookOf(205);
+  const consolidation = memoryControl();
+  // Une demande, et 205 observations dont la mission n'en reçoit que 200 (les cinq autres sont « nouvelles ») : sans cela, le dernier rang repartirait.
+  consolidation.update((s) => { s.requested = "2026-12-22T10:00:00.000Z"; });
+  await turn({ tickets, host, cursor, notebook, consolidation });
+  assert.equal(consolidations(host).length, 1);
+});

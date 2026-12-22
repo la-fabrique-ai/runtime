@@ -204,7 +204,7 @@ export async function startConsolidation(a: {
       return false;
     }
     a.failed.succeeded(to);
-    control.update((s) => { s.requested = null; s.given = mission.consolidation!.pending; });
+    control.update((s) => { s.requested = null; s.given = mission.consolidation!.pending; s.running = true; });
     say(report, "notice", `notebook consolidation: started on ${to} (${mission.consolidation!.pending.length} observations)`);
     return true;
   }
