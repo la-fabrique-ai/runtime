@@ -235,8 +235,8 @@ test("projects are the checkout's hosts, read at once, a silent one listed with 
   const projects = (await r.action("projects.list", {})).data as { forge?: { host: string | null } }[];
   // The commit and date of the two sides come with a host that answered; the fake host does not say its own.
   assert.deepEqual(projects.map(({ forge, ...rest }) => rest), [
-    { host: "forge-dev", name: "forge-dev", reachable: true, error: "L’hôte du runtime ne répond pas." },
-    { host: "forge-local", name: "Atelier", reachable: true },
+    { host: "forge-dev", name: "forge-dev", reachable: true, error: "L’hôte du runtime ne répond pas.", connection: "unreachable" },
+    { host: "forge-local", name: "Atelier", reachable: true, connection: "connected" },
   ]);
   assert.equal(projects[0]!.forge, undefined);
   assert.equal(projects[1]!.forge!.host, null);
