@@ -29,7 +29,7 @@ const entry = (e: Partial<CiEntry> & Pick<CiEntry, "kind" | "branch">): CiEntry 
 const seed = async (t: Connector, e: CiEntry) => {
   await t.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", ...(e.branch?.startsWith("agent/") ? { subtask: e.branch.slice(6) } : {}), text: ciNoteText(e) });
 };
-const identicalList = { kind: "known" as const, before: 1, after: 1, identical: 1, changed: [], shared: [] };
+const identicalList = { kind: "known" as const, before: 1, after: 1, identical: 1, changed: [], reread: [], shared: [] };
 
 test("sans réglage, ou sur un hôte qui ne connaît pas le verbe : la QA part comme avant, rien n'est écrit pour le second", async () => {
   const a = await setUp();
@@ -160,6 +160,16 @@ test("après un replacement : une branche dont tous les commits sont prouvés id
   await turn({ tickets: other.tickets, host: other.host, cursor: other.cursor, ciBusy: other.busy });
   assert.deepEqual(other.host.ciRuns, [{ to: "a", branch: BRANCHES[0] }]);
   assert.ok(!qaStarted(other.host));
+});
+
+test("après un replacement : un commit « à relire » ne compte pas comme identique, la branche repasse", async () => {
+  const { tickets, host, cursor, busy } = await setUp();
+  host.ci.set("origin/main", result("origin/main", sha("0"), "green"));
+  for (const [i, b] of BRANCHES.entries()) await seed(tickets, entry({ kind: "green", branch: b, tip: sha(String(i + 1)), base: sha("a") }));
+  host.comparisons.set(BRANCHES[0]!, { ...identicalList, reread: [{ old: sha("c"), new: sha("d"), subject: "s", files: ["f"] }] } as typeof identicalList);
+  host.comparisons.set(BRANCHES[1]!, identicalList);
+  await turn({ tickets, host, cursor, ciBusy: busy });
+  assert.deepEqual(host.ciRuns, [{ to: "a", branch: BRANCHES[0] }]);
 });
 
 test("après un replacement : une liste que l'hôte n'établit pas (inconnue) fait tout repasser", async () => {

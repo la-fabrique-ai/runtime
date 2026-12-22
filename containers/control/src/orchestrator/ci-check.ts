@@ -200,7 +200,7 @@ async function gate(g: GateInput, repository: string, base: string): Promise<Gat
 async function identical(host: HostApi, b: QaCandidate["stack"][number], before: { oldBase: string; oldTip: string }): Promise<boolean> {
   try {
     const c = await host.compare(b, before);
-    return c.kind === "known" && c.changed.length === 0 && c.before > 0 && c.before === c.after && c.identical === c.after;
+    return c.kind === "known" && c.changed.length === 0 && c.reread.length === 0 && c.before > 0 && c.before === c.after && c.identical === c.after;
   } catch (e) {
     if (e instanceof HostError) return false;
     throw e;
