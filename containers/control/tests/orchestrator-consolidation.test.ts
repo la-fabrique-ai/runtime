@@ -144,4 +144,7 @@ test("a done event writes the result and releases the executor; a refused result
   const failed = await consolidating(could, (h) => h.events_.push({ id: 91, kind: "no-object", executor: "a", ticket: "", subtask: CONSOLIDATE_SUBTASK, text: "the clones do not build", mission: "consolidate" }));
   for (const nb of [none, could]) assert.deepEqual([nb.subjects(), nb.asides(), consolidationOf(nb).pending.length], [[], [], 4]);
   assert.ok(failed.host.calls.includes("release a"));
+  // Le Pilote lit `problems` : ni la raison de l'agent ni le message de refus (qui cite un titre) n'y entrent.
+  assert.ok(!failed.problems.join("\n").includes("the clones do not build"));
+  assert.ok(!refused.problems.join("\n").includes("urgent"), refused.problems.join("\n"));
 });
