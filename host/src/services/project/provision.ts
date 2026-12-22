@@ -337,10 +337,13 @@ async function trustClones(ctx: Context, p: ProjectConfig, name: string, extra: 
 // Un « mode » de container n'existe plus (T-116) : une instance d'avant en garde la clé Incus et deux fichiers
 // du dossier de l'agent, que plus rien ne lit. Retirés à chaque converge, comme aiuser (jamais en root dans
 // son dossier) ; un retrait qui échoue est un avertissement, l'instance sera reprise au converge suivant.
+// Une clé déjà absente est un succès : Incus la refuse (code 1, « it's not currently set »), alors que `rm -f`
+// d'un fichier absent réussit ; ce refus-là seul est reconnu, tout autre échec avertit.
 async function dropModeMarkers(ctx: Context, name: string): Promise<void> {
   const key = await configUnset(ctx, name, "user.forge.mode");
   const files = await execAsAgentArgv(ctx, name, ["rm", "-f", "--", "/home/aiuser/.claude/forge-mode", "/home/aiuser/.claude/forge-place"]);
-  if (key.code !== 0 || files.code !== 0) ctx.err(`WARNING: could not remove the old mode markers of ${name}; the next converge retries (nothing reads them).`);
+  const keyGone = key.code === 0 || /not currently set/.test(key.stderr);
+  if (!keyGone || files.code !== 0) ctx.err(`WARNING: could not remove the old mode markers of ${name}; the next converge retries (nothing reads them).`);
 }
 
 // `workspace` : le marqueur du workspace a été posé au lancement (exécuteur).
