@@ -1,0 +1,118 @@
+// L'étape et l'état d'un ticket (T-131) : où il en est, et qui doit agir. Un seul calcul, que la liste du
+// canal et le ticket entier de l'hôte appellent avec ce que le ticket porte déjà ; rien n'est enregistré.
+// Il réutilise les règles qui existent (`awaitsAndSince`, `isRetained`, `replacementOf`) sans les refaire.
+import { isExecutorName, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
+import { awaitsAndSince } from "./waiting.ts";
+import type { WaitLine } from "./depends.ts";
+import { replacementOf, type ReplaceSubtask } from "./replacement.ts";
+
+// Les étapes, dans l'ordre du parcours. `ready` (prêt) est dans le vocabulaire pour que le contrat se dise une
+// fois ; `stageOfTicket` ne le rend pas encore (lancer n'est pas encore un geste à part).
+export const STAGES = ["request", "need", "spec", "plan", "ready", "development", "qa", "review", "pull-request", "done", "cancelled"] as const;
+export type Stage = (typeof STAGES)[number];
+
+// Les états, dans l'ordre où l'un l'emporte sur l'autre quand plusieurs s'appliquent. `paused` (en pause) est
+// dans le vocabulaire : un brief suivant pose la marque, ce calcul ne le rend jamais.
+export const STATES = ["paused", "you", "replacement", "waiting", "running"] as const;
+export type State = (typeof STATES)[number];
+
+// Les raisons : une liste fermée, jamais un texte d'agent. Celles qui portent un identifiant le disent.
+export const REASONS = [
+  "question", "spec-request", "spec-approval", "split-approval", "answer", "review", "merge", "held", "refused-review", "problem", // you
+  "by-program", "by-agent", // replacement
+  "ticket", "mirror", "executor-free", "executor-paused", // waiting
+] as const;
+export type Reason = (typeof REASONS)[number];
+// `id` : un ticket (`ticket`) ou un exécuteur (`executor-paused`), rien d'autre.
+export type StateReason = { code: Reason; id?: string };
+
+// Les codes de problème que seul un geste de l'humain lève (docs/reading.md, « The codes of a problem ») :
+// eux seuls font « à vous ». Les autres se lèvent seuls (`executor-failing`, `mission-refused`, `session-idle`,
+// `session-silent`, `host-error`) ou ne disent rien à faire (`notice`, `other`). `executor-down` y est : un
+// exécuteur libre dont l'état est inconnu, que `forge team up` lève ; ce n'est pas « attend un exécuteur libre ».
+export const HUMAN_PROBLEMS: ReadonlySet<string> = new Set([
+  "branch-missing", "repository-refresh", "executor-down", "session-blocked", "session-stalled", "agent-silent", "agent-crashing",
+  "no-object-repeated", "ticket-invalid", "base-error", "studio-import", "qa-refused", "internal",
+]);
+
+export type StageInput = {
+  status: string;
+  prep: Preparation | null;
+};
+
+export function stageOfTicket({ status, prep }: StageInput): Stage | null {
+  if ((status === "todo" || status === "spec") && prep !== null && prep.phase !== "launched") {
+    if (prep.phase === "interview") return "need";
+    if (prep.phase === "spec-writing" || prep.phase === "spec-review") return "spec";
+    return "plan";
+  }
+  switch (status) {
+    case "todo": return "request";
+    // Un ticket `spec` sans préparation (préparé en parlant au Pilote) : limite connue, levée par un brief suivant.
+    case "spec": return "spec";
+    case "dev": return "development";
+    case "qa": return "qa";
+    case "human-review": return "review";
+    case "pr-review": return "pull-request";
+    case "done": return "done";
+    case "cancelled": return "cancelled";
+    default: return null; // un statut que cette version ne connaît pas : aucune étape
+  }
+}
+
+export type StateInput = StageInput & {
+  held: boolean;
+  requests: Request[]; revisions: Revision[]; comments: Comment[];
+  refusedFixes: number;
+  problems: { code: string }[];
+  // Ce qu'il attend : les lignes de `waitLines`, et `retained` tel que la lecture le dit (miroir compris).
+  dependsOn: WaitLine[]; retained: boolean; mirrorWait: string | null;
+  subtasks: ReplaceSubtask[];
+  // Les missions qui attendent derrière la pause d'un exécuteur (`paused` de la lecture).
+  paused: { executor: string }[];
+  // Ce que fait la forge : les sous-tâches prêtes qu'aucune mission ne tient.
+  ready: number; working: number;
+};
+
+export type StageState = { stage: Stage | null; state: State | null; reason: StateReason | null; since: string | null };
+
+// Les ordres d'état : « à vous » d'abord, puis le replacement, l'attente, le travail de l'équipe.
+export function stageAndState(t: StateInput): StageState {
+  const stage = stageOfTicket(t);
+  const noState = { stage, state: null, reason: null, since: null };
+  if (stage === null || stage === "done" || stage === "cancelled") return noState;
+  // Un ticket de la demande, sans préparation : personne ne l'a encore ouvert, rien ne se passe.
+  if (stage === "request") return noState;
+
+  const a = awaitsAndSince(t.status, t.held, t.prep, t.requests, t.revisions, t.comments);
+  const you = (code: Reason, since: string | null = null): StageState => ({ stage, state: "you", reason: { code }, since });
+  if (a.awaits !== null) return you(t.held ? "held" : a.awaits, a.waitingSince);
+  if (t.refusedFixes > 0) return you("refused-review");
+  if (t.problems.some((p) => HUMAN_PROBLEMS.has(p.code))) return you("problem");
+
+  const replacement = replacementOf(t.status, t.subtasks).replacement;
+  // Un replacement par le programme est fait dans le tour de l'hôte, sans rien qu'une lecture puisse voir :
+  // seul celui d'un agent dure. `by-program` reste dans le vocabulaire.
+  if (replacement.state === "waiting-executor" || replacement.state === "running") return { stage, state: "replacement", reason: { code: "by-agent" }, since: null };
+
+  const waiting = (code: Reason, id?: string): StageState => ({ stage, state: "waiting", reason: id === undefined ? { code } : { code, id }, since: null });
+  if (t.retained) {
+    const on = t.dependsOn.find((w) => !w.satisfied);
+    return on !== undefined ? waiting("ticket", on.id) : waiting("mirror");
+  }
+  if (t.paused.length > 0) return waiting("executor-paused", t.paused[0]!.executor);
+  if (t.ready > 0 && t.working === 0) return waiting("executor-free");
+  return { stage, state: "running", reason: null, since: null };
+}
+
+// La forme d'une raison, que le poste vérifie avant de la montrer : un code de la liste, et un identifiant
+// seulement pour `ticket` (un ticket) et `executor-paused` (un exécuteur). Rien d'autre n'y passe.
+export function reasonOk(v: unknown): v is StateReason {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const keys = Object.keys(r);
+  if (!REASONS.includes(r.code as Reason) || keys.some((k) => k !== "code" && k !== "id")) return false;
+  if (r.code === "ticket") return isTicketId(r.id);
+  if (r.code === "executor-paused") return isExecutorName(r.id);
+  return r.id === undefined;
+}
