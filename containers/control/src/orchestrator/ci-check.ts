@@ -150,6 +150,13 @@ async function gate(g: GateInput, repository: string, base: string): Promise<Gat
     return "go";
   }
 
+  // La base est verte : une note de base rouge ou non vérifiée d'avant ne doit plus se lire dans le compte rendu. Une note
+  // de branche la remplace déjà ; sans elle (toutes les branches gardent leur vert), c'est un vert de base qui l'efface.
+  const lastBaseNote = entries.filter((e) => e.kind === "base-red" || e.kind === "base-unverified" || e.kind === "base-green").at(-1);
+  if (lastBaseNote !== undefined && lastBaseNote.kind !== "base-green") {
+    await note(g, entries, { kind: "base-green", branch: base, tip: baseResult.tip, base: null, reason: null, exitCode: null }, null);
+  }
+
   // 2. Chaque branche, du bas vers le haut.
   let belowSame = true;
   for (const [i, b] of q.stack.entries()) {

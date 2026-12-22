@@ -42,3 +42,11 @@ test("une base rouge puis une branche vérifiée : le compte rendu ne dit plus l
   // une base rouge plus récente que la branche reste dite
   assert.match(ciReviewOf([c("orchestrator", "note", green, 1), c("orchestrator", "note", base, 2)]).attention[0]!, /red on the ticket's base/);
 });
+
+test("une base rouge puis une base verte, sans note de branche : le compte rendu ne dit plus la base rouge", () => {
+  const base = ciNoteText({ kind: "base-red", branch: "origin/main", tip, base: null, reason: null, exitCode: 1 });
+  const ok = ciNoteText({ kind: "base-green", branch: "origin/main", tip, base: null, reason: null, exitCode: null });
+  const r = ciReviewOf([c("orchestrator", "note", base, 1), c("orchestrator", "note", ok, 2)]);
+  assert.deepEqual(r.attention, []);
+  assert.doesNotMatch(r.verified.join("\n"), /base is red/);
+});

@@ -14,9 +14,10 @@ import { VERDICT_AUTHOR } from "./verdicts.ts";
 import type { Comment } from "./model.ts";
 
 export const CI_MARK = "[forge ci]";
-// `green`, `red`, `unverified` : le résultat d'une branche ; `base-red`, `base-unverified` : celui de la base du ticket ;
+// `green`, `red`, `unverified` : le résultat d'une branche ; `base-red`, `base-unverified`, `base-green` : celui de la base du ticket (le vert n'est écrit que pour effacer un rouge ou un non-vérifié
+// d'avant, quand aucune note de branche ne le fait) ;
 // `none` : le dépôt n'a pas de commande de CI ; `held` : trois rouges de suite, le ticket est retenu pour l'humain.
-export const CI_KINDS = ["green", "red", "unverified", "base-red", "base-unverified", "none", "held"] as const;
+export const CI_KINDS = ["green", "red", "unverified", "base-red", "base-unverified", "base-green", "none", "held"] as const;
 export type CiKind = (typeof CI_KINDS)[number];
 // Le nombre de rouges de suite, sur une même branche, qui retient le ticket pour l'humain. Ce n'est pas le seuil de la QA
 // (deux ko, `koStreak`) : les deux comptes sont séparés, et aucun n'est lu de l'autre.
@@ -97,9 +98,9 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
   const verified: string[] = [];
   // Une branche n'est vérifiée que sur une base verte (et la base verte ne laisse aucune note) : une note de branche
   // plus récente que la dernière note de base rouge ou non vérifiée prouve que cette base-là n'est plus celle du ticket.
-  const lastBase = entries.findLastIndex((e) => e.kind === "base-red" || e.kind === "base-unverified");
-  const base = entries.slice(lastBase + 1).some((e) => e.branch !== null && e.kind !== "base-red" && e.kind !== "base-unverified")
-    ? undefined : entries[lastBase];
+  const isBase = (e: CiEntry): boolean => e.kind === "base-red" || e.kind === "base-unverified" || e.kind === "base-green";
+  const lastBase = entries.findLastIndex(isBase);
+  const base = entries.slice(lastBase + 1).some((e) => e.branch !== null && !isBase(e)) ? undefined : entries[lastBase];
   if (base?.kind === "base-red") {
     attention.push(`The repository's CI command is red on the ticket's base (${base.branch} at ${short(base.tip)}): nothing proves a branch broke it, so no fix was opened for it and the branches were not checked one by one.`);
     verified.push(`- Every branch: not checked, the base is red.`);
@@ -109,7 +110,7 @@ export function ciReviewOf(comments: Comment[]): { attention: string[]; verified
   } else if (entries.every((e) => e.kind === "none")) {
     verified.push("- The repository declares no CI command (`forge project`): the branches were not checked one by one.");
   }
-  const branches = [...new Set(entries.flatMap((e) => (e.branch !== null && e.kind !== "base-red" && e.kind !== "base-unverified" ? [e.branch] : [])))];
+  const branches = [...new Set(entries.flatMap((e) => (e.branch !== null && !isBase(e) ? [e.branch] : [])))];
   for (const b of branches) {
     const last = entries.filter((e) => e.branch === b).at(-1)!;
     const asked = lastEntry(entries, b)!;
