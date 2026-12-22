@@ -12,7 +12,7 @@ import { handleChannel, type ChannelDeps } from "../containers/control/src/orche
 import { readTicket, readTickets } from "../host/src/workstation-api/reads.ts";
 import { ensureSocketDir, pilotSocketPath } from "../host/src/container-api/orchestrator-access.ts";
 import { fakeContext } from "./lib/fake-context.ts";
-import { reasonOk, STAGES, STATES } from "../shared/src/ticket/stage-state.ts";
+import { reasonOk, STAGES, STATES, withPauses } from "../shared/src/ticket/stage-state.ts";
 import { ticketReadResult } from "../shared/src/workstation-api/results.ts";
 import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
@@ -90,4 +90,14 @@ test("a reply without the new fields is still a ticket.read reply: a host that d
   const old = { ticket: { id: "T-1", title: "t", status: "dev" }, subtasks: [], requests: [], comments: [], actions: [] };
   assert.equal(ticketReadResult.safeParse(old).success, true);
   assert.equal(ticketReadResult.safeParse({ ...old, stage: "development", state: "running", stateReason: null, stateSince: null }).success, true);
+});
+
+test("the host's pause goes on a running or executor-free state only, never over what is yours or a replacement", () => {
+  const paused = [{ executor: "agent-executor-1" }];
+  const at = (state: "running" | "waiting" | "you", code?: string) => ({ stage: "development" as const, state, reason: code === undefined ? null : { code } as never, since: null });
+  assert.deepEqual(withPauses(at("running"), paused).reason, { code: "executor-paused", id: "agent-executor-1" });
+  assert.equal(withPauses(at("waiting", "executor-free"), paused).state, "waiting");
+  assert.equal(withPauses(at("you", "answer"), paused).state, "you");
+  assert.equal(withPauses(at("waiting", "mirror"), paused).reason?.code, "mirror");
+  assert.equal(withPauses(at("running"), []).state, "running");
 });
