@@ -4483,7 +4483,7 @@ export default class Console extends View {
   /** A host is up when its last reading answered; until then, as `projects.list` said. */
   hostUp(project: Project): boolean {
     // A host that waits for the human is not greyed out as unreachable: it is not shown down (T-130).
-    if (this.hostLists.get(project.host)?.waiting) return true;
+    if (this.connectionOf(project) === "awaiting-human") return true;
     return this.hostLists.get(project.host)?.up ?? project.reachable;
   }
 
