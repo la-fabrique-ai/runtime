@@ -1,7 +1,9 @@
 // Le contrat de la vérification de CI entre l'hôte et l'orchestrateur (T-127) : ce que rendent les verbes
 // `ci-run` et `ci-result`, et le nettoyage de la sortie de la commande. L'hôte lance la commande du réglage
 // `ci` du dépôt dans un exécuteur libre, sans agent, et en établit le résultat sur le code de sortie ; l'orchestrateur
-// ne fait que le lire. Rien ici n'importe autre chose que `node:*`.
+// ne fait que le lire. Rien ici n'importe autre chose que `node:*` et
+// `safe-text/title.ts` (copié dans le contrôle avec ce dossier, sans import lui-même).
+import { INVISIBLE } from "../safe-text/title.ts";
 
 export const CI_OUTCOMES = ["green", "red", "unverified"] as const;
 // `green` : la commande est sortie en 0 ; `red` : elle est sortie en échec, dans le temps ; `unverified` : elle n'a
@@ -74,7 +76,10 @@ export function cleanCiOutput(raw: string, secrets: readonly string[], max: numb
     // Un retour chariot redessine une ligne (barre de progression) : la ligne devient une ligne.
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
-    .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿�]/g, "");
+    .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿�]/g, "")
+    // La classe d'invisibles du dépôt (étiquettes Unicode, sélecteurs de variation…) : INVISIBLE, pas HIDDEN, qui
+    // retirerait aussi le saut de ligne et la tabulation.
+    .replace(INVISIBLE, "");
   for (const s of secrets) if (s !== "") t = t.split(s).join(MASK);
   t = t.replace(/\n{3,}/g, "\n\n").trim();
   if (Buffer.byteLength(t, "utf8") <= max) return t;

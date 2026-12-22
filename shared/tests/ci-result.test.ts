@@ -48,3 +48,9 @@ test("the output is bounded to its last bytes, on a line boundary, and says it i
   assert.ok(out.endsWith("line 1999"));
   assert.equal(cleanCiOutput("short", []), "short");
 });
+
+test("the output drops the repository's invisible characters (tags, variation selectors) and keeps newline and tab", () => {
+  const tags = String.fromCodePoint(0xE0049, 0xE0067, 0xE006E);
+  const out = cleanCiOutput(`FAIL x${tags}\u{E0100}͏\n\tend`, []);
+  assert.equal(out, "FAIL x\n\tend");
+});
