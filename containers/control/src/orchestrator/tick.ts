@@ -13,7 +13,7 @@ import { HostError } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { Notebook } from "./notebook.ts";
 import { onConsolidated } from "./consolidation-return.ts";
-import { startConsolidation, startOf, type ConsolidationControl } from "./consolidation-start.ts";
+import { startConsolidation, startOf, watchConsolidation, type ConsolidationControl } from "./consolidation-start.ts";
 import { pendingOf } from "./consolidation.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
@@ -54,6 +54,7 @@ import {
   type IdleRun,
   retryErrored,
   type Unreturned,
+  UNRETURNED_GRACE_MS,
   watchIdle,
   watchSessions,
   watchUnreturned,
@@ -743,8 +744,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // concerne, et son exécuteur n'est pas libre : il n'est pas dans la liste.
   const raw = await host.status();
   const executors = raw.filter((e) => e.mission?.kind !== "consolidate");
-  const consolidating = raw.length !== executors.length;
-  d.consolidation?.update((s) => { s.running = consolidating; });
+  const consolidations = raw.filter((e) => e.mission?.kind === "consolidate");
+  // Sa session perdue ou muette est un échec compté, pas une prise qui dure (T-128.3).
+  if (d.consolidation !== undefined) await watchConsolidation({ host, held: consolidations, control: d.consolidation, report, now: now(), graceMs: UNRETURNED_GRACE_MS });
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
   for (const p of listed.problems) say(report, "base-error", `${p.id}: ${p.message}`);

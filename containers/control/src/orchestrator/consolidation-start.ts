@@ -33,6 +33,8 @@ export type ConsolidationState = {
   running: boolean;
   // Un assign refusé n'est pas retenté avant cet instant (ms).
   retryAt: number;
+  // Depuis quand la session de la consolidation est finie ou inactive sans avoir rendu (ms) ; null sinon. En mémoire seulement.
+  silentSince: number | null;
 };
 
 export type ConsolidationControl = {
@@ -40,7 +42,7 @@ export type ConsolidationControl = {
   update(change: (s: ConsolidationState) => void): void;
 };
 
-const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0 });
+const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0, silentSince: null });
 
 export function memoryControl(): ConsolidationControl {
   let s = fresh();
@@ -57,7 +59,7 @@ export function fileControl(file: string): ConsolidationControl {
         requested: typeof v.requested === "string" ? v.requested : null,
         failures: Number.isInteger(v.failures) && v.failures! >= 0 ? v.failures! : 0,
         given: Array.isArray(v.given) ? v.given.filter((x): x is string => typeof x === "string") : [],
-        running: false, retryAt: 0,
+        running: false, retryAt: 0, silentSince: null,
       };
     } catch {
       return fresh();
@@ -92,6 +94,52 @@ export function startOf(i: { pending: string[]; state: ConsolidationState; other
 // Un échec (aucun résultat, ou un résultat refusé), ou un résultat écrit.
 export const noteFailure = (c: ConsolidationControl | undefined): void => c?.update((s) => { s.failures += 1; });
 export const noteSuccess = (c: ConsolidationControl | undefined): void => c?.update((s) => { s.failures = 0; });
+
+// Le suivi de l'exécuteur qui tient la consolidation (hors de la liste des règles du tour : elle n'a pas de ticket). Une session
+// partie (`exited`, `lost`) est un échec tout de suite ; une session finie ou inactive sans `done` ni `no-object` en est un après
+// `graceMs`. Dans les deux cas le carnet ne change pas, l'échec est compté (deux de suite l'arrêtent) et l'exécuteur est libéré.
+// Rend vrai quand une consolidation tourne encore après ce suivi.
+export async function watchConsolidation(a: {
+  host: HostApi; held: { name: string; session: string }[]; control: ConsolidationControl; report: TickReport; now: number; graceMs: number;
+}): Promise<boolean> {
+  const { host, control, report } = a;
+  const ex = a.held[0];
+  if (ex === undefined) {
+    control.update((s) => { s.running = false; s.silentSince = null; });
+    return false;
+  }
+  const gone = ex.session === "exited" || ex.session === "lost";
+  const quiet = ex.session === "idle" || ex.session === "done";
+  let silent = control.read().silentSince;
+  if (!gone && !quiet) {
+    if (silent !== null) control.update((s) => { s.silentSince = null; });
+    control.update((s) => { s.running = true; });
+    return true;
+  }
+  if (!gone) {
+    if (silent === null) {
+      silent = a.now;
+      control.update((s) => { s.silentSince = silent; });
+    }
+    if (a.now - silent < a.graceMs) {
+      control.update((s) => { s.running = true; });
+      return true;
+    }
+  }
+  say(report, "notice", `notebook consolidation: its session on ${ex.name} ${gone ? `is ${ex.session}` : "ended without a result"}: counted as a failure, the notebook is unchanged`);
+  try {
+    await host.release(ex.name);
+  } catch (e) {
+    if (!(e instanceof HostError)) throw e;
+    // Pas libéré : rien n'est compté, le tour suivant le retente.
+    say(report, "host-error", `notebook consolidation: release of ${ex.name}: ${e.message}`);
+    control.update((s) => { s.running = true; });
+    return true;
+  }
+  noteFailure(control);
+  control.update((s) => { s.running = false; s.silentSince = null; });
+  return false;
+}
 
 // --- l'index que la mission reçoit ----------------------------------------------------------------------------------------
 

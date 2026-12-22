@@ -153,3 +153,35 @@ test("one at a time, within a turn too: a request that starts leaves no second s
   await turn({ tickets, host, cursor, notebook, consolidation });
   assert.equal(consolidations(host).length, 1);
 });
+
+// Une session qui meurt ou reste muette sans rendre est un échec compté, pas une prise permanente (sinon plus aucune consolidation).
+test("a consolidation whose session is lost is a failure and frees the executor; a silent one is one after the grace", async () => {
+  const { tickets, host, cursor } = await quiet(["a"]);
+  const notebook = notebookOf(CONSOLIDATE_THRESHOLD);
+  const consolidation = memoryControl();
+  let at = 1_000_000;
+  const go = () => turn({ tickets, host, cursor, notebook, consolidation, now: () => at });
+  await go();
+  assert.equal(consolidations(host).length, 1);
+  host.executors[0]!.session = "working";
+  await go();
+  assert.equal(consolidation.read().running, true);
+  host.executors[0]!.session = "lost";
+  await go();
+  assert.equal(consolidation.read().failures, 1);
+  assert.equal(consolidation.read().running, false);
+  assert.equal(host.executors[0]!.mission, null, "the executor is freed");
+  assert.equal(notebook.subjects().length + notebook.asides().length, 0);
+  // La seconde : une session finie sans rien rendre, après le délai.
+  notebook.add(entry("qa-8-0"));
+  host.executors[0]!.session = "idle";
+  await go();
+  assert.equal(consolidations(host).length, 2);
+  host.executors[0]!.session = "idle";
+  await go();
+  assert.equal(consolidation.read().failures, 1, "within the grace it still runs");
+  at += 10 * 60_000;
+  await go();
+  assert.equal(consolidation.read().failures, 2);
+  assert.equal(host.executors[0]!.mission, null);
+});
