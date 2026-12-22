@@ -56,6 +56,7 @@ import {
 } from "./sessions.ts";
 import {
   alignShipped,
+  closeMergedTickets,
   replaceFrom,
   settleLostReplays,
 } from "./stacks.ts";
@@ -442,6 +443,8 @@ type TickDeps = {
   // démarrage du contrôle : `settleLostReplays` ne relit leurs commentaires qu'après une réponse perdue
   // de ce processus (la marque retire le ticket) ; un redémarrage relit chaque ticket une fois.
   settled?: Set<string>;
+  // L'instant du dernier contrôle « tout est fusionné » de chaque ticket (T-126, en mémoire).
+  mergeChecked?: Map<string, number>;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -998,6 +1001,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   await alignShipped(tickets, host, report);
   await settleRechecks(tickets, host, executors, report, now(), held);
   await watchStacks(tickets, host, report, touched, held, settled, examHeld, exams, now());
+  await closeMergedTickets(tickets, host, report, d.mergeChecked ?? new Map<string, number>(), now());
 
   // Un ticket que retenait une demande `[forge checks]` (#380, retirée par T-115) : la demande ne
   // retient plus rien (`fromDeveloper`), et le ticket dont la dernière QA est `ok` (ou un `ko` retenu

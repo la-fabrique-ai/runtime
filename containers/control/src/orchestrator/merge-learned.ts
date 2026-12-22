@@ -7,6 +7,7 @@
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { live } from "../../../../shared/src/ticket/model.ts";
+import { FORGE_ANSWERER } from "../../../../shared/src/ticket/waiting.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 
 // Les exécuteurs libérés. Une erreur de l'hôte ou de la base remonte : la note est déjà écrite, l'appelant
@@ -30,6 +31,11 @@ export async function retireMerged(
     }
     for (const r of await tickets.listRuns({ ticket })) {
       if (r.endedAt === null && mine.has(r.subtask ?? "")) await tickets.closeRun({ ticket, id: r.id, outcome: "released" });
+    }
+    // Une demande ouverte d'une sous-tâche fusionnée n'a plus d'objet (T-126) : elle est close, avec une note qui dit
+    // pourquoi, sinon le ticket fini garderait une question en attente. Rejoué, plus rien d'ouvert.
+    for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => mine.has(r.subtask ?? ""))) {
+      await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} is merged into its base: nothing is left to answer.\n`, by: FORGE_ANSWERER });
     }
     // Déjà `done` (une pull request livrée, que `pr-states` note le plus souvent) : la sous-tâche reste telle
     // quelle, mais un correctif vivant sur sa branche garde son exécuteur et son passage, libérés ci-dessus.

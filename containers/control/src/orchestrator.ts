@@ -161,6 +161,7 @@ async function main(): Promise<number> {
     const idle = new Map<string, IdleRun>();
     const qaStopping = new Map<string, number>();
     const settled = new Set<string>();
+    const mergeChecked = new Map<string, number>();
     const prep = new Map<string, PrepareFault>();
     // Le canal local, à côté de la boucle (sans --channel, aucun : les tests de la partie 1).
     let channel: Promise<void> = Promise.resolve();
@@ -219,7 +220,7 @@ async function main(): Promise<number> {
           console.log(`[orchestrator] notebook: conversion of pending proposals will be retried: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
-      const r = await tick({ tickets, host, cursor, notebook, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, notebook, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, mergeChecked, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);

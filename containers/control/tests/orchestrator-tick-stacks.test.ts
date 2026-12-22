@@ -663,7 +663,8 @@ test("two merges a second apart, a turn between the two reads: the ticket ends d
   await tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: "T-2.1", text: "[forge pr] merged: T-2.1\n" });
   host.stackStates.set("agent/T-2.2", { current: false, builtOn: "old", behind: true });
   host.replies.set("agent/T-2.2", empty);
-  await turn({ tickets, host, cursor });
+  // Le délai après la dernière fusion notée (T-126) est passé : la pile est relue, et le haut se trouve fusionné.
+  await turn({ tickets, host, cursor, now: () => Date.now() + 10 * 60_000 });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "done");
   assert.deepEqual(host.assigned, []);
   assert.equal((await rebaseNotes(tickets)).length, 0);

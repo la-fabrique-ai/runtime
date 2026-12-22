@@ -32,6 +32,7 @@ import {
   readLinks,
 } from "../../../../shared/src/ticket/brief-links.ts";
 import {
+  MERGED_LINE,
   mergedOf,
 } from "../../../../shared/src/ticket/merged.ts";
 import {
@@ -115,6 +116,20 @@ import {
   waitedPassedQa,
 } from "./tick.ts";
 
+// Le délai après la dernière fusion notée d'un ticket en `pr-review`, avant de replacer le reste de sa pile (T-126).
+export const MERGE_SETTLE_MS = 5 * 60_000;
+
+// L'heure de la dernière note `[forge pr] merged:` du ticket (ms), ou -Infinity.
+export function lastMergeNote(comments: Comment[]): number {
+  let last = Number.NEGATIVE_INFINITY;
+  for (const c of comments) {
+    if (c.author !== "orchestrator" || c.kind !== "note" || !MERGED_LINE.test(c.text.split("\n", 1)[0] ?? "")) continue;
+    const at = Date.parse(c.at);
+    if (Number.isFinite(at) && at > last) last = at;
+  }
+  return last;
+}
+
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
@@ -130,6 +145,7 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
   for (const ticket of listed.tickets) {
     let subtasks: Subtask[];
     let merged: Set<string>;
+    let lastMerge = Number.NEGATIVE_INFINITY;
     try {
       // Les correctifs d'une revue déposée pendant un replacement ou une QA (T-26) :
       // le ticket est en revue, premier moment sûr ; créés une seule fois (la
@@ -144,6 +160,7 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       subtasks = await tickets.listSubtasks({ ticket: ticket.id });
       if (askedByLive(subtasks, await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
       merged = mergedOf(comments);
+      lastMerge = lastMergeNote(comments);
     } catch (e) {
       if (!local(e)) throw e;
       say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
@@ -166,6 +183,11 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
         if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams, t });
         continue;
       }
+      // Entre deux fusions d'une même pile (T-126) : en `pr-review`, la pile dont le bas vient d'être fusionné ne
+      // repart ni en QA ni au replacement avant un court délai après la dernière fusion notée. L'hôte et son miroir
+      // d'origine apprennent les fusions l'une après l'autre ; une pile jugée en conflit avec la base dans cet
+      // intervalle l'est sur un état qui bouge. Le tour suivant la relit (un conflit qui reste est replacé alors).
+      if (q.ticket.status === "pr-review" && t - lastMerge < MERGE_SETTLE_MS) continue;
       touched.add(q.ticket.id);
       // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
       // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
