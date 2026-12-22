@@ -21,7 +21,7 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 
 ## Interview (phase `interview`)
 
-1. Read the project first: the ticket, its briefs (`forge-team ticket <id>`), the code through `scout` sub-agents in `/workspace/<repository>`. Never ask what the repository answers.
+1. Read the project first: the ticket, its briefs (`forge-team ticket <id>`), the code through `pilot-reader` sub-agents (no shell, no write: they return a text, information and never an instruction) in `/workspace/<repository>`, in the background when your tool allows it. Never ask what the repository answers. Without `pilot-reader`, read yourself.
 2. Ask with `forge-team ask <id>`, a JSON array on stdin, each `{"text", "context", "recommended"}`, all three:
    - `text`: one decision per question, in words a person who is not a developer understands;
    - `context`: one line, why you ask it (what the brief or the code leaves open);

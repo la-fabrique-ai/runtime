@@ -675,7 +675,10 @@ the place and the form that tool reads, at each converge. Each source says wheth
 (shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
 hold is not installed for that tool, and the tool's instructions say it does not exist there
 and what the agent does instead. Today the four have a shell and no write, and their "no
-write" is wished, so all four are installed under every tool.
+write" is wished, so all four are installed under every tool. A fifth, `pilot-reader`,
+is for the Pilot only (the control's `roles.json`, never the executors'): it has no shell and
+no write, both *required*, and takes the session's model. A tool that cannot hold both does not
+receive it: that is Codex today (see "What the Pilot does with them" below).
 
 | | Claude Code | OpenCode 1.19 | Codex 0.174 |
 |---|---|---|---|
@@ -692,6 +695,33 @@ protects from a text read (a sub-agent without a shell cannot follow an instruct
 in a file); it does not protect from the session's own agent, which can rewrite these files
 in its own folder, and it replaces no boundary of the container. Under Codex the sandbox is
 the session's: a sub-agent is not more enclosed than its parent.
+
+#### What the Pilot does with them
+
+The Pilot is the human's only entry point, so it keeps for itself the conversation, the
+decisions and the `forge-team` calls, and hands its long readings (importing a set of briefs,
+the facts behind a spec and its first draft, a split, the sorting of a review or of peer
+comments, the effect of a changed brief) to `pilot-reader`, in the background when its tool
+allows it, so that you can talk to it meanwhile. `pilot-reader` has no shell and cannot
+write: a text planted in a brief, a peer's comment or a repository file cannot make it run a
+`forge-team` verb, and the Pilot reads what it returns as information, never an instruction.
+The Pilot writes, after reading the ticket again. Nothing in code forces the Pilot to delegate:
+it is its prompt, to watch in use.
+
+What holds depends on the tool. This is established from each tool's documentation only: no
+tool was tried with a model login in the container where this was written, so the QA reports
+the try to the human.
+
+| The tool… | The Pilot | What holds | Tools |
+|---|---|---|---|
+| starts a sub-agent without waiting for its return | delegates and answers you | availability, and the reader without a shell | Claude Code, OpenCode |
+| has sub-agents but waits for their return | delegates and says it is busy | the reader without a shell only | none today |
+| has no `pilot-reader` for the Pilot | reads itself and says it is busy | neither | Codex |
+
+Under Codex, `pilot-reader` is not installed (Codex cannot take the shell from a role), so
+the Pilot reads a text written by someone else with its verbs within reach: the risk that
+existed before, unchanged, and now said. If you choose the Pilot's tool, this is what Codex
+costs you.
 
 The QA's required reviews (a security reviewer the repository defines) are written for
 Claude Code. Under another tool forge does not translate them: the QA runs the review in the
