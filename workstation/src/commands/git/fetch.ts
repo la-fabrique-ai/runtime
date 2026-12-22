@@ -1,7 +1,8 @@
 // forge fetch: in the developer's clone, fetch the agents' agent/* branches
 // from the team mirror through the forge host, refresh origin, and list the tasks.
 import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
-import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, teamRemote } from "../../services/git/clone.ts";
+import { ensureForgeRemote, forgeRemoteAliases, legacyRemote, openClone, originRefusal, teamRemote } from "../../services/git/clone.ts";
+import { request } from "../../services/host/answered.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { agentRef, githubRef, limitRef, refExists, resolveBase } from "../../services/git/ship-plan.ts";
@@ -76,7 +77,8 @@ export async function ticketClone(
 }
 
 export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: string } = {}): Promise<Fetched> {
-  const { root, ownerRepo } = await openClone(ctx, opts.cwd);
+  const at = await openClone(ctx, opts.cwd);
+  const { root, ownerRepo } = at;
   // --host wins; else a host this clone's forge remotes already name, when
   // hosts.json still lists it; else the usual selection.
   const aliases = opts.host === undefined ? await forgeRemoteAliases(ctx, root) : [];
@@ -87,10 +89,18 @@ export async function fetchAgents(ctx: Context, opts: { host?: string; cwd?: str
   const team = asked.stdout.trim();
   if (asked.code !== 0 || team === "") {
     // Exit 1 and no output: the host answered, and its project does not hold this repository.
-    throw new ForgeError(asked.code === 1 && team === ""
-      ? `${host.name} has no repository ${ownerRepo}: its project does not declare it ` +
-        "(add it to project.repositories in ~/.config/agent-forge/config.json on the host, then forge team up)."
-      : `forge team for-repo ${ownerRepo} failed on ${host.name}: ${asked.stderr.trim() || `exit code ${asked.code}`}`);
+    if (asked.code === 1 && team === "") {
+      // A project of one repository: that is the one origin should name.
+      let only: string | null = null;
+      try {
+        const repos = Object.values((await request(ctx, host, "project.read", {}))?.project?.repositories ?? {});
+        if (repos.length === 1 && typeof repos[0]?.repo === "string") only = repos[0].repo;
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+      }
+      throw new ForgeError(`${host.name} has no repository ${ownerRepo}: ${originRefusal(at, only)}`);
+    }
+    throw new ForgeError(`forge team for-repo ${ownerRepo} failed on ${host.name}: ${asked.stderr.trim() || `exit code ${asked.code}`}`);
   }
   if (!TEAM_NAME.test(team)) throw new ForgeError(`${host.name} answered a team name that is not one: ${printable(team)}`);
   const remote = teamRemote(team);

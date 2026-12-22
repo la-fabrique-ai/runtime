@@ -70,7 +70,7 @@ test("no path set, run elsewhere: an error naming the repository and the command
   clone("other", "acme/api");
   saveHost(host());
   await assert.rejects(workingClone(createContext(), loadHosts()[0]!, WEB, join(dir, "other")),
-    /has no clone set/);
+    /origin of .* names acme\/api, but the project declares acme\/web/);
   assert.equal(loadHosts()[0]!.clones, undefined);
 });
 
