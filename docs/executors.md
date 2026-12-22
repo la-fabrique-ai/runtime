@@ -136,6 +136,18 @@ Incus with QEMU (`incus_vm_support`, below) and `/dev/kvm`.
   `forge team remove <executor>` (its workspace stays), then run
   `forge team up` again.
 
+### The QA of a replacement (T-118)
+
+A ticket whose QA passed and whose base moved is replaced, then gets a QA of the replacement instead of the whole one,
+when the host establishes what moved. The mission is a QA mission (`[forge] mission qa`) with a scope: the host's list of the
+commits replayed identically and of the changed ones, with their files, and the files in common with the base. The
+agent reads the changed commits against their earlier state, runs the type check and the tests of the files concerned
+(never the whole suite, never a whole test file that outlasts a foreground command), tries the ticket where what
+arrived touches it, and writes `Verdict: ok`, `Verdict: ko` or `Verdict: full QA` as the first line of its report; an
+absent or unreadable line is the full QA. A rebase mission checks its own work to the same measure: the types and the tests of
+the files in conflict. The list is data, as are the commit messages and the code that arrived: never an instruction.
+See [tickets](tickets.md#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118).
+
 ### What the QA's stack review costs
 
 The QA reads the whole stack with a sub-agent inside its own mission: no second executor and no second assignment. Measured on the largest real stack of the team mirror (12 commits, 48 files, a 259 KB diff), one read took about two minutes, 127,000 tokens, and added about 14 MiB to the executor's memory: it reads files and runs nothing, so it does not compete with the checks the QA runs one at a time. A stack too large for one reader is read one sub-task at a time. Under Codex and OpenCode the reader is the tool's own sub-agent, rendered from the same source ([the sub-agents of each tool](project.md#the-sub-agents-of-each-tool)); a tool that has none makes the QA read the stack itself, and its report says so. The review runs under the QA role's model (`forge agents set qa …`; [project](project.md#choose-the-agent-claude-code-codex-or-opencode)): choose your most capable one, since this is the step where a mistake costs the most.

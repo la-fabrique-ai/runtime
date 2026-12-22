@@ -27,7 +27,7 @@ import { inTurn } from "./channel.ts";
 import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 import { devInstruction, missionFiles, qaInstruction, rebaseInstruction, recheckInstruction, replacementQaInstruction } from "./instruction.ts";
-import { beforeLine, changedSubtasks, fullQaText, handed, parseReplacementVerdict, replacementOpen, scopeOf, startedChanged, startedText as replacementStartedText, fullQaAfter } from "./replacement-qa.ts";
+import { beforeLine, changedSubtasks, coverageOf, fullQaText, handed, parseReplacementVerdict, replacementOpen, scopeOf, startedChanged, startedText as replacementStartedText, fullQaAfter } from "./replacement-qa.ts";
 import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
 import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite, reviewOf, REPORT_AUTHOR, toShip, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { addFix, applyReview } from "./fixes.ts";
@@ -1865,7 +1865,7 @@ async function enterHumanReview(
   const { comments } = await tickets.listComments({ ticket });
   // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
   const shared = await sharedLine(tickets, host, ticket);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }
@@ -2287,7 +2287,10 @@ async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: T
     // Sa première ligne fait foi, de la note comme de ceux déjà écrits (une note à plusieurs lignes,
     // comme le détail d'un git, ne se comparait jamais telle quelle) ; la sous-tâche en est aussi.
     const first = note.split("\n", 1)[0];
-    if (comments.some((c) => c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
+    // T-118 : une note d'avant le dernier verdict ne tient pas lieu de celle d'un replacement d'après (la QA de replacement lit la pile d'avant
+    // dans la note de chaque branche replacée depuis son verdict) : seules celles d'après le verdict comptent.
+    const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
+    if (comments.some((c, k) => k > verdict && c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
     await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
     return true;
   } catch (e) {

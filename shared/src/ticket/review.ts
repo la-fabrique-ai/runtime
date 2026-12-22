@@ -208,6 +208,8 @@ export function assembleReview(a: {
   // Les points qu'une QA n'a pas proposés parce que leur fichier est dans une proposition déjà décidée :
   // ils vont à l'humain, dans « Needs your attention », avec la proposition qui les a écartés.
   dropped?: DroppedGroup[];
+  // Ce que chaque QA du ticket a couvert (T-118), en tête de « What was verified » : l'humain sait quelle QA a lu quoi.
+  coverage?: string[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -234,7 +236,7 @@ export function assembleReview(a: {
     for (const l of droppedAll) attention.push(`  - ${indent(l)}`);
   }
   const done: string[] = [];
-  const verified: string[] = [];
+  const verified: string[] = (a.coverage ?? []).length === 0 ? [] : [`### What each QA covered\n\n${(a.coverage ?? []).join("\n")}`];
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
   if (a.qa !== null) entries.push({ label: a.qa.subtask === null ? "QA" : `QA of ${a.qa.subtask}`, text: a.qa.text });
   for (const e of entries) {

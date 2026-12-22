@@ -68,7 +68,9 @@ export function verdictText(
 ): string {
   const head = `[forge qa] ${qa.verdict} event ${ev}: ${outcome}\nSub-tasks done when decided: ${done}.` +
     (tested === null ? "" : `\nTested: ${tested}.`) + (fixes.length === 0 ? "" : `\nFixes: ${fixes.join(", ")}.`) +
-    (report === null ? "" : `\nReport: ${report}.`);
+    (report === null ? "" : `\nReport: ${report}.`) +
+    // Le commit que la relecture de la QA a couvert (T-118) : le compte rendu de revue dit sur quel commit chaque QA a porté.
+    (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(qa.review?.commit ?? "") ? `\nCommit: ${qa.review!.commit}.` : "");
   // Une entrée ou un défaut de plusieurs lignes : ses lignes suivantes indentées.
   const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
   const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
