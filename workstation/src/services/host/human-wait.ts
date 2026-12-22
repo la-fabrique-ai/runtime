@@ -37,11 +37,14 @@ export function humanWait(host: { name: string }): HumanWait | null {
 /** A background open asked for a signature and got none: record it, once (the first time stays). */
 export function awaitHuman(host: { name: string }, why: WaitReason, now: () => number = Date.now): void {
   if (awaitingHuman(host)) return;
-  mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
-  const path = waitPath(host);
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify({ since: now(), why }), { mode: 0o600 });
-  renameSync(tmp, path);
+  // A file that cannot be written must not hide the failure that led here: the caller's error stays the one said.
+  try {
+    mkdirSync(join(sshDir(), "forge-cm"), { recursive: true, mode: 0o700 });
+    const path = waitPath(host);
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify({ since: now(), why }), { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch { /* the ladder-free loop this would stop is then the same as before this file existed */ }
 }
 
 /** The human's gesture: the wait is over, one request may be made. The function the console's engine calls. */
