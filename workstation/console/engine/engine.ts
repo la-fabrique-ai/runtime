@@ -240,7 +240,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const [whole, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
         const { ticket: t, problems } = withElsewhere({ ...whole, status: whole.ticket.status }, readSyncNotes(host)[key]);
         // What it waits for is at the root of forge's answer; the answers awaited are its developers' open requests.
-        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
+        const line = { ...t, problems, held: whole.held, dependsOn: whole.dependsOn, retained: whole.retained, startsFrom: whole.startsFrom, awaits: whole.awaits, waitingSince: whole.waitingSince, stage: whole.stage, state: whole.state, stateReason: whole.stateReason, stateSince: whole.stateSince, waiting: whole.requests.filter((request) => request.answer === null && request.subtask !== null).length }; // a developer's, as the list counts them
         const mission = await missionOf_(key, whole, team).catch(() => undefined);
         // Who waits for it is in the list, not in the ticket: a list that fails leaves the own priority.
         const waited = await tickets(forge).then((l) => shownEffective(l.tickets).get(key), () => undefined);

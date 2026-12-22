@@ -1,0 +1,75 @@
+# Stages and states of a ticket
+
+Two words say where a ticket is and who has to act. The host calculates them in one place, for the list and for the ticket read whole: `forge tickets`, `forge ticket` and the console show what it says, so they no longer each cross a status with half a dozen fields and give different answers.
+
+Nothing is recorded: the host reads what the ticket already carries (its status, its preparation, its requests, its problems, its waits) each time you ask. The list of statuses does not change, and the old fields (`awaits`, `held`, `waiting`, `retained`, `mirrorWait`…) stay in the answers: [the fields](reading.md#forge-tickets---json-ticketslist) are in the reading reference.
+
+## The stages
+
+Where the ticket stands, in the order of its course.
+
+| Stage | What it is |
+|---|---|
+| `request` | The ask, written and not yet opened: status `todo`, no preparation |
+| `need` | The Pilot interviews you about the need (preparation phase `interview`) |
+| `spec` | The spec is written or waits for your approval (`spec-writing`, `spec-review`) |
+| `plan` | The split into sub-tasks is written or waits for your approval (`splitting`, `split-review`) |
+| `ready` | Prepared, waiting to be launched. **Not given yet**: launching is not yet a gesture of its own, so a ticket prepared and launched goes from `plan` to `development` |
+| `development` | Status `dev`: executors work on the sub-tasks |
+| `qa` | Status `qa`: the QA tests the whole stack |
+| `review` | Status `human-review`: it waits for your review |
+| `pull-request` | Status `pr-review`: its pull requests wait to be merged |
+| `done` | Status `done` |
+| `cancelled` | Status `cancelled` |
+
+A ticket at the status `spec` **with no preparation** (prepared by talking to the Pilot in a terminal) is said to be at `spec`: a known limit. A status the host does not know has no stage.
+
+## The states
+
+One at a time. When several apply, the first in this list wins.
+
+| State | Meaning |
+|---|---|
+| `paused` | The ticket carries a pause mark. **Not given yet**: a later change sets the mark |
+| `you` | You have to act: a question, a request to complete, a spec or a split to approve, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
+| `replacement` | Its stack is put back on its base, by an agent (a replacement by the program is done within one turn of the host and is not seen) |
+| `waiting` | Nothing for you to do: it waits for another ticket, for its repository mirror, for a free executor, or for an executor that is paused |
+| `running` | The team works on it |
+
+A ticket that is **done or cancelled has no state** (`null`), and neither has a ticket still only a `request`.
+
+"Waiting for a free executor" is the ordinary case of a busy forge: a sub-task is ready and every executor is taken. It is not the problem `executor-down`, which says a free executor whose state is unknown and which a gesture lifts (`forge team up`): that one is `you`.
+
+## The reasons
+
+The reason is a code of a closed list, with at most one identifier (a ticket or an executor). It is never a text an agent wrote.
+
+| State | Code | Meaning |
+|---|---|---|
+| `you` | `question` | a question of the Pilot waits for your answer |
+| `you` | `spec-request` | the interview is over: ask for the spec |
+| `you` | `spec-approval` | a version of the spec waits for approval |
+| `you` | `split-approval` | a version of the split waits for approval |
+| `you` | `answer` | a developer's request waits for your answer |
+| `you` | `review` | the ticket waits for your review |
+| `you` | `merge` | its pull requests wait to be merged |
+| `you` | `held` | held after two QAs, or a QA that named no defect |
+| `you` | `refused-review` | a review you deposited was refused: redeposit or discard it |
+| `you` | `problem` | a problem that only a gesture of yours lifts ([the codes of a problem](reading.md#the-codes-of-a-problem)) |
+| `replacement` | `by-agent` | an agent replays the stack (`by-program` is in the vocabulary, not given) |
+| `waiting` | `ticket` + `id` | it waits for that ticket |
+| `waiting` | `mirror` | its repository mirror lacks the merged work; the host refreshes it |
+| `waiting` | `executor-free` | a sub-task is ready, no executor is free |
+| `waiting` | `executor-paused` + `id` | the executor `id` is paused |
+
+For `you`, the first seven reasons and `held` are the values of `awaits` (with `held` first). A station shows a code it does not know as it is: a newer host may add some.
+
+## Since when
+
+For `you` the date is the one of `waitingSince` ([since when](reading.md#since-when)): a time forge wrote, never one an agent wrote. In the other states it is empty.
+
+## What each reader does
+
+- `forge tickets` and `forge ticket` show the stage and the state the host gives, after the readings they already made; against a host that does not give them they print what they printed before.
+- The console takes its stage and what waits for you from them when they are there, and keeps its own calculation against a host that does not give them. A `todo` ticket you opened in the console, which the host has not moved yet, stays "being prepared" there.
+- A station checks the form of the stage, the state and the reason before it shows them: a word is lowercase letters and hyphens, and the identifier is a ticket's or an executor's. An answer that fails the check is refused (`forge … update forge on both sides`), as for the other fields.

@@ -5,7 +5,7 @@
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, readTickets, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
+import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, readTickets, stageNote, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
@@ -61,6 +61,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   };
   const w = waitsFor(line);
   ctx.out(`${t.id} [${t.status}] P${t.priority}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+  const where = stageNote(reply);
+  if (where !== null) ctx.out(where);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   const dep = dependsNote(reply, true);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);

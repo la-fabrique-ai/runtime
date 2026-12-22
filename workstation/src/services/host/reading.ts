@@ -3,7 +3,7 @@
 // `forge tickets`, `forge ticket` and `forge briefs show`. Each answer is checked field
 // by field before anything is shown.
 import type { HostAction } from "./action.ts";
-import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../../../../shared/src/ticket/model.ts";
+import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTicketId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../../../../shared/src/ticket/model.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { answerLine, failure, HostAnswered, onProtocol } from "./answered.ts";
@@ -50,7 +50,11 @@ export type TicketLine = {
   startsFrom?: StartsFrom | null;
   // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
   paused?: PausedLine[];
+  // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
+  // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
+  stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
 };
+export type StateReasonLine = { code: string; id?: string };
 export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
@@ -114,6 +118,9 @@ export type TicketWhole = {
   // The gestures the ticket accepts now, the known parameters filled in (host/src/workstation-api/actions.ts);
   // the protocol's schema checks their shape (results.ts).
   actions?: HostAction[];
+  // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
+  // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
+  stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
 };
 export type RunLine = {
   id: string; executor: string; kind: "dev" | "rebase" | "qa" | "recheck"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
@@ -184,6 +191,15 @@ const baseOk = (t: Obj) => (t.base === undefined || t.base === null || t.base ==
 const dateOk = (v: unknown) => v === undefined || v === null || isIsoDate(v);
 // A value of awaits by its form: a newer host may give one this forge does not know (lot 4), shown as it is.
 const awaitsOk = (v: unknown) => v === undefined || v === null || (typeof v === "string" && /^[a-z][a-z-]{0,39}$/.test(v));
+// The stage, the state and the reason of a ticket by their form (T-131): words of the closed lists of the host, and a newer host may
+// give one this forge does not know, shown as it is. A reason is a code and at most one identifier, of a ticket or of an executor:
+// never a text, so nothing an agent wrote reaches the screen by it.
+const WORD = /^[a-z][a-z-]{0,39}$/;
+const wordOk = (v: unknown) => typeof v === "string" && WORD.test(v);
+export const reasonOk = (v: unknown): v is StateReasonLine => isObj(v) && Object.keys(v).every((k) => k === "code" || k === "id") && wordOk(v.code) &&
+  (v.id === undefined || isTicketId(v.id) || isExecutorName(v.id));
+export const stageFieldsOk = (t: Obj) => (t.stage === undefined || wordOk(t.stage)) && (t.state === undefined || t.state === null || wordOk(t.state)) &&
+  (t.stateReason === undefined || t.stateReason === null || reasonOk(t.stateReason)) && dateOk(t.stateSince);
 const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "working" || p.state === "waiting") &&
   (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since);
 const PHASE = /^[a-z][a-z-]{0,39}$/;
@@ -225,7 +241,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   (t.problems === undefined || list(t.problems, stuck)) && heldReasonOk(t.heldReason) &&
   (t.preparing === undefined || t.preparing === null || (str(t.preparing) && PHASE.test(t.preparing))) &&
   (t.pilot === undefined || t.pilot === null || pilotOk(t.pilot)) &&
-  (t.paused === undefined || list(t.paused, pausedLine));
+  (t.paused === undefined || list(t.paused, pausedLine)) && stageFieldsOk(t);
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, "tickets.list", statuses.length ? { statuses: statuses as Params<"tickets.list">["statuses"] } : {});
@@ -240,7 +256,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
     !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt) ||
     !(t.createdBy === undefined || strOrNull(t.createdBy))) throw bad();
-  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !waitsOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince)) throw bad();
+  if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !waitsOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince) || !stageFieldsOk(v)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&
@@ -344,6 +360,14 @@ export function dependsNote(
     return detail ? `waited for ${list}` : null;
   }
   return `${t.retained === true ? "held back, not launched: " : ""}waits for ${list}`;
+}
+
+// The stage and the state the host gave, in one clause; null: an older host did not (the other notes then say what it waits for).
+export function stageNote(t: Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince">): string | null {
+  if (t.stage === undefined) return null;
+  const why = t.stateReason ? ` (${p(t.stateReason.code)}${t.stateReason.id === undefined ? "" : ` ${p(t.stateReason.id)}`})` : "";
+  const since = t.stateSince ? ` since ${p(t.stateSince)}` : "";
+  return `stage ${p(t.stage)}${typeof t.state === "string" ? `, ${p(t.state)}${why}${since}` : ""}`;
 }
 
 // The missions of the ticket that wait behind a pause (T-30), one clause; null: none do.
