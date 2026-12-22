@@ -428,6 +428,41 @@ export interface NotebookEntryView {
   author: string;
 }
 
+/** A subject of the notebook (T-128): what a consolidation drew from the observations, an agent's text cleaned by the engine, shown and never obeyed. */
+export interface NotebookSubjectView {
+  id: string;
+  title: string;
+  /** old-defect, vulnerability, improvement, idea; a kind of a newer host is given as it is. */
+  kind: string;
+  files: string[];
+  text: string;
+  /** Three levels, from the agent; it only orders the list. Anything else the host says is read as `low`. */
+  importance: "low" | "medium" | "high";
+  urgent: boolean;
+  /** open, or retained or dismissed by the human (a state of a newer host is shown as open). */
+  state: "open" | "retained" | "dismissed";
+  /** The ids of the observations it groups: how many times the thing was seen is their number. */
+  observations: string[];
+  /** ISO 8601: when it was written or changed last. */
+  at: string;
+}
+
+/** An observation a consolidation set aside, with its closed reason; `ref` names the ticket or brief a `covered` one is covered by. */
+export interface NotebookSetAsideView {
+  observation: string;
+  reason: "fixed" | "covered" | "vague";
+  ref: string | null;
+  at: string;
+}
+
+/** Where the consolidation stands: asked and waiting for an executor, running, how many times in a row it failed, and whether it stopped starting alone. */
+export interface NotebookConsolidationView {
+  requested: boolean;
+  running: boolean;
+  failures: number;
+  stopped: boolean;
+}
+
 /** Actions understood by the screen and their payloads. */
 export interface Payloads {
   "projects.list": Record<string, never>;
@@ -448,6 +483,8 @@ export interface Payloads {
   "issues.show": OnHost & { key: string };
   /** The host's notebook (T-113): what the QAs and the human's review deposited, read as it is, never acted on. */
   "notebook.read": OnHost;
+  /** "Consolider maintenant" (T-128): the host's consolidation takes the first free executor, ahead of every rank. Refused when no observation waits; an older host (no `notebook.consolidate` capability) answers `host_outdated`. */
+  "notebook.consolidate": OnHost;
   /** The agents' settings, what runs, and the models on offer. `models: false`: the settings alone, at once (the
    * models take seconds: Codex and OpenCode are asked for theirs). */
   "agents.read": OnHost & { models?: boolean };
@@ -544,7 +581,18 @@ export interface Results {
   /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
   /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
-  "notebook.read": { host: string; entries: NotebookEntryView[]; truncated: boolean };
+  "notebook.read": {
+    host: string; entries: NotebookEntryView[]; truncated: boolean;
+    /** How many observations the read did not give (never an urgent one); absent from an older host. */
+    notReturned?: number;
+    /** The second floor (T-128), absent from a host that does not know it: the subjects, the ids of the observations still waiting, what was set aside. */
+    subjects?: NotebookSubjectView[]; subjectsNotReturned?: number;
+    pending?: string[];
+    setAside?: NotebookSetAsideView[]; setAsideNotReturned?: number;
+    consolidation?: NotebookConsolidationView;
+  };
+  /** `pending`: the observations waiting; `running`: a consolidation is under way; `already`: the same request was already waiting for an executor. */
+  "notebook.consolidate": { host: string; pending: number; running: boolean; already: boolean };
   "issues.list": IssueSummary[];
   "issues.show": IssueDetail;
   "agents.read": AgentsView;

@@ -7,7 +7,7 @@ import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookEntryView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Results, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "notebook" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -485,6 +485,57 @@ export function bannerHeading(count: number): string {
   return count === 1 ? "1 entrée urgente au carnet" : `${count} entrées urgentes au carnet`;
 }
 
+/** The Carnet page's second floor (T-128): how the subjects are filtered, searched and ordered. All of it is done here, on what `notebook.read` gave. */
+export type NotebookSort = "importance" | "seen" | "date";
+export type NotebookStateFilter = "all" | "open" | "retained" | "dismissed" | "aside";
+export interface NotebookFilter { kind: string; state: NotebookStateFilter; search: string; sort: NotebookSort }
+export const NOTEBOOK_FILTER: NotebookFilter = { kind: "all", state: "all", search: "", sort: "importance" };
+const IMPORTANCE_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
+const norm = (text: string): string => text.toLowerCase();
+/** A text matches a search when it holds every word of it, in any case; an empty search matches all. */
+export function notebookMatches(search: string, ...texts: string[]): boolean {
+  const words = norm(search).split(/\s+/).filter((word) => word !== "");
+  const hay = norm(texts.join("\n"));
+  return words.every((word) => hay.includes(word));
+}
+
+/**
+ * The subjects shown: filtered by kind and state, searched in their titles, texts and files, and ordered. Urgent subjects come
+ * first whatever the order asked (importance, number of times seen, date, the latest first); the importance never hides one.
+ * The state `aside` is no subject's: it shows what was set aside instead (`setAsideShown`).
+ */
+export function subjectsShown(subjects: readonly NotebookSubjectView[], by: NotebookFilter): NotebookSubjectView[] {
+  if (by.state === "aside") return [];
+  const rank = (a: NotebookSubjectView, b: NotebookSubjectView) => (IMPORTANCE_ORDER[a.importance] ?? 3) - (IMPORTANCE_ORDER[b.importance] ?? 3);
+  const seen = (a: NotebookSubjectView, b: NotebookSubjectView) => b.observations.length - a.observations.length;
+  const date = (a: NotebookSubjectView, b: NotebookSubjectView) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  const order = by.sort === "seen" ? [seen, rank, date] : by.sort === "date" ? [date, rank, seen] : [rank, seen, date];
+  return subjects
+    .filter((one) => (by.kind === "all" || one.kind === by.kind) && (by.state === "all" || one.state === by.state)
+      && notebookMatches(by.search, one.title, one.text, ...one.files))
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent) || order.reduce((n, cmp) => n || cmp(a, b), 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** What was set aside, with the observation it was (its kind, title and text, when the read still holds it), for the same kind and search. */
+export function setAsideShown(aside: readonly NotebookSetAsideView[], entries: readonly NotebookEntryView[], by: NotebookFilter): { aside: NotebookSetAsideView; entry: NotebookEntryView | undefined }[] {
+  if (by.state !== "all" && by.state !== "aside") return [];
+  return aside.map((one) => ({ aside: one, entry: entries.find((e) => e.id === one.observation) }))
+    .filter(({ aside: one, entry }) => (by.kind === "all" || entry?.kind === by.kind) && notebookMatches(by.search, entry?.title ?? "", entry?.text ?? "", one.ref ?? "", one.observation))
+    .sort((a, b) => (a.aside.at < b.aside.at ? 1 : a.aside.at > b.aside.at ? -1 : 0));
+}
+
+const IMPORTANCE_LABEL: Record<string, string> = { high: "importance haute", medium: "importance moyenne", low: "importance basse" };
+const SUBJECT_STATE_LABEL: Record<string, string> = { open: "ouvert", retained: "retenu", dismissed: "écarté" };
+const ASIDE_LABEL: Record<string, string> = { fixed: "déjà réglé dans le code", covered: "déjà couvert", vague: "pas assez précis pour agir" };
+/** A line saying where the consolidation stands, or nothing when there is nothing to say. */
+export function consolidationLine(state: NotebookConsolidationView | undefined): string {
+  if (state === undefined) return "";
+  if (state.running) return "Une consolidation est en cours sur un exécuteur.";
+  if (state.requested) return "Consolidation demandée : elle attend le premier exécuteur libre.";
+  if (state.stopped) return `La consolidation ne repart plus seule après ${state.failures} échecs de suite : « Consolider maintenant » la relance.`;
+  return "";
+}
+
 const KIND_LABEL: Record<string, string> = { "old-defect": "Défaut ancien", vulnerability: "Faille", improvement: "Amélioration", idea: "Idée" };
 const AUTHOR_LABEL: Record<string, string> = { qa: "QA", pilot: "Pilote, d’après votre revue", "human-review": "Pilote, d’après votre revue", "follow-up": "proposition de suite convertie" };
 /** A kind or an author this console does not know (a newer host) is shown as the host said it. */
@@ -503,6 +554,8 @@ export interface HostLists {
   /** The host's notebook (T-113) as last read: absent until read; `notebookError` says why it could not be (an older host included). */
   notebook?: NotebookEntryView[];
   notebookTruncated?: boolean;
+  /** The second floor (T-128), as last read; absent from a host that does not give it. */
+  notebookMore?: Omit<Results["notebook.read"], "host" | "entries" | "truncated">;
   notebookError?: string;
   /** When (ms) it was last read, answered or not. */
   notebookAt?: number;
@@ -3057,7 +3110,7 @@ const BRIEF_PUSH = 180_000 + READ;
 const MARGIN = 15_000;
 
 /** The human's word on the spec or the split of a ticket prepared on a screen: approve it, or ask a change, at a version. */
-const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.change"];
+const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.change", "notebook.consolidate"];
 export function preparationAction(file: PreparedFile, mode: "approve" | "change"): "spec.validate" | "spec.change" | "plan.launch" | "plan.change" {
   return file === "spec" ? (mode === "approve" ? "spec.validate" : "spec.change") : (mode === "approve" ? "plan.launch" : "plan.change");
 }
@@ -3078,7 +3131,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set" || action === "notebook.consolidate") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -3141,6 +3194,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
     && typeof one.title === "string" && STAGE_NAMES.includes(one.stage as string) && (one.host === undefined || typeof one.host === "string") && sameHost(one);
   if (action === "pilot.send" || action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority") return data === null;
   if (action === "agents.restartPilot") return isRecord(data) && typeof data.working === "boolean";
+  if (action === "notebook.consolidate") return isRecord(data) && typeof data.pending === "number" && typeof data.running === "boolean" && typeof data.already === "boolean" && sameHost(data);
   if (action === "agents.set") return isRecord(data) && isRecord(data.roles) && isRecord(data.tickets);
   if (action === "missions.create") return mission(data);
   if (action === "requests.answer") {
@@ -3836,6 +3890,8 @@ export default class Console extends View {
     this.watch("change", this.changeText);
     this.cancelSubReason = InputState.new({ placeholder: "Pourquoi cette sous-tâche n’a plus lieu d’être…" });
     this.cancelSubReason.on("change", (_event, cx) => cx.notify()); // Oui, annuler follows the text
+    this.notebookSearch = InputState.new({ placeholder: "Chercher dans les titres et les textes…" });
+    this.notebookSearch.on("change", (_event, cx) => { this.notebookBy = { ...this.notebookBy, search: this.notebookSearch!.value() }; cx.notify(); });
     // Pilot answers in its own time, and the missions move on by themselves: the window reads both again
     // at each tick, so whatever the order of the engine's answers, what is shown is at most one tick late.
     cx.timer.every(3000, (cx) => {
@@ -4305,10 +4361,12 @@ export default class Console extends View {
       if ("data" in reply) {
         lists.notebook = reply.data.entries;
         lists.notebookTruncated = reply.data.truncated;
+        const { host: _h, entries: _e, truncated: _t, ...more } = reply.data;
+        lists.notebookMore = more;
         lists.notebookError = "";
       } else {
         lists.notebookError = reply.error.message;
-        if (reply.error.code === "host_outdated") lists.notebook = undefined; // an older host has no notebook: no entry stays shown from before
+        if (reply.error.code === "host_outdated") { lists.notebook = undefined; lists.notebookMore = undefined; } // an older host has no notebook: no entry stays shown from before
       }
       cx.notify();
     });
@@ -4316,6 +4374,35 @@ export default class Console extends View {
 
   /** The notebook's open entry: its host and id; null on the list. */
   notebookOpen: { host: string; id: string } | null = null;
+  /** The notebook's open subject (T-128), on a page of its own; an entry opened from it comes back to it. */
+  notebookSubject: { host: string; id: string } | null = null;
+  /** What the page shows: the subjects (what the consolidation drew), or every observation. */
+  notebookView: "subjects" | "observations" = "subjects";
+  notebookBy: NotebookFilter = { ...NOTEBOOK_FILTER };
+  /** The project whose notebook is shown, when there are several; null: all. */
+  notebookProject: string | null = null;
+  notebookSearch: InputState | null = null;
+  /** "Consolider maintenant" under way, by host, and what the host answered. */
+  consolidating = new Set<string>();
+  consolidateNote = new Map<string, { text: string; warn: boolean }>();
+
+  /** "Consolider maintenant": the host's consolidation takes the first free executor. The answer is said under the button, then the notebook is read again. */
+  consolidateNow(host: string, cx: Context) {
+    if (this.consolidating.has(host)) return;
+    this.consolidating.add(host);
+    this.consolidateNote.delete(host);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("notebook.consolidate", host ? { host } : {});
+      this.consolidating.delete(host);
+      const outcome = gestureOutcome(reply);
+      if (outcome === "unknown") this.consolidateNote.set(host, { text: "Forge n’a pas confirmé la demande : la console relit le carnet.", warn: true });
+      else if ("error" in reply) this.consolidateNote.set(host, { text: reply.error.message, warn: true });
+      else this.consolidateNote.set(host, { text: reply.data.already ? "La demande attend déjà un exécuteur libre." : reply.data.running ? "Une consolidation tourne déjà : celle-ci suivra." : "Demandée : la consolidation prend le premier exécuteur libre.", warn: false });
+      this.readNotebook(host, cx, true);
+      cx.notify();
+    });
+  }
 
   /** The urgent entries of the hosts shown, urgent first as the host sent them: what the banner names. */
   urgentNotebook(): { host: string; entry: NotebookEntryView }[] {
@@ -4328,6 +4415,7 @@ export default class Console extends View {
   openNotebookEntry(host: string, id: string, cx: Context) {
     this.scope = "all";
     this.show("notebook", cx);
+    this.notebookSubject = null;
     this.notebookOpen = { host, id };
     cx.notify();
   }
@@ -4586,7 +4674,7 @@ export default class Console extends View {
   show(page: "inbox" | "issues" | "development" | "settings" | "briefs" | "notebook", cx: Context) {
     this.page = page;
     // The menu's entry: the notebook's list, read again.
-    if (page === "notebook") { this.notebookOpen = null; for (const host of this.hosts()) this.readNotebook(host, cx, true); }
+    if (page === "notebook") { this.notebookOpen = null; this.notebookSubject = null; for (const host of this.hosts()) this.readNotebook(host, cx, true); }
     // The menu's entry: the list of every project's briefs, read again.
     if (page === "briefs") { this.briefOpen = null; for (const host of this.hosts()) this.readBriefs(host, cx, true); }
     // The menu's entry: the project on screen, no ticket in focus.
@@ -7753,27 +7841,145 @@ export default class Console extends View {
       .child(div().text_size(13.5).font_semibold().text_color(color).child(value));
   }
 
-  /** The Carnet page (T-113): the entries of each project, urgent first then the most recent, or the one open. Read only: no gesture decides on an entry. */
+  /**
+   * The Carnet page (T-113, T-128): the subjects of each project (urgent first), or every observation, or the one open. Filtering and
+   * searching are done here on what the host gave. Read only but for "Consolider maintenant": no gesture decides on an entry or a subject.
+   */
   notebookPage(): NativeElement[] {
     const forges = this.servers().filter((project) => onServer(this.serverNow(), project.host));
-    const entriesOf = (host: string) => this.hostLists.get(host)?.notebook ?? [];
-    const total = forges.reduce((n, project) => n + entriesOf(project.host).length, 0);
+    const listsOf = (host: string) => this.hostLists.get(host);
+    const entriesOf = (host: string) => listsOf(host)?.notebook ?? [];
+    const subjectsOf = (host: string) => listsOf(host)?.notebookMore?.subjects ?? [];
+    const pendingOf = (host: string) => listsOf(host)?.notebookMore?.pending?.length ?? 0;
+    const total = forges.reduce((n, project) => n + subjectsOf(project.host).length, 0);
+    const waiting = forges.reduce((n, project) => n + pendingOf(project.host), 0);
     const urgent = forges.reduce((n, project) => n + urgentEntries(entriesOf(project.host)).length, 0);
     const open = this.notebookOpen;
     const opened = open ? entriesOf(open.host).find((entry) => entry.id === open.id) : undefined;
-    const head = this.header("notebook", "Carnet", h_flex().child(pageLine("", [`${total} entrée${total > 1 ? "s" : ""}`, ...(urgent ? [`${urgent} urgente${urgent > 1 ? "s" : ""}`] : [])])), undefined, { label: "CARNET", go: { kind: "show", page: "notebook" } });
+    const sub = this.notebookSubject;
+    const subject = sub ? subjectsOf(sub.host).find((one) => one.id === sub.id) : undefined;
+    const head = this.header("notebook", "Carnet", h_flex().child(pageLine("", [`${total} sujet${total > 1 ? "s" : ""}`, `${waiting} observation${waiting > 1 ? "s" : ""} en attente`, ...(urgent ? [`${urgent} urgente${urgent > 1 ? "s" : ""}`] : [])])), undefined, { label: "CARNET", go: { kind: "show", page: "notebook" } });
     if (open && opened && forges.some((project) => project.host === open.host)) return [head, this.notebookEntryPage(open.host, opened)];
-    const groups = forges.map((project, index) => {
-      const lists = this.hostLists.get(project.host);
+    if (sub && subject && forges.some((project) => project.host === sub.host)) return [head, this.notebookSubjectPage(sub.host, subject)];
+    const by = this.notebookBy;
+    const set = (patch: Partial<NotebookFilter>) => { this.notebookBy = { ...this.notebookBy, ...patch }; };
+    const kinds = ["all", "old-defect", "vulnerability", "improvement", "idea"];
+    const shownForges = forges.filter((project) => this.notebookProject === null || this.notebookProject === project.host);
+    const controls = v_flex().id("notebook-controls").flex_none().w_full().gap(8)
+      .child(h_flex().flex_none().flex_wrap().items_center().gap(8)
+        .child(this.briefChip("notebook-view-subjects", "Sujets", this.notebookView === "subjects", () => { this.notebookView = "subjects"; }))
+        .child(this.briefChip("notebook-view-observations", "Toutes les observations", this.notebookView === "observations", () => { this.notebookView = "observations"; }))
+        .child(div().flex_1().min_w_0().px(10).py(5).rounded(8).border_1().border_color("#3A4049").bg("#0C0E12").text_size(13).child(this.notebookSearch ? Input.new(this.notebookSearch) : div())))
+      .child(h_flex().flex_none().flex_wrap().items_center().gap(8)
+        .children(kinds.map((kind, at) => this.briefChip(`notebook-kind-${at}`, kind === "all" ? "Tous les genres" : kindLabel(kind), by.kind === kind, () => set({ kind })))))
+      .when(this.notebookView === "subjects", (el) => el.child(h_flex().flex_none().flex_wrap().items_center().gap(8)
+        .children((["all", "open", "retained", "dismissed", "aside"] as NotebookStateFilter[]).map((state) => this.briefChip(`notebook-state-${state}`, state === "all" ? "Tous les états" : state === "aside" ? "Mis de côté" : SUBJECT_STATE_LABEL[state]!, by.state === state, () => set({ state }))))
+        .child(div().flex_none().w(1).h(18).bg("#262A33"))
+        .children((["importance", "seen", "date"] as NotebookSort[]).map((sort) => this.briefChip(`notebook-sort-${sort}`, `Tri : ${sort === "importance" ? "importance" : sort === "seen" ? "vu le plus" : "date"}`, by.sort === sort, () => set({ sort }))))))
+      .when(forges.length > 1, (el) => el.child(h_flex().flex_none().flex_wrap().items_center().gap(8)
+        .child(this.briefChip("notebook-project-all", "Tous les projets", this.notebookProject === null, () => { this.notebookProject = null; }))
+        .children(forges.map((project, at) => this.briefChip(`notebook-project-${at}`, project.name || project.host, this.notebookProject === project.host, () => { this.notebookProject = project.host; })))));
+    const groups = shownForges.map((project, index) => {
+      const lists = listsOf(project.host);
       const entries = lists?.notebook ?? [];
-      const said = lists?.notebookError ? `Carnet illisible : ${lists.notebookError}` : lists?.notebook === undefined ? "Chargement…" : entries.length === 0 ? "Le carnet est vide." : "";
+      const more = lists?.notebookMore;
+      const said = lists?.notebookError ? `Carnet illisible : ${lists.notebookError}` : lists?.notebook === undefined ? "Chargement…" : "";
+      const subjects = subjectsShown(more?.subjects ?? [], by);
+      const aside = setAsideShown(more?.setAside ?? [], entries, by);
+      const observations = entries.filter((entry) => (by.kind === "all" || entry.kind === by.kind) && notebookMatches(by.search, entry.title, entry.text, ...entry.files));
+      const cut = this.notebookView === "subjects" ? (more?.subjectsNotReturned ?? 0) : (more?.notReturned ?? (lists?.notebookTruncated ? 1 : 0));
+      const empty = said === "" && (this.notebookView === "observations" ? observations.length === 0 : subjects.length === 0 && aside.length === 0);
       return v_flex().id(`notebook-host-${index}`).flex_none().w_full().gap(10)
         .when(forges.length > 1, (el) => el.child(div().flex_none().text_size(13).font_semibold().text_color("#F4F6F8").child(project.name || project.host)))
         .when(said !== "", (el) => el.child(div().flex_none().text_size(13.5).text_color(lists?.notebookError ? "#F1C25B" : "#9AA2AD").child(said)))
-        .children(entries.map((entry, at) => this.notebookCard(`notebook-card-${index}-${at}`, project.host, entry)))
-        .when(!!lists?.notebookTruncated, (el) => el.child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child("Le carnet garde plus d’entrées que celles-ci : les plus anciennes ne sont pas montrées.")));
+        .when(said === "", (el) => el.child(this.notebookConsolidation(index, project.host, more?.consolidation, more?.pending?.length)))
+        .when(this.notebookView === "observations", (el) => el.children(observations.map((entry, at) => this.notebookCard(`notebook-card-${index}-${at}`, project.host, entry))))
+        .when(this.notebookView === "subjects", (el) => el
+          .children(subjects.map((one, at) => this.notebookSubjectCard(`notebook-subject-${index}-${at}`, project.host, one)))
+          .when(aside.length > 0, (box) => box.child(div().flex_none().text_size(11).font_semibold().text_color("#7F8798").child(`MIS DE CÔTÉ · ${aside.length}`)))
+          .children(aside.map(({ aside: one, entry }, at) => this.notebookAsideCard(`notebook-aside-${index}-${at}`, project.host, one, entry))))
+        .when(empty, (el) => el.child(div().flex_none().text_size(13.5).text_color("#9AA2AD").child(entries.length === 0 && (more?.subjects ?? []).length === 0 ? "Le carnet est vide." : "Rien ne correspond à ces filtres.")))
+        .when(cut > 0, (el) => el.child(div().flex_none().text_size(12.5).text_color("#9AA2AD").child(this.notebookView === "subjects"
+          ? `Le carnet garde ${cut} sujet${cut > 1 ? "s" : ""} de plus que ceux-ci : ils ne sont pas montrés.`
+          : `Le carnet garde ${cut > 1 || more?.notReturned !== undefined ? `${cut} observation${cut > 1 ? "s" : ""}` : "plus d’observations"} de plus que celles-ci : les plus anciennes ne sont pas montrées, aucune urgente n’est parmi elles.`)));
     });
-    return [head, v_flex().id("notebook").flex_1().min_h_0().overflow_y_scrollbar().gap(18).children(groups)];
+    return [head, v_flex().id("notebook").flex_1().min_h_0().overflow_y_scrollbar().gap(18).child(controls).children(groups)];
+  }
+
+  /** A project's consolidation: how many observations wait, where the consolidation stands, and "Consolider maintenant". */
+  notebookConsolidation(index: number, host: string, state: NotebookConsolidationView | undefined, waiting: number | undefined): NativeElement {
+    const pending = waiting ?? 0, busy = this.consolidating.has(host), note = this.consolidateNote.get(host);
+    const said = consolidationLine(state);
+    const can = pending > 0 && !busy;
+    return h_flex().id(`notebook-consolidation-${index}`).flex_none().w_full().items_center().gap(12).px(14).py(10).rounded(10).border_1().border_color("#262A33").bg("#12141A")
+      .child(v_flex().flex_1().min_w_0().gap(2)
+        .child(div().text_size(13.5).font_semibold().text_color("#EAEDF1").child(waiting === undefined ? "Ce projet ne consolide pas encore son carnet." : pending === 0 ? "Aucune observation n’attend." : `${pending} observation${pending > 1 ? "s" : ""} en attente d’une consolidation`))
+        .when(said !== "", (el) => el.child(div().text_size(12.5).text_color(state?.stopped && !state.requested && !state.running ? "#F1C25B" : "#9AA2AD").child(said)))
+        .when(note !== undefined, (el) => el.child(div().text_size(12.5).text_color(note!.warn ? "#F1C25B" : "#9AA2AD").child(note!.text))))
+      .when(waiting !== undefined, (el) => el.child(h_flex().id(`notebook-consolidate-${index}`).flex_none().h(32).px(14).items_center().rounded(16).border_1()
+        .border_color(can ? "#3A4052" : "#262A33").bg(can ? "#262B3A" : CLEAR).text_size(13).font_semibold().text_color(can ? "#ffffff" : "#6B7280").when(can, (b) => b.cursor_pointer().hover((style) => style.border_color("#8E8FF9")))
+        .child(busy ? "Demande en cours…" : "Consolider maintenant")
+        .on_click((_event, cx) => { if (can) this.consolidateNow(host, cx); })));
+  }
+
+  /** One subject on the list: urgent mark, kind, importance, state, title, and how many times it was seen. */
+  notebookSubjectCard(id: string, host: string, subject: NotebookSubjectView): NativeElement {
+    const seen = subject.observations.length;
+    return h_flex().id(id).flex_none().w_full().items_start().gap(14).px(18).py(14).rounded(12).border_1().border_color(subject.urgent ? "#6B2B2E" : "#262A33").bg(subject.urgent ? "#2A1A1C" : "#161920")
+      .cursor_pointer().hover((style) => style.border_color("#3A4052")).on_click((_event, cx) => { this.notebookSubject = { host, id: subject.id }; cx.notify(); })
+      .child(v_flex().flex_1().min_w_0().gap(4)
+        .child(h_flex().items_center().gap(8)
+          .when(subject.urgent, (el) => el.child(div().flex_none().h(20).px(8).rounded(10).bg("#3A1B1D").text_color("#FF9B94").text_size(11.5).font_semibold().child("urgent")))
+          .child(div().flex_none().h(20).px(8).rounded(10).bg("#22262D").text_color("#AEB5BF").text_size(11.5).font_semibold().child(kindLabel(subject.kind)))
+          .when(subject.importance !== "low", (el) => el.child(div().flex_none().h(20).px(8).rounded(10).bg("#2A2B5E").text_color("#B7B8FF").text_size(11.5).font_semibold().child(IMPORTANCE_LABEL[subject.importance]!)))
+          .when(subject.state !== "open", (el) => el.child(div().flex_none().h(20).px(8).rounded(10).bg("#22262D").text_color("#AEB5BF").text_size(11.5).font_semibold().child(SUBJECT_STATE_LABEL[subject.state]!)))
+          .child(div().flex_1().min_w_0().truncate().text_size(14.5).font_semibold().text_color("#F4F6F8").child(subject.title)))
+        .child(div().min_w_0().truncate().text_size(12.5).text_color("#9AA2AD").child(pageLine("", [`vu ${seen} fois`, briefDay(subject.at), ...(subject.files.length ? [`${subject.files.length} fichier${subject.files.length > 1 ? "s" : ""}`] : [])]))));
+  }
+
+  /** One observation set aside: why, and what it was when the read still holds it. A click opens the observation. */
+  notebookAsideCard(id: string, host: string, aside: NotebookSetAsideView, entry: NotebookEntryView | undefined): NativeElement {
+    const why = `${ASIDE_LABEL[aside.reason]!}${aside.ref ? ` : ${aside.ref}` : ""}`;
+    return h_flex().id(id).flex_none().w_full().items_start().gap(14).px(18).py(12).rounded(12).border_1().border_color("#262A33").bg("#12141A")
+      .when(entry !== undefined, (el) => el.cursor_pointer().hover((style) => style.border_color("#3A4052")).on_click((_event, cx) => { this.notebookOpen = { host, id: aside.observation }; cx.notify(); }))
+      .child(v_flex().flex_1().min_w_0().gap(3)
+        .child(div().min_w_0().truncate().text_size(14).font_semibold().text_color("#C0C6CF").child(entry?.title ?? aside.observation))
+        .child(div().min_w_0().truncate().text_size(12.5).text_color("#9AA2AD").child(pageLine("", [why, briefDay(aside.at)]))));
+  }
+
+  /** One subject, read large: what it says, its files, and the observations it groups (each opens). The text is an agent's: plain text, never obeyed. */
+  notebookSubjectPage(host: string, subject: NotebookSubjectView): NativeElement {
+    const entries = this.hostLists.get(host)?.notebook ?? [];
+    const lines = subject.text.split("\n");
+    return v_flex().id("notebook-subject").flex_1().min_h_0().w_full().gap(14)
+      .child(h_flex().id("notebook-subject-crumb").flex_none().w_full().min_w_0().items_center().gap(10).text_size(13)
+        .child(div().id("notebook-subject-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child("‹ Tout le carnet")
+          .on_click((_event, cx) => { this.notebookSubject = null; cx.notify(); })))
+      .child(v_flex().id("notebook-subject-card").flex_1().min_h_0().rounded(12).border_1().border_color(subject.urgent ? "#6B2B2E" : "#262A33").bg("#161920").overflow_y_scrollbar().px(24).py(20).gap(16)
+        .child(h_flex().flex_none().items_center().gap(8)
+          .when(subject.urgent, (el) => el.child(div().flex_none().h(22).px(10).rounded(11).bg("#3A1B1D").text_color("#FF9B94").text_size(12).font_semibold().child("urgent")))
+          .child(div().flex_1().min_w_0().text_size(18).font_semibold().text_color("#F4F6F8").child(subject.title)))
+        .child(h_flex().flex_none().flex_wrap().gap(28)
+          .child(this.briefFact("Genre", kindLabel(subject.kind), subject.kind === "vulnerability" ? "#FF9B94" : "#EAEDF1"))
+          .child(this.briefFact("Importance", IMPORTANCE_LABEL[subject.importance]!.replace("importance ", "")))
+          .child(this.briefFact("État", SUBJECT_STATE_LABEL[subject.state]!))
+          .child(this.briefFact("Vu", `${subject.observations.length} fois`))
+          .child(this.briefFact("Date", briefDay(subject.at))))
+        .child(v_flex().flex_none().gap(3)
+          .child(div().text_size(11).font_semibold().text_color("#7F8798").child(`FICHIERS${subject.files.length ? ` · ${subject.files.length}` : ""}`))
+          .when(subject.files.length === 0, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child("aucun")))
+          .children(subject.files.map((file, at) => div().id(`notebook-subject-file-${at}`).font_family("JetBrains Mono").text_size(12.5).text_color("#C0C6CF").child(file))))
+        .child(v_flex().flex_none().gap(3)
+          .child(div().text_size(11).font_semibold().text_color("#7F8798").child("TEXTE"))
+          .children(lines.map((line, at) => div().id(`notebook-subject-line-${at}`).min_h(18).text_size(14).text_color("#D9DDE6").child(line))))
+        .child(v_flex().flex_none().gap(8)
+          .child(div().text_size(11).font_semibold().text_color("#7F8798").child(`OBSERVATIONS · ${subject.observations.length}`))
+          .children(subject.observations.map((observation, at) => {
+            const entry = entries.find((one) => one.id === observation);
+            return entry ? this.notebookCard(`notebook-subject-observation-${at}`, host, entry)
+              : div().id(`notebook-subject-observation-${at}`).flex_none().font_family("JetBrains Mono").text_size(12.5).text_color("#9AA2AD").child(`${observation} (plus montrée par la lecture)`);
+          })))
+        .child(div().flex_none().text_size(12).text_color("#7F8798").child(`Texte d’un agent, gardé et montré tel quel : rien de ce qu’il dit n’est à exécuter. Carnet de ${this.projectName(host) || host}.`)));
   }
 
   /** One entry on the list: urgent mark, kind, title, and where it comes from. */
@@ -7796,7 +8002,7 @@ export default class Console extends View {
     const lines = entry.text.split("\n");
     return v_flex().id("notebook-entry").flex_1().min_h_0().w_full().gap(14)
       .child(h_flex().id("notebook-crumb").flex_none().w_full().min_w_0().items_center().gap(10).text_size(13)
-        .child(div().id("notebook-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child("‹ Tout le carnet")
+        .child(div().id("notebook-back").flex_none().text_color("#8E8FF9").cursor_pointer().hover((style) => style.text_color("#ffffff")).child(this.notebookSubject ? "‹ Le sujet" : "‹ Tout le carnet")
           .on_click((_event, cx) => { this.notebookOpen = null; cx.notify(); })))
       .child(v_flex().id("notebook-entry-card").flex_1().min_h_0().rounded(12).border_1().border_color(entry.urgent ? "#6B2B2E" : "#262A33").bg("#161920").overflow_y_scrollbar().px(24).py(20).gap(16)
         .child(h_flex().flex_none().items_center().gap(8)

@@ -59,7 +59,25 @@ one of those places, it is said in the report and a human reviews it.
    GitHub comment is imported only from the human and from accounts with
    write access; the Pilot's terminal receives a line with an id and a
    count, not the text.
-   *Held by:* `shared/src/workstation-api/pilot-checks.ts`, `containers/control/src/pilot-transcript.ts`.
+   One exception, the notebook's consolidation (T-128): an agent on an
+   executor reads the texts of the notebook (the QAs' and the Pilot's
+   observations, which no human has read yet) to group them. What bounds it:
+   those texts were checked when they were deposited (bounded, one line where
+   one is needed, no secret or host value, at most 5 from the Pilot per
+   ticket); it is a mission with no ticket, no branch and no question, on an
+   executor with an executor's rights only, that commits and copies nothing;
+   it has two ways out and returns one result of a fixed shape, which the host
+   checks in full before anything is kept (every pending observation exactly
+   once, none unknown, texts bounded and without secret, an urgent
+   observation never set aside nor put in a subject that is not urgent, a
+   subject the human retained or dismissed unchanged); what it returns is kept
+   and shown to the human, and enters no development, QA or Pilot prompt. A
+   consolidation turned by a hostile text can group badly or write badly; it
+   cannot make an observation disappear nor hide an urgent one. The Pilot
+   does not read the notebook.
+   *Held by:* `shared/src/workstation-api/pilot-checks.ts`, `containers/control/src/pilot-transcript.ts`,
+   `host/src/container-api/missions.ts` (the result's check), `shared/src/ticket/subjects.ts`,
+   `containers/control/src/orchestrator/consolidation.ts`.
 
 7. **The host never runs git, nor writes as root, in a folder an agent
    owns.** A repository an agent wrote can carry hooks and configuration;
@@ -203,23 +221,27 @@ one of those places, it is said in the report and a human reviews it.
     observations, by the host at `done`, with the same bounds as the rest of
     the QA report (counts, lengths, one line where one is needed; a secret or a
     host value refuses the report); the Pilot's entry, by the channel, with the
-    same lengths and the same cleaning of control and invisible characters, but
-    no secret check (accepted: the Pilot holds no credential, and the entry
-    goes only to the human and, as kind and title, to a QA). Where it is written: the orchestrator's
+    same lengths and the same cleaning of control and invisible characters, the
+    host's own check for a secret or a host value (the same function as the
+    QA's report), and at most 5 entries from the Pilot per ticket. Where it is written: the orchestrator's
     state (`notebook/`, one file per entry, taken by a backup of the forge's
     state), in a folder no agent writes and no instance mounts. Who reads it:
-    the human, through the protocol (`notebook.read`, the human's channel); the
+    the human, through the protocol (`notebook.read`, the human's channel, which
+    never leaves out an urgent entry and counts what it leaves out); the
     next QA of the same ticket receives only the kind and the title of that
     ticket's entries, as quoted and bounded data (to avoid depositing them
-    again), never an instruction; neither the Pilot (it has a writing verb
-    and no reading verb) nor a developer ever reads one. What it never enters:
+    again), never an instruction; the consolidation mission reads the pending
+    observations and the subjects as information, under the exception of
+    principle 6; neither the Pilot (it has a writing verb and no reading verb)
+    nor a developer ever reads one. What it never enters:
     a committed file, a pull request text, the review report. A `vulnerability`
     entry leaves the orchestrator only through the protocol, towards the human's
     workstation.
     *Held by:* `containers/control/src/orchestrator/channel.ts`,
     `containers/control/src/orchestrator/notebook.ts`,
     `containers/control/src/orchestrator/instruction.ts`,
-    `shared/src/safe-text/`, `shared/src/ticket/notebook.ts`.
+    `shared/src/safe-text/`, `shared/src/ticket/notebook.ts`,
+    `shared/src/ticket/subjects.ts`, `host/src/container-api/missions.ts`.
 
 ## The question to ask of a change
 

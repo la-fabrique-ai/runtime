@@ -533,3 +533,14 @@ export async function readNotebookEntries(forge: Forge): Promise<Results["notebo
   const { data } = await call(forge.host, "notebook.read", {});
   return { host: forge.host, ...notebookOf(data as unknown as Parameters<typeof notebookOf>[0]) };
 }
+
+/**
+ * "Consolider maintenant" (T-128): the host's notebook consolidation takes the first free executor, ahead of every rank.
+ * A host without the `notebook.consolidate` capability does not know it: nothing is sent, and the answer says to update it.
+ */
+export async function consolidateNotebook(forge: Forge): Promise<Results["notebook.consolidate"]> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes("notebook.consolidate")) throw outdated("Cet hôte ne sait pas encore consolider le carnet : lancez forge update --host depuis cette machine.");
+  const { data } = await call(forge.host, "notebook.consolidate", {});
+  return { host: forge.host, pending: data.pending, running: data.running, already: data.already };
+}

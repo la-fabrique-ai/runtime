@@ -117,6 +117,9 @@ test("the repository's kits: the control and the executor, every skill and sub-a
   assert.ok(referenceKit("executor").agents.includes("stack-reviewer"));
   assert.ok(existsSync(join(referenceDir(), "agents", "stack-reviewer.md")));
   assert.ok(readFileSync(join(referenceDir(), "skills", "qa", "SKILL.md"), "utf8").startsWith("---\nname: qa\n"));
+  // T-128 : la mission de consolidation du carnet a sa consigne dans le kit de l'exécuteur.
+  assert.ok(referenceKit("executor").skills.includes("notebook"));
+  assert.ok(readFileSync(join(referenceDir(), "skills", "notebook", "SKILL.md"), "utf8").startsWith("---\nname: notebook\n"));
   assert.throws(() => referenceKit("pilot"), /no reference kit for role pilot/);
   for (const kit of Object.values(roles)) {
     for (const s of kit.skills) assert.ok(existsSync(join(referenceDir(), "skills", s, "SKILL.md")), s);
