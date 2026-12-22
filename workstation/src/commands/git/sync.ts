@@ -36,7 +36,8 @@ export type SyncOptions = { host?: string; json?: boolean; watch?: boolean; stop
 // leaves to the human's own `forge sync` (`by` "manual"). `tickets` : null when the pull
 // requests could not be read, `ticketsError` saying why.
 type RepoLine = { name: string; refreshed: boolean | null; by: "agent" | "deploy-key" | "machine" | "manual"; error: string | null };
-type TicketPass = { id: string; merged: number; total: number; done: boolean };
+// `unproven` (optional): the sub-tasks GitHub says merged and the host did not find in its base; absent from a host from before.
+type TicketPass = { id: string; merged: number; total: number; done: boolean; unproven?: string[] };
 type Pass = { version: 1; at: string; repositories: RepoLine[]; tickets: TicketPass[] | null; ticketsError: string | null };
 
 export { ghReady };
@@ -202,6 +203,7 @@ async function run(
     const base = whole.ticket.repositories.find((r) => r.name === t.repository)?.base ?? t.baseBranch ?? "main";
     const merged: string[] = [];
     let done = false;
+    const unproven: string[] = [];
     // The merge commit of each merged pull request: what proves the host's mirror holds it, whether it
     // was merged, squashed or rebased (T-28).
     const lines: PrLine[] = (notes[t.id] = []);
@@ -236,10 +238,23 @@ async function run(
         say(`${t.id}: ${s.id}: ${p(e.message)}`);
       }
       // `done` is the host's answer to the last send: merged ids accumulate there, so the last one says whether the ticket is done.
-      if (fresh !== null) done = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
+      if (fresh !== null) {
+        const sent = await sendMerged(ctx, host, t.id, [fresh.id], fresh.commits);
+        done = sent.done;
+        // The host did not find the branch in its base (a mirror not yet refreshed, or a branch GitHub rewrote that
+        // it cannot match): said branch by branch, with what follows, never as a plain "merged".
+        for (const id of sent.unproven) {
+          const b = live.find((x) => x.id === id)?.branch ?? `agent/${id}`;
+          unproven.push(id);
+          say(`${t.id}: ${id}: GitHub says ${p(b)} is merged, but the host does not find it in origin/${base}: forge sync again once the mirror is refreshed, then forge ticket ${t.id} merged; if it still refuses, the branch is not in ${base}`);
+          todo.push({ todo: `check ${b}, which GitHub says merged and the host does not find in ${base}`, command: `forge ticket ${t.id} merged --host ${host.name}`, why: [`${t.id}: ${id} is not proven in the host's ${base}`], canWait: true });
+        }
+      }
     }
-    tickets.push({ id: t.id, merged: merged.length, total: live.length, done });
-    say(done ? `${t.id}: every pull request is merged, the ticket is done.` : `${t.id}: ${merged.length} of ${live.length} merged`);
+    tickets.push({ id: t.id, merged: merged.length - unproven.length, total: live.length, done, ...(unproven.length > 0 ? { unproven } : {}) });
+    say(done ? `${t.id}: every pull request is merged, the ticket is done.`
+      : unproven.length > 0 ? `${t.id}: ${merged.length - unproven.length} of ${live.length} merged; ${unproven.join(", ")} not proven by the host, the ticket stays open`
+      : `${t.id}: ${merged.length} of ${live.length} merged`);
   }
   try {
     writeSyncNotes(host.name, notes);
@@ -276,7 +291,8 @@ async function refreshWithAgent(ctx: Context, host: LaptopHost, name: string): P
 // The merged sub-tasks, through the reserved channel; whether the ticket is done.
 // `commits`: their merge commits, which the host keeps for the orchestrator (T-28). A host from before
 // reads only the array of ids: it refuses the object, and the ids go alone.
-async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<boolean> {
+// `unproven`: the ids the host did not prove (an optional field of the answer; none from a host from before).
+async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: string[], commits: Record<string, string[]>): Promise<{ done: boolean; unproven: string[] }> {
   const withCommits = Object.keys(commits).length > 0;
   let r = await remoteExec(ctx, host, ["forge-host", "team", "pr-states", id], JSON.stringify(withCommits ? { merged, commits } : merged));
   if (withCommits && r.code === 1 && /JSON array of sub-task ids/.test(r.stderr)) {
@@ -285,8 +301,9 @@ async function sendMerged(ctx: Context, host: LaptopHost, id: string, merged: st
   if (r.code === 1) throw new ForgeError(`${id}: ${said(r.stderr, r.code)}`);
   if (r.code !== 0) throw new Unreachable(said(r.stderr, r.code));
   try {
-    const done = (JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown }).done;
-    if (typeof done === "boolean") return done;
+    const a = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? "") as { done?: unknown; unproven?: unknown };
+    const unproven = Array.isArray(a.unproven) ? a.unproven.filter((x): x is string => typeof x === "string") : [];
+    if (typeof a.done === "boolean") return { done: a.done, unproven: unproven.filter((x) => merged.includes(x)) };
   } catch {}
   throw new ForgeError(`${host.name} answered something unreadable to pr-states`);
 }

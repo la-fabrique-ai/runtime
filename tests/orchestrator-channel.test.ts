@@ -1573,7 +1573,7 @@ test("pr-states from dev: a merge the host does not find in its base changes not
   const released: string[] = [];
   const executors = [{ name: "a", session: "working", mission: { kind: "dev", ticket: "T-1", subtask: "T-1.1" } }];
   d.host = { status: async () => executors, release: async (to: string) => { released.push(to); }, inBase: async () => ({ kind: "replaced", onto: "a", oldTip: "b", tip: "c", commits: 1 }) } as unknown as HostApi;
-  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false });
+  assert.deepEqual(await human(d, { op: "pr-states", id: "T-1", merged: ["T-1.1"] }), { ok: true, done: false, unproven: ["T-1.1"] });
   assert.deepEqual(released, []);
   assert.equal((await tickets.listSubtasks({ ticket: "T-1" }))[0]!.status, "in-dev");
   assert.notEqual((await tickets.getTicket({ id: "T-1" })).status, "done");

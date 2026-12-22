@@ -378,3 +378,16 @@ test("a ticket outside pr-review without a pull request is not read", async () =
   assert.equal(await cmdSync(ctx, [], { host: "forge-local" }), 0);
   assert.ok(!joined(ctx).some((c) => c.includes("ticket-read") || c.includes("'pr-states'")), joined(ctx).join("\n"));
 });
+
+// T-126, règle 2 : une branche que GitHub dit fusionnée et que l'hôte ne prouve pas est nommée, jamais comptée fusionnée.
+test("a merged pull request the host does not prove is named, counted apart, and never said done", async () => {
+  const ctx = fakeContext({ rules: [REPOSITORIES, hostSays("sync", ""), IN_PR_REVIEW, WHOLE, ...GH_OK,
+    ...prs({ "agent/T-4.1": "MERGED", "agent/T-4.2": "OPEN" }), hostSays("pr-states", '{"done":false,"unproven":["T-4.1"]}\n')] });
+  assert.equal(await cmdSync(ctx, [], { host: "forge-local", json: true }), 0);
+  const pass = JSON.parse(ctx.out_lines[0]!);
+  assert.deepEqual(pass.tickets, [{ id: "T-4", merged: 0, total: 2, done: false, unproven: ["T-4.1"] }]);
+  const said = ctx.err_lines.join("\n");
+  assert.match(said, /T-4\.1: GitHub says agent\/T-4\.1 is merged, but the host does not find it/);
+  assert.match(said, /forge ticket T-4 merged/);
+  assert.ok(!said.includes("1 of 2 merged"), said);
+});

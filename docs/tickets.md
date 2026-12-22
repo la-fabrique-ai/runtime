@@ -868,6 +868,25 @@ case.
   conflict with the commits just merged. The comparison of changes stays as the
   fallback: a squash merge, a branch replaced since its delivery, a team that was
   not aligned (a repository whose mirror does not carry the signed branches).
+  **A branch GitHub rewrote when it merged it is merged too.** Merging a stack
+  one pull request after the other makes GitHub rewrite the branches above the
+  one merged, so the commits in the default branch are no longer those of the
+  host's mirror, and neither the ancestry nor the replay proves them. The host
+  then compares the changes: a branch is merged when each of its own commits has
+  a commit that makes the same change (compared character for character, no
+  tree attribute read, no working tree, a bounded number of commits and time)
+  among what the base received since the commit the branch was built on. One
+  commit without its twin, a change present only in part, or a branch with no
+  commit of its own is not merged. Between two such merges the orchestrator
+  sends nothing back to QA and replaces nothing: the rest of the stack waits,
+  and is replaced only when it conflicts with the base or when a fix is asked on
+  it, never within a short delay after the last merge noted on the ticket. A
+  replacement the host refuses because the branch below is not yet proven merged
+  opens no mission (no agent could return it): the next turn asks again. When
+  every live implementation sub-task is proven merged by the host, the ticket is
+  `done` from `dev`, `qa`, `human-review` or `pr-review`; the mission is
+  withdrawn, the executor released and the open request of a merged sub-task is
+  closed as without object, with a note saying why.
   The signature header `forge ship` wrote is dropped when a signed branch is
   replayed: the replayed commit is unsigned, and `forge ship` signs it again.
   **The host decides for itself.** It refuses to replace a branch an executor
