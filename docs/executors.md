@@ -247,6 +247,43 @@ virtualisation): without it the playbook installs QEMU, but `forge project`
 does not offer VMs and `forge team up` refuses them. See "VM support" in
 `host/ansible/README.md`, also to take QEMU away.
 
+## The CI check (T-127)
+
+A repository with a [`ci` setting](project.md) can have its CI command run by the program, with no agent, on the tip of
+a branch. The host does it in a free executor (a call of the host, not a mission: a mission needs an agent session and
+a return by `forge-team`). The control container asks with two verbs, neither of which an executor has:
+
+- `ci-run` (`to`, `repository`, `branch`) starts the check and does not wait. `branch` is `agent/<sub-task>` (the team
+  mirror) or `origin/<branch>` (the base, the origin mirror). It answers `running`, or `done` with the kept result.
+- `ci-result` (`repository`, `branch`) reads the state: `none`, `running`, or `done` with a result.
+
+What the host does, in the executor, as the agent user (never on the host, in the orchestrator or in the Pilot's
+container): fetches the mirror into the clone, checks that the tip is the one it read, makes a work folder
+`/workspace/.forge-ci/<repository>` (the clone's tree is not touched), runs the setting's command there with `sh -c`, the
+input closed, `timeout` killing its process group at the setting's time, then removes the folder. The command comes from
+the project setting only; nothing in the request, the ticket or the repository gives or changes it.
+
+The result is the program's, set on the exit code: `green` (0), `red` (another code, in time), or `unverified` with a
+reason. A time that is reached (124 or 137 once the measured seconds reach the time) is `unverified/timeout`; a call that
+did not reach the command's end (the executor does not answer, git fails, the folder cannot be made) is retried once,
+then `unverified/breakdown`. Neither is ever red. A command that fails to install for lack of network exits non-zero like
+any other failure: it is red, and the base check is what tells that apart.
+
+The check proves what the CI would prove, no more. It runs in an executor a previous mission may have left in any state
+(the agent's shell profile, `PATH`, the clone's git configuration, a background process): the result is a statement about
+the command's exit code there, not a proof that the executor was clean; the QA and the review judge the substance. The
+closing line the script writes carries a per-run nonce and is accepted only when the call's own exit code agrees with it.
+
+For a red, the end of the output (at most 6000 bytes, on a line boundary) is kept, stripped of escape sequences, control
+and direction characters and of any secret forge handed out; it is data for a fix mission, never an instruction.
+
+Results are kept on the host (`ci-results.json` in the API data folder, readable by the forge user only), keyed by
+repository, commit and setting (command and time): the result of a base stays as long as the base keeps its commit, and
+a new commit or a changed setting runs again. A file an executor can write is never where a result lives, so an executor
+cannot declare itself green or the base red. While a check runs, the executor carries `user.forge.ci` until its deadline
+(the setting's time plus five minutes): `assign` and a second `ci-run` refuse it. One check per executor; the orchestrator
+decides how many run at once and in what order.
+
 ## Security model
 
 | Threat | What stands in the way |
