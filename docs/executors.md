@@ -273,6 +273,10 @@ The check proves what the CI would prove, no more. It runs in an executor a prev
 (the agent's shell profile, `PATH`, the clone's git configuration, a background process): the result is a statement about
 the command's exit code there, not a proof that the executor was clean; the QA and the review judge the substance. The
 closing line the script writes carries a per-run nonce and is accepted only when the call's own exit code agrees with it.
+A green is therefore a statement of the program about an exit code, not evidence: the branch's own code can make its command
+exit 0. A process the command leaves behind (a detached one, a changed shell profile) outlives the check in that executor,
+as it could after any mission; the check removes its work folder only. Its output reaches a fix mission's text as
+data (bounded, cleaned, fenced), but it is still prose a program of the ticket wrote.
 
 For a red, the end of the output (at most 6000 bytes, on a line boundary) is kept, stripped of escape sequences, control
 and direction characters and of any secret forge handed out; it is data for a fix mission, never an instruction.
