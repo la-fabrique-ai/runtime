@@ -6,40 +6,94 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
 import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
-import type { Comment, Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
+import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
 import { isBaseMissing } from "../../../../shared/src/ticket/base-messages.ts";
-import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
-import { HostError, HostLost, HostTimeout } from "./host-client.ts";
+import { HostError } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
-import { allDefects, type AskEvent, type DoneEvent, type ExecutorStatus, type NoObjectEvent, type HeldMission, type MissionSpec, type AlignOutcome, type PrText, type QaObservation, type ReplaceOutcome, type StackBranch } from "../../../../shared/src/container-api/missions.ts";
-import { allFollowUps, convertedText, droppedPoints, titleLine } from "../../../../shared/src/ticket/follow-up.ts";
-import { entryFrom, proposalEntryId, qaEntryId } from "../../../../shared/src/ticket/notebook.ts";
 import type { Notebook } from "./notebook.ts";
-import { readLinks } from "../../../../shared/src/ticket/brief-links.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
-import { mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
-import { alignSettledText, pendingAlignments, signedTipOf } from "../../../../shared/src/ticket/aligned.ts";
-import { allMerged, retireMerged } from "./merge-learned.ts";
-import { isBriefChange } from "./brief-change.ts";
-import { isNoObjectAsk, noObjectAskLine, NO_OBJECT_MARK } from "./no-object-ask.ts";
-import { inTurn } from "./channel.ts";
-import { askedByLive, branchOf, byPriority, candidates, missionBase, qaCandidates, RuleError, finished, stacksToWatch } from "./rule.ts";
-import type { Candidate, QaCandidate } from "./rule.ts";
-import { devInstruction, missionFiles, qaInstruction, rebaseInstruction, recheckInstruction, replacementQaInstruction } from "./instruction.ts";
-import { beforeLine, changedSubtasks, coverageOf, fullQaText, handed, parseReplacementVerdict, replacementOpen, scopeOf, startedChanged, startedText as replacementStartedText, fullQaAfter } from "./replacement-qa.ts";
-import { decide, VERDICT_AUTHOR, VERDICT_LINE, verdictsOf, verdictText, wasReviewed, type Outcome } from "../../../../shared/src/ticket/verdicts.ts";
-import { assembleReview, missingTexts, noObjectsOf, noObjectText, qaTextsToWrite, reviewOf, REPORT_AUTHOR, toShip, withAttention } from "../../../../shared/src/ticket/review.ts";
-import { addFix, applyReview } from "./fixes.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
+import { askedByLive, byPriority, candidates, qaCandidates, RuleError, finished } from "./rule.ts";
+import type { Candidate } from "./rule.ts";
+import { verdictsOf, wasReviewed } from "../../../../shared/src/ticket/verdicts.ts";
+import { applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
 import { PASSED_QA, mergeProofOf, mirrorStale, stackedOn, waitsOf, type MirrorWait } from "./waits.ts";
-import { sharedLine } from "./overlap.ts";
-import { examOf, replayPending, findingOf, isPointNote, nothingText, parseVerdict, RECHECK_RESULT, RECHECK_RUNNING, RECHECK_STARTED, reachedText, replaceText, unreachedAt, unreachedText, resultText, startedText, verifiedPoint, verifiedText, type Exam, type Result } from "./advance.ts";
-import { answeredByForge, FORGE_ANSWERER, fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
+import { replayPending } from "./advance.ts";
+import { fromDeveloper, isLegacyChecksRequest } from "../../../../shared/src/ticket/waiting.ts";
+import {
+  type DueExam,
+  heldOf,
+  launchQa,
+  launchRecheck,
+  onRecheckDone,
+  settleRechecks,
+  watchStacks,
+} from "./exams.ts";
+import {
+  launch,
+  recover,
+} from "./launch.ts";
+import {
+  enterHumanReview,
+  heldNote,
+  onAsk,
+  onDone,
+  onNoObject,
+  onQaDone,
+  replacedSinceVerdict,
+  workSinceVerdict,
+} from "./returns.ts";
+import {
+  type ErrorRun,
+  type IdleRun,
+  retryErrored,
+  type Unreturned,
+  watchIdle,
+  watchSessions,
+  watchUnreturned,
+} from "./sessions.ts";
+import {
+  alignShipped,
+  replaceFrom,
+  settleLostReplays,
+} from "./stacks.ts";
+export {
+  RECHECK_MAX_MS,
+} from "./exams.ts";
+export type {
+  DueExam,
+} from "./exams.ts";
+export {
+  MAX_RESTARTS,
+} from "./launch.ts";
+export {
+  convertAllPending,
+  convertPendingProposals,
+  depositObservations,
+} from "./returns.ts";
+export {
+  ERROR_RETRY_DELAYS_MS,
+  IDLE_RELEASE_AFTER_MS,
+  IDLE_SAMPLE_MS,
+  IDLE_SESSION_MS,
+  MAX_ERROR_RETRIES,
+  MAX_RELEASE_FAILURES,
+  SILENT_SESSION_MS,
+  STALLED_SESSION_MS,
+  UNRETURNED_AFTER_MS,
+  UNRETURNED_GRACE_MS,
+} from "./sessions.ts";
+export type {
+  ErrorRun,
+  IdleRun,
+  Unreturned,
+} from "./sessions.ts";
 
 // La première ligne du compte rendu d'un exécuteur, pour l'humain qui lit le
 // ticket ; rien ne la relit : la sous-tâche du commentaire est dans la base (#240, lot 3).
-const reportText = (subtask: string, report: string): string => `[forge report] ${subtask}\n\n${report}`;
+export const reportText = (subtask: string, report: string): string => `[forge report] ${subtask}\n\n${report}`;
 
 // Le curseur : `after`, le dernier évènement traité sans trou avant lui ; `seen`,
 // les ids traités au-delà d'un évènement en échec. Chaque évènement n'a d'effet
@@ -69,7 +123,7 @@ export type TickReport = {
 
 // `merged` : ses sous-tâches dont la PR est fusionnée (décision 50).
 // `pending` : les revues de l'humain déposées dont les correctifs ne sont pas encore créés (T-26).
-type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[]; from: string | null };
+export type Picture = { ticket: Ticket; subtasks: Subtask[]; requests: Request[]; merged: Set<string>; reviewed: boolean; pending: Review[]; from: string | null };
 
 // Le temps laissé à l'agent de QA, prévenu que sa QA n'a plus d'objet, pour rendre les
 // constats qu'il a : passé ce délai, sa mission est libérée comme elle est.
@@ -81,7 +135,7 @@ const TELL_SUBTASKS_MAX = 50;
 // Créer les correctifs de revues déposées (T-26) : forge agit seul, une fois par revue (elle est
 // marquée créée), le ticket repasse `dev`, et le Pilote est réveillé sur ce qui a été créé pour le
 // dire à l'humain. Le réveil est au mieux : un Pilote absent ne défait rien.
-async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, reviews: Review[]): Promise<void> {
+export async function createPending(tickets: Connector, host: HostApi, ticket: Ticket, reviews: Review[]): Promise<void> {
   const ids: string[] = [];
   let now = ticket;
   // Une revue refusée (hors bornes, T-45) est marquée et n'arrête pas les autres : leurs
@@ -168,16 +222,16 @@ export function fileCursor(path: string): Cursor {
   };
 }
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 // La marque, dans `failed`, d'un exécuteur dont un assign est resté sans
 // réponse (HostTimeout) : l'hôte a pu l'accepter, il n'est proposé à personne
 // d'autre dans ce tour ; le suivant le trouve tenant sa mission (#190).
-const unansweredBy = (to: string): string => `to ${to}`;
+export const unansweredBy = (to: string): string => `to ${to}`;
 // Une erreur qui ne concerne qu'un ticket : le tour continue avec les autres.
-const local = (e: unknown): boolean => e instanceof ConnectorError || e instanceof RuleError;
+export const local = (e: unknown): boolean => e instanceof ConnectorError || e instanceof RuleError;
 // Une erreur hors du domaine (ni hôte, ni base, ni règle) est un bug : `internal: `
 // la distingue d'une panne.
-const describe = (e: unknown): string => (local(e) || e instanceof HostError ? message(e) : `internal: ${message(e)}`);
+export const describe = (e: unknown): string => (local(e) || e instanceof HostError ? message(e) : `internal: ${message(e)}`);
 // Seules ces sessions déclenchent une reprise (spec §6.4). `none` (aucun
 // terminal) et `unknown` (container arrêté, exec en échec) ne la déclenchent pas.
 const LOST: readonly string[] = ["exited", "lost"];
@@ -204,7 +258,7 @@ const skipLine = (name: string, reads: number, turns: number): string =>
 
 // Les sous-tâches dont l'assign a échoué ce tour-ci (leur id, et la marque d'un
 // exécuteur resté sans réponse), et ce que les préparations de clone ont dit.
-class Failed extends Set<string> {
+export class Failed extends Set<string> {
   // Les exécuteurs dont une préparation a échoué ce tour-ci, avec le motif.
   readonly prepared = new Map<string, string>();
   // Les exécuteurs dont un refus de lecture a coupé la préparation ce tour-ci : la mission va au suivant,
@@ -249,15 +303,15 @@ export const RETRY_AFTER_REFUSAL_MS = 5 * 60_000;
 
 // Les lignes d'un tour, rangées en problèmes (problems.ts), chacune avec le
 // code de ce que l'humain doit faire (#240, lot 3).
-function say(report: TickReport, code: ProblemCode, ...texts: string[]): void {
+export function say(report: TickReport, code: ProblemCode, ...texts: string[]): void {
   report.problems.push(...texts.map((t) => asProblem(t, code)));
 }
 // Le code d'une erreur, par sa classe : la base, une règle, l'hôte, un bug.
-const codeOf = (e: unknown): ProblemCode =>
+export const codeOf = (e: unknown): ProblemCode =>
   e instanceof ConnectorError ? "base-error" : e instanceof RuleError ? "ticket-invalid" : e instanceof HostError ? "host-error" : "internal";
 // Un assign refusé : la base absente du miroir (les phrases de l'hôte, base-messages.ts),
 // ou un autre refus, retenté après RETRY_AFTER_REFUSAL_MS.
-const refusalCode = (e: unknown): ProblemCode =>
+export const refusalCode = (e: unknown): ProblemCode =>
   e instanceof HostError ? (isBaseMissing(e.message) ? "branch-missing" : "mission-refused") : codeOf(e);
 
 // Les passages (#240, lot 3, décision 77) : ouvert quand l'hôte accepte une
@@ -265,7 +319,7 @@ const refusalCode = (e: unknown): ProblemCode =>
 // mission retenue : un passage est un enregistrement, la mission est le travail.
 // Un exécuteur ne tient qu'une mission : un passage qu'il a laissé ouvert sur
 // ce ticket (une libération que l'orchestrateur n'a pas faite) finit `released`.
-async function openRunOf(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, kind: RunKind): Promise<void> {
+export async function openRunOf(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, kind: RunKind): Promise<void> {
   // Un exécuteur tient une mission, une sous-tâche n'en a qu'une : ce qui reste
   // ouvert de l'un ou de l'autre (une libération par l'humain) finit released.
   await closeRuns(tickets, report, ticket, { executor, orSubtask: subtask }, "released");
@@ -279,7 +333,7 @@ async function openRunOf(tickets: Connector, report: TickReport, ticket: string,
 
 // Les verrous git orphelins que l'hôte a levés avant de préparer le clone : une note dans le ticket
 // (l'hôte les a aussi au journal). Une base qui refuse la note ne retient pas la mission.
-async function noteClearedLocks(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, cleared: string[]): Promise<void> {
+export async function noteClearedLocks(tickets: Connector, report: TickReport, ticket: string, subtask: string, executor: string, cleared: string[]): Promise<void> {
   if (cleared.length === 0) return;
   try {
     await tickets.addComment({
@@ -295,7 +349,7 @@ async function noteClearedLocks(tickets: Connector, report: TickReport, ticket: 
 // Ferme les passages ouverts du ticket qui vont avec `match` (cet exécuteur,
 // cette sous-tâche) : un évènement relu n'en trouve aucun. `orSubtask` : ceux de
 // l'exécuteur, et en plus tous ceux de cette sous-tâche.
-async function closeRuns(
+export async function closeRuns(
   tickets: Connector, report: TickReport, ticket: string, match: { executor?: string; subtask?: string; orSubtask?: string }, outcome: RunOutcome,
 ): Promise<void> {
   const matches = (r: { executor: string; subtask: string }) =>
@@ -315,7 +369,7 @@ async function closeRuns(
 
 // Une libération par l'orchestrateur, hors d'un done ou d'un ask : le passage
 // ouvert finit `released`.
-async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string, publish = false): Promise<void> {
+export async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string, publish = false): Promise<void> {
   await host.release(executor, publish ? { publish: true } : undefined);
   await closeRuns(tickets, report, ticket, { executor }, "released");
 }
@@ -359,73 +413,7 @@ export function clearWaits(
 // refus vient sans doute de lui, il ne doit pas consommer toute la file.
 const REFUSALS_PER_EXECUTOR = 2;
 
-// Une mission tenue dont la session n'annonce aucun état (`unknown`) depuis ce
-// délai est signalée : rien ne la reprend (une panne passagère ne doit pas
-// tuer un agent qui travaille), mais l'humain doit l'apprendre. `silent` garde,
-// d'un tour à l'autre, depuis quand chaque mission est muette.
-export const SILENT_SESSION_MS = 2 * 60_000;
 
-// Une session `working` sur la même sous-tâche depuis ce délai est signalée
-// (`session-stalled`) : l'état de l'hôte ne donne aucun signe d'avancement
-// (ni écran, ni commit), donc seule la durée compte. Plus long que la
-// vérification la plus longue connue (`vm-test.sh`, ~45 min en VM). L'orchestrateur
-// ne tue ni ne relance rien. `working` garde, d'un tour à l'autre, depuis quand
-// chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur
-// repart de zéro.
-export const STALLED_SESSION_MS = 90 * 60_000;
-
-// Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
-// perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
-// reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
-// tour. `restarts` compte, d'un tour à l'autre, les reprises de chaque
-// sous-tâche tant qu'un exécuteur la tient ; « Retry what is stuck » remet le compte à
-// zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
-export const MAX_RESTARTS = 3;
-// Les refus de suite d'un ok sans textes de PR, après quoi la QA ne repart plus d'elle-même (T-59).
-const QA_REFUSALS_MAX = 3;
-const QA_REFUSED = "[forge qa] refused event ";
-
-// Un tour fini sans rendre la mission (T-48) : la session est `done` (ou `idle`), la mission
-// encore tenue, aucune demande n'attend l'humain. Après UNRETURNED_GRACE_MS, forge tape une ligne
-// qu'il écrit (une fois par mission) ; si la session a de nouveau fini et que UNRETURNED_AFTER_MS
-// ont passé sans évènement, la mission est libérée et sa sous-tâche redonnée, une fois. À la
-// seconde fois, elle est libérée et mise de côté avec un problème `agent-silent`, que seul
-// « Retry what is stuck » lève : jamais de relance sans fin, jamais une mission tenue sans fin.
-export const UNRETURNED_GRACE_MS = 2 * 60_000;
-export const UNRETURNED_AFTER_MS = 10 * 60_000;
-// Par sous-tâche : depuis quand la session est finie (null : elle ne l'est pas), si la ligne a été
-// tapée à la mission en cours (l'instant), et combien de fois la mission a été retirée à un
-// exécuteur silencieux. En mémoire, comme `restarts` : un redémarrage l'oublie.
-export type Unreturned = { since: number | null; nudgedAt: number | null; handovers: number; failures: number };
-// Les retraits d'une mission silencieuse qui échouent de suite (refusés par l'hôte, ou sans réponse dans
-// son délai) avant que forge cesse de les retenter et le dise (T-55) : `release publish` copie les commits.
-export const MAX_RELEASE_FAILURES = 3;
-
-// Une session arrêtée sur une erreur de l'agent (T-78) : état `error` de hc (structuré, jamais un texte
-// de l'écran ; la cause n'est pas lue, c'est la borne qui rend la relance sûre). Une mission de
-// développement ou de replacement est relancée sur le même exécuteur, par la reprise de `recover`, avec
-// une ligne qui dit la reprise après une erreur : au plus MAX_ERROR_RETRIES fois, la n-ième après
-// ERROR_RETRY_DELAYS_MS[n-1] d'erreur (espacées et croissantes : jamais une relance qui aggrave une
-// surcharge). Une erreur de plus, ou une QA (aucun travail à reprendre) après le premier délai, libère
-// la mission par le chemin de `agent-silent`. Jamais pour un exécuteur en pause (sa session est `paused`).
-// En mémoire, comme `restarts` : un redémarrage de l'orchestrateur l'oublie ; le compte vit tant que
-// l'exécuteur tient la mission.
-export const ERROR_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 10 * 60_000];
-export const MAX_ERROR_RETRIES = ERROR_RETRY_DELAYS_MS.length;
-export type ErrorRun = { since: number | null; retries: number };
-
-// Une session `working` qui ne consomme rien (T-109) : le total de jetons (verbe `usage`) n'a pas bougé
-// depuis IDLE_SESSION_MS. X = 3 × 10 minutes, le plafond d'une commande au premier plan, et un tiers de
-// STALLED_SESSION_MS : la consommation ne bouge pas non plus pendant qu'un outil tourne. forge tape alors
-// une ligne fixe à l'agent (une fois par épisode) ; si le total n'a toujours pas bougé IDLE_RELEASE_AFTER_MS
-// après (N : le temps d'arrêter une commande d'arrière-plan et de finir un tour), la mission est libérée par
-// le chemin d'erreur de T-78 (travail commité publié, reprise « mission resumes », une fois ; la seconde,
-// mise de côté). Le total est lu au plus toutes les IDLE_SAMPLE_MS par exécuteur (un `exec` chaque fois).
-// Un épisode finit dès que le total bouge. En mémoire, comme `working` : un redémarrage l'oublie.
-export const IDLE_SESSION_MS = 30 * 60_000;
-export const IDLE_RELEASE_AFTER_MS = 15 * 60_000;
-export const IDLE_SAMPLE_MS = 5 * 60_000;
-export type IdleRun = { since: number; total: number | null; sampledAt: number | null; movedAt: number; warnedAt: number | null; out: boolean };
 
 // `briefs` : le dossier des briefs (spec des briefs) ; absent ou null, aucune
 // mission n'en porte.
@@ -465,7 +453,7 @@ async function started(tickets: Connector, c: Candidate, begun: Set<string>): Pr
 
 // Le ticket attendu a-t-il (re)passé sa QA ? Tant qu'il est en `dev` ou `qa`, ses branches sont encore
 // réécrites par les correctifs : le ticket qui en part n'est pas replacé (T-23, jamais avant sa QA).
-async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boolean> {
+export async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boolean> {
   try {
     return PASSED_QA.includes((await tickets.getTicket({ id: (ticket.dependsOn ?? [])[0]! })).status);
   } catch (e) {
@@ -476,7 +464,7 @@ async function waitedPassedQa(tickets: Connector, ticket: Ticket): Promise<boole
 
 // L'index de la plus basse branche à rebaser, ou -1. La première branche d'un ticket qui part d'un
 // autre (`fromTicket`) est ignorée tant que le ticket attendu n'a pas repassé sa QA.
-function staleIndex(states: { current: boolean }[], hold: boolean): number {
+export function staleIndex(states: { current: boolean }[], hold: boolean): number {
   return states.findIndex((x, i) => !x.current && !(hold && i === 0));
 }
 
@@ -1187,1559 +1175,14 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
 }
 
-// Les missions tenues dont l'agent n'avance plus sans l'humain, et que rien ne
-// reprend : une session `blocked` (l'agent attend à son écran), signalée à
-// chaque tour ; une session `unknown` depuis SILENT_SESSION_MS. Signaler ne
-// change rien à la mission.
-function watchSessions(
-  executors: ExecutorStatus[], silent: Map<string, number>, working: Map<string, number>, t: number, report: TickReport,
-): void {
-  const seen = new Set<string>();
-  const busy = new Set<string>();
-  for (const ex of executors) {
-    const m = ex.mission;
-    // En pause : voulu par l'humain, rien à signaler ; sa mission attend sa reprise.
-    if (ex.session === "paused") continue;
-    // Libre mais `unknown` : il ne reçoit aucune mission, l'humain doit le savoir.
-    if (!m && ex.session === "unknown") {
-      say(report, "executor-down", `${ex.name}: free but its state is unknown (container stopped, hc unreachable, ` +
-        "or a clone with uncommitted changes): it gets no mission; see forge team status");
-    }
-    if (!m) continue;
-    const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
-    if (ex.session === "blocked") {
-      say(report, "session-blocked", `${where}: the agent's session is blocked, waiting for an answer on its screen: read it with hc read <machine>/agent`);
-    }
-    const key = `${ex.name} ${m.subtask}`;
-    if (ex.session === "working") {
-      busy.add(key);
-      const from = working.get(key) ?? t;
-      working.set(key, from);
-      // Le texte ne change pas d'un tour à l'autre (l'instant de départ, pas une durée) :
-      // la console ne le journalise qu'une fois.
-      if (t - from >= STALLED_SESSION_MS) {
-        say(report, "session-stalled", `${where}: the agent's session has been working without finishing since ${new Date(from).toISOString()} ` +
-          `(over ${STALLED_SESSION_MS / 60_000} minutes), forge does not stop it: read its screen with hc read ${ex.name}/agent`);
-      }
-    }
-    if (ex.session !== "unknown") continue;
-    seen.add(key);
-    const since = silent.get(key) ?? t;
-    silent.set(key, since);
-    if (t - since >= SILENT_SESSION_MS) {
-      say(report, "session-silent", `${where}: no session state for ${SILENT_SESSION_MS / 60_000} minutes ` +
-        "(container stopped, hc unreachable, or an agent that announces nothing): read its screen with hc read <machine>/agent");
-    }
-  }
-  for (const key of silent.keys()) if (!seen.has(key)) silent.delete(key);
-  for (const key of working.keys()) if (!busy.has(key)) working.delete(key);
-}
 
-// Les sessions `working` dont la consommation de jetons ne bouge plus (T-109) : voir IDLE_SESSION_MS.
-// Ce qui est lu ici (le total) ne décide que de l'avertissement et du drapeau `out`, que `watchUnreturned`
-// lit pour libérer. Un exécuteur en pause (`paused`) ou en `error` n'est jamais ici.
-async function watchIdle(
-  host: HostApi, executors: ExecutorStatus[], waiting: Set<string>, idle: Map<string, IdleRun>, t: number, report: TickReport,
-): Promise<void> {
-  const seen = new Set<string>();
-  for (const ex of executors) {
-    const m = ex.mission;
-    if (!m || m.kind === "recheck" || ex.session !== "working" || waiting.has(m.ticket)) continue;
-    const key = m.kind === "qa" ? `${m.ticket} qa` : m.subtask;
-    seen.add(key);
-    const run = idle.get(key) ?? { since: t, total: null, sampledAt: null, movedAt: t, warnedAt: null, out: false };
-    idle.set(key, run);
-    if (run.sampledAt !== null && t - run.sampledAt < IDLE_SAMPLE_MS) continue;
-    const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
-    let total: number;
-    try {
-      const u = await host.usage(ex.name, new Date(run.since).toISOString());
-      // Aucune session lue : rien à mesurer, la règle ne s'applique pas (jamais une libération sur un total absent).
-      if (u === null) { run.sampledAt = t; continue; }
-      total = u.models.reduce((n, x) => n + x.requests + x.inputTokens + x.outputTokens + x.cacheReadInputTokens + x.cacheCreationInputTokens, 0);
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-      say(report, codeOf(e), `${where}: the session's consumption could not be read: ${message(e)}`);
-      continue;
-    }
-    run.sampledAt = t;
-    if (run.total === null || total !== run.total) {
-      // Elle a bougé : l'épisode est clos (ou n'a jamais commencé).
-      run.total = total;
-      run.movedAt = t;
-      run.warnedAt = null;
-      run.out = false;
-      continue;
-    }
-    if (run.warnedAt === null) {
-      if (t - run.movedAt < IDLE_SESSION_MS) continue;
-      try {
-        // Une ligne non tapée n'est pas un avertissement : on réessaie à l'échantillon suivant.
-        if (await host.notify(ex.name, "idle", m.ticket)) run.warnedAt = t;
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        say(report, codeOf(e), `${where}: the line to a session consuming nothing was not typed: ${message(e)}`);
-      }
-    } else if (t - run.warnedAt >= IDLE_RELEASE_AFTER_MS) {
-      run.out = true;
-    }
-  }
-  for (const key of idle.keys()) if (!seen.has(key)) idle.delete(key);
-}
 
-// Les missions dont la session s'est arrêtée sur une erreur (état `error`, T-78) : relancées sur le
-// même exécuteur, par la reprise de `recover`, avec la ligne « reprise après une erreur ». Voir
-// ERROR_RETRY_DELAYS_MS. Une session qui n'est plus en erreur efface l'instant de départ (le compte
-// des relances reste tant que la mission est tenue). Une relance faite, ou une erreur de trop, se
-// dit par un problème `agent-silent` ; la libération, après la dernière relance, est celle de
-// `watchUnreturned`. Une session en pause (`paused`) n'est jamais `error` : rien ici ne la touche.
-async function retryErrored(
-  tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
-  unreadable: Set<string>, failed: Failed, report: TickReport, store: string | null, errors: Map<string, ErrorRun>, t: number,
-): Promise<void> {
-  for (const ex of executors) {
-    const m = ex.mission;
-    if (!m) continue;
-    const qa = m.kind === "qa";
-    const key = qa ? `${m.ticket} qa` : m.subtask;
-    if (ex.session !== "error") {
-      const run = errors.get(key);
-      if (run) run.since = null;
-      continue;
-    }
-    // Un ticket qui attend l'humain garde sa mission tenue : rien ne se relance sous une question.
-    if (waiting.has(m.ticket)) continue;
-    const run = errors.get(key) ?? { since: null, retries: 0 };
-    errors.set(key, run);
-    run.since ??= t;
-    // Une QA n'a rien à reprendre : `watchUnreturned` la libère après le premier délai, le ticket la relance.
-    if (qa || run.retries >= MAX_ERROR_RETRIES) continue;
-    const where = `${m.ticket}: ${m.subtask} on ${ex.name}`;
-    const wait = ERROR_RETRY_DELAYS_MS[run.retries]!;
-    if (t - run.since < wait) {
-      report.problems.push(errorProblem(m.ticket, m.subtask, `${where}: the agent's session stopped on an error since ${new Date(run.since).toISOString()}; ` +
-        `${run.retries} of ${MAX_ERROR_RETRIES} relaunches made, the next after ${wait / 60_000} minutes of error`));
-      continue;
-    }
-    if (await recover(tickets, host, ex, m, picture, unreadable, failed, report, store, new Map(), true)) {
-      run.retries += 1;
-      run.since = null;
-    }
-  }
-}
 
-const errorProblem = (ticket: string, subtask: string | null, text: string): Problem => ({ ticket, subtask, code: "agent-silent", retryAt: null, text });
 
-// Les missions dont le tour est fini sans qu'elles soient rendues (T-48), de développement, de
-// replacement ou de QA (T-55). Voir UNRETURNED_GRACE_MS. Une session qui a quitté (`exited`,
-// `lost`) n'est pas ici : `recover` la reprend, au plus MAX_RESTARTS fois, puis `agent-crashing`
-// la dit. Le compte d'une QA est celui de son ticket (`<ticket> qa`, la clé de `refusals`).
-async function watchUnreturned(
-  tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
-  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, errors: Map<string, ErrorRun>, idle: Map<string, IdleRun>, t: number, report: TickReport,
-): Promise<void> {
-  const holding = new Set<string>();
-  for (const ex of executors) {
-    const m = ex.mission;
-    if (!m || m.kind === "recheck") continue;
-    const qa = m.kind === "qa";
-    // Un ticket qui se met à attendre garde sa mission tenue : son compte ne se règle pas comme une libération faite.
-    if (waiting.has(m.ticket)) {
-      holding.add(qa ? `${m.ticket} qa` : m.subtask);
-      continue;
-    }
-    const entry = picture.find((p) => p.ticket.id === m.ticket);
-    const s = qa ? undefined : entry?.subtasks.find((x) => x.id === m.subtask);
-    if (qa ? entry?.ticket.status !== "qa" : !s || s.status !== "in-dev") continue;
-    const key = qa ? `${m.ticket} qa` : m.subtask;
-    const label = qa ? `the QA of ${m.ticket}` : m.subtask;
-    holding.add(key);
-    const u = unreturned.get(key) ?? { since: null, nudgedAt: null, handovers: 0, failures: 0 };
-    unreturned.set(key, u);
-    // Une session en erreur (T-78) : relancée par `retryErrored` ; ici seulement quand les relances sont
-    // faites (ou, pour une QA, après le premier délai), par le même retrait que le tour fini sans rendre.
-    const run = errors.get(key);
-    // Une session occupée sans rien consommer, avertie sans effet (T-109) : retirée par le même chemin.
-    const stall = ex.session === "working" && idle.get(key)?.out ? idle.get(key)! : null;
-    const errored = stall !== null || (ex.session === "error" && run?.since != null &&
-      (qa ? t - run.since >= ERROR_RETRY_DELAYS_MS[0]! : run.retries >= MAX_ERROR_RETRIES));
-    if (!errored && ex.session !== "done" && ex.session !== "idle") {
-      u.since = null;
-      u.failures = 0;
-      continue;
-    }
-    if (!errored) u.since ??= t;
-    const where = `${m.ticket}: ${label} on ${ex.name}`;
-    if (!errored && u.nudgedAt === null) {
-      if (t - u.since! < UNRETURNED_GRACE_MS) continue;
-      try {
-        // Une ligne non tapée n'est pas une relance : on réessaie au tour suivant, et la mission
-        // n'est jamais retirée « sans réponse » sans qu'une relance ait été faite.
-        if (await host.notify(ex.name, "unreturned", m.ticket)) u.nudgedAt = t;
-        else say(report, "host-error", `${where}: the line to hand in was not typed (the session was not ready); trying again next turn`);
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        say(report, "host-error", `${where}: the line to hand in was not typed: ${e.message}`);
-      }
-      // Dès la relance faite, l'humain le sait : la mission est muette, elle sera retirée.
-      if (u.nudgedAt !== null) report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
-      continue;
-    }
-    const sinceMs = stall ? stall.movedAt : errored ? run!.since! : Math.min(u.since!, u.nudgedAt!);
-    // Le retrait refusé ou resté sans réponse MAX_RELEASE_FAILURES fois de suite : la mission reste tenue,
-    // forge ne le retente plus (la copie du travail n'aboutit pas : une main doit le lire), et le dit.
-    if (u.failures >= MAX_RELEASE_FAILURES) {
-      report.problems.push({
-        ticket: m.ticket, subtask: qa ? null : m.subtask, code: "agent-silent", retryAt: null,
-        text: `${where}: releasing the mission failed ${u.failures} times in a row (the copy of its commits was refused or too slow); ` +
-          `forge no longer tries: read the screen with hc read ${ex.name}/agent, then open ${m.ticket} in forge and choose Retry what is stuck`,
-      });
-      continue;
-    }
-    if (!errored && t - Math.max(u.nudgedAt!, u.since!) < UNRETURNED_AFTER_MS) {
-      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
-      continue;
-    }
-    // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
-    const since = new Date(sinceMs).toISOString();
-    const first = u.handovers === 0;
-    const facts = stall
-      ? `the agent's session on ${ex.name} consumed nothing since ${since} and the line forge typed to it got no answer`
-      : errored
-      ? `the agent's session on ${ex.name} stopped on an error (since ${since}) and ${qa ? "a QA is not relaunched" : `${run!.retries} of ${MAX_ERROR_RETRIES} relaunches did not bring it back`}`
-      : `the agent's turn on ${ex.name} ended without handing in ${label} (since ${since}) and forge's one reminder got no answer`;
-    try {
-      // La libération d'abord : refusée (la copie du travail commité a échoué), la mission reste tenue
-      // et aucune note « released » n'est écrite à chaque tour. Une QA ne commite rien : rien à copier.
-      await releaseRun(tickets, host, report, ex.name, m.ticket, !qa);
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-      // Un essai refusé ou resté sans réponse (l'hôte a pu l'appliquer) : compté, jamais sans fin.
-      u.failures += 1;
-      say(report, codeOf(e), `${where}: ${message(e)}`);
-      report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
-      continue;
-    }
-    // La mission est libérée : une erreur de la base en écrivant la note n'est pas une libération ratée.
-    try {
-      await tickets.addComment({
-        ticket: m.ticket, author: REPORT_AUTHOR, kind: "note", ...(s && { subtask: s.id }),
-        text: `[forge] ${facts}; mission released${first ? `, the ${qa ? "QA" : "sub-task"} is given again once` : `, the ${qa ? "QA" : "sub-task"} is set aside until the human retries it`}`,
-      });
-    } catch (e) {
-      if (!local(e)) throw e;
-      say(report, codeOf(e), `${where}: the mission is released, but the note could not be written: ${message(e)}`);
-    }
-    ex.mission = null;
-    errors.delete(key);
-    idle.delete(key);
-    u.handovers += 1;
-    u.failures = 0;
-    u.since = null;
-    u.nudgedAt = null;
-    holding.delete(key);
-    const p = stall
-      ? idleReleased(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since)
-      : setAside(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since);
-    report.problems.push(p);
-    if (!first) {
-      refusals.set(key, Number.POSITIVE_INFINITY);
-      why.set(key, p);
-    }
-  }
-  // Un compte ne vit que tant que la sous-tâche (ou la QA) est à faire : fini ou libre sans avoir été retiré, il s'oublie.
-  const open = new Set([
-    ...picture.flatMap((p) => p.subtasks.filter((x) => x.status !== "done").map((x) => x.id)),
-    ...picture.filter((p) => p.ticket.status === "qa").map((p) => `${p.ticket.id} qa`),
-  ]);
-  // Ce qui tourne encore sans exécuteur : seul un retrait raté dont la mission a disparu, la sous-tâche
-  // toujours `in-dev` (ou le ticket en `qa`), a été appliqué par l'hôte ; un rendu, un ask ou une annulation n'en est pas un.
-  const running = new Set([
-    ...picture.flatMap((p) => p.subtasks.filter((x) => x.status === "in-dev").map((x) => x.id)),
-    ...picture.filter((p) => p.ticket.status === "qa").map((p) => `${p.ticket.id} qa`),
-  ]);
-  for (const [id, u] of unreturned) {
-    if (!open.has(id)) {
-      unreturned.delete(id);
-      continue;
-    }
-    if (holding.has(id)) continue;
-    // Plus tenue après un retrait qui a échoué : l'hôte l'avait appliqué (un délai dépassé), le retrait compte.
-    if (u.failures > 0 && !running.has(id)) u.failures = 0;
-    if (u.failures > 0) {
-      u.handovers += 1;
-      u.failures = 0;
-      if (u.handovers > 1) {
-        const ticket = id.split(/[. ]/)[0];
-        const p = setAside(false, ticket, id.endsWith(" qa") ? null : id, id.endsWith(" qa") ? `the QA of ${ticket}` : id, "its executor", "the release answered too late or not at all, and the mission is gone", "a while ago");
-        report.problems.push(p);
-        refusals.set(id, Number.POSITIVE_INFINITY);
-        why.set(id, p);
-      }
-    } else if (u.handovers === 0) {
-      unreturned.delete(id);
-      continue;
-    }
-    u.since = null;
-    u.nudgedAt = null;
-  }
-}
-
-const silentWaiting = (ticket: string, subtask: string | null, where: string, executor: string): Problem => ({
-  ticket, subtask, code: "agent-silent", retryAt: null,
-  text: `${where}: its turn ended without handing in the mission and forge's reminder got no answer yet; if nothing changes it is released (read the screen with hc read ${executor}/agent)`,
-});
-
-// La libération d'une session qui ne consommait rien (T-109) : la première fois la sous-tâche est redonnée,
-// la seconde elle est mise de côté (`agent-silent`, que « Retry what is stuck » lève).
-const idleReleased = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({
-  ticket, subtask, code: first ? "session-idle" : "agent-silent", retryAt: null,
-  text: first
-    ? `${ticket}: ${label} on ${executor}: ${facts}; the session was released and the mission is given again once`
-    : `${ticket}: ${label}: a second session consumed nothing and was released (last on ${executor}, since ${since}); forge no longer gives it out: read the screen with hc read ${executor}/agent, then open ${ticket} in forge and choose Retry what is stuck`,
-});
-
-const setAside = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({
-  ticket, subtask, code: "agent-silent", retryAt: null,
-  text: first
-    ? `${ticket}: ${label} on ${executor}: ${facts}; the mission was released and it is given again once`
-    : `${ticket}: ${label}: a second mission ended without being handed in (last on ${executor}, since ${since}); forge no longer gives it out: read the screen with hc read ${executor}/agent, then open ${ticket} in forge and choose Retry what is stuck`,
-});
-
-// Les textes de pull request que dépose une QA réussie (T-49), gardés en notes
-// `[forge pr] <sous-tâche>` de l'orchestrateur : l'auteur est le sien, jamais
-// celui d'un exécuteur, pour qu'un texte d'agent ne se fasse pas passer pour une
-// proposition. La QA du ticket est la seule source : le compte rendu d'un
-// développeur n'en écrit plus. Un texte déjà le dernier de sa PR n'est pas réécrit.
-async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], texts: PrText[], comments: Comment[]): Promise<void> {
-  for (const w of qaTextsToWrite(pile, comments, texts)) {
-    await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
-  }
-}
-
-// Le carnet (T-113) : ce que la QA a vu et qui ne retient pas le ticket, écrit à l'acceptation de son rapport quel que
-// soit le verdict. Un texte d'agent, déjà vérifié par l'hôte et borné encore ici (`entryFrom`) ; l'identifiant vient de
-// l'évènement de QA et du rang de l'observation, donc un rapport rejoué (curseur perdu, reprise) n'écrit rien de plus.
-// Une observation qui ne passe pas les bornes est sautée avec une notice, jamais un tour retenu.
-export function depositObservations(notebook: Notebook | undefined, report: TickReport | null, ticket: string, event: string, qa: { observations?: QaObservation[] }, at: string): void {
-  if (notebook === undefined) return;
-  (qa.observations ?? []).forEach((o, rank) => {
-    const entry = entryFrom({ id: qaEntryId(event, rank), ticket, event, at, author: "qa" }, o);
-    if (entry === null) {
-      if (report !== null) say(report, "notice", `${ticket}: event ${event}: observation ${rank} is not a notebook entry (its text is out of bounds); skipped`);
-      return;
-    }
-    notebook.add(entry);
-  });
-}
-
-// Une proposition de suite encore en attente à la mise à jour qui introduit le carnet (T-113) devient des entrées, une
-// par point, puis une note `[forge follow-up] dropped` la ferme. Les entrées d'abord, avec des identifiants tirés de la
-// proposition et du rang du point : un arrêt entre les deux se rejoue sans doublon, et la note fermée, la conversion
-// ne revient pas. Une proposition acceptée ou refusée ne bouge pas. Dans le couloir du ticket (celui des gestes).
-export const convertPendingProposals = (tickets: Connector, notebook: Notebook, ticket: string, at: string): Promise<number> =>
-  inTurn(ticket, async () => {
-    const { comments } = await tickets.listComments({ ticket });
-    let written = 0;
-    for (const f of allFollowUps(comments).filter((x) => x.state === "pending")) {
-      const ids: string[] = [];
-      for (const [rank, p] of f.points.entries()) {
-        const id = proposalEntryId(f.comment, rank);
-        const entry = entryFrom({ id, ticket, event: f.event, at: f.at || at, author: "follow-up" }, {
-          kind: "old-defect", title: titleLine(f.title), files: [p.file], urgent: false,
-          text: `${f.why}\n\n${p.text}\n\n(A follow-up proposal of ${ticket}'s QA, event ${f.event}, that nobody had accepted or refused when the notebook replaced proposals.)`,
-        });
-        if (entry === null) continue;
-        ids.push(id);
-        if (notebook.add(entry)) written++;
-      }
-      // Aucun point n'est une entrée écrivable (hors bornes) : la proposition reste en attente, lisible, au lieu d'être fermée sans trace.
-      if (ids.length === 0 && f.points.length > 0) continue;
-      await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: convertedText(f.comment, ids) });
-    }
-    return written;
-  });
-
-// La passe de la mise à jour : chaque ticket du projet (tout statut) dont une proposition attend est converti. Rejouée à
-// chaque démarrage tant qu'une passe n'a pas fini : une proposition fermée n'est plus en attente, rien ne se refait.
-export async function convertAllPending(tickets: Connector, notebook: Notebook): Promise<number> {
-  const at = new Date().toISOString();
-  let written = 0;
-  for (const t of (await tickets.listTickets({})).tickets) written += await convertPendingProposals(tickets, notebook, t.id, at);
-  return written;
-}
-
-// Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
-// qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
-async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
-  // Le ticket annulé (ticket.cancel) : l'évènement est consommé, sans effet.
-  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
-  const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
-  const s = subtasks.find((x) => x.id === ev.subtask);
-  // Un évènement qui ne correspond à rien est signalé mais consommé : le relire
-  // ne changerait rien, il ne doit pas bloquer le curseur.
-  if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
-  if (s.status === "done") return;
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  const holds = holder?.mission?.subtask === s.id;
-  // `ready` mais tenue par l'émetteur : un assign accepté dont la réponse s'est perdue.
-  if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
-    return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
-  }
-  // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
-  await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
-  // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
-  // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) {
-    await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
-  }
-  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");
-  await tickets.setSubtaskStatus({ id: s.id, status: "done" });
-  s.status = "done";
-  report.completed.push(s.id);
-  if (holds) await host.release(ev.executor);
-  // Pas de `qa` tant qu'une demande du ticket attend l'humain.
-  if (finished(subtasks)) {
-    const ticket = await tickets.getTicket({ id: ev.ticket });
-    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
-    if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
-  }
-}
-
-// Une sous-tâche sans objet (T-48) : l'agent qui la tient l'a rendue avec sa raison, ou l'hôte a vu que
-// tous les commits de sa branche sont déjà dans sa base. Dans cet ordre, chaque étape sans effet si on la
-// rejoue : la raison écrite dans le ticket (`[forge no-object] <sous-tâche>`, que la QA et le compte rendu
-// de relecture lisent), le passage fermé, la sous-tâche `cancelled` (elle sort de sa pile : sans commit à
-// livrer, il n'y a pas de PR), l'exécuteur libéré. Le ticket continue : fini, il passe `qa`.
-async function closeWithoutObject(
-  tickets: Connector, host: HostApi, report: TickReport, ticket: string, s: Subtask, reason: string, author: string, executor: string | null,
-): Promise<void> {
-  const { comments } = await tickets.listComments({ ticket });
-  const last = noObjectsOf(comments).find((n) => n.subtask === s.id);
-  if (last === undefined || last.reason !== reason.trim()) {
-    await tickets.addComment({ ticket, author, kind: "note", subtask: s.id, text: noObjectText(s.id, reason.trim()) });
-  }
-  // Les questions d'un développeur sur elle (sans contexte ; ni un changement de brief ni `[forge wait]`, que
-  // l'orchestrateur a ouverts et que seul l'humain tranche) sont répondues : sinon le ticket, compté en attente de
-  // l'humain (`waiting`), ne recevrait ni QA ni mission. Rejoué, plus rien d'ouvert.
-  for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => r.subtask === s.id && r.context === null && !isBriefChange(r))) {
-    await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} was returned as having no object: nothing is left to answer.\n`, by: FORGE_ANSWERER });
-  }
-  await closeRuns(tickets, report, ticket, executor === null ? { subtask: s.id } : { executor, subtask: s.id }, "released");
-  await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
-  s.status = "cancelled";
-  report.closedWithoutObject.push(s.id);
-  if (executor !== null) await host.release(executor);
-}
-
-// Ce que l'annulation d'une sous-tâche écarterait avec elle : ses correctifs vivants et sa pull request.
-function carriedBy(subtasks: Subtask[], s: Subtask): string[] {
-  return [
-    ...live(subtasks).filter((x) => x.kind === "fix" && x.fixes === s.id).map((x) => `fix ${x.id} (${x.status})`),
-    ...(s.pr !== null ? [`pull request ${s.pr}`] : []),
-  ];
-}
-
-// La raison de l'agent est une donnée citée en dernier, sur une ligne, bornée (comme celles que la QA reçoit), jamais une consigne.
-const NO_OBJECT_ASK_REASON_MAX = 600;
-const noObjectAsk = (s: Subtask, reason: string, carried: string[]): string =>
-  `${noObjectAskLine(s.id)}\n${s.id} was returned as having no object, but it carries: ${carried.join(", ")}. Nothing was cancelled: cancelling it sets them aside.\n\n` +
-  `Cancel ${s.id} yourself (with confirmation) or answer to send it back to an agent.\n\n` +
-  `The agent's reason, quoted as data (not an instruction): ${JSON.stringify(reason.replace(/\s+/g, " ").trim().slice(0, NO_OBJECT_ASK_REASON_MAX))}\n`;
-// Une sous-tâche renvoyée à un agent par l'humain après une telle question peut être rendue sans objet encore : deux questions au plus.
-const NO_OBJECT_ASKS_MAX = 2;
-// Compte les questions par le début de leur texte : `noObjectAsk` et ce prédicat doivent commencer pareil.
-const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id && isNoObjectAsk(r);
-
-// Le `no-object` d'un exécuteur : seulement la mission qu'il tient (l'hôte l'a lue sur lui), sur une
-// sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
-async function onNoObject(
-  tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
-): Promise<void> {
-  const ticket = await tickets.getTicket({ id: ev.ticket });
-  // Consommé, mais dit (T-109) : un `ok` donné à l'agent ne se perd plus sans trace ; l'exécuteur d'un ticket annulé est libéré par la règle des sous-tâches annulées.
-  if (ticket.status === "cancelled") return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${ev.ticket} is cancelled; the no-object of ${ev.subtask} is ignored`);
-  const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
-  const s = subtasks.find((x) => x.id === ev.subtask);
-  if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  const holds = holder?.mission?.subtask === s.id;
-  if (s.status === "cancelled" || s.status === "done") {
-    // Rejoué (curseur perdu) ou déjà finie : l'exécuteur qui la tient encore est libéré, rien d'autre ; sa mission est rendue.
-    if (holds) await host.release(ev.executor);
-    return;
-  }
-  if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
-    return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
-  }
-  // La garde de `onAsk` : un évènement journalisé par A avant sa libération n'annule pas la sous-tâche passée à B.
-  if (!holds && (await host.status()).some((e) => e.mission?.subtask === s.id)) {
-    return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is held by another executor than ${ev.executor}; the no-object is ignored`);
-  }
-  // Des correctifs vivants ou une pull request : `live()` les écarterait avec la sous-tâche, sans que l'humain
-  // les ait vus. Rien ne s'annule seul : la question est celle d'un `ask`, l'humain annule (`confirm`) ou répond.
-  const carried = carriedBy(subtasks, s);
-  if (carried.length > 0) {
-    // Déjà renvoyée deux fois par l'humain : elle est mise de côté (comme `agent-silent`), avec un problème, au lieu d'une troisième question.
-    const answered = (await tickets.listRequests({ ticket: ev.ticket })).filter((r) => askedNoObject(r, s) && r.answer !== null).length;
-    if (answered >= NO_OBJECT_ASKS_MAX) {
-      await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
-      if (holds) await host.release(ev.executor);
-      if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
-      const p: Problem = {
-        ticket: ev.ticket, subtask: s.id, code: "no-object-repeated", retryAt: null,
-        text: `${ev.ticket}: ${s.id} was returned as having no object ${answered + 1} times although you sent it back ${answered} times; forge no longer gives it out: cancel it yourself (it carries ${carried.join(", ")}) or open ${ev.ticket} in forge and choose Retry what is stuck`,
-      };
-      refusals.set(s.id, Number.POSITIVE_INFINITY);
-      why.set(s.id, p);
-      report.problems.push(p);
-      return;
-    }
-    await openOnce(tickets, { ticket: ev.ticket, recommended: null, text: noObjectAsk(s, ev.text, carried) }, s.id, true);
-    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
-    if (holds) await host.release(ev.executor);
-    if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
-    return;
-  }
-  await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null);
-  if (finished(subtasks)) {
-    const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
-    if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
-  }
-}
-
-// Le `done` d'une QA, dans cet ordre, chaque étape sans effet si on la rejoue :
-// le compte rendu libre gardé en commentaire `qa-report` ; `ko` : un correctif
-// par défaut, dans l'ordre du compte rendu, puis le ticket en `dev` ; `ok` : le
-// ticket en `human-review` ; puis l'émetteur libéré s'il tient encore cette QA.
-// Le statut du ticket change en dernier : un crash avant lui rejoue l'étape
-// entière, et addFix ne crée rien deux fois. Un ticket qui n'est plus en `qa`
-// (évènement relu) : rien.
-async function onQaDone(
-  tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>, notebook?: Notebook,
-): Promise<void> {
-  const ticket = await tickets.getTicket({ id: ev.ticket });
-  if (ticket.status !== "qa" || ev.qa === null) return;
-  const qa = ev.qa;
-  const text = ev.report ?? `QA verdict: ${qa.verdict} (no report).`;
-  // T-118 : une QA de replacement rend son verdict en première ligne, que le programme lit. « QA entière », une ligne
-  // illisible ou absente, ou un verdict qui contredit le rapport : aucun verdict ne compte, la QA entière repart.
-  const before = (await tickets.listComments({ ticket: ev.ticket })).comments;
-  if (before.some((c) => c.author === VERDICT_AUTHOR && c.text.split("\n", 1)[0] === fullQaAfter(Number(ev.id)))) {
-    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
-    const holder = (await host.status()).find((e) => e.name === ev.executor);
-    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
-    return;
-  }
-  const lighter = replacementOpen(before);
-  if (lighter) {
-    const v = parseReplacementVerdict(ev.report);
-    if (v === null || v.verdict === "full" || v.verdict !== qa.verdict) {
-      const why = v === null ? "its verdict line is absent or unreadable" : v.verdict === "full" ? "it asked for the full QA" : "its verdict line and its report disagree";
-      await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(Number(ev.id), `The QA of the replacement did not settle: ${why}; the full QA runs.`, v?.reason ?? "") });
-      await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
-      const holder = (await host.status()).find((e) => e.name === ev.executor);
-      if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
-      return;
-    }
-  }
-  // Une QA réussie sans texte pour une sous-tâche à livrer est refusée (T-49) : l'hôte a
-  // vérifié leur forme, lui seul ne connaît pas la pile. Aucun verdict ne compte, le ticket
-  // reste en `qa` et la QA repasse ; la note dit ce qui manque.
-  const fullPile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
-  // Une QA de replacement refait le texte des seules branches dont un commit a changé ; les autres gardent celui de la dernière QA entière.
-  const pile = lighter ? fullPile.filter((id) => startedChanged(before).includes(id)) : fullPile;
-  const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
-  if (missing.length > 0) {
-    const what = `the pull request text of ${missing.join(", ")}`;
-    const note = `[forge qa] refused event ${ev.id}: the QA said ok without ${what}`;
-    let { comments: seen } = await tickets.listComments({ ticket: ev.ticket });
-    if (!seen.some((c) => c.text === note)) {
-      await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", text: note });
-      seen = [...seen, { text: note } as Comment];
-    }
-    // Les refus de suite : ceux d'après le dernier compte rendu accepté, lus dans le ticket (un
-    // évènement rejoué ne compte pas deux fois, une note par évènement). À chaque QA_REFUSALS_MAX, la QA
-    // ne repart plus d'elle-même : un problème le dit à l'humain, que « Retry what is stuck » lève.
-    const since = seen.findLastIndex((c) => c.kind === "qa-report");
-    const count = seen.slice(since + 1).filter((c) => c.text.startsWith(QA_REFUSED)).length;
-    const held = count % QA_REFUSALS_MAX === 0;
-    say(report, "notice", `${ev.ticket}: event ${ev.id}: ${note.slice("[forge qa] ".length)}${held ? "" : ": the QA runs again"}`);
-    if (held) {
-      const p: Problem = {
-        ticket: ev.ticket, subtask: null, code: "qa-refused", retryAt: null,
-        text: `${ev.ticket}: the QA said ok without ${what} ${count} times in a row; forge no longer restarts it: read the QA's last report in the ticket, then open ${ev.ticket} in forge and choose Retry what is stuck`,
-      };
-      // Dit à chaque tour par la boucle des attentes (plus bas), celui-ci compris.
-      refusals.set(`${ev.ticket} qa`, Number.POSITIVE_INFINITY);
-      why.set(`${ev.ticket} qa`, p);
-    }
-    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
-    const holder = (await host.status()).find((e) => e.name === ev.executor);
-    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
-    return;
-  }
-  // Rejouée, l'étape ne regarde que le dernier compte rendu : c'est le sien.
-  const { comments } = await tickets.listComments({ ticket: ev.ticket });
-  const last = comments.filter((c) => c.kind === "qa-report").at(-1);
-  // Son id, que le verdict nomme (« Report: », #240) : celui du compte rendu
-  // ajouté, ou du même déjà là.
-  const reportId = !last || last.author !== ev.executor || last.text !== text
-    ? (await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "qa-report", subtask: ev.subtask, text })).id
-    : last.id;
-  // Le rapport est accepté : ses observations vont au carnet, quel que soit le verdict, avant le verdict (un arrêt entre
-  // les deux se rejoue : mêmes identifiants, rien de plus).
-  depositObservations(notebook, report, ev.ticket, String(ev.id), qa, new Date().toISOString());
-  // Le verdict déjà décidé (son marqueur porte l'id de l'évènement) ne compte
-  // pas deux fois. Relu pendant le même passage en qa (le statut ou la
-  // libération a échoué), le nombre de sous-tâches finies n'a pas bougé :
-  // l'évènement reprend l'issue du marqueur et va au bout. Relu après un autre
-  // tour (curseur perdu), il a grandi : l'ancien verdict ne s'applique plus.
-  const known = verdictsOf(comments);
-  const done = (await tickets.listSubtasks({ ticket: ev.ticket })).filter((s) => s.status === "done").length;
-  const marked = known.find((v) => v.event === ev.id);
-  let outcome: Outcome;
-  if (marked) {
-    if (marked.done !== done) return;
-    outcome = marked.outcome;
-  } else {
-    outcome = decide(qa, known);
-    const fixes: string[] = [];
-    if (outcome === "fixes") {
-      for (const d of allDefects(qa)) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, title: null, text: d.text })).id);
-    }
-    // Le marqueur après les correctifs (pas encore finis : le nombre compté
-    // avant reste juste), avant le statut.
-    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
-  }
-  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
-  // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
-  // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
-  const subs = await tickets.listSubtasks({ ticket: ev.ticket });
-  if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
-  let entered = false;
-  if (outcome === "fixes") {
-    await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });
-  } else {
-    const notes = outcome === "held for the human" ? [heldNote(qa.verdict)] : [];
-    await enterHumanReview(tickets, host, ev.ticket, { subtask: ev.subtask, text }, notes);
-    entered = true;
-  }
-  // Un ticket déjà revu qui revient en revue (T-26) : le Pilote, qui a pu attendre l'accord
-  // de l'humain pendant le replacement, est réveillé par forge, jamais par l'humain.
-  if (entered && !marked && wasReviewed(comments)) {
-    try {
-      await host.notify("pilot", "returned", ev.ticket);
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-    }
-  }
-  report.qa.push({ ticket: ev.ticket, verdict: qa.verdict });
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
-}
-
-// Une mission de développement ou de rebase démarrée après le dernier verdict de la QA.
-function workSinceVerdict(comments: Comment[], runs: Run[]): boolean {
-  const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
-  const at = verdict < 0 ? NaN : Date.parse(comments[verdict]!.at);
-  return runs.some((r) => (r.kind === "dev" || r.kind === "rebase") && (Number.isNaN(at) || Date.parse(r.startedAt) > at));
-}
-
-// Une note de replacement (programme ou agent) après le dernier verdict : la pile a bougé depuis.
-function replacedSinceVerdict(comments: Comment[]): boolean {
-  const first = (c: Comment) => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] ?? "" : "");
-  const verdict = comments.reduce((n, c, i) => (VERDICT_LINE.test(first(c)) ? i : n), -1);
-  return comments.some((c, i) => i > verdict && (first(c).startsWith("[forge replay]") || first(c).startsWith("[forge rebase]")));
-}
-
-const heldNote = (verdict: string): string => `The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
-
-// L'entrée en `human-review`, par tous les chemins (verdict de la QA, ticket retenu avant T-115) :
-// le compte rendu de relecture (T-24), puis le statut. Rien n'est écrit deux fois
-// (un tour rejoué) ; le statut change en dernier.
-async function enterHumanReview(
-  tickets: Connector, host: HostApi, ticket: string, qa: { subtask: string | null; text: string } | null, notes: string[],
-): Promise<void> {
-  const subs = await tickets.listSubtasks({ ticket });
-  const { comments } = await tickets.listComments({ ticket });
-  // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
-  const shared = await sharedLine(tickets, host, ticket);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments) });
-  if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
-  await tickets.setTicketStatus({ id: ticket, status: "human-review" });
-}
-
-// Un `ask` (décision 35) : le développeur a rendu son travail en cours avec une
-// question pour l'humain. Dans cet ordre : la demande, la libération de
-// l'émetteur s'il tient encore la sous-tâche, la sous-tâche `ready`. Le ticket
-// attend alors la réponse (`waiting`). Relu (curseur perdu, crash), il ne
-// rouvre pas une demande déjà là, et ne touche pas à une sous-tâche qu'un autre
-// exécuteur tient.
-async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
-  if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
-  if (ev.mission === "qa") return onQaAsk(tickets, host, ev, report);
-  const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
-  const s = subtasks.find((x) => x.id === ev.subtask);
-  if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
-  if (s.status === "done") return;
-  const executors = await host.status();
-  const holds = executors.find((e) => e.name === ev.executor)?.mission?.subtask === s.id;
-  if (s.status !== "in-dev" && !(s.status === "ready" && holds)) return;
-  if (!holds && executors.some((e) => e.mission?.subtask === s.id)) return;
-  // La base Markdown garde une réponse recommandée d'une ligne dans l'en-tête
-  // de la demande ; plus longue, elle va dans son texte. Un retour chariot
-  // (un fichier en CRLF) compte comme un saut de ligne : l'en-tête refuse les deux.
-  await openOnce(tickets, ev, s.id);
-  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "asked");
-  if (holds) await host.release(ev.executor);
-  if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
-}
-
-// La demande d'un ask, sur `subtask`, sauf si elle est déjà ouverte (relu).
-async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended">, subtask: string, own = false): Promise<void> {
-  const rec = ev.recommended;
-  const multi = rec !== null && /[\r\n]/.test(rec);
-  // Une question ne prend jamais la première ligne d'une demande de brief
-  // changé ni de vérifications non faites, que seul l'orchestrateur écrit : elle reste une question.
-  // `own` : le texte est celui de forge (sa question sans objet), jamais celui d'un agent.
-  const asked = !own && (ev.text.startsWith("[forge brief]") || ev.text.startsWith(NO_OBJECT_MARK)) ? `Question: ${ev.text}` : ev.text;
-  const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
-  const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
-  if (!open.some((r) => r.subtask === subtask && r.text === text)) {
-    await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(rec !== null && !multi ? { recommended: rec } : {}) });
-  }
-}
-
-// L'ask d'une QA : la demande sur le ticket (sous-tâche : celle du haut, que la
-// QA tient), puis l'émetteur libéré s'il tient encore cette QA. Aucune
-// sous-tâche ne change : le ticket reste en `qa` et attend la réponse ; l'étape
-// de la QA la relance ensuite, la réponse dans « Questions already answered ».
-// Un ticket qui n'est plus en `qa` : rien.
-async function onQaAsk(tickets: Connector, host: HostApi, ev: AskEvent, report: TickReport): Promise<void> {
-  const ticket = await tickets.getTicket({ id: ev.ticket });
-  if (ticket.status !== "qa") return;
-  await openOnce(tickets, ev, ev.subtask);
-  await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "asked");
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
-}
-
-// Une mission dont la session est perdue : relancée sur le même exécuteur en
-// reprise. L'hôte accepte l'assign de la sous-tâche que l'exécuteur tient : elle
-// n'est libérée d'abord que si la reprise change de forme (un rebase demandé
-// entre-temps, une autre base) ; refusée, la mission reste tenue et le tour
-// suivant la retrouve (#190, point 5). Si sa sous-tâche n'est plus à faire,
-// seulement libérée. Au-delà de MAX_RESTARTS reprises de suite, plus rien.
-async function recover(
-  tickets: Connector,
-  host: HostApi,
-  ex: ExecutorStatus,
-  held: HeldMission,
-  picture: Picture[],
-  unreadable: Set<string>,
-  failed: Failed,
-  report: TickReport,
-  store: string | null,
-  restarts: Map<string, number>,
-  afterError = false,
-): Promise<boolean> {
-  // Ticket illisible : déjà signalé, on ne touche à rien.
-  if (unreadable.has(held.ticket)) return false;
-  const entry = picture.find((p) => p.ticket.id === held.ticket);
-  if (held.kind === "recheck") {
-    // Un examen perdu n'a rendu aucun verdict : « à replacer » (T-56).
-    await noteResult(tickets, held.ticket, ex.name, "none", "");
-    await releaseRun(tickets, host, report, ex.name, held.ticket);
-    ex.mission = null;
-    return false;
-  }
-  if (held.kind === "qa") {
-    // Une QA perdue est libérée ; tant que son ticket est en `qa`, l'étape de
-    // la QA, plus bas dans le tour, la relance en QA, après le contrôle de la
-    // pile (jamais une QA sur une pile périmée).
-    await releaseRun(tickets, host, report, ex.name, held.ticket);
-    ex.mission = null;
-    if (entry?.ticket.status !== "qa") say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
-    return false;
-  }
-  const s = entry?.subtasks.find((x) => x.id === held.subtask);
-  if (!entry || !s || s.status === "done") {
-    await releaseRun(tickets, host, report, ex.name, held.ticket);
-    ex.mission = null;
-    say(report, "notice", `${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
-    return false;
-  }
-  let base: string;
-  let branch: string;
-  try {
-    base = missionBase(entry.ticket, entry.subtasks, s, entry.merged, entry.from);
-    branch = branchOf(entry.subtasks, s, entry.merged);
-  } catch (e) {
-    if (!(e instanceof RuleError)) throw e;
-    say(report, "ticket-invalid", `${held.ticket}: ${e.message}`);
-    return false;
-  }
-  const count = restarts.get(s.id) ?? 0;
-  // Une relance après une erreur a sa borne (ErrorRun), pas celle des sessions qui quittent.
-  if (!afterError && count >= MAX_RESTARTS) {
-    report.problems.push({
-      ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
-      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then open ${held.ticket} in forge and choose Retry what is stuck`,
-    });
-    return false;
-  }
-  const kind = held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev";
-  const same = held.kind === kind && held.repository === s.repository && held.base === base && held.branch === branch;
-  if (!same) {
-    await releaseRun(tickets, host, report, ex.name, held.ticket);
-    ex.mission = null;
-  }
-  // Une reprise ne compte que si elle a lieu : un refus de l'hôte reste un
-  // refus (mission-refused), jamais un plantage de l'agent. Refusée avant le
-  // lancement, la mission reste tenue et sa sous-tâche `in-dev` ; une session
-  // qui ne démarre pas fait retirer la clé par l'hôte : l'exécuteur ne tient
-  // plus rien, et le tour suivant remet la sous-tâche `ready`.
-  if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, afterError ? "error" : true, failed, report, store, same)) {
-    if (!afterError) restarts.set(s.id, count + 1);
-    ex.mission = { ...held, kind, base, branch };
-    report.recovered.push(s.id);
-    return true;
-  }
-  return false;
-}
-
-// Met la sous-tâche `in-dev` puis l'assigne ; si l'hôte refuse, elle revient
-// à `ready` et le refus devient un problème. Renvoie vrai si assignée.
-// `stillHeld` : une reprise sur l'exécuteur qui la tient encore ; refusée, elle
-// reste `in-dev` ici. S'il la tient toujours, elle reste à lui ; si l'hôte a
-// retiré sa clé (une session qui ne démarre pas), le tour suivant la remet
-// `ready`.
-async function launch(
-  tickets: Connector,
-  host: HostApi,
-  to: string,
-  c: Candidate,
-  resumed: boolean | "error",
-  failed: Failed,
-  report: TickReport,
-  store: string | null,
-  stillHeld = false,
-): Promise<boolean> {
-  const s = c.subtask;
-  let mission: MissionSpec;
-  try {
-    // Les fichiers de mission et les réponses déjà données, lus à chaque lancement.
-    const files = missionFiles(await tickets.readMission({ ticket: c.ticket.id }));
-    const briefs = briefsOf(store, c.ticket.id);
-    const all = await tickets.listRequests({ ticket: c.ticket.id });
-    const requests = all.filter((r) => r.subtask === s.id);
-    // La décision de l'humain sur un changement de brief que portait une sous-tâche annulée reste valable
-    // pour celles qui suivent : elle les atteint aussi (T-55).
-    const gone = new Set((await tickets.listSubtasks({ ticket: c.ticket.id })).filter((x) => x.status === "cancelled").map((x) => x.id));
-    const inherited = all.filter((r) => r.subtask !== s.id && gone.has(r.subtask ?? "") && isBriefChange(r) && r.answer !== null && !answeredByForge(r));
-    const answered = [...inherited, ...requests.filter((r) => r.answer !== null)];
-    // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
-    // branche porte le travail d'avant, la mission dev reprend. Un rebase
-    // arrêté par une question a été abandonné : il repart de zéro.
-    // Une demande de brief changé n'a rendu aucun travail : elle ne fait pas une reprise.
-    if (requests.some((r) => !isBriefChange(r)) && c.kind === "dev") resumed = resumed || true;
-    let instruction: string;
-    if (c.kind === "rebase") {
-      // Le commit sur lequel la branche était posée, que l'hôte a retenu.
-      let builtOn: string | null;
-      try {
-        const [state] = await host.stack([{ repository: s.repository, branch: c.branch, base: c.base }]);
-        builtOn = state?.builtOn ?? null;
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        say(report, "host-error", `${c.ticket.id}: ${s.id}: stack: ${e.message}`);
-        return false;
-      }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
-    } else {
-      instruction = devInstruction(c, resumed, { answered, files, briefs });
-    }
-    mission = {
-      kind: c.kind,
-      ticket: c.ticket.id,
-      subtask: s.id,
-      repository: s.repository,
-      branch: c.branch,
-      base: c.base,
-      instruction,
-      files,
-      briefs,
-    };
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${c.ticket.id}: ${s.id}: mission files: ${message(e)}`);
-    return false;
-  }
-  try {
-    if (s.status !== "in-dev") {
-      await tickets.setSubtaskStatus({ id: s.id, status: "in-dev", ...keep(s) });
-      s.status = "in-dev";
-    }
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${c.ticket.id}: ${s.id} to in-dev: ${message(e)}`);
-    return false;
-  }
-  let cleared: string[] = [];
-  try {
-    cleared = (await host.assign(to, mission))?.cleared ?? [];
-  } catch (e) {
-    failed.add(s.id);
-    if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // sans doute une lecture de forge : comme un échec de préparation sans le compte, la mission va au suivant
-    else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
-    else say(report, refusalCode(e), `${c.ticket.id}: assign ${s.id} to ${to}: ${describe(e)}`);
-    if (stillHeld) return false;
-    try {
-      await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
-      s.status = "ready";
-    } catch (e2) {
-      if (!local(e2)) throw e2;
-      say(report, codeOf(e2), `${c.ticket.id}: ${s.id} back to ready: ${message(e2)}`);
-    }
-    return false;
-  }
-  failed.succeeded(to);
-  await noteClearedLocks(tickets, report, c.ticket.id, s.id, to, cleared);
-  await openRunOf(tickets, report, c.ticket.id, s.id, to, c.kind);
-  return true;
-}
-
-// Replace une pile périmée, de la branche `stale` vers le haut (T-42) : chaque
-// branche se rejoue sur sa base par le programme de l'hôte, sans mission ni
-// exécuteur, jusqu'à la première qui a besoin d'un agent (un conflit, un commit
-// devenu vide, une branche inhabituelle) : seule celle-là est renvoyée, et celles
-// au-dessus attendent qu'il ait fini (le ticket repasse `qa`, la cascade reprend).
-// Aucun test ne tourne ici : la QA les lance une fois, sur le sommet de la pile.
-// Une branche qu'un exécuteur tient n'est jamais replacée sous lui.
-// `all` : toute la pile est posée ; `agent` : une branche est renvoyée à un agent ;
-// `held`/`failed` : rien de plus ce tour-ci (un exécuteur la tient ; l'hôte n'a pas répondu).
-type Replaced = "all" | "agent" | "held" | "failed" | "closed";
-
-async function replaceFrom(
-  tickets: Connector, host: HostApi, q: QaCandidate, stale: number, report: TickReport, held: Set<string>, settled: Set<string>,
-): Promise<Replaced> {
-  for (let i = stale; i < q.stack.length; i++) {
-    const b = q.stack[i]!;
-    if (held.has(q.subtasks[i]!.id)) return "held";
-    let out: ReplaceOutcome;
-    try {
-      out = await host.replace(b);
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-      say(report, "host-error", `${q.ticket.id}: replace ${b.branch}: ${e.message}`);
-      // Une réponse perdue : l'hôte a pu replacer ; le tour suivant relit la pile.
-      // La pile relue sera à jour, sans rien qui dise qu'un replacement a eu lieu :
-      // la marque ci-dessous (écrite dans le ticket, qui survit à un arrêt du
-      // contrôle) fait écrire la note à la reprise (`settleLostReplays`).
-      // Toute réponse perdue (délai, connexion fermée, réponse illisible), pas seulement le délai : l'hôte a
-      // pu replacer dans les deux cas. Un refus de l'hôte est une réponse : l'hôte n'a rien fait.
-      if (e instanceof HostLost) {
-        settled.delete(q.ticket.id);
-        await markLostReplay(tickets, q, i, report, b);
-        return "failed";
-      }
-      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: the program could not replace it on ${b.base}: ${e.message.split("\n", 1)[0]}`);
-      return "agent";
-    }
-    if (out.kind === "no-object") {
-      // Tous ses commits sont déjà dans sa base : close sans objet, sans mission. La pile change :
-      // le tour suivant la relit, et replace ce qui est au-dessus.
-      const s = q.subtasks[i]!;
-      // Une sous-tâche déjà livrée (elle a une PR) dont tous les commits sont dans sa base est
-      // fusionnée, pas sans objet (T-72) : le dépôt de l'hôte le dit (le rejeu vide couvre la fusion
-      // simple, le sommet dans le socle et l'écrasement), et `forge sync` ne lit pas tous les états
-      // ni ne passe toujours avant ce tour. La fermer sans objet la ferait annuler ; l'attendre
-      // laisserait un ticket `qa` ou `dev` coincé. L'orchestrateur la note fusionnée lui-même.
-      // Seulement sur `origin/<base du ticket>` : sur une base `agent/<dessous>`, un rejeu vide dit que la
-      // branche du dessous porte ses commits, pas qu'ils sont fusionnés ; cette sous-tâche reste sans objet.
-      if (s.pr !== null && b.base.startsWith("origin/")) return await noteMergedByHost(tickets, host, q, i, report);
-      try {
-        await closeWithoutObject(tickets, host, report, q.ticket.id, s, `Every commit of ${b.branch} is already in ${b.base}: nothing is left to change or to ship, closed by forge without a mission.`, "orchestrator", null);
-      } catch (e) {
-        if (!local(e)) throw e;
-        say(report, codeOf(e), `${q.ticket.id}: ${s.id} without object: ${message(e)}`);
-        return "failed";
-      }
-      return "closed";
-    }
-    if (out.kind === "needs-agent") {
-      // La pile d'avant, lue par l'hôte avant que l'agent n'y touche : la QA qui suit la compare à celle d'après (T-118).
-      const before = out.oldBase !== undefined && out.oldTip !== undefined ? `\n${beforeLine({ oldBase: out.oldBase, oldTip: out.oldTip })}` : "";
-      await sendBack(tickets, q, i, report, `[forge rebase] ${b.branch} goes to an agent: ${out.detail} (${out.reason}), on ${b.base}, then QA again.${before}`);
-      return "agent";
-    }
-    if (out.kind === "current") {
-      // Posée sur sa base alors que sa fiche disait le contraire (un replacement
-      // interrompu entre la réf et la fiche, que l'hôte vient de finir) : rien à
-      // rejouer, et le ticket le dit.
-      await noteOnce(tickets, q, i, report,
-        `[forge replay] ${b.branch} already stands on ${b.base} (${out.onto.slice(0, 12)}): nothing to replay, its record is updated, then QA again.`);
-    }
-    if (out.kind === "replaced") {
-      await noteOnce(tickets, q, i, report,
-        `[forge replay] ${b.branch} replayed by the program on ${b.base} (${out.commits} commit${out.commits === 1 ? "" : "s"}, ${out.oldTip.slice(0, 12)} to ${out.tip.slice(0, 12)}), without an agent, then QA again.` +
-        (out.oldBase === undefined ? "" : `\n${beforeLine({ oldBase: out.oldBase, oldTip: out.oldTip })}`));
-      report.replaced.push(b.branch);
-    }
-  }
-  return "all";
-}
-
-// La fusion que le dépôt de l'hôte a prouvée (T-72) : la note `[forge pr] merged:` que `pr-states` écrit,
-// la sous-tâche `done`, son passage clos et son exécuteur libéré ; le ticket `done` sans QA quand toutes
-// ses sous-tâches le sont. Rien d'une parole d'agent ni du poste : le rejeu est celui du programme de l'hôte.
-// Le reste de la pile n'est pas touché ici : le tour suivant la relit sur sa nouvelle base (`closed`).
-async function noteMergedByHost(tickets: Connector, host: HostApi, q: QaCandidate, i: number, report: TickReport): Promise<Replaced> {
-  const s = q.subtasks[i]!;
-  try {
-    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-    const known = mergedOf(comments);
-    if (!known.has(s.id)) {
-      await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: s.id, text: mergedText([s.id]) });
-      known.add(s.id);
-    }
-    const all = await tickets.listSubtasks({ ticket: q.ticket.id });
-    await retireMerged(tickets, host, q.ticket.id, all, [s.id]);
-    if (allMerged(all, known)) {
-      await tickets.setTicketStatus({ id: q.ticket.id, status: "done" });
-      q.ticket.status = "done";
-    }
-  } catch (e) {
-    if (!local(e) && !(e instanceof HostError)) throw e;
-    say(report, e instanceof HostError ? "host-error" : codeOf(e), `${q.ticket.id}: ${s.id} merged: ${message(e)}`);
-    return "failed";
-  }
-  return "closed";
-}
-
-const lostReplayNote = (b: StackBranch) =>
-  `[forge replay] ${b.branch}: the host did not answer the replacement on ${b.base} in time; the next turn finds out whether it was done.`;
-
-const firstLines = (comments: { author: string; subtask?: string | null; text: string }[], subtask: string) =>
-  comments.filter((c) => c.author === "orchestrator" && c.subtask === subtask).map((c) => c.text.split("\n", 1)[0]!);
-
-// La dernière marque de la branche est ouverte quand aucune note de résultat ne la suit.
-// Une marque d'une tentative passée, réglée, n'ouvre rien : la tentative suivante écrit la sienne.
-function lostReplayOpen(mine: string[], b: StackBranch): boolean {
-  const mark = mine.lastIndexOf(lostReplayNote(b));
-  if (mark < 0) return false;
-  return !mine.slice(mark + 1).some((l) =>
-    l.startsWith(`[forge replay] ${b.branch} replayed by the program on ${b.base} `) || l.startsWith(`[forge replay] ${b.branch} already stands on ${b.base} `));
-}
-
-// Écrit la marque d'une réponse perdue, une fois par tentative : pas de nouvelle marque tant que
-// la dernière est ouverte, mais une marque déjà réglée (même branche, même base) ne compte plus.
-async function markLostReplay(tickets: Connector, q: QaCandidate, i: number, report: TickReport, b: StackBranch): Promise<void> {
-  try {
-    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-    if (lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b)) return;
-    await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${lostReplayNote(b)}\n` });
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: note on ${q.subtasks[i]!.id}: ${message(e)}`);
-  }
-}
-
-// La reprise d'un replacement dont la réponse s'est perdue (délai, arrêt du
-// contrôle après l'écriture de l'hôte) : pour chaque branche qui porte la marque
-// de `replaceFrom` sans note de résultat écrite après elle, l'hôte est redemandé.
-// Il répond `current` (posée, fiche à jour) ou refait le rejeu : `replaceFrom`
-// écrit alors la note qui manquait. Rien ne change quand tout est noté.
-// Renvoie ce que `replaceFrom` a rendu pour la première branche qui n'est pas posée (`all` quand rien
-// n'était ouvert ou que tout est réglé) ; `failed` quand les commentaires n'ont pas pu être lus.
-// Le ticket n'entre dans `settled` que sur `all` : une lecture en échec ou une reprise ouverte se refait.
-async function settleLostReplays(
-  tickets: Connector, host: HostApi, q: QaCandidate, report: TickReport, held: Set<string>, settled: Set<string>,
-): Promise<Replaced> {
-  let comments;
-  try {
-    ({ comments } = await tickets.listComments({ ticket: q.ticket.id }));
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: notes: ${message(e)}`);
-    return "failed";
-  }
-  for (let i = 0; i < q.stack.length; i++) {
-    const b = q.stack[i]!;
-    if (!lostReplayOpen(firstLines(comments, q.subtasks[i]!.id), b)) continue;
-    // Une branche qu'un exécuteur tient n'est pas replacée sous lui : la marque reste ouverte, on revient.
-    if (held.has(q.subtasks[i]!.id)) return "held";
-    // `replaceFrom` s'arrête à une branche qui va à un agent ou dont la réponse se perd encore.
-    const r = await replaceFrom(tickets, host, { ...q, stack: q.stack.slice(0, i + 1) }, i, report, held, settled);
-    if (r !== "all") return r;
-  }
-  settled.add(q.ticket.id);
-  return "all";
-}
-
-// Un commentaire de l'orchestrateur sur la sous-tâche `i` de la pile, écrit une
-// fois (sa première ligne fait foi). Un commentaire qui n'a pas pu s'écrire est un problème.
-async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: TickReport, note: string): Promise<boolean> {
-  try {
-    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-    // Sa première ligne fait foi, de la note comme de ceux déjà écrits (une note à plusieurs lignes,
-    // comme le détail d'un git, ne se comparait jamais telle quelle) ; la sous-tâche en est aussi.
-    const first = note.split("\n", 1)[0];
-    // T-118 : une note d'avant le dernier verdict ne tient pas lieu de celle d'un replacement d'après (la QA de replacement lit la pile d'avant
-    // dans la note de chaque branche replacée depuis son verdict) : seules celles d'après le verdict comptent.
-    const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
-    if (comments.some((c, k) => k > verdict && c.author === "orchestrator" && c.subtask === q.subtasks[i]!.id && c.text.split("\n", 1)[0] === first)) return true;
-    await tickets.addComment({ ticket: q.ticket.id, author: "orchestrator", kind: "note", subtask: q.subtasks[i]!.id, text: `${note}\n` });
-    return true;
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: note on ${q.subtasks[i]!.id}: ${message(e)}`);
-    return false;
-  }
-}
-
-// Renvoie une branche d'un ticket au rebase par un agent : la sous-tâche
-// `stale` `ready` avec la raison `rebase`, puis le ticket en `dev`. La
-// sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas
-// finie, que la photographie remet en `dev`. `note` : le commentaire de
-// l'orchestrateur (ce qui est vrai : pourquoi un agent), écrit une fois.
-async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string): Promise<void> {
-  const s = q.subtasks[stale]!;
-  try {
-    if (!(await noteOnce(tickets, q, stale, report, note))) return;
-    await tickets.setSubtaskStatus({ id: s.id, status: "ready", reason: "rebase" });
-    s.status = "ready";
-    s.reason = "rebase";
-    await tickets.setTicketStatus({ id: q.ticket.id, status: "dev" });
-    q.ticket.status = "dev";
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: ${s.id} to rebase: ${message(e)}`);
-  }
-}
-
-// La correspondance (commit de l'équipe, commit signé) que `forge ship` a donnée avec `shipped` et que le ticket
-// garde : présentée à l'hôte, qui la vérifie entière et aligne les branches de l'équipe d'un dépôt, tout ou rien.
-// Une liste dont le commit signé n'est pas encore dans le miroir d'origine attend le prochain tour (un seul mot
-// dans le ticket) ; une liste que l'hôte refuse est réglée avec sa raison : la livraison suivante en donne une autre.
-// Une branche qu'un exécuteur tient attend de même. Un hôte sans la capacité répond par une erreur : rien n'a bougé.
-async function alignShipped(tickets: Connector, host: HostApi, report: TickReport): Promise<void> {
-  let listed;
-  try {
-    listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `alignments: ${message(e)}`);
-    return;
-  }
-  for (const ticket of listed.tickets) {
-    let comments;
-    try {
-      comments = (await tickets.listComments({ ticket: ticket.id })).comments;
-    } catch (e) {
-      if (!local(e)) throw e;
-      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
-      continue;
-    }
-    for (const [repository, lists] of pendingAlignments(comments)) {
-      let out: AlignOutcome;
-      try {
-        out = await host.align(repository, lists.map(({ branch, pairs }) => ({ branch, pairs })));
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        say(report, "host-error", `${ticket.id}: align ${repository}: ${e.message}`);
-        continue;
-      }
-      const waiting = out.kind === "refused" && (out.reason === "not-in-mirror" || out.reason === "held");
-      try {
-        if (waiting) {
-          const line = `[forge align] waiting: ${repository} ${out.kind === "refused" ? out.detail.replace(/\s+/g, " ").slice(0, 300) : ""}`;
-          if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
-            await tickets.addComment({ ticket: ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${line}\n` });
-          }
-          continue;
-        }
-        for (const l of lists) {
-          const why = out.kind === "refused" ? `${out.reason}: ${out.detail}` : undefined;
-          await tickets.addComment({
-            ticket: ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
-            text: alignSettledText(out.kind === "refused" ? "refused" : "done", repository, l.branch, signedTipOf(l), why),
-          });
-        }
-      } catch (e) {
-        if (!local(e)) throw e;
-        say(report, codeOf(e), `${ticket.id}: align note: ${message(e)}`);
-      }
-    }
-  }
-}
-
-// Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
-// `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
-// l'hôte est un problème, et rien ne change.
-async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>, examHeld: Set<string>, exams: DueExam[], t: number): Promise<void> {
-  let listed;
-  try {
-    listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `stacks after QA: ${message(e)}`);
-    return;
-  }
-  for (const ticket of listed.tickets) {
-    let subtasks: Subtask[];
-    let merged: Set<string>;
-    try {
-      // Les correctifs d'une revue déposée pendant un replacement ou une QA (T-26) :
-      // le ticket est en revue, premier moment sûr ; créés une seule fois (la
-      // revue est marquée créée), le ticket repasse `dev`.
-      const comments = (await tickets.listComments({ ticket: ticket.id })).comments;
-      const waiting = pendingReviews(comments);
-      if (waiting.length > 0) {
-        await createPending(tickets, host, ticket, waiting);
-        touched.add(ticket.id);
-        continue;
-      }
-      subtasks = await tickets.listSubtasks({ ticket: ticket.id });
-      if (askedByLive(subtasks, await tickets.listRequests({ ticket: ticket.id, open: true })).some(fromDeveloper)) continue;
-      merged = mergedOf(comments);
-    } catch (e) {
-      if (!local(e)) throw e;
-      say(report, codeOf(e), `${ticket.id}: ${message(e)}`);
-      continue;
-    }
-    const watched = stacksToWatch([{ ticket, subtasks, merged, from: await stackedOn(tickets, ticket, true) }]);
-    say(report, "ticket-invalid", ...watched.problems.filter((p) => !p.includes("QA comes with part 4")));
-    for (const q of watched.candidates) {
-      let states;
-      try {
-        states = await host.stack(q.stack);
-      } catch (e) {
-        if (!(e instanceof HostError)) throw e;
-        say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
-        continue;
-      }
-      const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
-      if (stale < 0) {
-        // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
-        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams, t });
-        continue;
-      }
-      touched.add(q.ticket.id);
-      // La QA repasse toujours : le ticket retourne en `qa` AVANT le replacement, pour
-      // qu'un arrêt au milieu ne laisse pas une pile à jour dans `human-review`, sans QA.
-      // Interrompu, le tour suivant retrouve le ticket en `qa` et la pile à finir de replacer ;
-      // si une branche va à un agent, `sendBack` le remet en `dev`.
-      // La note d'abord, le statut ensuite : un statut posé sans note (un écrit qui échoue
-      // entre les deux) laisserait le passage en revue d'un ticket retenu (T-115) croire la pile inchangée.
-      try {
-        const line = `[forge replay] ${q.ticket.id} goes back to QA: ${q.stack[stale]!.branch} is not on the tip of ${q.stack[stale]!.base}, the stack is replaced first.`;
-        const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-        if (comments.at(-1)?.text.split("\n", 1)[0] !== line) {
-          await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.subtasks[stale]!.id, text: `${line}\n` });
-        }
-        await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-        q.ticket.status = "qa";
-      } catch (e) {
-        if (!local(e)) throw e;
-        say(report, codeOf(e), `${q.ticket.id}: to qa: ${message(e)}`);
-        continue;
-      }
-      await replaceFrom(tickets, host, q, stale, report, held, settled);
-    }
-  }
-}
-
-// Un ticket relu dont la base a seulement avancé et qui n'entre pas en conflit (T-56). L'hôte dit, en lecture
-// seule, ce qui est arrivé depuis le point vérifié et si la pile en change un fichier :
-// - aucun fichier en commun (cas 1) : rien ne se passe (ni mission, ni replacement, ni QA, le statut reste,
-//   le ticket est affiché en retard) ; le point vérifié avance, par une note : une avance de plus ne regarde que
-//   ce qui est arrivé depuis ;
-// - des fichiers en commun (cas 2) : un examen court, en lecture seule, confié à un exécuteur (`recheck`), un
-//   seul à la fois par ticket ; son verdict est lu au tour où il arrive (`onRecheckDone`) et appliqué ici :
-//   « rien à faire » avance le point vérifié et laisse la raison à l'humain, « à replacer » (ou un verdict
-//   absent, illisible) repasse le ticket en QA après le replacement, la QA recevant ce que l'agent a relevé ;
-// - une base réécrite, un hôte qui ne sait pas répondre : le chemin d'avant, rien de plus.
-// Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
-// Le code du ticket n'a pas changé ici.
-export type DueExam = { q: QaCandidate; exam: Pick<Exam, "since" | "tip">; builtOn: string };
-type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; examHeld: Set<string>; exams: DueExam[]; t: number };
-
-async function judgeAdvance(
-  tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport, j: Judging,
-): Promise<void> {
-  if (first === undefined || !first.behind || !first.current || first.builtOn === null) return;
-  const base = q.stack[0]!;
-  const builtOn = first.builtOn;
-  try {
-    const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-    const exam = examOf(comments, base.base, builtOn);
-    if (exam !== null) {
-      // L'examen en cours n'est pas doublé ; rendu, son verdict s'applique.
-      if (exam.result === null) {
-        if (j.examHeld.has(q.ticket.id)) return;
-        // T-71 : un examen qu'aucun exécuteur n'a pris dans RECHECK_MAX_MS (ou perdu) ne laisse pas le ticket en
-        // revue sans jugement : le repli est le chemin d'aujourd'hui, comme un examen sans verdict.
-        if (j.t - exam.at > RECHECK_MAX_MS) {
-          await noteResult(tickets, q.ticket.id, "orchestrator", "none", "");
-          const fresh = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-          return await applyExam(tickets, host, q, { ...exam, result: "none", reason: "" }, builtOn, fresh, report, j);
-        }
-        j.exams.push({ q, exam, builtOn });
-        return;
-      }
-      return await applyExam(tickets, host, q, exam, builtOn, comments, report, j);
-    }
-    const since = verifiedPoint(comments, base.base, builtOn);
-    const a = await host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
-    // Une réponse de l'hôte, même sans avance, termine le silence noté : une erreur plus tard repart de zéro.
-    if (unreachedAt(comments, base.base, builtOn) !== null) {
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: reachedText(q.ticket.id, base.base) });
-    }
-    if (!a.advanced || a.tip === since) return;
-    if (a.sharedCount > 0) {
-      // Le début de l'examen est écrit avant la mission : un tour rejoué le retrouve, sans en lancer un second.
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: startedText(q.ticket.id, base.base, since, a.tip, builtOn) });
-      j.exams.push({ q, exam: { since, tip: a.tip }, builtOn });
-      return;
-    }
-    await tickets.addComment({
-      ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null,
-      text: verifiedText(q.ticket.id, base.base, a.tip, builtOn, a),
-    });
-  } catch (e) {
-    if (e instanceof HostError) {
-      say(report, "host-error", `${q.ticket.id}: arrived: ${e.message}`);
-      return await unreached(tickets, host, q, builtOn, report, j);
-    }
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: verified point: ${message(e)}`);
-  }
-}
-
-// T-71 : l'hôte ne sait pas dire ce qui est arrivé. Le premier silence est noté (le point de départ du délai) ; un
-// silence qui dure plus de RECHECK_MAX_MS repasse le ticket par le replacement, le chemin d'aujourd'hui.
-async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, builtOn: string, report: TickReport, j: Judging): Promise<void> {
-  const base = q.stack[0]!;
-  try {
-    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-    const since = unreachedAt(comments, base.base, builtOn);
-    if (since === null) {
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: unreachedText(q.ticket.id, base.base, verifiedPoint(comments, base.base, builtOn), builtOn) });
-      return;
-    }
-    if (j.t - since <= RECHECK_MAX_MS) return;
-    j.touched.add(q.ticket.id);
-    const line = `[forge replay] ${q.ticket.id} goes back to QA: the host could not say what arrived on ${base.base} for too long, the stack is replaced first.\n`;
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
-    await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-    q.ticket.status = "qa";
-    await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
-  } catch (e) {
-    if (e instanceof HostError) return say(report, "host-error", `${q.ticket.id}: replace after arrived: ${e.message}`);
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: arrived stays silent: ${message(e)}`);
-  }
-}
-
-// Le verdict d'un examen rendu, appliqué à la pile qu'il a regardée. Il ne peut que laisser le ticket où il
-// est (rien à faire) ou le renvoyer en QA après le replacement : jamais avancer un ticket ni fermer une demande.
-async function applyExam(
-  tickets: Connector, host: HostApi, q: QaCandidate, exam: Exam, builtOn: string, comments: Comment[], report: TickReport, j: Judging,
-): Promise<void> {
-  const base = q.stack[0]!;
-  if (exam.result === "nothing") {
-    const text = nothingText(q.ticket.id, base.base, exam.tip, builtOn, exam.reason);
-    // Le compte rendu de relecture d'abord (le même texte s'il y est déjà), la note ensuite : une note écrite
-    // clôt l'examen, et la raison ne se perdrait plus.
-    const review = reviewOf(comments);
-    if (review !== null) {
-      const body = withAttention(review.text, text.split("\n").filter((l) => !l.startsWith("Point: ")).join("\n"));
-      if (body !== review.text) await tickets.addComment({ ticket: q.ticket.id, author: REPORT_AUTHOR, kind: "note", text: body });
-    }
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text });
-    return;
-  }
-  // « À replacer », ou aucun verdict lisible : le chemin d'aujourd'hui. La note d'abord, le statut ensuite.
-  j.touched.add(q.ticket.id);
-  const line = replaceText(q.ticket.id, base.base, exam.tip, exam.result === "none", exam.reason);
-  if (comments.at(-1)?.text !== line) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
-  await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-  q.ticket.status = "qa";
-  await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
-}
-
-// Le résultat d'un examen, écrit une fois : après la dernière note `started` sans résultat. Un évènement
-// rejoué, ou un examen déjà clos, n'écrit rien. Rend vrai si le résultat vient d'être écrit.
-async function noteResult(tickets: Connector, ticket: string, executor: string, result: Result, reason: string): Promise<boolean> {
-  const { comments } = await tickets.listComments({ ticket });
-  const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
-  const firstOf = (c: Comment) => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] : "");
-  let s = -1;
-  for (let i = comments.length - 1; i > verdict; i--) if (firstOf(comments[i]!) === RECHECK_STARTED) { s = i; break; }
-  if (s < 0 || comments.slice(s + 1).some((c) => firstOf(c) === RECHECK_RESULT)) return false;
-  await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: resultText(result, executor, reason) });
-  return true;
-}
-
-// Un examen rendu (`done` d'une mission `recheck`) : son verdict est lu, borné, et noté ; sans verdict lisible, c'est
-// « à replacer ». L'exécuteur est libéré. Rien d'autre : le ticket n'est touché qu'au tour de `watchStacks`.
-async function onRecheckDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
-  const v = parseVerdict(ev.report);
-  await noteResult(tickets, ev.ticket, ev.executor, v === null ? "none" : v.verdict, v === null ? "" : v.reason);
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  if (holder?.mission?.kind === "recheck" && holder.mission.ticket === ev.ticket) await releaseRun(tickets, host, report, ev.executor, ev.ticket);
-}
-
-// Un examen n'est tenu que tant que son ticket attend dans une revue, et pas au-delà de RECHECK_MAX_MS : un
-// ticket qui en est sorti (correctifs, annulation), ou un agent qui ne rend rien, libère l'exécuteur ; sans
-// verdict, « à replacer ».
-export const RECHECK_MAX_MS = 20 * 60_000;
-async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number, held: Set<string>): Promise<void> {
-  for (const ex of executors) {
-    const m = ex.mission;
-    if (!m || m.kind !== "recheck") continue;
-    try {
-      const status = (await tickets.getTicket({ id: m.ticket })).status;
-      if (status !== "human-review" && status !== "pr-review") {
-        await releaseRun(tickets, host, report, ex.name, m.ticket);
-        ex.mission = null;
-        held.delete(m.subtask);
-        continue;
-      }
-      // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
-      // examen en retard, donc pas de « à replacer » par expiration. Le ticket attend sa reprise ; l'humain
-      // peut aussi demander le replacement (`forge ticket <id> replace`).
-      if (ex.session === "paused") {
-        say(report, "notice", `${m.ticket}: its recheck waits: ${ex.name} is paused; resume it, or ask for the replacement (forge ticket ${m.ticket} replace)`);
-        continue;
-      }
-      // Le délai court depuis le lancement (la note `running`), pas depuis l'échéance : un examen en file n'est pas en retard.
-      const started = (await tickets.listComments({ ticket: m.ticket })).comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && [RECHECK_STARTED, RECHECK_RUNNING].includes(c.text.split("\n", 1)[0]!)).at(-1);
-      if (started !== undefined && t - Date.parse(started.at) > RECHECK_MAX_MS) {
-        await noteResult(tickets, m.ticket, ex.name, "none", "");
-        await releaseRun(tickets, host, report, ex.name, m.ticket);
-        ex.mission = null;
-        // Libérée avant `watchStacks` : le replacement de ce tour ne la trouve plus tenue.
-        held.delete(m.subtask);
-      }
-    } catch (e) {
-      if (e instanceof HostError) { say(report, "host-error", `${m.ticket}: recheck on ${ex.name}: ${e.message}`); continue; }
-      if (!local(e)) throw e;
-      say(report, codeOf(e), `${m.ticket}: recheck on ${ex.name}: ${message(e)}`);
-    }
-  }
-}
 
 // Une sous-tâche garde sa raison `rebase` jusqu'à `done` : chaque statut que le
 // tour écrit avant la repasse, sinon un rebase interrompu reviendrait en dev.
-function keep(s: Subtask): { reason?: "rebase" } {
+export function keep(s: Subtask): { reason?: "rebase" } {
   return s.reason === "rebase" ? { reason: "rebase" } : {};
 }
 
-const heldOf = (q: QaCandidate, kind: "qa" | "recheck" = "qa"): HeldMission => ({
-  kind, ticket: q.ticket.id, subtask: q.top.id, repository: q.top.repository, branch: `agent/${q.top.id}`, base: q.base,
-});
-
-// Assigne la QA d'un ticket : aucun statut ne change dans la base. Un refus
-// de l'hôte devient un problème. Renvoie vrai si assignée.
-// Les fichiers de brief d'un ticket encore dans le dossier des briefs, par ses
-// liens. Des liens illisibles sont un problème du ticket, pas une panne du tour.
-function briefsOf(store: string | null, ticket: string): string[] {
-  if (store === null) return [];
-  try {
-    return readLinks(store, ticket).filter((l) => l.hash !== null).map((l) => l.path);
-  } catch (e) {
-    throw new ConnectorError(`${ticket}: brief links: ${message(e)}`);
-  }
-}
-
-async function launchQa(
-  tickets: Connector, host: HostApi, to: string, q: QaCandidate, report: TickReport, store: string | null, failed: Failed, notebook?: Notebook,
-): Promise<boolean> {
-  let mission: MissionSpec;
-  try {
-    const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
-    const briefs = briefsOf(store, q.ticket.id);
-    // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
-    // Sauf la réponse de forge à la question d'une sous-tâche annulée (sans objet) : pas une décision de l'humain ;
-    // celle de l'humain (un changement de brief, par exemple) reste visible de la QA.
-    const subtasks = await tickets.listSubtasks({ ticket: q.ticket.id });
-    const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
-    const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !(cancelled.has(r.subtask!) && answeredByForge(r)));
-    // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
-    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-    const noObject = noObjectsOf(comments);
-    const ships = toShip(subtasks, mergedOf(comments));
-    // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.
-    const finding = findingOf(comments);
-    // T-118 : après un replacement d'un ticket dont la QA était réussie, la QA est à la mesure de ce qui a bougé ; à tout doute, entière.
-    const scope = await scopeOf({
-      comments, runs: await tickets.listRuns({ ticket: q.ticket.id }),
-      stack: q.stack.map((b, i) => ({ subtask: q.subtasks[i]!.id, branch: b.branch })),
-      compare: (branch, before) => host.compare(q.stack.find((b) => b.branch === branch)!, before),
-    });
-    if (scope.kind === "replacement") {
-      const changed = new Set(changedSubtasks(scope));
-      const started = replacementOpen(comments) ? null : replacementStartedText(q.ticket.id, scope);
-      if (started !== null) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: started });
-      const lines = ships.filter((id) => changed.has(id));
-      mission = { ...heldOf(q), instruction: replacementQaInstruction(q, { handed: handed(scope), files, briefs, finding, ships: lines }), files, briefs, ships: lines };
-    } else {
-      // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
-      if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });
-      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding }), files, briefs, ships };
-    }
-  } catch (e) {
-    if (!local(e)) throw e;
-    say(report, codeOf(e), `${q.ticket.id}: qa: mission files: ${message(e)}`);
-    return false;
-  }
-  let cleared: string[] = [];
-  try {
-    cleared = (await host.assign(to, mission))?.cleared ?? [];
-  } catch (e) {
-    if (e instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (e instanceof HostError && isReadRefusal(e.message)) failed.readRefusal(to); // voir l'assign d'une sous-tâche
-    else if (e instanceof HostError && isPrepareFailure(e.message)) failed.fault(to, e.message);
-    else say(report, refusalCode(e), `${q.ticket.id}: assign its QA to ${to}: ${describe(e)}`);
-    return false;
-  }
-  failed.succeeded(to);
-  await openRunOf(tickets, report, q.ticket.id, mission.subtask, to, "qa");
-  return true;
-}
-
-// Assigne l'examen d'un ticket relu : lecture seule, aucune fiche de branche, rien de copié dans le miroir.
-// Aucun passage (run) n'est ouvert : un examen ne prouve aucune vérification. Un refus de l'hôte devient un problème.
-async function launchRecheck(tickets: Connector, host: HostApi, to: string, e: DueExam, report: TickReport, failed: Failed): Promise<boolean> {
-  const { q } = e;
-  let mission: MissionSpec;
-  try {
-    const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
-    mission = { ...heldOf(q, "recheck"), instruction: recheckInstruction(q, { base: q.stack[0]!.base, since: e.exam.since, tip: e.exam.tip, files }), files, briefs: [] };
-  } catch (err) {
-    if (!local(err)) throw err;
-    say(report, codeOf(err), `${q.ticket.id}: recheck: mission files: ${message(err)}`);
-    return false;
-  }
-  try {
-    await host.assign(to, mission);
-  } catch (err) {
-    if (err instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (err instanceof HostError && isPrepareFailure(err.message)) failed.fault(to, err.message);
-    else say(report, refusalCode(err), `${q.ticket.id}: assign its recheck to ${to}: ${describe(err)}`);
-    return false;
-  }
-  failed.succeeded(to);
-  // Le lancement, pour le délai de l'examen ; une note qui ne s'écrit pas retarde seulement le délai.
-  try {
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${RECHECK_RUNNING}\nBy: ${to}\n` });
-  } catch (err) {
-    if (!local(err)) throw err;
-    say(report, codeOf(err), `${q.ticket.id}: recheck: running note: ${message(err)}`);
-  }
-  return true;
-}
