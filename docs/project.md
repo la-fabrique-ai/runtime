@@ -667,6 +667,38 @@ guess a name at a provider it does not know. `forge agents` shows each profile's
 model. The host announces the field as the `agents.small-model` capability: a workstation
 sends it only to a host that has it, and an older host's `agents.read` simply lacks it.
 
+### The sub-agents of each tool
+
+The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`)
+are written once, in `containers/common/agents/<name>.md`, and rendered for each tool, in
+the place and the form that tool reads, at each converge. Each source says whether a bound
+(shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
+hold is not installed for that tool, and the tool's instructions say it does not exist there
+and what the agent does instead. Today the four have a shell and no write, and their "no
+write" is wished, so all four are installed under every tool.
+
+| | Claude Code | OpenCode 1.19 | Codex 0.174 |
+|---|---|---|---|
+| Where | `~/.claude/agents/<name>.md` | `~/.config/opencode/agents/<name>.md` | `~/.codex/agents/<name>.toml` (converge removes the old `~/.codex/forge-agents`) |
+| Started with | the Agent tool | the task tool | `spawn_agent` (`agent_type` set to the name) |
+| "No write" | held (`tools` list without Edit, Write) | held (`permission: edit: deny`) | **not held**: Codex cannot take `apply_patch` from a role; the text says it |
+| "No shell" (none of the four today) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
+| Model | the session's; `scout` is `haiku`, or your small model | the session's; `scout` takes your small model if you set one | the same as OpenCode |
+| The repository's own sub-agent (`.claude/agents/`) | read by Claude Code | not translated: the QA gives the file to the general sub-agent | the same, with a general `spawn_agent` |
+| No sub-agent possible | n/a | the QA reviews itself and says so in "Needs your attention" | the same |
+
+Only what the tool's documentation and a try show removed counts as a bound. The bound
+protects from a text read (a sub-agent without a shell cannot follow an instruction planted
+in a file); it does not protect from the session's own agent, which can rewrite these files
+in its own folder, and it replaces no boundary of the container. Under Codex the sandbox is
+the session's: a sub-agent is not more enclosed than its parent.
+
+The QA's required reviews (a security reviewer the repository defines) are written for
+Claude Code. Under another tool forge does not translate them: the QA runs the review in the
+tool's general sub-agent, given the repository's file as its instructions and the range to
+read, and its report says how it ran (the repository's sub-agent, a general one, or the QA
+itself, which goes in "Needs your attention" because it is not a fresh pair of eyes).
+
 The QA role's model is also the one of the QA's stack review (it reads the whole ticket against its brief): give `qa` your most capable model.
 
 A change needs no converge: the next mission takes it, a running one keeps its
@@ -705,9 +737,8 @@ place, so converge never overwrites it). An executor runs Codex with
 `--dangerously-bypass-approvals-and-sandbox`, the Pilot with
 `--sandbox danger-full-access --ask-for-approval on-request`: as for Claude
 Code, the container is the boundary. Codex has no plugins; the reference kit's
-sub-agents are Codex roles in `~/.codex/agents/<name>.toml`. Codex cannot take
-`apply_patch` away from a role, so a sub-agent's "no writing" is not held under
-Codex (its text says it). This is experimental.
+sub-agents are Codex roles in `~/.codex/agents/<name>.toml` (see
+[the sub-agents of each tool](#the-sub-agents-of-each-tool)). This is experimental.
 
 OpenCode needs no login: without one, it runs only its free models
 (`opencode/big-pickle`, the `opencode/…-free` ones), and picks one of them

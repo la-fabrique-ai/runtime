@@ -168,7 +168,18 @@ Claude Code: read "CLAUDE.md" as "AGENTS.md". Skills named here are in
 The sub-agents named here (such as spec-reader) are your sub-agents, roles in
 ~/.codex/agents/<name>.toml: where these instructions tell you to ask one,
 start it with your spawn_agent tool (agent_type set to its name) and hand it
-its question. Run forge-team as these instructions say.
+its question. Codex cannot take apply_patch away from a role: a reviewer's "no
+writing" is its text, not a bound; give it nothing to write.
+A sub-agent named here that is not in ~/.codex/agents does not exist for you:
+do its work yourself, in your own context, and say so in your report, as one
+line of "Needs your attention" when it was a reviewer (it was then not a fresh
+pair of eyes).
+A sub-agent the repository defines (a reviewer in .claude/agents/<name>.md) is
+not translated: start a general sub-agent (spawn_agent without an agent_type),
+give it that file as its instructions, the range to read and nothing else, and
+say in your report how the review ran: by the repository's sub-agent, by a
+general sub-agent, or by yourself (no sub-agent possible: "Needs your
+attention"). Run forge-team as these instructions say.
 `;
 
 // Ce qu'OpenCode doit savoir de plus que Claude Code en lisant containers/common/agent-instructions.md.
@@ -177,9 +188,20 @@ const OPENCODE_NOTE = `## Running as OpenCode
 You are OpenCode, not Claude Code. These instructions were written for Claude
 Code: read "CLAUDE.md" as "AGENTS.md". The skills named here are your skills
 (OpenCode loads them from ~/.claude/skills): load the one a step names and
-follow it. The sub-agents named here (such as spec-reader) are your sub-agents:
-hand them their question with your task tool. Run forge-team as these
-instructions say.
+follow it. The sub-agents named here (such as spec-reader) are your sub-agents,
+files in ~/.config/opencode/agents: hand them their question with your task
+tool (subagent_type set to the name); their shell and write bounds are
+OpenCode permissions, held by OpenCode.
+A sub-agent named here that is not in ~/.config/opencode/agents does not exist
+for you: do its work yourself, in your own context, and say so in your report,
+as one line of "Needs your attention" when it was a reviewer (it was then not a
+fresh pair of eyes).
+A sub-agent the repository defines (a reviewer in .claude/agents/<name>.md) is
+not translated: start OpenCode's general sub-agent with your task tool
+(subagent_type "general"), give it that file as its instructions, the range to
+read and nothing else, and say in your report how the review ran: by the
+repository's sub-agent, by a general sub-agent, or by yourself (no sub-agent
+possible: "Needs your attention"). Run forge-team as these instructions say.
 `;
 
 // ~/.config/opencode/opencode.json : pas de mise à jour automatique (le binaire
