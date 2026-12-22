@@ -211,11 +211,11 @@ test("a wait file that is unreadable still holds background processes back, and 
   assert.ok(!awaitingHuman(h));
 }));
 
-test("a background open that waited for another one longer than it may wait leaves the host waiting for the human", () => withSshDir(async () => {
+test("a background open that only gave up waiting for the lock does not leave the host waiting for the human", () => withSshDir(async () => {
   const h = host("h-lock");
   const lock = join(process.env.FORGE_SSH_DIR!, "forge-cm", `${h.name}.lock`);
   mkdirSync(lock, { recursive: true, mode: 0o700 });
   writeFileSync(join(lock, "pid"), String(process.pid));
   await assert.rejects(openMaster(machine().ctx, h, { interactive: false, waitMs: 50 }), /longer than this call may wait/);
-  assert.ok(awaitingHuman(h));
+  assert.ok(!awaitingHuman(h));
 }));

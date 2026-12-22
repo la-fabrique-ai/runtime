@@ -100,9 +100,9 @@ export async function openMaster(ctx: Context, host: LaptopHost, o: OpenOptions 
   while (!tryLock(lock)) {
     // The other forge opens it: when it lets go, the master is there.
     if (Date.now() > deadline) {
-      // Its request has been waiting for a signature for as long as a touch may take: nobody asks again meanwhile
-      // (the holder lifts the wait itself when its open succeeds).
-      if (!lift) awaitHuman(host, "unanswered", o.now);
+      // Only the holder knows why it is slow: a signature asked (it sets the wait itself when ssh says so), or a
+      // host that does not answer (the ladder takes over). A caller that merely gave up waiting for the lock asked
+      // nothing, so it records nothing: the host would else be shown as waiting for the human, and never probed again.
       throw new ForgeError(`another forge has been opening the connection to ${host.name} for longer than this call may wait: check that its prompt (a PIN, a touch) was answered.`);
     }
     await sleep(POLL_MS);
