@@ -217,6 +217,18 @@ test("ask sends stdin as the question and the file as recommended, trailing newl
   assert.equal(received.length, 3);
 });
 
+// Règle 2 : la forme du rendu d'étape (T-132), que l'hôte lit champ par champ.
+test("interim sends the report file as {op, report}; it takes only --report-file, and a missing file exits 64", async () => {
+  const report = join(dir, "interim.md");
+  writeFileSync(report, "Where I am: parser done.\n");
+  const r = await run(["interim", "--report-file", report], "");
+  assert.equal(received[0], JSON.stringify({ op: "interim", report: "Where I am: parser done.\n" }));
+  assert.equal(r.code, 0);
+  assert.equal((await run(["interim"], "text")).code, 64);
+  assert.equal((await run(["interim", "--report-file", join(dir, "none.md")], "")).code, 64);
+  assert.equal(received.length, 1);
+});
+
 test("no-object sends stdin as the reason, takes no argument, and refuses an empty reason; it says the container is about to be released", async () => {
   const r = await run(["no-object"], "The target is already in its base: api.ts:12.\n");
   assert.equal(received[0], JSON.stringify({ op: "no-object", text: "The target is already in its base: api.ts:12." }));

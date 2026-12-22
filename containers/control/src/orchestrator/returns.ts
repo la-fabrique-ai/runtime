@@ -24,6 +24,7 @@ import {
   type AskEvent,
   type DoneEvent,
   type NoObjectEvent,
+  type StoppedEvent,
   type PrText,
   type QaObservation,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -79,6 +80,7 @@ import {
 } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   assembleReview,
+  interimText,
   missingTexts,
   noObjectsOf,
   noObjectText,
@@ -206,6 +208,31 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
     const ticket = await tickets.getTicket({ id: ev.ticket });
     const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
+  }
+}
+
+// La fin de l'arrêt d'une mission (T-132) : l'hôte a tué la session, commité ce qui restait, copié la branche dans le
+// miroir d'équipe et libéré l'exécuteur (rien à libérer ici). Le compte rendu d'étape, de l'agent ou celui, fixe,
+// de l'hôte, est gardé comme un compte rendu de mission, sous une marque « interrompue » qui n'entre pas dans le
+// compte rendu de relecture ; le passage finit `released`.
+// Ce que devient la sous-tâche est décidé par celui qui arrêtait, avant : annulée, elle le reste (sa décision est
+// enregistrée tout de suite) ; `in-dev` encore, elle redevient prête et repartira de sa branche et de ce compte rendu.
+// Chaque étape est sans effet si on la rejoue.
+export async function onStopped(tickets: Connector, ev: StoppedEvent, report: TickReport): Promise<void> {
+  const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
+  const s = subtasks.find((x) => x.id === ev.subtask);
+  if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
+  const text = interimText(s.id, ev.agentReported
+    ? `This mission was interrupted by forge${ev.reason === null ? "" : ` (${ev.reason})`}. The agent's interim report:\n\n${ev.report}`
+    : ev.report);
+  const { comments } = await tickets.listComments({ ticket: ev.ticket });
+  if (!comments.some((c) => c.author === ev.executor && c.kind === "note" && c.text === text)) {
+    await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text });
+  }
+  await closeRuns(tickets, report, ev.ticket, ev.mission === "qa" || ev.mission === "recheck" ? { executor: ev.executor } : { executor: ev.executor, subtask: s.id }, "released");
+  if (ev.mission === "dev" && s.status === "in-dev") {
+    await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
+    s.status = "ready";
   }
 }
 

@@ -110,6 +110,14 @@ export class FakeHost implements HostApi {
     e.session = "done";
     this.events_.push({ id: this.events_.length + 1, kind: "no-object", executor: name, ticket: m.ticket, subtask: m.subtask, text, mission: m.kind });
   }
+  // L'hôte a arrêté la mission (T-132) : il a libéré l'exécuteur lui-même, puis journalisé `stopped`.
+  stopped(name: string, report: string, agentReported: boolean, reason: "cancelled" | "paused" | "changes" | "priority" | null = null): void {
+    const e = this.executors.find((x) => x.name === name)!;
+    const m = e.mission!;
+    e.mission = null;
+    e.session = "idle";
+    this.events_.push({ id: this.events_.length + 1, kind: "stopped", executor: name, ticket: m.ticket, subtask: m.subtask, report, agentReported, reason, mission: m.kind });
+  }
   finish(name: string, o: { report?: string } = {}): void {
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;

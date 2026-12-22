@@ -21,6 +21,10 @@
 //   forge-team no-object                la sous-tâche que tu tiens n'a rien à changer (sur stdin, la raison) :
 //                                       elle est close comme sans objet, la raison est écrite dans le ticket,
 //                                       ce container va être libéré
+//   forge-team interim --report-file <fichier>
+//                                       la mission est arrêtée par forge (la ligne « [forge] This mission is
+//                                       being stopped » dans ta session) : ton compte rendu d'étape, avant
+//                                       la fin du délai ; passé le délai, il est refusé
 //   forge-team status                   la mission que tu tiens, ou aucune
 //
 // Sorties : 0 accepté ; 1 refusé (la raison sur stderr) ; 2 socket injoignable ;
@@ -60,6 +64,7 @@ function readApiConfig() {
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
        forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
+       forge-team interim --report-file <file>   (only when forge stops your mission: your interim report, within the time it gives)
        forge-team status`;
 const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team ticket <id> [--json]
@@ -320,6 +325,12 @@ function request() {
     case "no-object":
       if (args.length > 0) usage("no-object takes no argument: the reason is read from stdin");
       return { op: "no-object", text: readStdin("reason") };
+    case "interim": {
+      // Le compte rendu d'étape d'une mission que forge arrête : seulement dans le délai que la ligne de forge donne.
+      if (args.length !== 2 || args[0] !== "--report-file") usage("interim takes only --report-file <file>");
+      freshForMission(args[1]);
+      return { op: "interim", report: readFile(args[1], "report file") };
+    }
     case "done": {
       let report = null;
       let qa;

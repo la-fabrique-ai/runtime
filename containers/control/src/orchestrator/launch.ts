@@ -37,6 +37,9 @@ import {
   answeredByForge,
 } from "../../../../shared/src/ticket/waiting.ts";
 import {
+  interimOf,
+} from "../../../../shared/src/ticket/review.ts";
+import {
   briefsOf,
   noteResult,
 } from "./exams.ts";
@@ -198,7 +201,10 @@ export async function launch(
       }
       instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
     } else {
-      instruction = devInstruction(c, resumed, { answered, files, briefs });
+      // Le compte rendu d'étape d'une mission que forge a arrêtée (T-132) : la branche porte déjà son travail.
+      const interim = interimOf((await tickets.listComments({ ticket: c.ticket.id })).comments, s.id);
+      if (interim !== null) resumed = resumed || true;
+      instruction = devInstruction(c, resumed, { answered, files, briefs, interim });
     }
     mission = {
       kind: c.kind,

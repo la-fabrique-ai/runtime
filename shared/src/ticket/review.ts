@@ -28,6 +28,22 @@ const REPORT_MARK = /^\[forge report\] (\S+)$/;
 const NO_OBJECT_MARK = /^\[forge no-object\] (\S+)$/;
 export const noObjectText = (subtask: string, reason: string): string => `[forge no-object] ${subtask}\n\n${reason}`;
 
+// T-132 : le compte rendu d'étape d'une mission que forge a arrêtée (« interrompue »). Une marque à part de
+// `[forge report]` : il n'entre pas dans le compte rendu de relecture, qui est celui de la fin.
+const INTERIM_MARK = /^\[forge interim\] (\S+)$/;
+export const interimText = (subtask: string, text: string): string => `[forge interim] ${subtask}\n\n${text}`;
+// Le dernier compte rendu d'étape de la sous-tâche, sauf si un compte rendu final est venu après. Un texte d'agent : une donnée.
+export function interimOf(comments: Comment[], subtask: string): string | null {
+  let last: string | null = null;
+  for (const c of comments) {
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
+    const lines = c.text.split("\n");
+    if (INTERIM_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = lines.slice(1).join("\n").trim();
+    else if (REPORT_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = null;
+  }
+  return last;
+}
+
 // T-48 : une sous-tâche annulée par l'humain (ticket.cancel-subtask), avec sa raison. Même forme.
 const CANCELLED_MARK = /^\[forge cancelled\] (\S+)$/;
 export const cancelledText = (subtask: string, reason: string): string => `[forge cancelled] ${subtask}\n\n${reason}`;

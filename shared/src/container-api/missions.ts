@@ -121,7 +121,14 @@ export type AskEvent = {
 export type NoObjectEvent = {
   id: number; kind: "no-object"; executor: string; ticket: string; subtask: string; text: string; mission: MissionKind;
 };
-export type HostEvent = DoneEvent | AskEvent | NoObjectEvent;
+// La fin de l'arrêt d'une mission (T-132) : l'exécuteur est libéré, ses commits (le commit « travail en cours »
+// compris) sont dans le miroir d'équipe. `report` : le compte rendu d'étape de l'agent (`agentReported`), sinon
+// celui, fixe, de l'hôte ; `reason` : le code de la liste fermée que celui qui arrêtait a donné, ou null.
+export type StoppedEvent = {
+  id: number; kind: "stopped"; executor: string; ticket: string; subtask: string; report: string; agentReported: boolean;
+  reason: "cancelled" | "paused" | "changes" | "priority" | null; mission: MissionKind;
+};
+export type HostEvent = DoneEvent | AskEvent | NoObjectEvent | StoppedEvent;
 
 // Une branche d'une pile, et ce que l'hôte sait d'elle : `builtOn` est le
 // commit de `base` sur lequel elle était posée à son dernier rendu (null :
