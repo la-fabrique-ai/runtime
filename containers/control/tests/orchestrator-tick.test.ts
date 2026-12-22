@@ -13,6 +13,7 @@ import { ConnectorError } from "../../../shared/src/ticket/model.ts";
 import type { Connector } from "../src/tickets/connector.ts";
 import { HostError, HostLost, HostTimeout } from "../src/orchestrator/host-client.ts";
 import type { BriefSynced, HostApi } from "../src/orchestrator/host-client.ts";
+import type { StackComparison } from "../../../shared/src/ticket/stack-comparison.ts";
 import type { Arrived, AlignOutcome, ExecutorStatus, HostEvent, MissionSpec, Overlap, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState } from "../../../shared/src/container-api/missions.ts";
 import { clearWaits, convertAllPending, convertPendingProposals, ERROR_RETRY_DELAYS_MS, fileCursor, MAX_ERROR_RETRIES, MAX_RELEASE_FAILURES, type ErrorRun, IDLE_RELEASE_AFTER_MS, IDLE_SAMPLE_MS, IDLE_SESSION_MS, type IdleRun, PREPARE_ASIDE_MS, PREPARE_FAILURES_ASIDE, READ_REFUSALS_REPORTED, READ_REFUSAL_SKIP_TURNS, SILENT_SESSION_MS, STALLED_SESSION_MS, tick, UNRETURNED_AFTER_MS, UNRETURNED_GRACE_MS, type Problem, type Unreturned } from "../src/orchestrator/tick.ts";
 import { PROBABLY_A_READ } from "../../../shared/src/ticket/prepare-messages.ts";
@@ -195,6 +196,12 @@ class FakeHost implements HostApi {
     const out = this.replies.get(b.branch) ?? { kind: "needs-agent", reason: "conflict", detail: "abc123def456 conflicts with 0123456789ab" };
     if (out.kind === "replaced") this.replacedBranches.push(b.branch);
     return out;
+  }
+  // T-118 : ce que l'hôte dit d'un replacement (par défaut, une liste inconnue : la QA entière), par branche.
+  comparisons = new Map<string, StackComparison>();
+  async compare(b: StackBranch): Promise<StackComparison> {
+    this.calls.push(`compare ${b.branch}`);
+    return this.comparisons.get(b.branch) ?? { kind: "unknown", reason: "not set by the test" };
   }
   // T-74.3 : ce que l'hôte répond à `align` (une erreur : un hôte qui ne le sait pas), et ce qu'on lui a présenté.
   alignReply: AlignOutcome | HostError = { kind: "current" };
@@ -4769,4 +4776,109 @@ test("T-109: a session whose consumption cannot be read is never warned nor rele
   for (let i = 0; i < 3 * IDLE_SESSION_MS / IDLE_SAMPLE_MS; i++) await tick(IDLE_SAMPLE_MS);
   assert.equal(idleNotices(), 0);
   assert.equal(releases(), 0);
+});
+
+// ------------------------------------------------- la QA de replacement (T-118)
+
+const known = (changed: Extract<StackComparison, { kind: "known" }>["changed"] = [], identical = 1): StackComparison =>
+  ({ kind: "known", before: identical + changed.length, after: identical + changed.length, identical, changed, shared: ["src/a.ts"] });
+const replayedFrom = (n: number): ReplaceOutcome => ({ ...replayedOut(n), oldBase: "d".repeat(40) } as ReplaceOutcome);
+const changedCommit = { change: "changed" as const, old: "1".repeat(40), new: "2".repeat(40), subject: "feat: x", files: ["src/a.ts"] };
+
+// A ticket that passed its QA (ok, human-review), then whose stack the program replaced; the QA of the next turn is the one under test.
+async function replacedAfterOk(comparisons: [string, StackComparison][], opts: { dev?: boolean } = {}) {
+  const c = await inQa();
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  if (opts.dev) await c.tickets.openRun({ ticket: "T-2", subtask: "T-2.1", executor: "b", kind: "dev" });
+  c.host.executors[0].mission = null;
+  c.host.executors[0].session = "idle";
+  c.host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  c.host.replies.set("agent/T-2.1", replayedFrom(1));
+  c.host.replies.set("agent/T-2.2", replayedFrom(1));
+  for (const [b, v] of comparisons) c.host.comparisons.set(b, v);
+  await turn(c);
+  c.host.stackStates.clear();
+  await turn(c);
+  return c;
+}
+const lastQa = (host: FakeHost) => host.assigned.filter((a) => a.mission.kind === "qa").at(-1)!.mission;
+const everything: [string, StackComparison][] = [["agent/T-2.1", known()], ["agent/T-2.2", known()]];
+
+test("after a replacement of a ticket whose QA passed, the QA is the one of the replacement, with the list the host established", async () => {
+  const { host } = await replacedAfterOk([["agent/T-2.1", known([changedCommit], 2)], ["agent/T-2.2", known()]]);
+  const m = lastQa(host);
+  assert.ok(m.instruction.includes("QA of a replacement"), m.instruction);
+  assert.ok(m.instruction.includes("2 of 3 commits replayed identically"), m.instruction);
+  assert.ok(m.instruction.includes("1 changed"), m.instruction);
+  // Only the branch with a changed commit has its pull request text redone.
+  assert.deepEqual(m.ships, ["T-2.1"]);
+});
+
+test("a replacement QA that says ok brings the ticket back to review; it gives texts only for the changed branches", async () => {
+  const c = await replacedAfterOk([["agent/T-2.1", known([changedCommit])], ["agent/T-2.2", known()]]);
+  c.host.qaDone("a", { verdict: "ok", defects: [], prs: [{ subtask: "T-2.1", title: "feat: one", body: "Body" }] }, "Verdict: ok\nreplayed fine");
+  await turn(c);
+  assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "human-review");
+  // An ok without the text of the changed branch is refused, as in the full QA.
+  const d = await replacedAfterOk([["agent/T-2.1", known([changedCommit])], ["agent/T-2.2", known()]]);
+  d.host.qaDone("a", { verdict: "ok", defects: [], prs: [] }, "Verdict: ok");
+  await turn(d);
+  assert.equal((await d.tickets.getTicket({ id: "T-2" })).status, "qa");
+});
+
+test("a doubt makes the QA full: an unknown list, code written since the passed QA", async () => {
+  const unknown = await replacedAfterOk([]);
+  assert.ok(!lastQa(unknown.host).instruction.includes("QA of a replacement"));
+  const dev = await replacedAfterOk(everything, { dev: true });
+  assert.ok(!lastQa(dev.host).instruction.includes("QA of a replacement"));
+});
+
+test("the first QA of a ticket is a full QA", async () => {
+  const { tickets, host, cursor } = await finished("qa");
+  host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  host.replies.set("agent/T-2.1", replayedFrom(1));
+  host.replies.set("agent/T-2.2", replayedFrom(1));
+  for (const [b, v] of everything) host.comparisons.set(b, v);
+  await turn({ tickets, host, cursor });
+  assert.ok(!lastQa(host).instruction.includes("QA of a replacement"));
+});
+
+test("a replacement QA whose verdict is full QA, unreadable or absent counts for nothing: the full QA runs next", async () => {
+  for (const report of ["Verdict: full QA\nthe base changed the format", "all good", null, "Verdict: ok but", "Verdict: ko"]) {
+    const c = await replacedAfterOk(everything);
+    const before = c.host.assigned.length;
+    c.host.qaDone("a", { verdict: "ok", defects: [] }, report);
+    await turn(c);
+    const status = (await c.tickets.getTicket({ id: "T-2" })).status;
+    assert.equal(status, "qa", `${report}`);
+    const notes = (await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => x.text.startsWith("[forge qa] full QA after event"));
+    assert.equal(notes.length, 1, `${report}`);
+    // No verdict was recorded, and the QA that restarts is the full one.
+    assert.equal((await c.tickets.listComments({ ticket: "T-2" })).comments.filter((x) => /^\[forge qa\] (ok|ko) event/.test(x.text)).length, 1);
+    await turn(c);
+    assert.ok(c.host.assigned.length > before);
+    assert.ok(!lastQa(c.host).instruction.includes("QA of a replacement"), `${report}`);
+  }
+});
+
+test("the human's replace gesture keeps the full QA", async () => {
+  const c = await inQa();
+  await c.tickets.setTicketStatus({ id: "T-1", status: "todo" });
+  c.host.qaDone("a", { verdict: "ok", defects: [] });
+  await turn(c);
+  c.host.executors[0].mission = null;
+  c.host.executors[0].session = "idle";
+  await c.tickets.addComment({ ticket: "T-2", author: "orchestrator", kind: "note", subtask: null, text: "[forge replay] T-2 goes back to QA: the human asked for the stack to be replaced on its base, the stack is replaced first.\n" });
+  await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+  c.host.stackStates.set("agent/T-2.1", { current: false, builtOn: "old", behind: true });
+  c.host.replies.set("agent/T-2.1", replayedFrom(1));
+  c.host.replies.set("agent/T-2.2", replayedFrom(1));
+  for (const [b, v] of everything) c.host.comparisons.set(b, v);
+  await turn(c);
+  c.host.stackStates.clear();
+  await turn(c);
+  assert.ok(!lastQa(c.host).instruction.includes("QA of a replacement"));
 });

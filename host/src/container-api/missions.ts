@@ -12,6 +12,7 @@
 // évènement d'id plus petit n'apparaît jamais après un plus grand.
 import { isSha, replayBranch } from "../services/git/replay.ts";
 import { alignBranches } from "../services/git/align.ts";
+import { compareStacks } from "../services/git/stack-comparison.ts";
 import { parseAlignList } from "../../../shared/src/ticket/aligned.ts";
 import { knownBase } from "../services/git/repo-base.ts";
 import { noBranch } from "../../../shared/src/ticket/base-messages.ts";
@@ -124,6 +125,10 @@ export type MissionRequest =
   // `check` (T-72) : la même lecture, sans rien déplacer ni refuser sur la base de la fiche ou un exécuteur : la branche
   // est-elle dans le socle (`no-object`) ? Le geste « ce ticket est fusionné » s'appuie dessus.
   | { op: "replace"; repository: string; branch: string; base: string; check?: true }
+  // T-118 : ce qu'un replacement a changé d'une branche, commit par commit, sur les miroirs de l'hôte, sans agent
+  // (services/git/stack-comparison.ts) : la pile d'avant (`oldBase`, `oldTip`, que `replace` a rendus) contre la branche
+  // telle qu'elle est posée maintenant (sa pointe, et la base de sa fiche). Lecture seule ; un verbe du contrôle seul.
+  | { op: "compare"; repository: string; branch: string; oldBase: string; oldTip: string }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -151,13 +156,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -451,6 +456,15 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       checkBase(base, branch.slice("agent/".length), "replace");
       if (json.check !== undefined && json.check !== true) throw new ForgeError("replace: check must be true when present");
       return json.check === true ? { op: "replace", repository, branch, base, check: true } : { op: "replace", repository, branch, base };
+    }
+    case "compare": {
+      const { repository, branch, oldBase, oldTip } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("compare: repository must be a repository name");
+      if (typeof branch !== "string" || !branch.startsWith("agent/") || !isSubtaskId(branch.slice("agent/".length))) {
+        throw new ForgeError("compare: branch must be agent/<sub-task>");
+      }
+      if (typeof oldBase !== "string" || !isSha(oldBase) || typeof oldTip !== "string" || !isSha(oldTip)) throw new ForgeError("compare: oldBase and oldTip must be commit ids");
+      return { op: "compare", repository, branch, oldBase, oldTip };
     }
     case "align": {
       const { repository, branches } = json;
@@ -1076,12 +1090,28 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         const moved = changed && (await baseMerged(d.ctx, req.repository, record, req.base, home)
           || await bottomInBase(d.ctx, req.repository, record.base, req.base));
         refuseReplace(req, holders, record, moved);
+        // La pile d'avant (T-118) : la base de la fiche et la pointe, lues avant que rien ne bouge, pour que `compare` la retrouve.
+        const before = { oldBase: record?.builtOn ?? null, oldTip: await mirrorTip(d.ctx, repoTeamMirror(req.repository), `refs/heads/${req.branch}`) };
         const out = await replayBranch(d.ctx, req.repository, req.branch, req.base);
         // La fiche suit la pile seulement quand la branche est posée sur sa nouvelle base (ou n'a plus d'objet).
         if (moved && (out.kind === "replaced" || out.kind === "current")) setBase(req.repository, req.branch, req.base);
-        return out;
+        return out.kind === "replaced" || out.kind === "needs-agent"
+          ? { ...out, ...(before.oldBase !== null && before.oldTip !== null && isSha(before.oldBase) && isSha(before.oldTip) ? before : {}) }
+          : out;
       });
       return { reply: () => ({ ok: true, ...r }) };
+    }
+    case "compare": {
+      if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+      // Une lecture, sous le verrou des exécuteurs : la pointe de la branche et la base de sa fiche se lisent ensemble
+      // (un `done` qui la copie ne passe pas entre les deux). Sans fiche ou sans base posée, rien ne prouve : « inconnue ».
+      const comparison = await exclusive(async () => {
+        const record = branchRecord(req.repository, req.branch);
+        const tip = await mirrorTip(d.ctx, repoTeamMirror(req.repository), `refs/heads/${req.branch}`);
+        if (record === null || record.builtOn === null || tip === null) return { kind: "unknown" as const, reason: "the branch has no record of its base, or no tip" };
+        return compareStacks(d.ctx, req.repository, { oldBase: req.oldBase, oldTip: req.oldTip, newBase: record.builtOn, newTip: tip });
+      });
+      return { reply: () => ({ ok: true, comparison }), quiet: true };
     }
     case "align": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);

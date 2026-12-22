@@ -143,8 +143,11 @@ export type Arrived = { tip: string; advanced: boolean; commits: number; files: 
 // laissée intacte parce qu'il faut un agent (`needs-agent`, avec la raison).
 export type ReplaceOutcome =
   | { kind: "current"; onto: string }
-  | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number }
-  | { kind: "needs-agent"; reason: string; detail: string }
+  // `oldBase` (T-118, optionnel) : le commit sur lequel la fiche disait la branche posée avant ; avec `oldTip`, la pile
+  // d'avant, que le verbe `compare` compare à celle d'après. `needs-agent` les porte aussi (la branche n'a pas bougé).
+  // Absents d'un hôte plus ancien ou d'une fiche sans base : la liste est alors inconnue, donc la QA entière.
+  | { kind: "replaced"; onto: string; oldTip: string; tip: string; commits: number; oldBase?: string }
+  | { kind: "needs-agent"; reason: string; detail: string; oldBase?: string; oldTip?: string }
   // Tous les commits de la branche sont déjà dans sa base (T-48) : rien à rejouer, rien à
   // livrer ; l'orchestrateur close la sous-tâche sans objet, sans mission.
   | { kind: "no-object"; onto: string; commits: number };

@@ -1,6 +1,7 @@
 import { connect } from "node:net";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
+import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import type {
   Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
@@ -21,6 +22,8 @@ import type {
 //                                                    -> {"ok":true,"overlaps":[{"top":…,"sharedCount":<n>,"shared":[<chemin>…]}…]}
 //   {"op":"replace","repository":…,"branch":…,"base":…}
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
+//   {"op":"compare","repository":…,"branch":…,"oldBase":<sha>,"oldTip":<sha>}   (T-118, lecture seule : ce qu'un replacement a changé de la branche, commit par commit)
+//                                                    -> {"ok":true,"comparison":{StackComparison}}
 //   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
 //                                                    -> {"ok":true,"kind":"aligned"|"current"|"refused",…} (AlignOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
@@ -66,6 +69,10 @@ export interface HostApi {
   // T-42 : rejoue la branche sur sa base par le programme de l'hôte, sans exécuteur ;
   // `needs-agent` laisse la branche intacte (conflit, commit vide, branche inhabituelle).
   replace(branch: StackBranch): Promise<ReplaceOutcome>;
+  // T-118 : ce qu'un replacement a changé de la branche, établi par le programme de l'hôte sur ses miroirs (lecture
+  // seule) : `oldBase` et `oldTip` sont ceux que `replace` a rendus. Une liste que l'hôte ne sait pas établir, ou un hôte
+  // qui ne connaît pas le verbe (une HostError), vaut « inconnue » : la QA entière.
+  compare(branch: StackBranch, before: { oldBase: string; oldTip: string }): Promise<StackComparison>;
   // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
   // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
   // répond par une erreur (HostError) : rien n'a bougé.
@@ -159,8 +166,9 @@ function isObj(v: unknown): v is Obj {
 }
 
 // Les clés de l'objet sont exactement `keys` : toute dérive de l'hôte est bruyante.
-function exact(v: unknown, keys: string[]): v is Obj {
-  return isObj(v) && Object.keys(v).length === keys.length && keys.every((k) => k in v);
+// Les clés exactes, plus celles de `optional` si elles sont là (un champ ajouté sans casser un hôte plus ancien).
+function exact(v: unknown, keys: string[], optional: string[] = []): v is Obj {
+  return isObj(v) && keys.every((k) => k in v) && Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string";
@@ -307,14 +315,15 @@ function parseOverlap(r: Obj): Overlap[] {
 function parseReplaced(r: Obj): ReplaceOutcome {
   const { ok: _ok, ...o } = r;
   if (o.kind === "current" && exact(o, ["kind", "onto"]) && isStr(o.onto)) return { kind: "current", onto: o.onto };
-  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits)) {
-    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits };
+  if (o.kind === "replaced" && exact(o, ["kind", "onto", "oldTip", "tip", "commits"], ["oldBase"]) && isStr(o.onto) && isStr(o.oldTip) && isStr(o.tip) && isId(o.commits) && (o.oldBase === undefined || isStr(o.oldBase))) {
+    return { kind: "replaced", onto: o.onto, oldTip: o.oldTip, tip: o.tip, commits: o.commits, ...(o.oldBase === undefined ? {} : { oldBase: o.oldBase }) };
   }
   if (o.kind === "no-object" && exact(o, ["kind", "onto", "commits"]) && isStr(o.onto) && isId(o.commits)) {
     return { kind: "no-object", onto: o.onto, commits: o.commits };
   }
-  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"]) && isStr(o.reason) && isStr(o.detail)) {
-    return { kind: "needs-agent", reason: o.reason, detail: o.detail };
+  if (o.kind === "needs-agent" && exact(o, ["kind", "reason", "detail"], ["oldBase", "oldTip"]) && isStr(o.reason) && isStr(o.detail) &&
+    (o.oldBase === undefined || isStr(o.oldBase)) && (o.oldTip === undefined || isStr(o.oldTip))) {
+    return { kind: "needs-agent", reason: o.reason, detail: o.detail, ...(o.oldBase === undefined || o.oldTip === undefined ? {} : { oldBase: o.oldBase, oldTip: o.oldTip }) };
   }
   throw new Error("réponse replace invalide");
 }
@@ -452,6 +461,11 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
     overlap: (repository, base, top, others) => run({ op: "overlap", repository, base, top, others }, parseOverlap),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
+    compare: (b, before) => run({ op: "compare", repository: b.repository, branch: b.branch, oldBase: before.oldBase, oldTip: before.oldTip }, (r) => {
+      const c = parseStackComparison(r.comparison);
+      if (c === null || !exact(r, ["ok", "comparison"])) throw new Error("réponse compare invalide");
+      return c;
+    }),
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),
