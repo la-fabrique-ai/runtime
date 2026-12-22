@@ -170,3 +170,58 @@ test("le refus d'un replacement dont le bas n'est pas prouvé fusionné porte so
   assert.throws(() => refuseReplace({ ...req, base: "agent/t.0" }, [], { base: "origin/main" }), (e) => !(e instanceof CodedRefusal));
   refuseReplace(req, [], { base: "agent/t.1" }, true);
 });
+
+// Le pareil est strict : mêmes blobs avant et après pour chaque chemin. Le même bloc, avec les mêmes lignes autour,
+// ajouté à deux endroits d'un fichier donne le même `patch-id` : seule la première branche est fusionnée.
+test("le même bloc ajouté à deux endroits d'un fichier : la seconde branche n'est pas fusionnée", async () => {
+  fresh("d-base");
+  // Un fichier périodique : les deux endroits ont les mêmes trois lignes avant et après (le contexte du changement).
+  const lines = Array.from({ length: 24 }, (_, i) => (i % 2 === 0 ? "k" : "m"));
+  const withBlock = (at: number[]) => lines.flatMap((l, i) => (at.includes(i) ? ["BLOCK", l] : [l])).join("\n") + "\n";
+  write("d.txt", withBlock([]));
+  const d0 = commit("chore: d");
+  g("push", "-q", "-f", repoOriginMirror(REPO), `${d0}:refs/heads/main`);
+  write("d.txt", withBlock([8]));
+  const one = commit("feat: block one");
+  publish("agent/d.1", one);
+  write("d.txt", withBlock([8, 14]));
+  const two = commit("feat: block two");
+  publish("agent/d.2", two);
+  note("agent/d.1", "origin/main", d0);
+  note("agent/d.2", "agent/d.1", one);
+  // Même bloc, mêmes lignes autour : le `patch-id` des deux changements est le même, seul le blob dit où.
+  fresh("main", d0);
+  rewrite(one, 6);
+  publishMain();
+  const onto = g("rev-parse", "HEAD");
+  assert.equal((await changesInBase(ctx, repoTeamMirror(REPO), { tip: one, onto, builtOn: d0, alternates: [join(repoOriginMirror(REPO), "objects")] })).proved, true);
+  assert.equal((await changesInBase(ctx, repoTeamMirror(REPO), { tip: two, onto, builtOn: one, alternates: [join(repoOriginMirror(REPO), "objects")] })).proved, false);
+  assert.equal(await bottomRewritten(ctx, REPO, "agent/d.2", "origin/main"), false);
+  assert.notEqual((await replayBranch(ctx, REPO, "agent/d.2", "origin/main", { dryRun: true })).kind, "no-object");
+  assert.notEqual((await replayBranch(ctx, REPO, "agent/d.2", "origin/main")).kind, "no-object");
+});
+
+// Sur une base `agent/<x>`, la preuve par pareil ne joue pas : ici la base porte le pareil de chaque commit du haut
+// et le rejeu entre en conflit ; une sous-tâche du haut n'est pas rendue « sans objet ».
+test("une base agent/<x> : la preuve par pareil ne joue pas", async () => {
+  const main1 = g("rev-parse", "main");
+  fresh("e-main", main1);
+  write("e1.txt", "1\n");
+  const a = commit("feat: e1");
+  publish("agent/e.1", a);
+  write("e.txt", "v1\n");
+  const b = commit("feat: e2");
+  write("e.txt", "v2\n");
+  const c = commit("feat: e3");
+  publish("agent/e.3", c);
+  note("agent/e.3", "agent/e.2", a);
+  fresh("e-base", main1);
+  const a2 = rewrite(a, 7);
+  rewrite(b, 8);
+  const tip = rewrite(c, 9);
+  publish("agent/e.2", tip);
+  const r = await replayBranch(ctx, REPO, "agent/e.3", "agent/e.2", { dryRun: true });
+  assert.notEqual(r.kind, "no-object");
+  assert.equal((await changesInBase(ctx, repoTeamMirror(REPO), { tip: c, onto: tip, builtOn: a })).proved, true);
+  assert.ok(a2);
+});

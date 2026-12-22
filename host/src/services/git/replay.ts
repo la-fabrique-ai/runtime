@@ -17,9 +17,6 @@
 // Atomique : les objets nouveaux s'écrivent d'abord, sans réf (un échec n'en
 // laisse que des objets sans réf) ; la branche ne bouge que par un seul
 // `update-ref` avec l'ancienne valeur attendue : à l'ancien état, ou replacée en entier.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { branchRecord, setBuiltOn } from "./branch-records.ts";
@@ -145,9 +142,6 @@ export async function changesInBase(
     const r = await git(timeoutMs, args, { ...extra, env: { ...alt, ...extra.env } });
     return r.timedOut || r.code !== 0 || r.tooLarge === true ? null : r;
   };
-  // Les changements passent par des fichiers, jamais par une chaîne : un octet qui n'est pas de l'UTF-8 ne doit pas
-  // être remplacé (deux changements différents y deviendraient le même texte).
-  const scratch = mkdtempSync(join(tmpdir(), "forge-patches-"));
   try {
     const empty = await run(["hash-object", "-t", "tree", "--stdin"], { input: "" });
     const emptyTree = empty?.stdout.trim() ?? "";
@@ -172,33 +166,37 @@ export async function changesInBase(
     const received = await run(["rev-list", `--max-count=${EQUIVALENT_BASE_MAX_COMMITS + 1}`, q.onto, "--not", forkAt]);
     const receivedCount = received?.stdout.split("\n").filter((l) => l !== "").length ?? 0;
     if (received === null || receivedCount > EQUIVALENT_BASE_MAX_COMMITS) return no;
-    // L'identifiant du changement de chaque commit, lu par `patch-id` : « <changement> <commit> » par ligne.
-    const ids = async (range: string[], name: string): Promise<Map<string, string> | null> => {
-      const file = join(scratch, name);
-      const log = await run(["log", "--patch", "--binary", "--no-renames", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv",
-        "--format=commit %H", ...range], { env, maxOutputBytes: PATCHES_MAX_BYTES, stdoutFile: file });
+    // Ce que chaque commit fait à chaque chemin : « mode avant, mode après, blob avant, blob après, état, chemin ».
+    // Un `patch-id` ne regarde pas où le changement s'applique : le même bloc ajouté à deux endroits d'un fichier
+    // donne le même. Les blobs avant et après le disent.
+    const touches = async (range: string[]): Promise<Map<string, Set<string>> | null> => {
+      const log = await run(["log", "--raw", "--no-abbrev", "--no-renames", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--format=commit %H", ...range], { env, maxOutputBytes: PATCHES_MAX_BYTES });
       if (log === null) return null;
-      const out = await run(["patch-id", "--verbatim"], { inputFile: file });
-      if (out === null) return null;
-      const byCommit = new Map<string, string>();
-      for (const line of out.stdout.split("\n")) {
-        const [change, commit] = line.split(" ");
-        if (change !== undefined && commit !== undefined && isSha(change) && isSha(commit)) byCommit.set(commit, change);
+      const byCommit = new Map<string, Set<string>>();
+      let current: Set<string> | null = null;
+      for (const line of log.stdout.split("\n")) {
+        if (line.startsWith("commit ")) {
+          const sha = line.slice(7);
+          if (!isSha(sha)) return null;
+          current = new Set();
+          byCommit.set(sha, current);
+        } else if (line.startsWith(":") && current !== null) current.add(line);
       }
       return byCommit;
     };
-    const mine = await ids(ownRange, "own");
+    const mine = await touches(ownRange);
     if (mine === null) return no;
-    const theirs = await ids([q.onto, "--not", forkAt], "base");
+    const theirs = await touches([q.onto, "--not", forkAt]);
     if (theirs === null) return no;
-    const there = new Set(theirs.values());
-    // Un commit propre sans identifiant (un changement vide) n'a pas de pareil : pas prouvé.
-    return ownCommits.every((c) => { const id = mine.get(c); return id !== undefined && there.has(id); })
+    const there = new Set<string>();
+    for (const lines of theirs.values()) for (const l of lines) there.add(l);
+    // Un commit propre sans chemin touché (vide) n'a pas de pareil : pas prouvé. Chaque chemin touché doit être
+    // touché de même (mêmes blobs avant et après) par un commit que la base a reçu.
+    return ownCommits.every((c) => { const t = mine.get(c); return t !== undefined && t.size > 0 && [...t].every((l) => there.has(l)); })
       ? { proved: true, commits: ownCommits.length } : no;
   } catch {
     return no;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -261,8 +259,9 @@ export async function replayBranch(
   }
   // Une fusion que GitHub a réécrite (T-126) : chaque commit propre a son pareil dans ce que la base a reçu.
   // Sans objet comme la fusion par écrasement ci-dessous, mais sans rejouer rien : la branche ne bouge pas.
-  const equivalent = await changesInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null });
-  if (equivalent.proved) return { kind: "no-object", onto, commits: equivalent.commits };
+  // Seulement pour une base `origin/<b>` : sur une base `agent/<x>`, la preuve par pareil pourrait rendre une sous-tâche du haut sans objet à tort.
+  const equivalent = base.startsWith("origin/") ? await changesInBase(ctx, team, { tip: oldTip, onto, builtOn: record?.builtOn ?? null }) : null;
+  if (equivalent?.proved === true) return { kind: "no-object", onto, commits: equivalent.commits };
   // Demandé ici, pas avant : une branche déjà sur son socle ne rejoue rien et n'interroge pas git là-dessus.
   // Constat (git 2.53) : `merge-tree` d'un dépôt nu ne lit pas le `.gitattributes`
   // des arbres fusionnés. Une autre version de git pourrait le lire ; un
