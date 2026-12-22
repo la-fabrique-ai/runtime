@@ -421,6 +421,8 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) {
         return w(JSON.stringify({
           ticket: reply.ticket, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+          // Les passages (missions) du ticket : l'hôte les range par sous-tâche (T-129.2).
+          runs: reply.runs ?? [],
           // Un ticket préparé sur un écran (forge pilot le refuse avant son lancement), ou null.
           preparation: reply.preparation ?? null,
           // Ses questions (les demandes sans sous-tâche) et ses versions (lot 4).

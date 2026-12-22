@@ -62,6 +62,8 @@ test("a read goes by the host's socket and starts no program", async () => {
   const t = (await readControl(f, { op: "ticket", id: "T-1" })) as Record<string, unknown>;
   assert.equal(t.extra, undefined);
   assert.deepEqual(t.briefs, []);
+  // Les passages du contrôle arrivent à la lecture de l'hôte (T-129.2) : sans eux, `runs` était vide pour chaque sous-tâche.
+  assert.deepEqual(t.runs, [{ x: 1 }]);
   assert.deepEqual(seen.map((l) => JSON.parse(l)), [{ op: "tickets", status: ["dev"] }, { op: "ticket", id: "T-1" }]);
   assert.equal(f.calls.length, 0);
 });

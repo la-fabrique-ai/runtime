@@ -96,6 +96,8 @@ function projectRead(req: ReadRequest, reply: Record<string, unknown>): unknown 
       if (!isObject(t) || typeof t.id !== "string" || !isArray(reply.subtasks) || !isArray(reply.requests) || !isArray(reply.comments)) throw unreadable(`ticket ${req.id}`);
       return {
         ticket: t, subtasks: reply.subtasks, requests: reply.requests, comments: reply.comments, briefs: reply.briefs ?? [],
+        // Les passages de chaque sous-tâche (T-129.2) : la lecture de l'hôte les range par sous-tâche ; absents d'un contrôle d'avant.
+        runs: isArray(reply.runs) ? reply.runs : [],
         preparation: reply.preparation ?? null, questions: reply.questions ?? [], revisions: reply.revisions ?? [],
         problems: reply.problems ?? [], dependsOn: reply.dependsOn ?? [], retained: reply.retained === true, startsFrom: reply.startsFrom ?? null,
       };

@@ -240,7 +240,9 @@ A change to a critical file (each project's README lists them) is said in the
 pull request and needs a human review. Tests follow their code into
 `<project>/tests/`; the root `tests/` holds what checks two sides together, the
 integration tests and the test kit (`tests/lib/`). `pnpm test`, `test:unit`,
-`test:contract` and `check` at the root run every project.
+`test:contract` and `check` at the root run every project. A failing project
+does not stop the others (`tests/lib/run-family.sh`): the run goes to the end,
+the last lines name the steps that failed, and the exit code is non-zero.
 
 ## Rules worth knowing
 

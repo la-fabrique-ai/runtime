@@ -161,6 +161,8 @@ test("control: ticket --json prints the reply's ticket, sub-tasks, requests and 
   const reply = {
     ticket: { id: "T-1", title: "Paginate", description: "d", status: "dev", priority: 2, repositories: [{ name: "web", base: "main" }] },
     subtasks: [], requests: [], comments: [], briefs: [{ path: "shop/s1.md", hash: "h" }],
+    // Les passages (T-129.2) : l'hôte les range par sous-tâche, la lecture ne doit pas les perdre.
+    runs: [{ id: "1", ticket: "T-1", subtask: "T-1.1", executor: "agent-executor-1", kind: "dev", startedAt: "2026-12-22T08:00:00.000Z", endedAt: null, outcome: null }],
     problems: [{ text: "T-1: assign T-1.1 to agent-executor-1: refused", retryAt: "2026-11-30T10:05:00.000Z" }],
   };
   answer = JSON.stringify({ ok: true, ...reply });
