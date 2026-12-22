@@ -19,6 +19,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { baseCommits, mergedElsewhere, prState, reachedBase } from "../../services/git/pr.ts";
 import { retryDelayMs } from "../../services/host/backoff.ts";
+import { awaitingHuman, waitingSentence } from "../../services/host/human-wait.ts";
 import { readTicketWhole, readTickets, Unreachable } from "../../services/host/reading.ts";
 import { remoteExec, remoteExecForwarding } from "../../services/host/remote.ts";
 import { selectHost, type LaptopHost } from "../../services/host/state.ts";
@@ -87,6 +88,7 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
   // keeps about one line a minute, not one per pass.
   let refreshedAt = -Infinity;
   let failures = 0;
+  let saidWait = false;
   const last = new Map<string, string>();
   for (;;) {
     const refresh = Date.now() - refreshedAt >= 60_000;
@@ -96,6 +98,20 @@ export async function cmdSync(ctx: Context, args: string[], opts: SyncOptions = 
       if (refresh || last.get(key) !== l) stamped(l);
       last.set(key, l);
     };
+    // T-130: a host that waits for the human (a signature asked and not given) is said ONCE, not at every pass, and no pass
+    // runs for it meanwhile (a watch has no terminal: it asks nothing). A pass is tried again as soon as the wait is lifted.
+    if (!process.stdin.isTTY && awaitingHuman(host)) {
+      if (!saidWait) { ctx.err(`${time()} ${waitingSentence(host.name)}`); saidWait = true; }
+      if (opts.stop?.aborted) return 1;
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, Math.min(seconds, 10) * 1000);
+        opts.stop?.addEventListener("abort", () => { clearTimeout(timer); r(); }, { once: true });
+      });
+      if (opts.stop?.aborted) return 1;
+      refreshedAt = -Infinity;
+      continue;
+    }
+    if (saidWait) { stamped("the wait for you is over: passes go on"); saidWait = false; }
     const code = await onePass(ctx, host, opts, changed, (l) => ctx.err(`${time()} ${l}`), refresh);
     // A failed pass is retried later and later (2 s, 5 s, 15 s, 60 s, then 60 s), never sooner than the interval:
     // a host that does not answer, or refuses a banned address, is not asked every few seconds.

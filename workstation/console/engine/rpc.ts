@@ -6,6 +6,8 @@ import { createContext } from "../../../shared/src/system/context.ts";
 import { callHost, type ClientCode } from "../../src/services/host/rpc-client.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { sessionOpen } from "../../src/services/host/rpc-session.ts";
+import { openMaster } from "../../src/services/host/connection.ts";
+import { awaitingHuman, liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { HostGate } from "../../src/services/host/backoff.ts";
 import type { ErrorCode as ProtocolCode, Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { VERBS, type Params, type Result, type VerbName } from "../../../shared/src/workstation-api/verbs.ts";
@@ -50,7 +52,7 @@ export function says(code: ProtocolCode | ClientCode, message: string, pilot = f
   const refusal = code.replaceAll("-", "_") as PilotSendRefusal;
   if (Object.hasOwn(SEND_REFUSED, refusal)) return new CommandError(SEND_REFUSED[refusal]!, refusal as ErrorCode);
   if (code === "control-unreachable" && write) return new CommandError(UNREACHABLE, "outcome_unknown");
-  if (code === "awaiting-human") return new CommandError("Forge attend un geste de votre part : lancez forge connection open pour reconnecter l’hôte.");
+  if (code === "awaiting-human") return new CommandError("Forge attend un geste de votre part : une signature a été demandée à votre agent SSH et n’est pas venue. Cliquez sur Se reconnecter.", "awaiting_human");
   if (code === "unreachable" || code === "control-unreachable") return new CommandError(UNREACHABLE);
   if (code === "host-outdated" || code === "unknown-verb" || code === "version") {
     return outdated("forge doit être mis à jour sur l’hôte : lancez forge update --host depuis cette machine.");
@@ -79,6 +81,11 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
   const known = loadHosts().find((h) => h.name === host);
   if (!known) throw new CommandError("Hôte inconnu.");
   const read = VERBS[verb].kind !== "write";
+  // T-130. A write is the human's gesture aimed at this host: the wait for the human is over, one request goes out (if the
+  // signature is not given the wait starts again). A read is a background one: for a host that waits, no ssh at all, unless
+  // the console's own session is open (it asks nothing).
+  if (!read) liftHumanWait(known);
+  else if (!sessionOpen(host) && awaitingHuman(known)) throw Object.assign(says("awaiting-human", "", opts.pilot), { protocol: "awaiting-human" });
   if (read) {
     if (gate.blockedFor(host) > 0) throw says("unreachable", "", opts.pilot);
     // The spacing is for connections: a read that goes over the open session starts none, and waits for nothing.
@@ -105,3 +112,22 @@ export async function call<V extends VerbName>(host: string, verb: V, params: Pa
 export const protocolCode = (e: unknown): string | undefined => (e as { protocol?: string } | null)?.protocol;
 /** The host's own sentence of an error thrown by `call`. */
 export const hostMessage = (e: unknown): string | undefined => (e as { hostMessage?: string } | null)?.hostMessage;
+
+/**
+ * The button "Se reconnecter" (T-130): the human's gesture. The wait of the host is lifted and ONE open is made, the way
+ * `forge connection open` does it (no ladder, no wait for another's open); a signature not given starts the wait again.
+ * What the connection is afterwards.
+ */
+export async function reconnect(host: string): Promise<"connected" | "unreachable" | "awaiting-human"> {
+  const known = loadHosts().find((h) => h.name === host);
+  if (!known) throw new CommandError("Hôte inconnu.");
+  liftHumanWait(known);
+  try {
+    await openMaster(createContext(), known, { interactive: false, lift: true });
+  } catch {
+    // The wait file says which failure it was: a signature not given sets it again, a host that does not answer does not.
+    return awaitingHuman(known) ? "awaiting-human" : "unreachable";
+  }
+  gate.succeeded(host);
+  return "connected";
+}

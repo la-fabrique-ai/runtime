@@ -2,7 +2,7 @@
 // tâche 5), avec un faux hôte (ssh scripté) et un faux gh.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSync } from "../src/commands/git/sync.ts";
@@ -390,4 +390,17 @@ test("a merged pull request the host does not prove is named, counted apart, and
   assert.match(said, /T-4\.1: GitHub says agent\/T-4\.1 is merged, but the host does not find it/);
   assert.match(said, /forge ticket T-4 merged/);
   assert.ok(!said.includes("1 of 2 merged"), said);
+});
+
+// T-130: a watch of a host that waits for the human says it once and runs no pass (it has no terminal to ask on).
+test("--watch of a host that waits for the human says so once and makes no ssh", { skip: process.stdin.isTTY }, async () => {
+  const dir = join(tmp, ".ssh", "forge-cm");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "forge-local.waiting"), JSON.stringify({ since: 1, why: "refused" }));
+  const ctx = fakeContext({ rules: [REPOSITORIES, IN_PR_REVIEW, WHOLE, ...GH_OK, PR_STATES] });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 50);
+  await cmdSync(ctx, ["10s"], { host: "forge-local", watch: true, stop: stop.signal });
+  assert.equal(joined(ctx).filter((c) => /\bssh\b/.test(c)).length, 0);
+  assert.equal(ctx.err_lines.filter((l) => /waits for you/.test(l)).length, 1);
 });

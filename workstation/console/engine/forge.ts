@@ -72,10 +72,12 @@ export async function projects(names: Map<string, string>): Promise<Project[]> {
     };
     try {
       await call(host, "status", {});
-      return { host, name: names.get(host) ?? host, reachable: true, forge: await forge() };
+      return { host, name: names.get(host) ?? host, reachable: true, connection: "connected", forge: await forge() };
     } catch (error) {
-      // A host that does not answer stays selectable: its reason goes with it.
-      return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message };
+      // A host that does not answer stays selectable: its reason goes with it. One that waits for the human (a signature asked
+      // and not given) is not one that does not answer: the screen says which, and offers the button.
+      const connection = protocolCode(error) === "awaiting-human" ? "awaiting-human" as const : protocolCode(error) === "unreachable" ? "unreachable" as const : undefined;
+      return { host, name: names.get(host) ?? host, reachable: true, error: (error as Error).message, ...(connection ? { connection } : {}) };
     }
   }));
 }

@@ -390,19 +390,21 @@ export function ticketId(host: string | undefined, key: string): string {
 }
 
 /** The small line under a project in the side menu (mockups: "3 missions · ai-dev"). */
-export function projectLine(project: Pick<Project, "host" | "reachable" | "forge"> & { outdated?: boolean }, missions: number | null): string {
+export function projectLine(project: Pick<Project, "host" | "reachable" | "forge"> & { outdated?: boolean; connection?: Project["connection"] }, missions: number | null): string {
   // The commit and date of both sides, so that two machines at different versions are seen at a glance.
   const versions = project.forge ? ` · forge hôte ${project.forge.host ?? "inconnu"}, poste ${project.forge.workstation}` : "";
   if (project.outdated) return `forge à mettre à jour · ${project.host}${versions}`;
   if (!project.reachable) return `injoignable · ${project.host}`;
+  // A signature asked of the SSH agent and not given: not a host that does not answer (T-130).
+  if (project.connection === "awaiting-human") return `attend votre geste · ${project.host}`;
   if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
   return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}${versions}`;
 }
 
 /** What a reading says of its host: a host that runs another forge answered, so it is up, and outdated. */
-export function hostAnswer(reply: object): { up: boolean; outdated: boolean } {
+export function hostAnswer(reply: object): { up: boolean; outdated: boolean; waiting: boolean } {
   const code = "error" in reply && isRecord(reply.error) ? reply.error.code : undefined;
-  return { up: !("error" in reply) || code === "host_outdated", outdated: code === "host_outdated" };
+  return { up: !("error" in reply) || code === "host_outdated", outdated: code === "host_outdated", waiting: code === "awaiting_human" };
 }
 
 /**
@@ -516,6 +518,8 @@ export interface HostLists {
   up?: boolean;
   /** Its last reading said the host runs another forge. */
   outdated?: boolean;
+  /** Its last reading found the connection waiting for the human's gesture (a signature asked and not given, T-130). */
+  waiting?: boolean;
   /** Its team (forge status): null until read; the reason it could not be read. */
   team?: TeamMember[] | null;
   teamError?: string;
@@ -3066,7 +3070,7 @@ export function engineTimeout(action: Action, withAlias = true): number {
   const pick = withAlias || action === "projects.list" ? 0 : DISCOVERY;
   if (action === "missions.create") return pick + PILOT_OPEN + MISSION_READ + MARGIN; // 285 s with an alias
   if (action === "agents.restartPilot") return pick + PILOT_START + MARGIN; // 195 s
-  if (action === "sync.run") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
+  if (action === "sync.run" || action === "host.reconnect") return pick + 170_000 + MARGIN; // forge sync's own 170 s, then 15 s
   if (action === "briefs.push") return pick + BRIEF_PUSH + MARGIN; // 225 s
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
@@ -4250,7 +4254,7 @@ export default class Console extends View {
       this.inflight.delete(name);
       if (!this.hosts().some((one) => (one ?? "") === (host ?? ""))) return; // asked before the hosts were known by their alias
       const lists = this.listsOf(host);
-      ({ up: lists.up, outdated: lists.outdated } = hostAnswer(reply));
+      ({ up: lists.up, outdated: lists.outdated, waiting: lists.waiting } = hostAnswer(reply));
       const error = "error" in reply ? reply.error.message : "";
       lists.issuesError = error;
       lists.missionsError = error;
@@ -4479,6 +4483,44 @@ export default class Console extends View {
   /** A host is up when its last reading answered; until then, as `projects.list` said. */
   hostUp(project: Project): boolean {
     return this.hostLists.get(project.host)?.up ?? project.reachable;
+  }
+
+  /** What the connection to a host is (T-130): its last reading says first, as `projects.list` said before. Absent: no state known. */
+  connectionOf(project: Project): Project["connection"] {
+    const lists = this.hostLists.get(project.host);
+    if (lists?.waiting) return "awaiting-human";
+    if (lists?.up === true) return "connected";
+    return project.connection === "connected" || project.connection === "unreachable" || project.connection === "awaiting-human" ? project.connection : undefined;
+  }
+
+  /** The hosts whose connection waits for the human, and the one request the button "Se reconnecter" makes. */
+  private reconnecting = new Set<string>();
+  reconnect(host: string, cx: Context) {
+    if (this.reconnecting.has(host)) return;
+    this.reconnecting.add(host);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const reply = await call("host.reconnect", { host });
+      this.reconnecting.delete(host);
+      const lists = this.listsOf(host);
+      if ("data" in reply) lists.waiting = reply.data.connection === "awaiting-human";
+      else lists.waiting = reply.error.code === "awaiting_human";
+      this.readIssues(host, cx);
+      cx.notify();
+    });
+  }
+
+  /** The line and the button of a host that waits for the human's gesture: forge asks no signature by itself. */
+  connectionNotice(): NativeElement[] {
+    return this.servers().filter((project) => this.connectionOf(project) === "awaiting-human").map((project) => {
+      const busy = this.reconnecting.has(project.host);
+      const button = h_flex().id(`reconnect-${project.host}`).flex_none().h(32).px(14).items_center().rounded(8).border_1().border_color("#262A33").bg("#20242D")
+        .text_size(13).font_semibold().text_color(busy ? "#6F7883" : "#C0C6CF").child(busy ? "Reconnexion…" : "Se reconnecter");
+      return h_flex().id(`connection-notice-${project.host}`).items_center().gap(12).px(14).py(10).rounded(10).bg("#2B2414")
+        .child(div().flex_1().min_w_0().text_size(13).text_color("#F1C25B")
+          .child(`${project.name || project.host} : une signature a été demandée à votre agent SSH et n’est pas venue. Forge n’en redemande pas : validez-la dans l’agent, puis reconnectez.`))
+        .child(busy ? button.opacity(0.6) : button.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => this.reconnect(project.host, cx)));
+    });
   }
 
   mission(key: string, host: string | undefined): Mission | undefined {
@@ -5365,7 +5407,7 @@ export default class Console extends View {
             .child(this.projectTile(project.name, index, 34, up))
             .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(13.5).font_semibold().text_color(up ? "#F4F6F8" : "#6F7883").child(project.name || "Projet"))
               .child(div().truncate().text_size(11.5).text_color(up ? "#9AA2AD" : "#F1C25B")
-                .child(project.host ? projectLine({ host: project.host, reachable: up, forge: project.forge, outdated: this.hostLists.get(project.host)?.outdated }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
+                .child(project.host ? projectLine({ host: project.host, reachable: up, forge: project.forge, outdated: this.hostLists.get(project.host)?.outdated, connection: this.connectionOf(project) }, this.hostLists.get(project.host)?.missionsError ? null : mine.length) : mine.length === 0 ? "Aucune mission en cours" : mine.length === 1 ? "1 mission" : `${mine.length} missions`)))
             // What waits for the operator there, in red; else how many issues the project lists.
             .when(hot > 0, (el) => el.child(this.count(hot)))
             .when(hot === 0 && issues !== undefined, (el) => el.child(h_flex().flex_none().min_w(22).h(22).rounded(11).px(6).bg("#2C3139").text_color("#F4F6F8").text_size(11.5).font_bold().items_center().justify_center().child(String(issues)))),
@@ -7402,6 +7444,7 @@ export default class Console extends View {
     return [
       this.header("projects", this.listName() || "Tous les projets", h_flex().child(pageLine("", counts)), undefined,
         this.scope === "project" && this.hostOnScreen() ? { label: (this.listName() || this.hostOnScreen()!).toUpperCase(), go: { kind: "project", host: this.hostOnScreen()!, page: "issues" } } : { label: "ISSUES", go: { kind: "show", page: "issues" } }),
+      ...this.connectionNotice(),
       ...this.mirrorsNotice(this.hostOnScreen() ?? this.servers()[0]?.host),
       v_flex().id("project-page").flex_1().min_h_0().gap(20).overflow_y_scrollbar()
         .children(listProblems(list.problems).map((problem) => this.note(problem, "#F1C25B")))

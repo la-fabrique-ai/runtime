@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
-import { protocolCode, UNKNOWN } from "./rpc.ts";
+import { protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
+import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
 import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
@@ -221,7 +222,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         const warnings = await sendPilot(forge, text, conversation);
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
       },
-      "briefs.push": async ({ folder, name }) => ({ data: await pushBriefs(forge, folder, name) }),
+      // A gesture of the human aimed at this host (T-130): the wait for the human is lifted, the command makes one request.
+      "briefs.push": async ({ folder, name }) => { liftHumanWait({ name: forge.host }); return { data: await pushBriefs(forge, folder, name) }; },
       "briefs.list": async ({ set }) => ({ data: await listBriefs(forge, set) }),
       "briefs.sets": async () => ({ data: await briefSets(forge) }),
       "briefs.file": async ({ path }) => ({ data: await briefFile(forge, path) }),
@@ -272,7 +274,8 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         return { data: await writePreviewEnv(forge, repositoryOf(repository), env) };
       },
       "sync.mirrors": async () => ({ data: { manual: readManualMirrors(host) } }),
-      "sync.run": async () => ({ data: await syncNow(forge) }),
+      "sync.run": async () => { liftHumanWait({ name: forge.host }); return { data: await syncNow(forge) }; },
+      "host.reconnect": async () => ({ data: { connection: await reconnect(forge.host) } }),
       "tickets.retry": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.retry", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };

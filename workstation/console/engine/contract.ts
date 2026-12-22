@@ -14,6 +14,13 @@ export interface Project {
   error?: string;
   /** The commit and date of this machine's forge and of the host's, as `hello` says them; `host` is null when the host does not say. */
   forge?: { workstation: string; host: string | null };
+  /**
+   * What the connection to the host is (T-130): `connected` (it answered), `unreachable` (it does not answer: no signature was
+   * asked), `awaiting-human` (a signature was asked and not given: forge asks no more until the human's gesture, the button
+   * "Se reconnecter"). Optional: an engine of before does not say it, a screen of before ignores it; a word of a newer engine
+   * is shown as no state.
+   */
+  connection?: "connected" | "unreachable" | "awaiting-human";
 }
 
 interface OnHost {
@@ -462,6 +469,8 @@ export interface Payloads {
   "sync.mirrors": OnHost;
   /** A `forge sync` the human asks for: the host's repositories without a deploy key are fetched through the SSH agent, forwarded in a connection of its own. */
   "sync.run": OnHost;
+  /** The human's button "Se reconnecter" (T-130): lifts the wait of the host and makes one request for the connection. */
+  "host.reconnect": OnHost;
   "tickets.retry": OfMission;
   /** Close the ticket: ticket.cancel, confirmed on the screen. The ticket becomes cancelled; its branches stay. */
   "tickets.cancel": OfMission;
@@ -551,6 +560,8 @@ export interface Results {
   "sync.mirrors": { manual: string[] };
   /** `refreshed`: the repositories fetched; `failed`: those that were not, with why; `manual`: those without a deploy key. */
   "sync.run": { manual: string[]; refreshed: string[]; failed: { name: string; error: string }[] };
+  /** What the connection is after the one request: `connected`, or `awaiting-human` again (the signature was not given), or `unreachable`. */
+  "host.reconnect": { connection: NonNullable<Project["connection"]> };
   /** forge accepted the retry. Problems are read again on the next poll. */
   "tickets.retry": null;
   /** forge put the ticket back on the QA path (replacement, then QA). Its new status is read again. */
@@ -593,7 +604,7 @@ export interface Results {
 export type Action = keyof Payloads;
 /** outcome_unknown: the write was not acknowledged and its result could not be established. Refresh before offering another attempt. */
 /** dependencies: the checkout that runs the engine lacks node_modules (pnpm install). */
-export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
+export type ErrorCode = "issue_not_allowed" | "failed" | "stale" | "host_outdated" | "awaiting_human" | "outcome_unknown" | "dependencies" | "brief_inventory_unavailable" | "invalid_brief_set_name" | "brief_stale" | "pilot_messages_unavailable" | "pilot_session_unverified" | PilotSendRefusal;
 /** On issues.list and missions.list, each global diagnostic starts with its host alias. */
 export type Reply<A extends Action> = {
   data: Results[A];

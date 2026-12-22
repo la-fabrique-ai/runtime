@@ -124,6 +124,23 @@ minute; a connection that times out says so (see "The host does not answer the c
 [troubleshooting](troubleshooting.md)). Nothing in the background asks for a touch of a hardware key: the open
 that needs one waits for a command at the keyboard.
 
+### A host's connection state and the Reconnect button
+
+The side menu says, under each project, what its connection is: connected, host that does not answer (no signature was
+asked: the console tries again by itself, without authenticating), or **waiting for you**. The last one is a request
+for a signature that your SSH agent got no answer to (refused, or left unanswered): from then on nothing in the
+background (the engine's reads, `forge sync --watch`, the agents' terminals) asks again for that host, whatever the time,
+a wake of the computer or the return of the network. The Issues page then shows a line and the **Se reconnecter**
+button for that host: it makes one request (answer your agent's prompt when it comes); if it fails the same way, the
+wait starts again. A gesture of yours in the console aimed at that host (a message to the Pilot, an answer, an
+approval, a retry or any other write, the sync button, a brief deposit) does the same without the button: it lifts the
+wait of that host only, and makes one request. A command in a terminal, `forge connection open` included, lifts it
+too. `sync-<host>.log` says the wait once, then nothing until it is lifted. The state is a file next to the sockets
+(`<host>.waiting`); one that is unreadable stays a wait, so that the loop of requests never restarts by itself.
+`projects.list` carries it as the optional field `connection` of a project (`connected`, `unreachable`,
+`awaiting-human`; absent from an engine of before, ignored by a screen of before), and `host.reconnect` is the
+action of the button.
+
 **What it reads, and when.** One list per host (`tickets.list`, one git command on
 the host for every ticket) answers the menu, the counters and the missions. It is
 read every six seconds while the console page is in front, every fifteen while
