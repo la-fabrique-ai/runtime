@@ -72,6 +72,9 @@ test("le processus distribue, puis sort 0 sur SIGTERM", async () => {
         s.write(JSON.stringify({ ok: true, refreshed: [], failed: [] }) + "\n");
       } else if (req.op === "events") {
         s.write(JSON.stringify({ ok: true, events: [], last: 0 }) + "\n");
+      } else if (req.op === "ci-result") {
+        // Un hôte d'avant la vérification de CI : le verbe n'est pas connu, rien ne change.
+        s.write(JSON.stringify({ ok: false, error: "ci-result is not a verb of the control container" }) + "\n");
       } else {
         if (req.op === "assign") onAssign();
         s.write(JSON.stringify({ ok: true }) + "\n");
