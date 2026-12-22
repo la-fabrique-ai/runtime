@@ -7,7 +7,7 @@ import { AGENT_WRITE_SCRIPT } from "../src/services/incus/incus.ts";
 import { cloneStates, forgetCloneStates } from "../src/container-api/missions.ts";
 import { parseConfig } from "../src/services/config/config.ts";
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -317,21 +317,36 @@ test("startSession marks an executor's session for the launcher and the Pilot's 
 });
 
 // Le lien entre les deux côtés : le vrai lanceur exporte le dossier à claude, et refuse une forme hors de /tmp/forge-mission.
-test("the launcher exports the mission temp folder to the agent, and refuses one outside /tmp/forge-mission", () => {
+test("the launcher exports the mission temp folder to the agent, and refuses one outside /tmp/forge-mission", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "forge-agent-"));
-  const mission = `/tmp/forge-mission/test-${process.pid}`;
+  const root = "/tmp/forge-mission";
+  const created = `${root}/test-${process.pid}`;
+  let madeRoot = false;
+  let madeFolder = false;
   try {
-    mkdirSync(mission, { recursive: true });
+    // A folder of the right shape: one we create, else (the parent belongs to root, as in an executor) the mission's own TMPDIR, which we never remove.
+    let mission: string | null = null;
+    try {
+      madeRoot = !existsSync(root);
+      mkdirSync(created, { recursive: true });
+      madeFolder = true;
+      mission = created;
+    } catch {
+      const own = process.env.TMPDIR ?? "";
+      if (/^\/tmp\/forge-mission\/[^/]+$/.test(own) && !own.includes("..") && existsSync(own)) mission = own;
+    }
     mkdirSync(join(dir, "bin"));
     writeFileSync(join(dir, "bin", "claude"), '#!/bin/bash\necho "$TMPDIR $CLAUDE_CODE_TMPDIR"\n', { mode: 0o755 });
     writeFileSync(join(dir, "token"), "tok\n");
     const launch = (folder: string) => spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), "--forge-tmpdir", folder], {
       encoding: "utf8", env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") },
     });
-    assert.equal(launch(mission).stdout.trim(), `${mission} ${mission}`);
     for (const bad of ["/etc", "/tmp/forge-mission/../x", "/tmp/forge-mission/a/b", "/tmp"]) assert.equal(launch(bad).status, 1, bad);
+    if (mission === null) t.diagnostic("export half skipped: /tmp/forge-mission is not writable here and TMPDIR is not a mission folder");
+    else assert.equal(launch(mission).stdout.trim(), `${mission} ${mission}`);
   } finally {
     rmSync(dir, { recursive: true });
-    rmSync(mission, { recursive: true, force: true });
+    if (madeFolder) rmSync(created, { recursive: true, force: true });
+    if (madeRoot) { try { rmdirSync(root); } catch { /* not empty: someone else's */ } }
   }
 });
