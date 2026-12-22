@@ -394,9 +394,9 @@ export function projectLine(project: Pick<Project, "host" | "reachable" | "forge
   // The commit and date of both sides, so that two machines at different versions are seen at a glance.
   const versions = project.forge ? ` · forge hôte ${project.forge.host ?? "inconnu"}, poste ${project.forge.workstation}` : "";
   if (project.outdated) return `forge à mettre à jour · ${project.host}${versions}`;
-  if (!project.reachable) return `injoignable · ${project.host}`;
-  // A signature asked of the SSH agent and not given: not a host that does not answer (T-130).
+  // A signature asked of the SSH agent and not given: not a host that does not answer (T-130), so it is said before "injoignable".
   if (project.connection === "awaiting-human") return `attend votre geste · ${project.host}`;
+  if (!project.reachable) return `injoignable · ${project.host}`;
   if (missions === null) return `missions illisibles · ${project.host}`; // never "Aucune mission" for a list that failed
   return `${missions === 0 ? "Aucune mission en cours" : missions === 1 ? "1 mission" : `${missions} missions`} · ${project.host}${versions}`;
 }
@@ -4482,6 +4482,8 @@ export default class Console extends View {
 
   /** A host is up when its last reading answered; until then, as `projects.list` said. */
   hostUp(project: Project): boolean {
+    // A host that waits for the human is not greyed out as unreachable: it is not shown down (T-130).
+    if (this.hostLists.get(project.host)?.waiting) return true;
     return this.hostLists.get(project.host)?.up ?? project.reachable;
   }
 
