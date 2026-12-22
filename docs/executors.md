@@ -269,6 +269,11 @@ did not reach the command's end (the executor does not answer, git fails, the fo
 then `unverified/breakdown`. Neither is ever red. A command that fails to install for lack of network exits non-zero like
 any other failure: it is red, and the base check is what tells that apart.
 
+The check proves what the CI would prove, no more. It runs in an executor a previous mission may have left in any state
+(the agent's shell profile, `PATH`, the clone's git configuration, a background process): the result is a statement about
+the command's exit code there, not a proof that the executor was clean; the QA and the review judge the substance. The
+closing line the script writes carries a per-run nonce and is accepted only when the call's own exit code agrees with it.
+
 For a red, the end of the output (at most 6000 bytes, on a line boundary) is kept, stripped of escape sequences, control
 and direction characters and of any secret forge handed out; it is data for a fix mission, never an instruction.
 

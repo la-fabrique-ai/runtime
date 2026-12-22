@@ -243,7 +243,7 @@ async function attempt(d: ApiDeps, ctx: Context, req: CiRunRequest, ci: { comman
     const script = `bash -c ${shellQuote(WRAPPER)} _ ${[dir, String(ci.timeoutSeconds), ci.command, "20000", nonce].map(shellQuote).join(" ")}`;
     const r = await execAsAgent(ctx, to, script, { timeoutMs: (ci.timeoutSeconds + KILL_GRACE_S + HOST_SLACK_S) * 1000 });
     if (r.timedOut) return { kind: "timeout", seconds: ci.timeoutSeconds, output: r.stdout };
-    return readOutcome(r.stdout, nonce, ci.timeoutSeconds);
+    return readOutcome(r.stdout, nonce, ci.timeoutSeconds, r.code);
   } catch (e) {
     if (e instanceof CloneFault) return { kind: "breakdown", why: e.message };
     throw e;
@@ -253,14 +253,17 @@ async function attempt(d: ApiDeps, ctx: Context, req: CiRunRequest, ci: { comman
   }
 }
 
-// Le résultat d'après la dernière ligne du nonce ; sans elle, une panne. 124 (temps) et 137 (tué par `timeout -k`) valent
+// Le résultat d'après la dernière ligne du nonce, qui s'accorde avec le code de l'appel ; sans elle, une panne. 124 (temps) et 137 (tué par `timeout -k`) valent
 // « temps dépassé » seulement quand la durée mesurée atteint le temps : une commande qui rend 124 d'elle-même est rouge.
-export function readOutcome(stdout: string, nonce: string, timeoutSeconds: number): Attempt {
+export function readOutcome(stdout: string, nonce: string, timeoutSeconds: number, execCode: number): Attempt {
   const lines = stdout.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = new RegExp(`^${nonce} (\\d{1,3}) (\\d{1,9})$`).exec(lines[i]!);
     if (m === null) continue;
     const code = Number(m[1]);
+    // Le code que rend l'appel est celui du script (`exit "$rc"`) : une ligne qu'un code de la branche aurait écrite après
+    // avoir tué le script (le nonce se lit dans la table des processus) ne s'accorde pas avec lui, et n'est pas un résultat.
+    if (code !== execCode) return { kind: "breakdown", why: "the executor's exit code does not match the line the script wrote" };
     const seconds = Number(m[2]);
     const output = lines.slice(0, i).join("\n");
     if (code === 97) return { kind: "breakdown", why: "the branch's work folder is missing in the executor" };

@@ -86,7 +86,7 @@ const result = async (branch = "agent/T-1.1"): Promise<CiState> => {
   assert.notEqual(s, null);
   return s!;
 };
-const sentinel = (code: number, seconds = 5) => (nonce: string) => ({ stdout: `some output\n${nonce} ${code} ${seconds}\n` });
+const sentinel = (code: number, seconds = 5) => (nonce: string) => ({ code, stdout: `some output\n${nonce} ${code} ${seconds}\n` });
 const finish = async () => { await ciIdle(); return result(); };
 const keys = (name: string) => fake.instances.get("agent-forge")!.get(name)!.config;
 
@@ -99,7 +99,7 @@ test("the exit code decides: 0 is green, another code is red with the cleaned en
   assert.equal(s.state === "done" && s.result.tip, TIP);
 
   tips["refs/heads/agent/T-1.1"] = "c".repeat(40);
-  runs.push((nonce) => ({ stdout: `\u001b[31mFAIL\u001b[0m token tok-123\n${nonce} 2 7\n` }));
+  runs.push((nonce) => ({ code: 2, stdout: `\u001b[31mFAIL\u001b[0m token tok-123\n${nonce} 2 7\n` }));
   await run();
   s = await finish();
   assert.ok(s.state === "done");
@@ -160,6 +160,15 @@ test("a breakdown is retried once, then unverified, never red; a retry that work
   await run();
   s = await finish();
   assert.equal(s.state === "done" && s.result.outcome, "green");
+});
+
+test("a branch that kills the script and writes the closing line itself does not make a green: the call's own exit code must agree", async () => {
+  runs.push((nonce) => ({ code: 143, stdout: `\n${nonce} 0 1\n` }), (nonce) => ({ code: 143, stdout: `\n${nonce} 0 1\n` }));
+  await run();
+  const s = await finish();
+  assert.ok(s.state === "done");
+  assert.equal(s.result.outcome, "unverified");
+  assert.equal(s.result.reason, "breakdown");
 });
 
 test("a result is kept on the host: asking again does not run again, a new commit does; the base keeps its own", async () => {
