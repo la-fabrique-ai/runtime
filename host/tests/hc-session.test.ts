@@ -338,9 +338,10 @@ test("the launcher exports the mission temp folder to the agent, and refuses one
     mkdirSync(join(dir, "bin"));
     writeFileSync(join(dir, "bin", "claude"), '#!/bin/bash\necho "$TMPDIR $CLAUDE_CODE_TMPDIR"\n', { mode: 0o755 });
     writeFileSync(join(dir, "token"), "tok\n");
-    const launch = (folder: string) => spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), "--forge-tmpdir", folder], {
-      encoding: "utf8", env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") },
-    });
+    // In a mission session these variables already name the mission folder: leave them out, so the folder claude prints can only come from the launcher's export.
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, FORGE_TOKEN_FILE: join(dir, "token") };
+    for (const name of ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"]) delete env[name];
+    const launch = (folder: string) => spawnSync("bash", [join(import.meta.dirname, "..", "..", "containers", "common", "forge-agent"), "--forge-tmpdir", folder], { encoding: "utf8", env });
     for (const bad of ["/etc", "/tmp/forge-mission/../x", "/tmp/forge-mission/a/b", "/tmp"]) assert.equal(launch(bad).status, 1, bad);
     if (mission === null) t.diagnostic("export half skipped: /tmp/forge-mission is not writable here and TMPDIR is not a mission folder");
     else assert.equal(launch(mission).stdout.trim(), `${mission} ${mission}`);
