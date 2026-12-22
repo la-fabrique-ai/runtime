@@ -128,7 +128,7 @@ export type MissionRequest =
   // T-118 : ce qu'un replacement a changé d'une branche, commit par commit, sur les miroirs de l'hôte, sans agent
   // (services/git/stack-comparison.ts) : la pile d'avant (`oldBase`, `oldTip`, que `replace` a rendus) contre la branche
   // telle qu'elle est posée maintenant (sa pointe, et la base de sa fiche). Lecture seule ; un verbe du contrôle seul.
-  | { op: "compare"; repository: string; branch: string; oldBase: string; oldTip: string }
+  | { op: "compare"; repository: string; branch: string; oldBase: string; oldTip: string; byProgram?: true }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -162,7 +162,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -464,7 +464,9 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
         throw new ForgeError("compare: branch must be agent/<sub-task>");
       }
       if (typeof oldBase !== "string" || !isSha(oldBase) || typeof oldTip !== "string" || !isSha(oldTip)) throw new ForgeError("compare: oldBase and oldTip must be commit ids");
-      return { op: "compare", repository, branch, oldBase, oldTip };
+      // Optionnel : absent, ou faux, un agent a replacé la branche (le doute est le chemin long).
+      if (json.byProgram !== undefined && typeof json.byProgram !== "boolean") throw new ForgeError("compare: byProgram must be a boolean when present");
+      return json.byProgram === true ? { op: "compare", repository, branch, oldBase, oldTip, byProgram: true } : { op: "compare", repository, branch, oldBase, oldTip };
     }
     case "align": {
       const { repository, branches } = json;
@@ -1109,7 +1111,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         const record = branchRecord(req.repository, req.branch);
         const tip = await mirrorTip(d.ctx, repoTeamMirror(req.repository), `refs/heads/${req.branch}`);
         if (record === null || record.builtOn === null || tip === null) return { kind: "unknown" as const, reason: "the branch has no record of its base, or no tip" };
-        return compareStacks(d.ctx, req.repository, { oldBase: req.oldBase, oldTip: req.oldTip, newBase: record.builtOn, newTip: tip });
+        return compareStacks(d.ctx, req.repository, { oldBase: req.oldBase, oldTip: req.oldTip, newBase: record.builtOn, newTip: tip }, { byProgram: req.byProgram === true });
       });
       return { reply: () => ({ ok: true, comparison }), quiet: true };
     }

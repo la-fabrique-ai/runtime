@@ -72,7 +72,7 @@ export interface HostApi {
   // T-118 : ce qu'un replacement a changé de la branche, établi par le programme de l'hôte sur ses miroirs (lecture
   // seule) : `oldBase` et `oldTip` sont ceux que `replace` a rendus. Une liste que l'hôte ne sait pas établir, ou un hôte
   // qui ne connaît pas le verbe (une HostError), vaut « inconnue » : la QA entière.
-  compare(branch: StackBranch, before: { oldBase: string; oldTip: string }): Promise<StackComparison>;
+  compare(branch: StackBranch, before: { oldBase: string; oldTip: string; byProgram?: boolean }): Promise<StackComparison>;
   // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
   // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
   // répond par une erreur (HostError) : rien n'a bougé.
@@ -461,7 +461,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),
     overlap: (repository, base, top, others) => run({ op: "overlap", repository, base, top, others }, parseOverlap),
     replace: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base }, parseReplaced),
-    compare: (b, before) => run({ op: "compare", repository: b.repository, branch: b.branch, oldBase: before.oldBase, oldTip: before.oldTip }, (r) => {
+    compare: (b, before) => run({ op: "compare", repository: b.repository, branch: b.branch, oldBase: before.oldBase, oldTip: before.oldTip, ...(before.byProgram === true && { byProgram: true }) }, (r) => {
       const c = parseStackComparison(r.comparison);
       if (c === null || !exact(r, ["ok", "comparison"])) throw new Error("réponse compare invalide");
       return c;
