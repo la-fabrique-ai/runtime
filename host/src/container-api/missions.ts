@@ -58,6 +58,7 @@ import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/mo
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
+import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
 import { checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
@@ -137,6 +138,11 @@ export type MissionRequest =
   // (services/git/stack-comparison.ts) : la pile d'avant (`oldBase`, `oldTip`, que `replace` a rendus) contre la branche
   // telle qu'elle est posée maintenant (sa pointe, et la base de sa fiche). Lecture seule ; un verbe du contrôle seul.
   | { op: "compare"; repository: string; branch: string; oldBase: string; oldTip: string; byProgram?: true }
+  // T-127 : la commande de CI du dépôt (réglage `ci`) sur le sommet d'une branche, dans l'exécuteur libre `to`, sans agent
+  // (ci-run.ts) ; `ci-run` lance sans attendre, `ci-result` lit l'état. `branch` : `agent/<sous-tâche>` ou `origin/<base>`.
+  // Des verbes du contrôle seul.
+  | { op: "ci-run"; to: string; repository: string; branch: string }
+  | { op: "ci-result"; repository: string; branch: string }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -164,13 +170,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
+  control: ["status", "assign", "release", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -475,6 +481,16 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       // Optionnel : absent, ou faux, un agent a replacé la branche (le doute est le chemin long).
       if (json.byProgram !== undefined && typeof json.byProgram !== "boolean") throw new ForgeError("compare: byProgram must be a boolean when present");
       return json.byProgram === true ? { op: "compare", repository, branch, oldBase, oldTip, byProgram: true } : { op: "compare", repository, branch, oldBase, oldTip };
+    }
+    case "ci-run":
+    case "ci-result": {
+      const { repository, branch } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError(`${verb}: repository must be a repository name`);
+      const isBase = typeof branch === "string" && branch.startsWith("origin/") && isGitRef(branch.slice("origin/".length));
+      if (typeof branch !== "string" || !(isBase || (branch.startsWith("agent/") && isSubtaskId(branch.slice("agent/".length))))) {
+        throw new ForgeError(`${verb}: branch must be agent/<sub-task> or origin/<branch>`);
+      }
+      return verb === "ci-run" ? { op: "ci-run", to: to(), repository, branch } : { op: "ci-result", repository, branch };
     }
     case "align": {
       const { repository, branches } = json;
@@ -1125,6 +1141,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       });
       return { reply: () => ({ ok: true, comparison }), quiet: true };
     }
+    case "ci-run": {
+      const ci = await ciRun(d, p, req);
+      return { reply: () => ({ ok: true, ci }), note: `${req.repository} ${req.branch}` };
+    }
+    case "ci-result": {
+      const ci = await ciResult(d, p, req);
+      return { reply: () => ({ ok: true, ci }), quiet: true };
+    }
     case "align": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
       // Sous la même section que `done` et `replace` : la branche de l'équipe ne change pas sous un exécuteur
@@ -1273,6 +1297,9 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   if (pauseMarked(target.config)) throw new ForgeError(`${to} is paused: forge team resume ${to} first`);
   const mine = readHeld(target.config[MISSION_KEY]);
   if (mine === "unreadable") throw new ForgeError(`${to} has an unreadable mission key: release it first`);
+  // Une vérification de CI en cours (ci-run.ts) tient l'exécuteur : rien ne lui est confié avant sa fin.
+  const checking = ciBusy(target.config[CI_KEY], Date.now());
+  if (checking !== null) throw new ForgeError(`${to} runs a CI check of ${checking.branch}: the next tick retries`);
   if (mine !== null && mine.subtask !== m.subtask) throw new ForgeError(`${to} holds ${mine.subtask}: release it first`);
   // Une reprise reprend la même mission : un autre genre, un autre dépôt ou
   // une autre base demande de libérer d'abord.
@@ -1505,7 +1532,7 @@ export async function clearStaleLocks(
 // la lecture des instances et de la clé, les étapes d'egress, le démarrage du
 // proxy. Un seul appel muet ne bloque plus toutes les attributions, ni les
 // commandes de l'humain qui attendent le verrou.
-function bounded(ctx: Context): Context {
+export function bounded(ctx: Context): Context {
   return { ...ctx, exec: (argv, opts) => ctx.exec(argv, opts?.timeoutMs === undefined ? { ...opts, timeoutMs: INCUS_MS } : opts) };
 }
 const FETCH_MS = 60_000;
@@ -1550,11 +1577,11 @@ const inVm = (timeoutMs: number, argv: string[]): string[] =>
 
 // Un git du clone qui échoue ou qu'un délai coupe, ou un verrou qu'on ne peut lever : la panne est celle de
 // l'exécuteur, pas de la mission.
-class CloneFault extends ForgeError {}
+export class CloneFault extends ForgeError {}
 const mustGit = (step: string, p: Promise<ExecResult>): Promise<ExecResult> =>
   mustSucceed(step, p).catch((e: unknown) => { throw e instanceof ForgeError ? new CloneFault(e.message) : e; });
 
-const gitIn = (ctx: Context, container: string, repository: string) =>
+export const gitIn = (ctx: Context, container: string, repository: string) =>
   async (timeoutMs: number, ...args: string[]): Promise<ExecResult> => {
     const r = await execAsAgentArgv(ctx, container, inVm(timeoutMs, ["git", "-C", cloneDir(repository), ...SAFE_GIT, ...args]), { timeoutMs });
     // 124 : le `timeout` de la VM a coupé git (SIGTERM, verrous retirés), avant le délai de l'hôte.
