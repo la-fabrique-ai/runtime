@@ -15,7 +15,7 @@ import { hostPath } from "../config/host-paths.ts";
 import { ensureMirror, refreshMirror } from "../git/mirror.ts";
 import { vmSupport } from "../incus/incus.ts";
 import { repoOriginMirror } from "./project.ts";
-import { REPO_NAME, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
+import { DEFAULT_CI_TIMEOUT_SECONDS, isCiCommand, isCiTimeout, REPO_NAME, type CiSetting, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { isPushed } from "./pushed.ts";
 import { knownBase, learnBase, repoBase } from "../git/repo-base.ts";
@@ -24,7 +24,8 @@ import { hostReserveBytes } from "./team-memory.ts";
 // Ce que le guide lit et écrit. `deployKey` : vrai quand le dépôt en a une ;
 // à l'écriture, vrai la garde, faux la retire, "create" la crée sur l'hôte.
 // `contributor` : se lit seulement ; il ne s'écrit que par `forge team contributor` (après « prêt ? »).
-export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null; contributor?: boolean };
+// `ci` : la commande de CI du dépôt ; à l'écriture, absent la garde, null la retire (capacité `project.ci`).
+export type GuideRepository = { repo: string; deployKey: boolean | "create"; base: string | null; contributor?: boolean; ci?: CiSetting | null };
 // `kind`, `disk`, `packages` (#347) : à l'écriture, absents ils restent tels
 // quels (un guide plus ancien) ; `kind: "container"` retire les deux autres.
 export type GuideExecutors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -50,7 +51,7 @@ type Raw = Record<string, unknown>;
 const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Les clés que le guide connaît, par niveau.
-const KNOWN_REPO = ["repo", "deployKey", "base", "contributor"];
+const KNOWN_REPO = ["repo", "deployKey", "base", "contributor", "ci"];
 const KNOWN_EXECUTORS = ["count", "memory", "cpu", "kind", "disk", "packages"];
 const KNOWN_CONTROL = ["memory"];
 const KNOWN_TOP = ["repositories", "executors", "control"];
@@ -92,7 +93,7 @@ export async function readProject(ctx: Context, path: string, opts: { kvm?: stri
   if (p === null) return { version: 1, project: null, kept: [], vm, host, bases: {}, read: {}, publicKeys: {}, studio: null };
   const project: GuideProject = {
     repositories: Object.fromEntries(Object.entries(p.repositories).map(([name, r]) =>
-      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base, contributor: r.contributor }])),
+      [name, { repo: r.repo, deployKey: r.deployKey !== null, base: r.base, contributor: r.contributor, ...(r.ci && { ci: r.ci }) }])),
     executors: { count: p.executors.count, memory: p.executors.memory, cpu: p.executors.cpu, kind: p.executors.kind, disk: p.executors.disk, packages: p.executors.packages },
     control: { memory: p.control.memory },
   };
@@ -124,7 +125,15 @@ function parseIncoming(text: string): GuideProject {
     if (dk !== true && dk !== false && dk !== "create") throw bad(`repositories.${name}.deployKey is true, false or "create"`);
     const base = r.base ?? null;
     if (base !== null && typeof base !== "string") throw bad(`repositories.${name}.base is null or a branch`);
-    repositories[name] = { repo: r.repo, deployKey: dk, base };
+    const entry: GuideRepository = { repo: r.repo, deployKey: dk, base };
+    if (r.ci !== undefined && r.ci !== null) {
+      const c = r.ci;
+      if (!isObject(c) || !isCiCommand(c.command) || !isCiTimeout(c.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS)) {
+        throw bad(`repositories.${name}.ci is null or a command and a number of seconds`);
+      }
+      entry.ci = { command: c.command, timeoutSeconds: (c.timeoutSeconds as number | undefined) ?? DEFAULT_CI_TIMEOUT_SECONDS };
+    } else if (r.ci === null) entry.ci = null;
+    repositories[name] = entry;
   }
   const memory = (x: unknown, at: string) => {
     if (x === undefined || x === null) return null;
@@ -174,6 +183,7 @@ export async function writeProject(ctx: Context, path: string, text: string): Pr
     // Idem pour une autre base : « prêt ? » a lu la branche où le travail finissait, pas celle-là.
     if (old.repo !== r.repo || (old.base ?? null) !== r.base) delete entry.contributor;
     if (r.base === null) delete entry.base; else entry.base = r.base;
+    if (r.ci === null) delete entry.ci; else if (r.ci !== undefined) entry.ci = r.ci;
     if (r.deployKey === false) delete entry.deployKey;
     else if (r.deployKey === true) {
       if (typeof old.deployKey !== "string") throw new ForgeError(`${name} has no deploy key to keep: say "create" to make one on the host`);

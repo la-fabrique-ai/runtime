@@ -11,7 +11,16 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { SIZE } from "../../../../shared/src/config/config-fields.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { MAX_PACKAGES, PACKAGE_NAME, REPO_NAME } from "../../../../shared/src/config/project-config.ts";
+import {
+  DEFAULT_CI_TIMEOUT_SECONDS,
+  isCiCommand,
+  isCiTimeout,
+  MAX_CI_TIMEOUT_SECONDS,
+  MAX_PACKAGES,
+  PACKAGE_NAME,
+  REPO_NAME,
+  type CiSetting,
+} from "../../../../shared/src/config/project-config.ts";
 import { cloneDir } from "../../../../shared/src/config/project-config.ts";
 import { defaultVmCpus } from "../../../../shared/src/config/vm-cpus.ts";
 import { checkControl, CONTROL, EXECUTOR_MIN, fitFor, GIB, gib, lineFor, PREVIEW_MEMORY, sizeLines, type Machine, type SizeLine } from "../../services/install/sizing.ts";
@@ -29,6 +38,7 @@ import { contributorJourney } from "./contributor-journey.ts";
 import { applyNow, effectsOf, hasEffects, say, upNow } from "./apply.ts";
 import { connectStudio, linkOf, type StudioLink } from "./connect-studio.ts";
 import { loadHosts, saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { printNextSteps } from "../../ui/next-steps.ts";
 
 export type ProjectOptions = {
@@ -37,7 +47,8 @@ export type ProjectOptions = {
   size?: SizeLine;
 };
 
-type Repo = { repo: string; deployKey: boolean | "create"; base: string | null };
+// `ci` : la commande de CI du dépôt, seulement quand l'hôte la dit (capacité `project.ci`) ; absente, l'hôte garde la sienne.
+type Repo = { repo: string; deployKey: boolean | "create"; base: string | null; ci?: CiSetting | null };
 // `kind`, `disk`, `packages` (#347) : seulement quand l'hôte les dit, ou quand le guide les a demandés ;
 // absents, l'hôte garde ce qu'il a.
 type Executors = { count: number; memory: string | null; cpu?: number | null; kind?: "container" | "vm"; disk?: string | null; packages?: string[] };
@@ -78,7 +89,12 @@ function checkRead(host: LaptopHost, v: Record<string, unknown>): Read {
     for (const [name, r] of Object.entries(p.repositories)) {
       if (!REPO_NAME.test(name) || !isObj(r) || typeof r.repo !== "string" || typeof r.deployKey !== "boolean" || !branch(r.base)) throw bad();
       try { validateRepo(r.repo); } catch { throw bad(); }
-      repositories[name] = { repo: r.repo, deployKey: r.deployKey, base: r.base as string | null };
+      const repo: Repo = { repo: r.repo, deployKey: r.deployKey, base: r.base as string | null };
+      if (r.ci !== undefined) {
+        if (!isObj(r.ci) || !isCiCommand(r.ci.command) || !isCiTimeout(r.ci.timeoutSeconds)) throw bad();
+        repo.ci = { command: printable(r.ci.command), timeoutSeconds: r.ci.timeoutSeconds };
+      }
+      repositories[name] = repo;
     }
     const count = p.executors.count;
     if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || !size(p.executors.memory) || !size(p.control.memory)) throw bad();
@@ -646,6 +662,36 @@ async function firstRun(ctx: Context, host: LaptopHost, read: Read, cwd: string,
   return 0;
 }
 
+// The command a repository's CI runs, and the time it is given (T-127): forge runs it on each branch of a
+// stack before the QA. Written by this guide only, an empty answer removes it. A host without `project.ci` refuses.
+async function askCi(ctx: Context, host: LaptopHost, p: Project): Promise<Project | null> {
+  requireCapability(await readCapabilities(ctx, host), "project.ci", "the CI command setting");
+  const names = Object.keys(p.repositories);
+  let name = names[0];
+  if (names.length > 1) {
+    const j = await ctx.prompt.pick("Repository", names);
+    if (j === null) return null;
+    name = names[j - 1];
+  }
+  const was = p.repositories[name].ci ?? null;
+  if (was !== null) ctx.out(`${name}: ${printable(was.command)} (${was.timeoutSeconds} seconds)`);
+  for (;;) {
+    const command = await ctx.prompt.ask(`The command ${name}'s CI runs, such as pnpm test (empty: none)`);
+    if (command === null) return null;
+    let ci: CiSetting | null = null;
+    if (command.trim() !== "") {
+      if (!isCiCommand(command)) { ctx.err("A command is one line of text, 1000 bytes at most."); continue; }
+      const t = await ctx.prompt.ask(`Seconds it is given (1 to ${MAX_CI_TIMEOUT_SECONDS}, empty: ${was?.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS})`);
+      if (t === null) return null;
+      const timeoutSeconds = t.trim() === "" ? (was?.timeoutSeconds ?? DEFAULT_CI_TIMEOUT_SECONDS) : Number(t);
+      if (!isCiTimeout(timeoutSeconds)) { ctx.err(`${printable(t)} is not a number of seconds from 1 to ${MAX_CI_TIMEOUT_SECONDS}.`); continue; }
+      ci = { command, timeoutSeconds };
+    }
+    if (JSON.stringify(ci) === JSON.stringify(was)) return null;
+    return { ...p, repositories: { ...p.repositories, [name]: { ...p.repositories[name], ci } } };
+  }
+}
+
 async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string): Promise<number> {
   let p = read.project!;
   // Les dépôts que l'hôte n'a jamais lus (une clé pas encore ajoutée, un accès
@@ -694,11 +740,16 @@ async function changeRun(ctx: Context, host: LaptopHost, read: Read, cwd: string
         `change the disk of each VM (${e.disk ? `${diskShown(e.disk)}` : profileDisk(read.host.rootDisk)})`,
         `add or remove apt packages (${e.packages?.length ? e.packages.join(" ") : "none"})`,
       ] : []),
-      "contributor mode (the GitHub App)", "nothing",
+      "the CI command", "contributor mode (the GitHub App)", "nothing",
     ];
     const i = await ctx.prompt.pick("What do you want to change?", items);
     if (i === null || i === items.length) break;
     if (i === items.length - 1) { await contributorJourney(ctx, host); continue; }
+    if (i === items.length - 2) {
+      const next = await askCi(ctx, host, p);
+      if (next !== null && (await save(next))) p = next;
+      continue;
+    }
     if (kindItem && i === 8) {
       const was = p.executors.kind ?? "container";
       const executors = await askKind(ctx, p.executors, read.host.cpus, read.host.rootDisk);
