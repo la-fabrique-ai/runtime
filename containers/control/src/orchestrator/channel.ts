@@ -1395,14 +1395,17 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   // Hors `pr-review`, la parole du poste ne suffit plus (T-72) : ce passage défait une mission, libère un exécuteur et
   // peut finir le ticket sans QA. Chaque branche doit être dans le socle selon le dépôt de l'hôte ; celle qu'il ne
   // trouve pas (le miroir pas encore rafraîchi, une panne) est laissée de côté, le passage suivant la reprend.
+  const unproven: string[] = [];
   if (t.status !== "pr-review") {
     const proven: string[] = [];
     for (const sid of new Set(raw as string[])) {
       const s = subtasks.find((x) => x.id === sid)!;
       try {
         if (d.host && (await branchInBase(d.host, t, s)).merged) proven.push(sid);
+        else unproven.push(sid);
       } catch (e) {
         if (!(e instanceof HostError)) throw e;
+        unproven.push(sid);
       }
     }
     raw = proven;
@@ -1459,7 +1462,9 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
     d.log(`pr-states ${id}: every pull request merged, done`);
   }
   if (released.length > 0) d.log(`pr-states ${id}: released ${released.join(", ")}`);
-  return { ok: true, done };
+  // `unproven` (optionnel, un poste d'avant l'ignore) : les ids envoyés que l'hôte n'a pas prouvés dans sa base, pour que
+  // `forge sync` les nomme au lieu de dire « fusionné » d'un ticket qui reste ouvert.
+  return unproven.length > 0 ? { ok: true, done, unproven } : { ok: true, done };
 }
 
 // `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt : un
