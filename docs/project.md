@@ -843,6 +843,11 @@ executor; `timeoutSeconds` is a whole number from 1 to 7200 and defaults to 1800
 spec or repository text gives or changes it. The host refuses anything outside this form, naming the key, before
 writing. On its own the setting runs nothing: it is what forge will run on each branch of a stack before the QA.
 
+This repository's own CI is the `cli` job of `.github/workflows/ci.yml`: `pnpm test` (then `pnpm run check`). A
+maintainer who wants forge to run it on the stacks of this repository answers `pnpm test` at "the CI command" (the
+setting lives in the host's configuration, never in the repository). See [Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127)
+for what forge does with it.
+
 ### Contributor mode
 
 A repository can be set so that the team publishes its own pull requests, with a

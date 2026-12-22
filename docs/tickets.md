@@ -483,6 +483,38 @@ spec does not settle asks like a developer, `spec-reader` first, then you: the
 ticket stays in `qa` and waits for your answer, then the QA runs again with
 it.
 
+### The CI command, branch by branch, before the QA (T-127)
+
+The QA runs the suite once, on the top of the stack, but the pull requests of a ticket are one per sub-task and the
+repository's CI runs on each: a bottom branch that only the next one repairs would arrive red. A repository that declares
+its [CI command](project.md#the-ci-command) (`forge project`) therefore has it run by the program, with no agent, before
+any QA, see [the CI check](executors.md#the-ci-check-t-127). Without the setting nothing changes: the QA starts as before,
+and the review report says the branches were not checked one by one.
+
+When every sub-task is `done` and the host knows the check (capability `project.ci`), the orchestrator asks for it, one
+executor at a time:
+
+1. **The base first.** The command runs once on the ticket's base; the host keeps that result by commit, so the command
+   does not run again on it for each ticket. If it is red there, or could not run, the check proves nothing: no fix is
+   opened, the QA starts, and the review report says so first ("What needs your attention").
+2. **Then each branch, bottom first.** All green: the QA starts. A branch red: the check stops there, a fix is opened on
+   that branch (a sub-task like a QA's fix) with the end of the output given as data, never as an instruction, the ticket
+   goes back to `dev`, and no QA starts. Once the fix is returned (and the branches above it rebased), the check resumes
+   at that branch; the green branches below keep their result.
+3. **Three reds in a row on the same branch**: the ticket is held for you in `human-review`, like after failed QAs, and no
+   more fix is created. This count is the CI's own: it is not the QA's (two failed QAs hold the ticket), and neither
+   adds to the other.
+4. **Not red, not verified.** A command that does not end in its time, and an executor that fails (it is tried once more,
+   then given up), leave the branch "not verified": no fix, and the review report says why.
+5. **After a replacement**, a branch keeps its green only if the host proves every one of its commits replayed unchanged
+   (the list of [T-118](#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118)) and nothing below it moved; a commit to
+   read again, a list that cannot be established, anything else: the branch runs again, and the ones above it.
+
+The results live in notes of the orchestrator in the ticket (`[forge ci] <kind> <branch>`, with the commit and the base),
+which no executor can write: an executor cannot declare itself green. The review report lists, under "What was verified",
+one line per branch: green on a commit, not verified and why, or the base red. The check proves what the CI would prove,
+no more; the QA and your review judge the substance.
+
 ### A reviewed ticket is replaced only when what arrived asks for it (T-56)
 
 A ticket that passed its QA (`human-review`, `pr-review`) is not replaced and sent back to the QA each time the base
