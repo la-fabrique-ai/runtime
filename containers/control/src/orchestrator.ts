@@ -158,7 +158,6 @@ async function main(): Promise<number> {
     // (redit à chaque tour) ; ticket.retry les oublie par le canal réservé.
     const refusals = new Map<string, number>();
     const why = new Map<string, Problem>();
-    const restarts = new Map<string, number>();
     const unreturned = new Map<string, Unreturned>();
     const errors = new Map<string, ErrorRun>();
     const idle = new Map<string, IdleRun>();
@@ -184,8 +183,8 @@ async function main(): Promise<number> {
     if (args.human !== null) {
       human = serveChannel({
         tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host, notebook, consolidation,
-        // Les attentes en mémoire, puis le compte des pannes gardé sur le ticket (T-138).
-        retry: async (id) => clearWaits(refusals, why, id, restarts, unreturned, errors) + await resetLost(tickets, id),
+        // Le compte des pannes gardé sur le ticket d'abord (T-138), puis les attentes en mémoire : un tour qui passe entre les deux ne remet rien de côté.
+        retry: async (id) => (await resetLost(tickets, id)) + clearWaits(refusals, why, id, unreturned, errors),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
@@ -225,7 +224,7 @@ async function main(): Promise<number> {
           console.log(`[orchestrator] notebook: conversion of pending proposals will be retried: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
-      const r = await tick({ tickets, host, cursor, notebook, consolidation, refusals, why, silent, working, restarts, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
+      const r = await tick({ tickets, host, cursor, notebook, consolidation, refusals, why, silent, working, unreturned, errors, idle, qaStopping, settled, mergeChecked, ciBusy, prep, satisfied, briefs: args.briefs, ...(pause && { paused: () => pause.paused(), begun }) });
       lastProblems = r.problems;
       lastMirrorWaits = new Map(r.mirrorWaits.map((w) => [w.ticket, w.text]));
       for (const a of r.assigned) console.log(`[orchestrator] assigned ${a.subtask} to ${a.executor}`);

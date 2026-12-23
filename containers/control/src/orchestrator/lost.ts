@@ -5,8 +5,8 @@ import { LOST_AUTHOR, LOST_RESET, lostOf, lostText, type Lost, type LostKind } f
 import type { Connector } from "../tickets/connector.ts";
 import { say, type TickReport } from "./tick.ts";
 
-// Une mission perdue : une note du ticket, que la base garde. Une base qui refuse l'écriture ne retient pas
-// la mission : la panne se dit, le compte en mémoire reste celui qui décide jusqu'à la règle unique.
+// Une mission perdue : une note du ticket, que la base garde. Une base qui refuse l'écriture ne garde pas la
+// panne : elle se dit (`base-error`) et ne compte pas, la mission peut alors être relancée à chaque panne tant que la base refuse.
 export async function noteLost(
   tickets: Connector, report: TickReport, ticket: string, mission: string, kind: LostKind, executor: string, at: number = Date.now(),
 ): Promise<void> {

@@ -72,7 +72,7 @@ and it takes a trial mission when the delay passes (the delay is the only thing 
 
 A session stopped on an error (`agent-silent`, the text says "stopped on an error since …" and how many of 3 relaunches were made): forge relaunches the same mission on the same executor after 2, 5 and 10 minutes of error, then releases it like the case below. Nothing to do unless the problem stays: read the screen (`hc read <machine>/agent`) and **Retry what is stuck**. A paused executor is never relaunched.
 
-A session `working` that consumes nothing (`session-idle`): after 30 minutes without any token moving, forge types one line to the agent (stop the background commands that wait, then finish); 15 minutes later, if nothing moved, it releases the executor (the committed work is published) and the sub-task is given again once. Typical cause: a command that reads input nobody gives (`cat > file` without a heredoc). A second time the sub-task is set aside as `agent-silent`: read the screen, then **Retry what is stuck**.
+A session `working` that consumes nothing (`session-idle`): after 30 minutes without any token moving, forge types one line to the agent (stop the background commands that wait, then finish); 15 minutes later, if nothing moved, it releases the executor (the committed work is published) and the sub-task is given again once. Typical cause: a command that reads input nobody gives (`cat > file` without a heredoc). A second time the sub-task is set aside as `mission-lost-twice`: read the screen, then **Retry what is stuck**.
 
 A sub-task whose agent finished its turn without handing in the mission
 (`agent-silent`): after 2 minutes forge types one reminder line in the
@@ -173,7 +173,7 @@ commits was refused or too slow), forge no longer tries: the sub-task is set asi
 and, in the second case, the mission stays on its executor. Read what the agent said (`hc read <machine>/agent`).
 If the sub-task has nothing to change, **Cancel sub-task** in the ticket's menu
 closes it with your reason (if it is the ticket's last live sub-task, cancel the ticket instead); otherwise **Retry what is stuck** gives it out again.
-A session that quit is `agent-crashing`, not this ([reading](reading.md#the-codes-of-a-problem)).
+A session that quit is a lost mission (`mission-lost-twice` the second time), not this ([reading](reading.md#the-codes-of-a-problem)).
 
 ### A sub-task with fixes or a pull request keeps coming back without object
 

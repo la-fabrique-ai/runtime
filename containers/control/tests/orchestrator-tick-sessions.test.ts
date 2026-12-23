@@ -1,3 +1,4 @@
+import { readLost, resetLost } from "../src/orchestrator/lost.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConnectorError } from "../../../shared/src/ticket/model.ts";
@@ -197,7 +198,7 @@ test("T-48: a turn ended without handing in is nudged once, then the mission is 
     assert.equal(host.executors[0].mission?.subtask, "T-2.1");
     t += 1;
     const r = await go();
-    const p = r.problems.find((x) => x.code === "agent-silent");
+    const p = r.problems.find((x) => x.code === (round === 1 ? "agent-silent" : "mission-lost-twice"));
     assert.deepEqual([p?.ticket, p?.subtask], ["T-2", "T-2.1"], JSON.stringify(r.problems));
     assert.match(p?.text ?? "", /agent-executor|\ba\b/);
     const notes = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.text.includes("ended without handing in"));
@@ -216,12 +217,14 @@ test("T-48: a turn ended without handing in is nudged once, then the mission is 
   for (let i = 0; i < 3; i++) {
     t += UNRETURNED_AFTER_MS * 10;
     const r = await go();
-    assert.deepEqual(r.problems.filter((x) => x.code === "agent-silent").map((x) => x.subtask), ["T-2.1"]);
+    assert.deepEqual(r.problems.filter((x) => x.code === "mission-lost-twice").map((x) => x.subtask), ["T-2.1"]);
     assert.equal(host.notices.length, 2);
     assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 2);
   }
   // Retry what is stuck : la sous-tâche est redonnée.
-  assert.ok(clearWaits(refusals, why, "T-2", new Map(), unreturned) >= 1);
+  // Le geste de l'humain : le compte du ticket, puis les attentes en mémoire.
+  await resetLost(tickets, "T-2");
+  assert.ok(clearWaits(refusals, why, "T-2", unreturned) >= 1);
   await go();
   assert.equal(host.assigned.filter((x) => x.mission.subtask === "T-2.1").length, 3);
 });
@@ -319,7 +322,7 @@ test("T-78: a refused relaunch is not counted, and Retry what is stuck forgets t
   host.failAssign = null;
   await go();
   assert.equal(errors.get("T-2.1")?.retries, 1);
-  assert.ok(clearWaits(new Map(), new Map(), "T-2", new Map(), new Map(), errors) >= 1);
+  assert.ok(clearWaits(new Map(), new Map(), "T-2", new Map(), errors) >= 1);
   assert.equal(errors.size, 0);
 });
 
@@ -458,7 +461,7 @@ test("T-55: a release refused MAX_RELEASE_FAILURES times in a row is no longer t
   const r = await go();
   assert.ok(r.problems.some((p) => p.code === "agent-silent" && p.text.includes("failed")), JSON.stringify(r.problems));
   assert.equal(host.executors[0].mission?.subtask, "T-2.1");
-  clearWaits(new Map(), new Map(), "T-2", new Map(), unreturned);
+  clearWaits(new Map(), new Map(), "T-2", unreturned);
   host.failRelease = false;
   // The count is forgotten: a new reminder first, then the release goes through.
   t += 1_000;
@@ -501,7 +504,7 @@ test("T-55: a release the host applied but whose answer came too late counts as 
     t += UNRETURNED_AFTER_MS;
     const r = await go();
     assert.equal(given(), 2);
-    assert.ok(r.problems.some((p) => p.code === "agent-silent" && p.subtask === "T-2.1"), JSON.stringify(r.problems));
+    assert.ok(r.problems.some((p) => p.code === "mission-lost-twice" && p.subtask === "T-2.1"), JSON.stringify(r.problems));
   }
 });
 
@@ -537,9 +540,10 @@ test("T-55: the QA of a ticket whose agent ended its turn without handing in is 
     t += UNRETURNED_AFTER_MS;
     const r = await go();
     assert.equal(qas(), 2);
-    assert.ok(r.problems.some((p) => p.code === "agent-silent" && p.ticket === "T-1"));
+    assert.ok(r.problems.some((p) => p.code === "mission-lost-twice" && p.ticket === "T-1"));
   }
-  assert.ok(clearWaits(refusals, why, "T-1", new Map(), unreturned) >= 1);
+  await resetLost(tickets, "T-1");
+  assert.ok(clearWaits(refusals, why, "T-1", unreturned) >= 1);
   await go();
   assert.equal(qas(), 3);
 });
@@ -618,7 +622,7 @@ test("T-55.2: a ticket that starts waiting after a refused release still holds i
   t += 1_000;
   await go();
   assert.equal(host.executors[0].mission?.subtask, "T-2.1");
-  assert.equal(unreturned.get("T-2.1")?.handovers, 0);
+  assert.equal((await readLost(tickets, "T-2")).length, 0);
 });
 
 // T-55.2 (b), règle 3 : une erreur de la base, la mission une fois libérée, n'est pas une libération ratée.
@@ -643,8 +647,8 @@ test("T-55.2: a ticket base error after the release is no failed release, and ne
   t += UNRETURNED_AFTER_MS;
   const r = await go();
   assert.equal(host.calls.filter((c) => c === "release a publish").length, 1);
-  assert.equal(unreturned.get("T-2.1")?.failures, 0);
-  assert.equal(unreturned.get("T-2.1")?.handovers, 1);
+  assert.equal(unreturned.get("T-2.1")?.failures ?? 0, 0);
+  assert.equal((await readLost(tickets, "T-2")).length, 1);
   assert.ok(r.problems.some((p) => p.code === "base-error"), JSON.stringify(r.problems));
   assert.ok(!r.problems.some((p) => p.text.includes("copy of its commits")));
 });
@@ -692,7 +696,7 @@ test("T-109: still nothing IDLE_RELEASE_AFTER_MS after the line: published relea
     for (let i = 0; i < 40 && !released; i++) {
       const r = await tick(IDLE_SAMPLE_MS);
       released = releases() === round;
-      if (released) assert.ok(r.problems.some((p) => p.ticket === "T-2" && p.code === (round === 1 ? "session-idle" : "agent-silent")), JSON.stringify(r.problems));
+      if (released) assert.ok(r.problems.some((p) => p.ticket === "T-2" && p.code === (round === 1 ? "session-idle" : "mission-lost-twice")), JSON.stringify(r.problems));
     }
     assert.ok(released, `round ${round}`);
     assert.ok(host.calls.includes("release a publish"), "the committed work is published");
