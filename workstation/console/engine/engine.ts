@@ -9,7 +9,7 @@ import { CommandError, type Action, type MissionDetail, type Payloads, type Prep
 import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
-import { call, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
+import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -365,6 +365,9 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         try {
           await gesture(forge, "ticket.spec-request", { id: ticketKey });
         } catch (error) {
+          // A refusal keeps the host's own reason (a question reopened meanwhile, an interview taken up again).
+          const code = protocolCode(error), said = hostMessage(error);
+          if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
           if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
           const raw = await ticket(forge, ticketKey).catch(() => undefined);
           if (raw?.preparation === undefined || raw.preparation === null || raw.preparation.phase === "interview") throw new CommandError(UNKNOWN, "outcome_unknown");

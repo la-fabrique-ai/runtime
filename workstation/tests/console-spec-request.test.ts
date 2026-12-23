@@ -54,7 +54,8 @@ test("a refusal of the host is a refusal; an unknown outcome reads the ticket: s
   refused.put("ticket.spec-request", { v: 1, ok: false, error: { code: "refused", message: "m" } });
   refused.put("ticket-T-3", whole("spec", { preparation: asked("interview") }));
   const no = await refused.action("spec.request", { issueKey: "T-3" });
-  assert.ok(no.error && no.error.code !== "outcome_unknown", "a refusal is not an unknown outcome"); // the engine's own sentence, as for every gesture
+  assert.ok(no.error && no.error.code !== "outcome_unknown", "a refusal is not an unknown outcome");
+  assert.equal(no.error.message, "m", "the host's reason reaches the reply as the host gave it");
   assert.equal(refused.calls().filter((c) => c.verb === "ticket.spec-request").length, 1);
 
   const still = runtime(t);
