@@ -125,7 +125,8 @@ test("une sous-tâche in-dev tenue par personne revient à ready et est redistri
   await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev" });
   const host = new FakeHost(["a", "b"]);
   const r = await turn({ tickets, host, cursor: memCursor() });
-  assert.deepEqual(r.assigned.map((x) => x.subtask), ["T-2.1", "T-1.1"]);
+  // T-1 est commencé (rang 3) : il passe avant le développement neuf de T-2 (rang 4).
+  assert.deepEqual(r.assigned.map((x) => x.subtask), ["T-1.1", "T-2.1"]);
   assert.equal(await status(tickets, "T-1.1"), "in-dev");
 });
 

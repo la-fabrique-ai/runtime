@@ -96,6 +96,7 @@ La documentation détaillée est en anglais.
 | [The project and its configuration](docs/project.md) | `forge project`, un autre gestionnaire de tickets, chaque clé de configuration |
 | [Working with briefs](docs/briefs.md) | Déposer des documents, ce qu'écrit le Pilote, un brief qui change |
 | [A ticket's life](docs/tickets.md) | Le Pilote, les questions, la QA, la relecture, la livraison, plusieurs tickets à la fois |
+| [The order of the queue](docs/queue-order.md) | Quel travail passe en premier : les rangs, la priorité, le numéro |
 | [Commands and daily use](docs/commands.md) | Toutes les commandes, Herdr App, reprendre la main |
 | [Contributor mode](docs/contributor.md) | L'App GitHub, sa clé, le conteneur relais (en anglais) |
 | [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |

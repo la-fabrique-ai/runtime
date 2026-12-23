@@ -258,8 +258,7 @@ test("un refus n'est plus redit une fois son ticket annulé, et son attente est 
   assert.ok(!refusals.has("T-2.1") && !why.has("T-2.1"));
 });
 
-// L'ordre de distribution (T-15) : priorité 1 à 4, puis 0, puis le numéro ;
-// à égalité, un ticket déjà revu avant un jamais revu ; la QA avant une
+// L'ordre de distribution (T-15, puis T-134.1 : les rangs sont dans orchestrator-queue-order.test.ts) : priorité 1 à 4, puis 0, puis le numéro ; la QA avant une
 // sous-tâche neuve ; une mission tenue n'est jamais retirée.
 async function ticketIn(tickets: Connector, priority: 0 | 1 | 2 | 3 | 4, status: "dev" | "qa" = "dev"): Promise<string> {
   const t = await tickets.createTicket({ title: `p${priority}`, description: "d", priority, repositories: [{ name: "web", base: "main" }] });
@@ -286,16 +285,6 @@ test("ordre : 1 à 4 d'abord, puis 0, puis le numéro", async () => {
   const two2 = await ticketIn(tickets, 2);
   const host = new FakeHost(["a", "b", "c", "d"]);
   assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [two, two2, four, zero]);
-});
-
-test("ordre : à priorité égale, un ticket renvoyé de la revue passe avant un jamais revu, même de numéro plus grand", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-prio-"));
-  const tickets = openMarkdownBase(dir);
-  const never = await ticketIn(tickets, 2);
-  const back = await ticketIn(tickets, 2);
-  await reviewedBefore(tickets, back.split(".")[0]);
-  const host = new FakeHost(["a", "b"]);
-  assert.deepEqual((await firstAssigned(tickets, host)).map((x) => x.subtask), [back, never]);
 });
 
 test("ordre : un ticket revu ne passe pas devant une priorité plus haute", async () => {
@@ -333,7 +322,7 @@ test("ordre : une mission en cours n'est jamais retirée quand une autre priorit
   assert.deepEqual(r.assigned, []);
   assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), []);
   assert.equal(host.executors[0].mission?.subtask, low);
-  // L'exécuteur libéré, la nouvelle priorité décide.
+  // L'exécuteur libéré, le ticket commencé (rang 3) reprend avant le neuf plus prioritaire (rang 4).
   host.executors[0].mission = null;
-  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: "T-2.1", executor: "a" }]);
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: low, executor: "a" }]);
 });

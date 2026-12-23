@@ -92,6 +92,7 @@ again, review, approve; `forge tickets` shows what is under way.
 | [The project and its configuration](docs/project.md) | `forge project`, another ticket manager, every configuration key |
 | [Working with briefs](docs/briefs.md) | Depositing documents, what the Pilot writes, a brief that changes |
 | [A ticket's life](docs/tickets.md) | The Pilot, questions, QA, review, shipping, several tickets at once |
+| [The order of the queue](docs/queue-order.md) | What goes first: the ranks, the priority, the number |
 | [Commands and daily use](docs/commands.md) | Every command, Herdr App, taking a hand |
 | [Contributor mode](docs/contributor.md) | The GitHub App, its key, the relay container |
 | [Executors, egress and security](docs/executors.md) | Strict egress, Docker and the browser, the image, VM executors, the security model |
