@@ -14,7 +14,7 @@ type Reading = {
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
-    spec: { revisions: { revision: number }[] }; split: { revisions: { revision: number }[] };
+    spec: { revisions: { revision: number; approvedAt?: string | null }[] }; split: { revisions: { revision: number; approvedAt?: string | null }[] };
   } | null;
 };
 
@@ -42,8 +42,11 @@ export function actionsOf(t: Reading): Action[] {
       out.push({ verb: "ticket.approve", params: { file: "spec", revision: spec } });
       out.push({ verb: "ticket.request-change", params: { file: "spec", revision: spec } });
     }
+    // Le plan approuvé est gardé, rien n'est créé : le ticket est « prêt » et le geste qui lance est offert (T-133).
+    const approved = (revisions: { approvedAt?: string | null }[]) => (revisions.at(-1)?.approvedAt ?? null) !== null;
     if (prep.phase === "split-review" && split !== null) {
-      out.push({ verb: "ticket.approve", params: { file: "split", revision: split } });
+      if (approved(prep.spec.revisions) && approved(prep.split.revisions)) out.push({ verb: "ticket.launch", params: {} });
+      else out.push({ verb: "ticket.approve", params: { file: "split", revision: split } });
       out.push({ verb: "ticket.request-change", params: { file: "split", revision: split } });
     }
     if ((prep.phase === "splitting" || prep.phase === "split-review") && spec !== null) {

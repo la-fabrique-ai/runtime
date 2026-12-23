@@ -352,10 +352,9 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    version, or to go back. Either gesture goes with the version shown.
 3. **splitting**, then **split-review**: the same for the split
    (**Review the split, version 1**), each sub-task shown with its
-   repository, the points of the spec it covers and its text. Approving it is launching:
-   the runtime creates the stack from the version you saw, writes `split.md`
-   and sets the ticket `dev` (phase **launched**). From then on, it is a ticket
-   like any other: the review goes through the Pilot's terminal.
+   repository, the points of the spec it covers and its text. Approving it only keeps the plan: nothing is created, and
+   the ticket is **ready**. Launching is a gesture of its own, after it ([the preparation](preparation.md)).
+   From the launch on, it is a ticket like any other: the review goes through the Pilot's terminal.
 
 At any phase before the launch, **Tell the Pilot something** sends it a text,
 and **Add a note** adds a precision to the ticket. After each gesture the Pilot owes something on, forge types one

@@ -345,6 +345,21 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "spec.validate": ({ issueKey, revision }) => prepared(issueKey, "spec", revision),
       "spec.change": ({ issueKey, revision, text }) => prepared(issueKey, "spec", revision, text ?? ""),
       "plan.launch": ({ issueKey, revision }) => prepared(issueKey, "split", revision),
+      // Lancer (T-133), le troisième geste : la pile est créée et le ticket part. Une issue inconnue se relit une fois :
+      // la phase `launched` est un succès.
+      "plan.start": async ({ issueKey }) => {
+        const ticketKey = id(issueKey);
+        try {
+          await gesture(forge, "ticket.launch", { id: ticketKey });
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          if (raw?.preparation?.phase !== "launched") throw new CommandError(UNKNOWN, "outcome_unknown");
+        }
+        const after = await show(ticketKey).catch(() => undefined);
+        if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+        return { data: after };
+      },
       "plan.change": ({ issueKey, revision, text }) => prepared(issueKey, "split", revision, text ?? ""),
     };
     if (!Object.hasOwn(handlers, action)) throw new CommandError("Action inconnue.");

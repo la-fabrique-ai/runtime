@@ -21,8 +21,9 @@ const AFTER: Record<string, (params: Record<string, unknown>) => string> = {
 /**
  * Whether a gesture hands the ticket to the Pilot for a step that comes back to the human within minutes (the loop then
  * waits for it): preparing, answering a question of the Pilot, asking for the spec, approving the spec, asking a change.
- * Approving the split launches the ticket; an executor's request answered and a retry give the work back to the
- * orchestrator: what follows is the executors' work, and the loop says so instead of waiting (`resumes`).
+ * Approving the split creates nothing (the ticket is ready, launching is another gesture) and waits for no one, so it
+ * hands nothing over; an executor's request answered and a retry give the work back to the orchestrator: what follows
+ * is the executors' work, and the loop says so instead of waiting (`resumes`).
  */
 export const handsOver = (verb: string, params: Record<string, unknown>): boolean =>
   Object.hasOwn(AFTER, verb) && !resumes(verb, params) && !(verb === "ticket.approve" && params.file === "split");

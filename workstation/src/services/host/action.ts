@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
   "ticket.cancel": "Cancel the ticket",
+  "ticket.launch": "Launch the ticket: create its sub-tasks and start the development",
   "ticket.replace": "Replace the stack on its base, then run the QA again",
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
   "ticket.retry": "Retry what is stuck",

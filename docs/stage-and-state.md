@@ -14,7 +14,7 @@ Where the ticket stands, in the order of its course.
 | `need` | The Pilot interviews you about the need (preparation phase `interview`) |
 | `spec` | The spec is written or waits for your approval (`spec-writing`, `spec-review`) |
 | `plan` | The split into sub-tasks is written or waits for your approval (`splitting`, `split-review`) |
-| `ready` | Prepared, waiting to be launched. **Not given yet**: launching is not yet a gesture of its own, so a ticket prepared and launched goes from `plan` to `development` |
+| `ready` | The spec and the split in progress are approved, nothing is launched yet: it waits for your gesture that launches it ([the preparation](preparation.md)) |
 | `development` | Status `dev`: executors work on the sub-tasks |
 | `qa` | Status `qa`: the QA tests the whole stack |
 | `review` | Status `human-review`: it waits for your review |
@@ -31,7 +31,7 @@ One at a time. When several apply, the first in this list wins.
 | State | Meaning |
 |---|---|
 | `paused` | The ticket carries a pause mark. **Not given yet**: a later change sets the mark |
-| `you` | You have to act: a question, a request to complete, a spec or a split to approve, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
+| `you` | You have to act: a question, a request to complete, a spec or a split to approve, a prepared ticket to launch, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
 | `replacement` | Its stack is put back on its base, by an agent (a replacement by the program is done within one turn of the host and is not seen) |
 | `waiting` | Nothing for you to do: it waits for another ticket, for its repository mirror, for a free executor, or for an executor that is paused |
 | `running` | The team works on it |
@@ -50,6 +50,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `you` | `spec-request` | the interview is over: ask for the spec |
 | `you` | `spec-approval` | a version of the spec waits for approval |
 | `you` | `split-approval` | a version of the split waits for approval |
+| `you` | `launch` | the spec and the split are approved: launch the ticket (`ready`) |
 | `you` | `answer` | a developer's request waits for your answer |
 | `you` | `review` | the ticket waits for your review |
 | `you` | `merge` | its pull requests wait to be merged |
@@ -62,7 +63,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `waiting` | `executor-free` | a sub-task is ready, no executor is free |
 | `waiting` | `executor-paused` + `id` | the executor `id` is paused |
 
-For `you`, the first seven reasons and `held` are the values of `awaits` (with `held` first). A station shows a code it does not know as it is: a newer host may add some.
+For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first). A station shows a code it does not know as it is: a newer host may add some.
 
 ## Since when
 

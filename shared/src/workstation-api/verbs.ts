@@ -93,6 +93,8 @@ export const VERBS = {
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
+  // Lancer : crée les sous-tâches du plan approuvé et fait partir le ticket (T-133). Approuver le plan ne le fait pas.
+  "ticket.launch": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une sous-tâche annulée avec sa raison (T-48) ; `confirm` : l'écran a montré celles qui sont posées dessus.
   "ticket.cancel-subtask": write(30_000, z.strictObject({

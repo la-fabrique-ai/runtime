@@ -281,6 +281,7 @@ function splitPlan(items: NonNullable<Preparation["split"]["items"]>, version: N
 function offersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["offers"]> {
   const offers: NonNullable<MissionDetail["offers"]> = { approve: {}, change: {} };
   for (const action of actions ?? []) {
+    if (action?.verb === "ticket.launch") offers.launch = true;
     const { file, revision } = (action?.params ?? {}) as { file?: unknown; revision?: unknown };
     if ((file !== "spec" && file !== "split") || !Number.isSafeInteger(revision) || (revision as number) < 1) continue;
     if (action.verb === "ticket.approve") offers.approve[file] = revision as number;

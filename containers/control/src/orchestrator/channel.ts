@@ -157,6 +157,8 @@ const HUMAN_VERBS: VerbSet = {
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
+  // Lancer (T-133) : le geste qui crée la pile et fait partir le ticket. Approuver le plan ne crée rien.
+  launch: { need: ["id"], may: ["by"] },
   // Le carnet (T-113) : l'humain le lit, seul ; le Pilote n'a aucun verbe de lecture (voir `notebook-add` plus bas).
   notebook: { need: [] },
   // T-128.3 : « Consolider maintenant » : la consolidation du carnet prend le premier exécuteur libre (au moins une observation en attente).
@@ -1049,6 +1051,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return requestChange(d, ticketId(req.id), req);
     case "approve":
       return approve(d, ticketId(req.id), req);
+    case "launch":
+      return launch(d, ticketId(req.id), label(req.by, "launch"));
     case "inbox":
       return inbox(d, ticketId(req.id));
     case "ask":
@@ -2262,11 +2266,10 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
 
 const REVIEW: Record<RevisionFile, PreparationPhase> = { spec: "spec-review", split: "split-review" };
 
-// `approve` : la dernière version, en revue. La spec : son fichier de mission,
-// puis `splitting`. Le découpage : son fichier de mission, la pile créée des
-// sous-tâches de la version (décision 88), le ticket `dev`, puis `launched`
-// (décision 87). La version approuvée d'abord : rejoué tant que la phase n'a
-// pas bougé, le geste finit ce qui manque, chaque étape sans effet si on la refait.
+// `approve` : la dernière version, en revue. La spec : son fichier de mission, puis `splitting`. Le plan : la version
+// est approuvée et gardée, rien n'est créé ni écrit et la phase reste `split-review` : le ticket est « prêt », et le geste
+// `launch` (T-133) crée la pile. La version approuvée d'abord : rejoué tant que la phase n'a pas bougé, le geste de la spec
+// finit ce qui manque, chaque étape sans effet si on la refait.
 async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const file = revisionFile(req.file, "approve");
@@ -2275,7 +2278,7 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   const last = lastRevision(await tickets.listRevisions({ ticket: id }), file);
   if (last !== null && last.revision === revision && last.approvedAt !== null) {
     const prep = await tickets.getPreparation({ ticket: id });
-    const extra = prep?.phase === REVIEW[file] ? await afterApproval(d, id, last) : file === "split" ? await stackIds(tickets, id) : {};
+    const extra = file === "spec" && prep?.phase === REVIEW.spec ? await afterApproval(d, id, last) : {};
     return gestureReply(tickets, id, { already: true, ...extra });
   }
   await prepared(tickets, id, `approve of the ${file}`, [REVIEW[file]]);
@@ -2290,17 +2293,43 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
 
+// Ce qui suit l'approbation d'une version : la spec écrit son fichier de mission et passe à `splitting` ; le plan ne
+// fait rien de plus (il est gardé, `launch` l'écrit et le lance).
 async function afterApproval(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
   const { tickets } = d;
   if (v.file === "spec") {
     await tickets.writeMission({ ticket: id, file: "spec", text: v.text! });
     await tickets.setPreparation({ ticket: id, phase: "splitting" });
-    return {};
   }
-  const items = v.items!;
+  return {};
+}
+
+// `launch` : le geste de l'humain qui crée la pile du plan approuvé, passe le ticket `dev` et la phase `launched`.
+// Refusé tant que la spec et le plan en cours ne sont pas approuvés (« prêt », `isReady`). Rejoué, il finit ce qu'un
+// lancement interrompu a laissé (la pile créée, le ticket passé `dev`, la phase pas encore `launched`) sans rien refaire :
+// c'est la reprise qu'`approve` du plan faisait avant T-133. Un ticket déjà lancé répond `already`.
+async function launch(d: ChannelDeps, id: string, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (prep === null) {
+    throw new ChannelError(`${id} is not prepared on a screen: launch goes only with a ticket prepared on a screen (open it in forge: Prepare the ticket)`, "phase");
+  }
+  if (prep.phase === "launched") return gestureReply(tickets, id, { already: true, ...(await stackIds(tickets, id)) });
+  // Le ticket peut avoir avancé depuis un lancement interrompu (dev, qa…) : seule la pile, vérifiée plus bas, le dit ;
+  // un ticket annulé ou fini, ou une phase qui n'est pas la relecture du plan, refuse.
+  const ticket = await tickets.getTicket({ id });
+  if (ticket.status === "cancelled" || ticket.status === "done" || ticket.status === "todo") {
+    throw new ChannelError(`${id} is ${ticket.status}, its preparation stopped in ${prep.phase}: launch is refused`, "phase");
+  }
+  if (prep.phase !== "split-review") throw new ChannelError(`${id} is in ${prep.phase}: launch goes only in split-review`, "phase");
+  const revisions = await tickets.listRevisions({ ticket: id });
+  const spec = lastRevision(revisions, "spec");
+  const split = lastRevision(revisions, "split");
+  if (spec === null || spec.approvedAt === null) throw new ChannelError(`${id}: the spec in progress (revision ${spec?.revision ?? 0}) is not approved: approve it first`, "phase");
+  if (split === null || split.approvedAt === null) throw new ChannelError(`${id}: the split in progress (revision ${split?.revision ?? 0}) is not approved: approve it first`, "phase");
+  const items = split.items!;
   await tickets.writeMission({ ticket: id, file: "split", text: splitText(items) });
-  // Repris après la pile, le ticket a pu avancer (dev, qa…) : ses sous-tâches
-  // doivent être celles de la version, et rien n'est créé.
+  // Repris après la pile, le ticket a pu avancer (dev, qa…) : ses sous-tâches doivent être celles de la version, et rien n'est créé.
   const t = await tickets.getTicket({ id });
   let subtasks: string[];
   if (t.status === "spec") {
@@ -2309,11 +2338,12 @@ async function afterApproval(d: ChannelDeps, id: string, v: Revision): Promise<R
   } else {
     const own = (await tickets.listSubtasks({ ticket: id })).filter((x) => x.kind === "implementation").sort((a, b) => a.rank - b.rank);
     const same = own.length === items.length && own.every((x, i) => x.repository === items[i]!.repository && x.text === items[i]!.text);
-    if (!same) throw new ChannelError(`${id} is ${t.status} with sub-tasks that are not those of split ${v.revision}: its launch cannot be finished`);
+    if (!same) throw new ChannelError(`${id} is ${t.status} with sub-tasks that are not those of split ${split.revision}: its launch cannot be finished`);
     subtasks = own.map((x) => x.id);
   }
   await tickets.setPreparation({ ticket: id, phase: "launched" });
-  return { subtasks };
+  d.log(`launch ${id}: split ${split.revision}${by === null ? "" : ` by ${by}`}`);
+  return gestureReply(tickets, id, { already: false, subtasks });
 }
 
 // `inbox` : ce que le Pilote lit avant d'agir (décision 85) ; il en note l'heure.
