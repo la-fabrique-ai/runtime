@@ -358,7 +358,7 @@ export interface MissionDetail extends Mission {
    * The gestures the host offers on the preparation now (`actions` of ticket.read), each at the version it names:
    * approve or ask a change of the spec or the split.
    */
-  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>> };
+  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true };
 }
 
 export type PreparedFile = "spec" | "split";
@@ -555,6 +555,8 @@ export interface Payloads {
   "spec.validate": OfMission & { revision: number };
   "spec.change": OfMission & { text: string; revision: number };
   "plan.launch": OfMission & { revision: number };
+  /** Launch a ticket whose spec and plan are approved (ticket.launch, T-133): its sub-tasks are created and the development starts. Approving the plan (plan.launch above) creates nothing. */
+  "plan.start": OfMission;
   "plan.change": OfMission & { text: string; revision: number };
 
   /** These gestures are handled in Pilot's terminal. The engine returns an explanatory error. */
@@ -644,6 +646,7 @@ export interface Results {
   "pilot.spec": MissionDetail;
   "plan.team": MissionDetail;
   "plan.launch": MissionDetail;
+  "plan.start": MissionDetail;
   "plan.change": MissionDetail;
   "develop.start": MissionDetail;
   "requests.answer": MissionDetail;

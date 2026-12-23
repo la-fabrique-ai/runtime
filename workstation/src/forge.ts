@@ -49,6 +49,7 @@ import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { cmdTicketChain } from "./commands/ticket/chain.ts";
 import { cmdTicketPass } from "./commands/ticket/pass.ts";
 import { cmdTicketMerged } from "./commands/ticket/merged.ts";
+import { cmdTicketLaunch } from "./commands/ticket/launch.ts";
 import { cmdTicketReplace } from "./commands/ticket/replace.ts";
 import { help, usage } from "./ui/help.ts";
 import { cmdGuide } from "./commands/guide/index.ts";
@@ -154,6 +155,10 @@ async function dispatch(
       if (b === "depend" || b === "undepend") {
         if (positionals.length !== 4) throw new UsageError(`forge ticket <id> ${b} <ticket> [--json] [--host <name>]`);
         return cmdTicketDepends(ctx, a, b, positionals[3], { host: laptop.host, json: args.json });
+      }
+      if (b === "launch") {
+        if (positionals.length !== 3) throw new UsageError("forge ticket <id> launch [--json] [--host <name>]");
+        return cmdTicketLaunch(ctx, a, { host: laptop.host, json: args.json });
       }
       if (b === "replace") {
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> replace [--json] [--host <name>]");
