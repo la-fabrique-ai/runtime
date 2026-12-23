@@ -1,6 +1,7 @@
 import type {
   Connector,
 } from "../tickets/connector.ts";
+import { isResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
 import { ciSettingOf } from "./ci-mission.ts";
 import {
   isPrepareFailure,
@@ -218,7 +219,9 @@ export async function launch(
     // pour celles qui suivent : elle les atteint aussi (T-55).
     const gone = new Set((await tickets.listSubtasks({ ticket: c.ticket.id })).filter((x) => x.status === "cancelled").map((x) => x.id));
     const inherited = all.filter((r) => r.subtask !== s.id && gone.has(r.subtask ?? "") && isBriefChange(r) && r.answer !== null && !answeredByForge(r));
-    const answered = [...inherited, ...requests.filter((r) => r.answer !== null)];
+    // T-144 : la réponse à une question qu'une recherche a rendue avec `done` va à toutes les missions suivantes du ticket.
+    const researched = all.filter((r) => r.subtask !== null && r.subtask !== s.id && isResearchQuestion(r) && r.answer !== null);
+    const answered = [...inherited, ...researched, ...requests.filter((r) => r.answer !== null)];
     // Une sous-tâche qui a déjà une demande a été rendue en cours (ask) : sa
     // branche porte le travail d'avant, la mission dev reprend. Un rebase
     // arrêté par une question a été abandonné : il repart de zéro.

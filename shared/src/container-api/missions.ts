@@ -1,6 +1,7 @@
 // Le contrat des missions entre un container et l'hôte (design des sous-projets, §5) : les types que
 // l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
 // est dans host.ts ; le format sur le fil y est décrit.
+import type { ResearchQuestion } from "../ticket/research-questions.ts";
 import type { ConsolidationFrame, ConsolidationResult } from "../ticket/subjects.ts";
 
 // `dev` : développer une sous-tâche (pour un correctif, `subtask` est l'id du
@@ -111,6 +112,8 @@ export type DoneEvent = {
   // T-144, optionnel : la mission est finie sans commit (`done --no-commit`) ; `branch` est celle qu'elle n'a pas portée.
   // Un hôte d'avant ne l'envoie pas : absent, un `done` est une branche à livrer.
   noCommit?: true;
+  // T-144, optionnel : les questions que la mission rend avec `done` (forme vérifiée, `shared/src/ticket/research-questions.ts`).
+  questions?: ResearchQuestion[];
 };
 // Une question pour l'humain (décision 35) : le développeur a rendu son travail
 // en cours ; `recommended` est la réponse qu'il recommanderait, ou null ;

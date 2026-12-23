@@ -3,6 +3,7 @@
 // Il réutilise `awaitsAndSince` et `replacementOf` sans les refaire ; `retained` (`isRetained`, miroir compris) et `held` (`heldForHuman`) sont calculés par l'appelant.
 import { isReady } from "./preparation.ts";
 import { isExecutorName, isIsoDate, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
+import { isResearchQuestion } from "./research-questions.ts";
 import { awaitsAndSince } from "./waiting.ts";
 import type { WaitLine } from "./depends.ts";
 import { replacementOf, type ReplaceSubtask } from "./replacement.ts";
@@ -102,6 +103,8 @@ export function stageAndState(t: StateInput): StageState {
 
   const a = awaitsAndSince(t.status, t.held, t.prep, t.requests, t.revisions, t.comments);
   const you = (code: Reason, since: string | null = null): StageState => ({ stage, state: "you", reason: { code }, since });
+  // Une question qu'une recherche a rendue avec `done` (T-144) est une question, pas la demande d'un développeur en cours.
+  if (!t.held && a.awaits === "answer" && t.requests.some((r) => r.answer === null && r.subtask !== null && isResearchQuestion(r))) return you("question", a.waitingSince);
   if (a.awaits !== null) return you(t.held ? "held" : a.awaits, a.waitingSince);
   if (t.refusedFixes > 0) return you("refused-review");
   if (t.problems.some((p) => HUMAN_PROBLEMS.has(p.code))) return you("problem");

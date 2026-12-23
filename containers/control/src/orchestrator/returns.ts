@@ -79,6 +79,7 @@ import {
   wasReviewed,
   type Outcome,
 } from "../../../../shared/src/ticket/verdicts.ts";
+import { researchRequestText, RESEARCH_CONTEXT } from "../../../../shared/src/ticket/research-questions.ts";
 import {
   noCommitReasonOf,
   noCommitsOf,
@@ -187,7 +188,7 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
   if (ev.noCommit === true && ev.mission === "dev") {
     const reason = noCommitReasonOf(ev.report) ?? "The agent gave no reason.";
     return onNoObject(tickets, host, { id: ev.id, kind: "no-object", executor: ev.executor, ticket: ev.ticket, subtask: ev.subtask, text: reason, mission: ev.mission },
-      report, refusals ?? new Map(), why ?? new Map(), { report: ev.report });
+      report, refusals ?? new Map(), why ?? new Map(), { report: ev.report, done: ev });
   }
   // Le ticket annulé (ticket.cancel) : l'évènement est consommé, sans effet.
   if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
@@ -203,6 +204,7 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
   if (s.status !== "in-dev" && !(s.status === "ready" && holds)) {
     return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
   }
+  await openResearchQuestions(tickets, ev, s.id);
   // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
@@ -301,7 +303,7 @@ const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id &&
 export async function onNoObject(
   tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
   // T-144 : le `done --no-commit` d'un développement passe ici avec son compte rendu ; seul le passage fermé change de marque.
-  noCommit: { report: string | null } | null = null,
+  noCommit: { report: string | null; done: DoneEvent } | null = null,
 ): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   // Consommé, mais dit (T-109) : un `ok` donné à l'agent ne se perd plus sans trace ; l'exécuteur d'un ticket annulé est libéré par la règle des sous-tâches annulées.
@@ -348,6 +350,7 @@ export async function onNoObject(
     if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
     return;
   }
+  if (noCommit !== null) await openResearchQuestions(tickets, noCommit.done, s.id);
   if (noCommit?.report != null) {
     // Le compte rendu entier reste dans le ticket, comme celui d'un `done`.
     const { comments } = await tickets.listComments({ ticket: ev.ticket });
@@ -558,7 +561,7 @@ export async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, rep
 }
 
 // La demande d'un ask, sur `subtask`, sauf si elle est déjà ouverte (relu).
-async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended" | "type">, subtask: string, own = false): Promise<void> {
+async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended" | "type">, subtask: string, own = false, context: string | null = null): Promise<void> {
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
@@ -566,9 +569,18 @@ async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text"
   // `own` : le texte est celui de forge (sa question sans objet), jamais celui d'un agent.
   const asked = !own && (ev.text.startsWith("[forge brief]") || ev.text.startsWith(NO_OBJECT_MARK)) ? `Question: ${ev.text}` : ev.text;
   const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
-  const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
+  // Une question de recherche déjà posée, répondue ou non, n'est jamais rouverte (un évènement relu après la réponse).
+  const open = await tickets.listRequests({ ticket: ev.ticket, ...(context === null ? { open: true } : {}) });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {
-    await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(rec !== null && !multi ? { recommended: rec } : {}), ...(ev.type === undefined ? {} : { type: ev.type }) });
+    await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(context === null ? {} : { context }), ...(rec !== null && !multi ? { recommended: rec } : {}), ...(ev.type === undefined ? {} : { type: ev.type }) });
+  }
+}
+
+// T-144 : les questions qu'une recherche rend avec `done`, ouvertes sur sa sous-tâche avec le contexte que seul l'orchestrateur
+// écrit. Elles le sont avant que la sous-tâche soit close : le ticket ne passe jamais en QA entre les deux.
+async function openResearchQuestions(tickets: Connector, ev: DoneEvent, subtask: string): Promise<void> {
+  for (const q of ev.questions ?? []) {
+    await openOnce(tickets, { ticket: ev.ticket, text: researchRequestText(q), recommended: q.recommended, type: q.type }, subtask, false, RESEARCH_CONTEXT);
   }
 }
 

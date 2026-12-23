@@ -4,6 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join } from "node:path";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { apiDataDir } from "../services/config/paths.ts";
+import type { ResearchQuestion } from "../../../shared/src/ticket/research-questions.ts";
 import type { ConsolidationResult } from "../../../shared/src/ticket/subjects.ts";
 import type { HeldMission, QaReport, StopLoss } from "../../../shared/src/container-api/missions.ts";
 import type { MissionVerb } from "./missions.ts";
@@ -44,6 +45,8 @@ export type Entry = {
   consolidation?: ConsolidationResult;
   // `done --no-commit` (T-144) : la sous-tâche est finie sans commit, sans branche à livrer.
   noCommit?: true;
+  // Les questions vérifiées d'un `done` de recherche (T-144).
+  questions?: ResearchQuestion[];
 };
 
 export type NewEntry = Omit<Entry, "id" | "time">;
