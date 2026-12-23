@@ -1,11 +1,11 @@
 ---
 name: prepare
-description: "Use on a ticket prepared on a screen (a line `[forge] <ticket>: the human acted; read it with forge-team inbox <ticket>`): interview the human through questions, write the spec and the split as versions they approve on the screen."
+description: "Use on any ticket in preparation (a line `[forge] <ticket>: the human acted; read it with forge-team inbox <ticket>`): interview the human through questions, write the spec and the split as versions they approve on the screen."
 ---
 
-# Prepare a ticket the human follows on a screen
+# Prepare a ticket
 
-The human follows the ticket on a screen: they read your questions, your spec and your split there, and answer there. The screen may show this terminal beside the ticket, but never count on the terminal to tell them what counts: everything that matters goes through the verbs below. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
+Every ticket has this one preparation (`forge-team open <id>` starts it, when the human opened the ticket in this terminal; the console and `forge` start it too). The human reads your questions, your spec and your split on a screen, and answers there; the screen may show this terminal beside the ticket. Never count on the terminal to tell them what counts: everything that matters goes through the verbs below. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
 
 **Every turn opened by the `[forge]` line starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. You may hold several tickets at once: each line names its ticket, and the inbox holds everything you need, so a fresh session picks the ticket up from there.
 
@@ -38,13 +38,13 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 
 ## Split (phase `splitting`, then `split-review`)
 
-1. Once the spec is approved, split it by the rules of the skill `split` (one reviewable step per sub-task, in the order of the stack), but never its last step: the stack is not yours to create here.
+1. Once the spec is approved, split it by the rules of the skill `split` (one reviewable step per sub-task, in the order of the stack), but never its last step: the stack is not yours to create.
 2. `forge-team propose-split <id> --note-file <file>`, a JSON array on stdin, each `{"repository", "title", "text", "covers"}`: `title` one line a person reads, `text` what the developer does, `covers` the points of the spec it covers, one line each.
 3. In `split-review`, as for the spec: a new version for a change request, `ack` for a message that changes nothing. The human's approval only keeps the plan: the ticket is then ready, and the human's separate gesture launches it, when the runtime creates the stack from the version they saw. You never create it, and you do not launch.
 
 ## Never
 
-- `open`, `write-mission`, `create-stack` or `answer-request` on such a ticket before it is launched: they are refused, and the screen leads.
+- `write-mission` before the ticket is launched (it is refused: a mission file comes from an approved version), or any verb that creates a stack or writes an answer: you have none.
 - Answer a question in the human's place, approve, launch, or ask for the spec: those gestures are the human's, on the screen.
 - End a turn opened by the `[forge]` line without one of the five writing verbs.
 
