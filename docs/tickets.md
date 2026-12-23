@@ -183,7 +183,7 @@ when nothing else does; a `done` or cancelled ticket gives nothing). Its own pri
 rewritten, in the ticket or in the connector: the calculation is made again at each turn, and once
 the wait is lifted (the ticket waited for is merged, or `undepend`) the ticket is back to its own
 priority. `forge tickets`, `forge ticket` and the console show it when it differs, with the ticket
-that gives it (`(P2 for T-70)` after the own priority, blank for a ticket without one, of a ticket that T-70 waits for), and
+that gives it (`(high for T-70)` after the own priority word, blank for a ticket without one, of a ticket that T-70 waits for), and
 `forge tickets` lists the tickets in the order of the hand-out (the effective priority, then the number; the full order of the hand-out, with its ranks, is in [The order of the queue](queue-order.md)). The console shows the effective priority on the ticket's page and keeps its own list order (sprint and rank). The workstation computes it from
 `priority` and `dependsOn` with the same function as the orchestrator: no field was added to the
 protocol, so nothing changes for an older host. A reading limited to some statuses

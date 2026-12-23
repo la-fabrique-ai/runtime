@@ -7,6 +7,7 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { dependsNote, guarded, pendingNote, readRevision, readTicketWhole, readTickets, stageNote, stuckLines, waitsFor, type ReadingOptions, type TicketLine, type TicketWhole } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
+import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
@@ -60,7 +61,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     waiting: reply.requests.filter((r) => r.answer === null).length, subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
   };
   const w = waitsFor(line);
-  ctx.out(`${t.id} [${t.status}] P${t.priority}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
+  ctx.out(`${t.id} [${t.status}] priority ${priorityWord(t.priority)}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   const where = stageNote(reply);
   if (where !== null) ctx.out(where);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);

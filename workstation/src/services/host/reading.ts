@@ -80,7 +80,8 @@ export type RevisionReply = {
 };
 // `code`: what the human must do (#240, lot 3), from an open list (docs/reading.md); absent from an older host.
 export type Stuck = { code?: string; text: string; retryAt: string | null };
-export type TicketsReply = { tickets: TicketLine[]; problems: string[] };
+// `awaitingReview` (T-134): how many of the tickets wait for the human's review; absent from an older host.
+export type TicketsReply = { tickets: TicketLine[]; awaitingReview?: number; problems: string[] };
 export type TicketWhole = {
   // `updatedAt`: absent from an older host.
   ticket: {
@@ -257,7 +258,7 @@ const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
 
 export async function readTickets(ctx: Context, host: LaptopHost, statuses: string[]): Promise<{ raw: string; reply: TicketsReply }> {
   const { raw, value } = await ask(ctx, host, "tickets.list", statuses.length ? { statuses: statuses as Params<"tickets.list">["statuses"] } : {});
-  if (!list(value.tickets, ticketLine) || !list(value.problems, str)) throw unlike(host, "a list of tickets");
+  if (!list(value.tickets, ticketLine) || !list(value.problems, str) || (value.awaitingReview !== undefined && !int(value.awaitingReview))) throw unlike(host, "a list of tickets");
   return { raw, reply: value as unknown as TicketsReply };
 }
 

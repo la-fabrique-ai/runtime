@@ -38,6 +38,13 @@ Work is sorted by rank first, whatever its priority:
 - The effective priority is only read, never written; the Pilot's `priority`
   verb and `forge ticket <id> priority` change the number, and the new order
   counts at the next hand-out.
+- The priorities have words: 1 `urgent`, 2 `high`, 3 `normal`, 4 `low`, 0 `none` (the console says
+  `urgente`, `haute`, `normale`, `basse`). `forge ticket <id> priority` takes a word or a number and
+  sends the number; the readings show the word; the data and the protocol keep the number.
+- The readings of the tickets say how many tickets await your review (`awaitingReview`, see
+  [Reading](reading.md)). There is no limit on the work under way: this number is what sets the
+  pace, and, without the chain option, a ticket that starts from another one waits for that review to
+  be delivered.
 - The order is one function (`queueOrder`, `containers/control/src/orchestrator/rule.ts`);
   the lists of candidates (replacements, QA, re-checks, sub-tasks) no longer sort
   on their own.

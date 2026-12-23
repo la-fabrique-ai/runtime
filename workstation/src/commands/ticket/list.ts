@@ -6,6 +6,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, readTickets, stageNote, stuckLines, waitsFor, Unreachable, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { effectiveNote, handOutOrder, shownEffective } from "../../../../shared/src/ticket/effective-priority.ts";
+import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
 import { requireTerminal, watch } from "../../services/host/watch.ts";
 
@@ -15,7 +16,7 @@ const p = (s: string) => printableText(s);
 export type TicketsOptions = ReadingOptions & { watch?: boolean; stop?: AbortSignal; tty?: boolean };
 
 // The readable form: one string per line, and the tickets that wait for the human.
-function render(reply: { tickets: TicketLine[]; problems: string[] }): { lines: string[]; waiting: string[] } {
+function render(reply: { tickets: TicketLine[]; awaitingReview?: number; problems: string[] }): { lines: string[]; waiting: string[] } {
   const lines: string[] = [];
   if (reply.tickets.length === 0) lines.push("no ticket under way");
   // In the order the hand-out takes them: the effective priority (T-79: a ticket waited for takes the priority of
@@ -30,12 +31,14 @@ function render(reply: { tickets: TicketLine[]; problems: string[] }): { lines: 
     const where = stageNote(t);
     const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
     const eff = effective.get(t.id);
-    lines.push(`${t.id}  ${t.priority === 0 ? "  " : `P${t.priority}`}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${where === null ? "" : `  [${where}]`}`);
+    lines.push(`${t.id}  ${priorityWord(t.priority).replace(/^none$/, "").padEnd(6)}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${where === null ? "" : `  [${where}]`}`);
     lines.push(...stuckLines(t.problems));
   }
   const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));
   const waiting = reply.tickets.filter((t) => waitsFor(t) !== null);
   if (waiting.length > 0) lines.push(`${waiting.length} ${waiting.length === 1 ? "ticket waits" : "tickets wait"} for you.`);
+  // T-134: the number that sets the pace, as the host counts it; an older host says nothing, and nothing is guessed.
+  if (reply.awaitingReview !== undefined) lines.push(`${reply.awaitingReview} ${reply.awaitingReview === 1 ? "ticket awaits" : "tickets await"} your review.`);
   for (const pr of reply.problems) if (!shown.has(pr)) lines.push(`problem: ${p(pr)}`);
   return { lines, waiting: waiting.map((t) => t.id) };
 }

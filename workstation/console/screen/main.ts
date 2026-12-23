@@ -1052,6 +1052,9 @@ export function subtasksDone(counts: SubtaskCounts | undefined): string {
 }
 
 /** The order of the Inbox: what stops a ticket first, then what stops an agent, then what closes a ticket. */
+/** The words of the priorities (T-134), 1 to 4; the numbers stay underneath, in the data and the protocol. 0 is "none". */
+const PRIORITY_WORDS = ["aucune", "urgente", "haute", "normale", "basse"];
+const priorityWord = (priority: number): string => PRIORITY_WORDS[priority] ?? String(priority);
 const WAITS_ORDER = ["held", "answer", "question", "spec-request", "spec-approval", "split-approval", "review", "merge"];
 
 /**
@@ -11111,9 +11114,9 @@ export default class Console extends View {
     const busy = this.prioritizing !== null && this.prioritizing.key === key;
     const chip = (value: number) => {
       const on = issue.priority === value;
-      const el = h_flex().id(`ticket-priority-${value}`).flex_none().h(36).w(36).items_center().justify_center().rounded(9).border_1()
+      const el = h_flex().id(`ticket-priority-${value}`).flex_none().h(36).px(10).min_w(36).items_center().justify_center().rounded(9).border_1()
         .border_color(on ? "#3B6EA8" : "#262A33").bg(on ? "#243A55" : "#20242D").text_size(13.5).font_semibold()
-        .text_color(on ? "#9CC4F2" : "#C0C6CF").child(value === 0 ? "–" : `P${value}`);
+        .text_color(on ? "#9CC4F2" : "#C0C6CF").child(value === 0 ? "–" : priorityWord(value));
       return busy ? el.opacity(0.6) : el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => this.setPriority(key, host, value, cx));
     };
     return h_flex().flex_none().items_center().gap(6)
@@ -11121,7 +11124,7 @@ export default class Console extends View {
       .child(div().text_size(13).text_color("#9AA2AD").child("Priorité"))
       .children([0, 1, 2, 3, 4].map(chip))
       // T-79 : la distribution la traite avec la priorité d'un ticket qui l'attend ; la sienne ne change pas.
-      .when(issue.effectivePriority !== undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(`distribuée en P${issue.effectivePriority!.priority} pour ${issue.effectivePriority!.for}`)));
+      .when(issue.effectivePriority !== undefined, (el) => el.child(div().text_size(13).text_color("#9AA2AD").child(`distribuée en ${priorityWord(issue.effectivePriority!.priority)} pour ${issue.effectivePriority!.for}`)));
   }
 
   /** ticket.priority, then the ticket read again, whatever the answer. */
