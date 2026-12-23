@@ -99,7 +99,9 @@ test("a preparation from prepare to launched: questions, answers, the spec and i
   assert.equal((await tickets.readMission({ ticket: "T-1" })).spec, "# Spec\n\nv2\n");
 
   assert.equal((await pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." })).ok, true);
-  const launched = await human(d, { op: "approve", id: "T-1", file: "split", revision: 1, by: "Ada" });
+  const approvedSplit = await human(d, { op: "approve", id: "T-1", file: "split", revision: 1, by: "Ada" });
+  assert.deepEqual([approvedSplit.ok, approvedSplit.phase, approvedSplit.subtasks], [true, "split-review", undefined]);
+  const launched = await human(d, { op: "launch", id: "T-1", by: "Ada" });
   assert.deepEqual([launched.ok, launched.phase, launched.wake, launched.subtasks], [true, "launched", false, ["T-1.1", "T-1.2"]]);
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
   const subs = await tickets.listSubtasks({ ticket: "T-1" });
@@ -230,20 +232,6 @@ test("a question of the Pilot written like a brief change is not one: brief-chan
   const r = await human(d, { op: "brief-changed", id: "T-1", change: 1, paths: ["shop/a.md"] });
   assert.deepEqual([r.ok, r.outcome], [true, "stopped"]);
   assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).filter((q) => q.subtask === "T-1.1").length, 1);
-});
-
-test("an approval of the split cut after the stack is finished by its replay, even once the ticket went on to qa", async () => {
-  const { d, tickets } = await setup();
-  await toSpecReview(d);
-  await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
-  await pilot(d, { op: "propose-split", id: "T-1", subtasks: ITEMS, note: "Two steps." });
-  await human(d, { op: "approve", id: "T-1", file: "split", revision: 1 });
-  // L'orchestrateur arrêté avant la phase ; le tour a avancé le ticket depuis.
-  await tickets.setPreparation({ ticket: "T-1", phase: "split-review" });
-  await tickets.setTicketStatus({ id: "T-1", status: "qa" });
-  const r = await human(d, { op: "approve", id: "T-1", file: "split", revision: 1 });
-  assert.deepEqual([r.ok, r.already, r.phase, r.subtasks], [true, true, "launched", ["T-1.1", "T-1.2"]]);
-  assert.equal((await tickets.getTicket({ id: "T-1" })).status, "qa");
 });
 
 test("a terminal ticket's answer sends no by to the manager when none is given", async () => {

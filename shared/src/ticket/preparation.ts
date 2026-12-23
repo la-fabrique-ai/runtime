@@ -88,7 +88,16 @@ export function splitText(items: SplitItem[]): string {
 // Ce qu'un ticket préparé attend de l'humain (lot 4, §7), et depuis quand :
 // une question sans réponse ; la demande de la spec, l'entretien fini et tout
 // répondu ; l'approbation de la version en revue. null : rien de la préparation.
-export type PreparationAwaits = "question" | "spec-request" | "spec-approval" | "split-approval";
+// `launch` : la spec et le plan en cours sont approuvés, la préparation attend le geste qui lance (T-133).
+export type PreparationAwaits = "question" | "spec-request" | "spec-approval" | "split-approval" | "launch";
+
+// « Prêt » : le plan est en relecture, et la spec comme le plan en cours (leur dernière version) sont approuvés. La phase
+// ne dit pas plus : `launched` vient du geste qui lance, jamais d'une approbation. Une demande de changement ramène la
+// phase en arrière : le ticket n'est plus prêt, même si la dernière version gardait son approbation.
+export function isReady(prep: Preparation | null, revisions: Revision[]): boolean {
+  return prep !== null && prep.phase === "split-review" &&
+    lastRevision(revisions, "spec")?.approvedAt != null && lastRevision(revisions, "split")?.approvedAt != null;
+}
 export function preparationAwaits(prep: Preparation, questions: Request[], revisions: Revision[]): { awaits: PreparationAwaits; since: string | null } | null {
   if (prep.phase === "interview") {
     const open = questions.filter((q) => q.answer === null);
@@ -97,7 +106,11 @@ export function preparationAwaits(prep: Preparation, questions: Request[], revis
     return null;
   }
   if (prep.phase === "spec-review") return { awaits: "spec-approval", since: lastRevision(revisions, "spec")?.at ?? null };
-  if (prep.phase === "split-review") return { awaits: "split-approval", since: lastRevision(revisions, "split")?.at ?? null };
+  if (prep.phase === "split-review") {
+    const split = lastRevision(revisions, "split");
+    if (isReady(prep, revisions)) return { awaits: "launch", since: split?.approvedAt ?? null };
+    return { awaits: "split-approval", since: split?.at ?? null };
+  }
   return null;
 }
 

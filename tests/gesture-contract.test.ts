@@ -19,7 +19,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
-  "request-change": "ticket.request-change", approve: "ticket.approve", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
+  "request-change": "ticket.request-change", approve: "ticket.approve", launch: "ticket.launch", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
   retry: "ticket.retry", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
@@ -78,6 +78,7 @@ test("every gesture's real answer from the channel, through the host's code, pas
   await play("approve", { id: "T-1", file: "spec", revision: 2 });
   await pilot({ op: "propose-split", id: "T-1", subtasks: ITEMS, note: "One step." });
   await play("approve", { id: "T-1", file: "split", revision: 1 });
+  await play("launch", { id: "T-1" });
   await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change.", confirm: true });
   await play("cancel", { id: "T-2" });
   // T-56: a ticket in review goes back to the QA path on the human's request.

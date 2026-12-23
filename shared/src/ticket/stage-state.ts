@@ -1,13 +1,13 @@
 // L'étape et l'état d'un ticket (T-131) : où il en est, et qui doit agir. Un seul calcul, que la liste du
 // canal et le ticket entier de l'hôte appellent avec ce que le ticket porte déjà ; rien n'est enregistré.
 // Il réutilise `awaitsAndSince` et `replacementOf` sans les refaire ; `retained` (`isRetained`, miroir compris) et `held` (`heldForHuman`) sont calculés par l'appelant.
+import { isReady } from "./preparation.ts";
 import { isExecutorName, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
 import { awaitsAndSince } from "./waiting.ts";
 import type { WaitLine } from "./depends.ts";
 import { replacementOf, type ReplaceSubtask } from "./replacement.ts";
 
-// Les étapes, dans l'ordre du parcours. `ready` (prêt) est dans le vocabulaire pour que le contrat se dise une
-// fois ; `stageOfTicket` ne le rend pas encore (lancer n'est pas encore un geste à part).
+// Les étapes, dans l'ordre du parcours. `ready` (prêt) : la spec et le plan sont approuvés, rien n'est encore lancé (T-133).
 export const STAGES = ["request", "need", "spec", "plan", "ready", "development", "qa", "review", "pull-request", "done", "cancelled"] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -18,7 +18,7 @@ export type State = (typeof STATES)[number];
 
 // Les raisons : une liste fermée, jamais un texte d'agent. Celles qui portent un identifiant le disent.
 export const REASONS = [
-  "question", "spec-request", "spec-approval", "split-approval", "answer", "review", "merge", "held", "refused-review", "problem", // you
+  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", // you
   "by-program", "by-agent", // replacement
   "ticket", "mirror", "executor-free", "executor-paused", // waiting
 ] as const;
@@ -38,12 +38,15 @@ export const HUMAN_PROBLEMS: ReadonlySet<string> = new Set([
 export type StageInput = {
   status: string;
   prep: Preparation | null;
+  // Les versions du ticket : sans elles, « prêt » ne se lit pas et le plan en relecture reste « plan ».
+  revisions?: Revision[];
 };
 
-export function stageOfTicket({ status, prep }: StageInput): Stage | null {
+export function stageOfTicket({ status, prep, revisions }: StageInput): Stage | null {
   if ((status === "todo" || status === "spec") && prep !== null && prep.phase !== "launched") {
     if (prep.phase === "interview") return "need";
     if (prep.phase === "spec-writing" || prep.phase === "spec-review") return "spec";
+    if (isReady(prep, revisions ?? [])) return "ready";
     return "plan";
   }
   switch (status) {
