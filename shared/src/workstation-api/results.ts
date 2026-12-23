@@ -213,6 +213,9 @@ export type StatusTicketLine = {
   parked?: { by: string; at: string } | null;
   // Le changement ouvert (T-146) : qui l'a demandé, quand, le fichier et la version ; null sans changement ; absent d'un contrôle d'avant (capacité `ticket.change`).
   changing?: { by: string; at: string; file: "spec" | "split" | "brief"; revision: number } | null;
+  // Le ticket annulé qu'il reprend (T-146) : l'ancien et la branche d'où il part (null : la base du dépôt) ; null sans lien ; `resumedBy` : les tickets qui
+  // reprennent celui-ci. Absents d'un contrôle d'avant (capacité `ticket.resume-cancelled`).
+  resumes?: { ticket: string; branch: string | null } | null; resumedBy?: string[];
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.

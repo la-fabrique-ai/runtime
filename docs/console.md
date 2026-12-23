@@ -410,6 +410,8 @@ do); this is the human's way to ask for the replacement anyway, and Pilot has no
 rank until it ends, and `interrupted` names the mission that was stopped for it. A host that does not announce the
 capability carries no `pass`, and the console shows nothing.
 
+**Change after the launch, and resume a cancelled ticket.** The console has no screen for these gestures yet: they are `forge call ticket.request-change`, `ticket.withdraw-change`, `ticket.decide-brief`, `ticket.approve` after the launch ([change the spec or the plan after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)) and `forge call ticket.resume-cancelled` ([resume a cancelled ticket](tickets.md#resume-a-cancelled-ticket)). When `ticket.read` or the list carries `changing` (`file` `spec`, `split` or `brief`) the ticket's state is `you` with the reason `change`; when it carries `resumes` (`{ticket, branch}`) it resumes that cancelled ticket, and `resumedBy` on the old one lists those that resume it. The `actions` of the host offer the gestures the ticket accepts; a host without the capabilities `ticket.change`, `ticket.plan-fates`, `ticket.brief-change` or `ticket.resume-cancelled` carries none of these fields.
+
 **Pause a ticket.** **Mettre en pause**, in the header of an open ticket at any step (preparation, development, QA,
 review), only when the host offers `ticket.pause` in `actions` (the capability `ticket.pause`, with the verbs in
 `hello.verbs`; an older host offers nothing and the console shows no button). A first press asks (`Mettre T-7 en pause ?

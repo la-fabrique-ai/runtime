@@ -100,6 +100,9 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
   "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Reprendre un ticket annulé (T-146, capacité `ticket.resume-cancelled`) : un nouveau ticket relié, parti des branches de l'ancien, dont la spec
+  // et le plan sont à approuver. `id` est le ticket annulé ; `gesture` rend le geste rejouable (le même geste ne crée pas deux tickets).
+  "ticket.resume-cancelled": write(30_000, z.strictObject({ id: ticketId, gesture }), r.gestureResult, GESTURE),
   // La décision de l'humain sur un brief changé (T-146, capacité `ticket.brief-change`) : `continue` (le changement est sans effet, les
   // transitions reprennent), `change` (une nouvelle version de la spec ou du plan : `file`, `revision`, `text` et `gesture`, comme
   // `ticket.request-change`) ou `cancel` (le ticket est annulé).

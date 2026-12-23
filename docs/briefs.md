@@ -167,7 +167,7 @@ they go too. The host refuses the set kept in step with Le Studio
 (`project.briefs.studio`), and a set that a ticket under way (neither `done`
 nor `cancelled`) comes from, naming the tickets: their missions hold a copy of
 its files. When the tickets cannot be read (the control container stopped), it
-refuses too. A finished or cancelled ticket keeps its links, to files then
+refuses too. A ticket that [resumes a cancelled one](tickets.md#resume-a-cancelled-ticket) carries the same briefs (the same links). A finished or cancelled ticket keeps its links, to files then
 absent (`forge ticket` shows them missing); the folders of past changes stay.
 Your folder and forge's record of what you pushed are the only things on your
 machine: the folder stays, the record goes, so a later push of that name

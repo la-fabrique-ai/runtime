@@ -127,6 +127,10 @@ export interface Connector {
   // retiré (`null`). Un adaptateur qui ne la connaît pas ne donne pas `changing` : aucun ticket n'y a de changement ouvert, et
   // la demande de changement après le départ y est refusée (jamais ignorée en silence).
   setTicketChanging?(a: { id: string; changing: ChangeStamp | null }): Promise<Ticket>;
+  // Facultative (T-146) : le ticket annulé que `id` reprend, posé (le numéro de l'ancien) ou retiré (`null`). Un adaptateur qui ne la
+  // connaît pas ne donne pas `resumes` : aucun ticket n'y en reprend un, et reprendre un ticket annulé y est refusé avant de créer quoi que
+  // ce soit (jamais ignoré en silence).
+  setTicketResumes?(a: { id: string; resumes: string | null }): Promise<Ticket>;
   // Facultative (T-133) : les options cochées d'un ticket (approuver la spec, approuver le plan, lancer), la liste
   // complète qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne pas `options` : aucune option n'y
   // est cochée, forge fait comme avant (rien ne s'approuve ni ne se lance seul), et cocher une option y est refusé.

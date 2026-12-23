@@ -25,6 +25,7 @@ const LABELS: Record<string, string> = {
   "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
+  "ticket.resume-cancelled": "Resume the cancelled ticket as a new ticket, from its branches",
   "ticket.decide-brief": "The brief changed and it changes nothing: the ticket's transitions go on",
   "ticket.withdraw-change": "Withdraw the change you asked: the ticket's transitions go on",
   "ticket.cancel": "Cancel the ticket",
