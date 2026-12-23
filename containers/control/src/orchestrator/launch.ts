@@ -44,6 +44,7 @@ import {
   noteResult,
 } from "./exams.ts";
 import {
+  cancelledOrTargetCancelled,
   codeOf,
   describe,
   Failed,
@@ -52,7 +53,6 @@ import {
   message,
   noteClearedLocks,
   openRunOf,
-  cancelledOrTargetCancelled,
   type Picture,
   refusalCode,
   releaseRun,
