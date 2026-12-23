@@ -90,6 +90,16 @@ export class FakeHost implements HostApi {
     e.session = "idle";
     if (this.slowRelease) throw new HostTimeout("hôte, release : délai de 30000 ms dépassé");
   }
+  // L'arrêt d'une mission (T-132) : l'hôte marque l'exécuteur, qui garde sa mission le temps du délai (`paused`, comme
+  // l'hôte le dit) ; `stopped()` en est la fin. Redemandé : un seul arrêt.
+  failStop = false;
+  async stop(to: string, reason?: "cancelled" | "paused" | "changes" | "priority"): Promise<{ released: boolean }> {
+    this.calls.push(`stop ${to}${reason === undefined ? "" : ` ${reason}`}`);
+    if (this.failStop) throw new HostError("hôte, stop : refusé");
+    const e = this.executors.find((x) => x.name === to)!;
+    if (e.mission) e.session = "paused";
+    return { released: false };
+  }
   async events(after: number): Promise<{ events: HostEvent[]; last: number }> {
     this.calls.push(`events ${after}`);
     if (this.failEvents) throw new HostError("hôte, events : connexion refusée");

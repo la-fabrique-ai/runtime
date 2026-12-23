@@ -451,7 +451,7 @@ once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-pr
 You can cancel a sub-task of a ticket in development, under way or not, with a reason,
 from the ticket's menu in `forge` or from its page in the console, after a yes
 (the sub-tasks stacked on it are named first). The reason is written on the ticket,
-its executor is released, and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
+its executor's mission is stopped (see [a stopped mission](#a-stopped-mission): 60 seconds to commit, nothing is pulled at once), and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
 `cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
 stopped by a changed brief.
 
@@ -1026,6 +1026,10 @@ When forge stops a mission (see "Stopping a mission" in [executors.md](executors
 When forge stops a mission, the agent may give an **interim report** (`forge-team interim --report-file`) within the 60 seconds; if it gives none, the host writes a minimal fixed one (the mission was interrupted, the work-in-progress commit if there was one, no report from the agent). Either way it becomes a comment on the sub-task whose first line is `[forge interim] <sub-task>`, with the agent's text quoted as data. It is kept like a mission report (bounded, never read as a gesture), but it is not the final report: it does not enter the review report, and a final report written after it replaces it for the next mission. The run ends `released`; no new outcome exists.
 
 What becomes of the sub-task is decided by whoever stops the mission, not by the operation: a cancelled sub-task stays cancelled (the cancellation is recorded at once), and a sub-task still `in-dev` becomes `ready` again. Its next mission starts from its branch (work-in-progress commit included) and receives the interim report in an "Earlier mission, stopped by forge" section of its instruction, cut at 8 KiB. A QA or recheck mission that is stopped has nothing to resume: it starts over whole.
+
+### What a cancelled ticket keeps
+
+Cancelling a ticket (**Cancel**, after a yes) or a sub-task is recorded at once, as before; the missions under way are then **stopped**, not pulled: each executor gets its 60 seconds, the host commits what is left in the clone (the work-in-progress commit above) and copies the branch to the team mirror, then frees the executor. A cancelled ticket therefore keeps everything that was done, uncommitted changes of a dirty clone included, on its branches in the team mirror; its pull requests and brief links stay too. A "no" at the yes does nothing: nothing is recorded and nothing is stopped. If the host does not answer when you cancel, the cancellation stands and the next turn of forge stops the missions; a host older than the stop operation still releases the mission at once, as before. The interim report of each stopped mission is a `[forge interim]` comment on its sub-task, which stays cancelled.
 
 ## Rules for getting work back
 

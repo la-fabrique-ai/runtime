@@ -13,7 +13,7 @@ import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts"
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
 
 // L'hôte qui dit `main` présente, après un tour : deux envois croisés s'y rejoignent.
-const present = { base: async () => { await new Promise((r) => setTimeout(r, 5)); return { base: "main", present: true }; } } as unknown as HostApi;
+const present = { status: async () => [], base: async () => { await new Promise((r) => setTimeout(r, 5)); return { base: "main", present: true }; } } as unknown as HostApi;
 const empty = { base: async () => ({ base: null, present: false }) } as unknown as HostApi;
 
 function setup(host: HostApi = present) {

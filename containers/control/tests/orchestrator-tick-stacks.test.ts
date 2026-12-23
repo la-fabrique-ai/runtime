@@ -547,6 +547,9 @@ for (const verdict of ["ok", "held"] as const) {
     await pause();
     await c.tickets.setSubtaskStatus({ id: "T-2.1", status: "done" });
     await c.tickets.setTicketStatus({ id: "T-2", status: "qa" });
+    // L'exécuteur qui tenait T-1 (annulé) est en arrêt : il ne reprend du service qu'une fois l'arrêt fini.
+    await turn(c);
+    c.host.stopped("a", "This mission was interrupted by forge.", false, "cancelled");
     const next = await turn(c);
     assert.equal((await c.tickets.getTicket({ id: "T-2" })).status, "qa");
     assert.equal(next.qa.filter((x) => x.verdict === "started").length, 1);

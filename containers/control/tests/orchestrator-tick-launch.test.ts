@@ -233,7 +233,7 @@ test("once the brief-change request is answered, the next live sub-task is hande
 });
 
 // Plan c des briefs, tâche 5 : un ticket annulé libère son exécuteur ; son évènement ne fait rien.
-test("a cancelled ticket: the next turn releases the executor that held its sub-task, hands it nothing; its done read afterwards changes nothing", async () => {
+test("a cancelled ticket: the next turn stops the mission of the executor that held its sub-task, hands it nothing; its done read afterwards changes nothing", async () => {
   const { tickets } = await setup();
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
   const host = new FakeHost(["a"]);
@@ -243,7 +243,8 @@ test("a cancelled ticket: the next turn releases the executor that held its sub-
   await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
   host.finish("a", { report: "a report" });
   await turn({ tickets, host, cursor });
-  assert.ok(host.calls.includes("release a"), host.calls.join("\n"));
+  assert.ok(host.calls.includes("stop a cancelled"), host.calls.join("\n"));
+  assert.ok(!host.calls.includes("release a"));
   assert.equal(host.assigned.length, 1, "nothing more handed out");
   assert.equal(await status(tickets, "T-2.1"), "in-dev", "the done of a cancelled ticket changes nothing");
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 0);
