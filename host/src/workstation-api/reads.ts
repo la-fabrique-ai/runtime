@@ -341,6 +341,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     startsFrom: reply.startsFrom ?? null,
     // « Enchaîner » (T-134) : qui a posé l'option et quand, ou null ; absent d'un contrôle d'avant.
     chain: tk.chain ?? null,
+    // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission interrompue pour lui, ou null ; absent d'un contrôle d'avant.
+    pass: tk.pass ?? null,
     base, baseBranch, repository,
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, ...(b.version === undefined ? {} : { version: b.version }), present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,

@@ -112,6 +112,10 @@ Work
   ticket <id> chain on|off [--host <name>]
                                     Let a ticket start from the work of the one it waits for as soon as that
                                     one passes its QA, not once it is delivered; says its price, asks first
+  ticket <id> pass on|off [--host <name>]
+                                    Pass a ticket now: it goes before every rank of the queue until it ends; if
+                                    no executor is free it stops the worst placed mission of an unmarked ticket
+                                    (commits kept); says which first, asks first
   ticket <id> merged [--host <name>]
                                     Say a ticket is merged, in any state: the host checks each branch is in its
                                     base, says what it undoes, and asks before it does

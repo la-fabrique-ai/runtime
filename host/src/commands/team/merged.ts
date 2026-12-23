@@ -19,6 +19,18 @@ export async function chainTicketCommand(ctx: Context, a: string | undefined, se
   return r.code;
 }
 
+// forge team pass-ticket <ticket> on|off [confirm] (hôte, T-134) : « faire passer maintenant », au canal réservé de l'humain. Sans
+// `confirm`, une lecture : la réponse (une ligne JSON) dit l'effet du geste et la mission qu'il interromprait ; avec, il le fait.
+export async function passTicketCommand(ctx: Context, a: string | undefined, setting: string | undefined, word: string | undefined): Promise<number> {
+  const id = requireTicketId(a);
+  if ((setting !== "on" && setting !== "off") || (word !== undefined && word !== "confirm")) {
+    throw new ForgeError(`forge team pass-ticket takes a ticket, on or off and, to do it, confirm: forge team pass-ticket ${id} on confirm`);
+  }
+  const r = await humanClient(ctx, { op: "pass-ticket", id, pass: setting === "on", ...(word === "confirm" ? { confirm: true } : {}) });
+  if (r.code === 0) ctx.out(r.reply);
+  return r.code;
+}
+
 // forge team merge-ticket <ticket> [confirm] (hôte, T-72) : « ce ticket est fusionné », dans tout état où du code
 // vit. Le canal réservé vérifie dans le dépôt de l'hôte que chaque branche est dans le socle, jamais sur la parole
 // du poste. Sans `confirm`, une lecture : sa réponse (une ligne JSON) dit ce que le geste défait. Avec, il le fait.
