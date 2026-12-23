@@ -169,13 +169,19 @@ test("when the agent gives nothing, the host writes the fixed minimal report", a
   assert.ok(!text.includes("T-1") && !text.includes("agent/T-1.1") && !text.includes("cancelled"));
 });
 
-// Règle 3 : un arrêt qui échoue (copie) n'écrit aucun évènement : la mission reste, rien n'est dit fini.
-test("a failed copy writes no stopped event", async () => {
+// T-135, règle 2 : la forme de l'évènement de fin quand le travail non commité est perdu : la cause, un code fermé ; rien d'autre.
+test("a failed copy still ends the stop: the stopped event carries the closed cause", async () => {
   holding(DEV);
   clone.changes = [{ xy: " M", path: "a.ts", size: 10, tracked: true }];
   clone.copyFails = true;
-  await stop();
-  assert.equal((await events()).filter((e) => e.kind === "stopped").length, 0);
+  await call(CONTROL, { op: "stop", to: E1, reason: "cancelled" });
+  await settleStops();
+  const [ev] = (await events()).filter((e) => e.kind === "stopped");
+  assert.deepEqual({ ...ev, id: 0, report: "" }, {
+    id: 0, kind: "stopped", executor: E1, ticket: "T-1", subtask: "T-1.1", report: "",
+    agentReported: false, reason: "cancelled", mission: "dev", lost: "copy-failed",
+  });
+  assert.equal(keys()[MISSION_KEY], undefined);
 });
 
 // Règle 2 : un orchestrateur plus ancien ne voit que `release` : sans arrêt, aucun évènement neuf ne lui arrive.

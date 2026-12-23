@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
 import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
-import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
+import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, STOP_LOSSES, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
@@ -239,11 +239,15 @@ function parseEvent(e: unknown): HostEvent {
   }
   // T-132 : la fin de l'arrêt d'une mission. Un hôte qui n'arrête rien n'en journalise pas.
   if (
-    e.kind === "stopped" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "report", "agentReported", "reason", "mission"]) &&
+    e.kind === "stopped" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "report", "agentReported", "reason", "mission"], ["lost"]) &&
     isStr(e.report) && typeof e.agentReported === "boolean" && KINDS.includes(e.mission as string) &&
-    (e.reason === null || (isStr(e.reason) && STOP_REASONS.includes(e.reason)))
+    (e.reason === null || (isStr(e.reason) && STOP_REASONS.includes(e.reason))) &&
+    (e.lost === undefined || (isStr(e.lost) && (STOP_LOSSES as readonly string[]).includes(e.lost)))
   ) {
-    return { ...base, kind: "stopped", report: e.report, agentReported: e.agentReported, reason: e.reason as StoppedEvent["reason"], mission: e.mission as MissionKind };
+    return {
+      ...base, kind: "stopped", report: e.report, agentReported: e.agentReported, reason: e.reason as StoppedEvent["reason"], mission: e.mission as MissionKind,
+      ...(e.lost === undefined ? {} : { lost: e.lost as StoppedEvent["lost"] }),
+    };
   }
   if (
     e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation"]) &&
