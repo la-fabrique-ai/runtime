@@ -228,6 +228,9 @@ export function assembleReview(a: {
   coverage?: string[];
   // La vérification de CI avant la QA (T-127.3, ci-notes.ts) : ce qui demande l'attention en tête (la base rouge, une retenue), puis une ligne par branche.
   ci?: { attention: string[]; verified: string[] };
+  // Les versions de la spec et du plan qu'une option a approuvées (T-133, `approvalLine`) : l'humain lit en clair qu'un
+  // texte d'agent est passé sans que personne le lise.
+  approvals?: string[];
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -242,6 +245,7 @@ export function assembleReview(a: {
   });
   const attention: string[] = [
     ...(a.ci?.attention ?? []).map((n) => `- ${indent(n)}`),
+    ...(a.approvals ?? []).map((n) => `- ${indent(n)}`),
     ...none.filter((n) => asked.has(n.subtask)).map((n) => line(n, "a fix you asked for")),
     ...goneWith,
     ...a.notes.map((n) => `- ${indent(n)}`),

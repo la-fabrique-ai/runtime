@@ -52,6 +52,7 @@ export const HANDLERS: Handlers = {
   "ticket.spec-request": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "spec-request", params, by, { deadline }),
   "ticket.request-change": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "request-change", params, by, { deadline }),
   "ticket.launch": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "launch", params, by, { deadline }),
+  "ticket.option": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "option", params, by, { deadline }),
   "ticket.approve": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "approve", params, by, { deadline }),
   "ticket.cancel": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "cancel", params, by, { deadline }),
   "ticket.cancel-subtask": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "cancel-subtask", params, by, { deadline }),

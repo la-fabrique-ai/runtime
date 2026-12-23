@@ -26,17 +26,19 @@ import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
-  Comment, MissionFile, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketStatus,
+  Comment, MissionFile, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
 import {
-  answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, lastRevision, pilotState, questionsOf, splitText,
+  answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, isReady, lastRevision, pilotState, questionsOf, splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
+import { optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
+import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
 import { DELIVERED, PASSED_QA, candidateBranch, stackedOn, waitsOf } from "./waits.ts";
@@ -158,6 +160,8 @@ const HUMAN_VERBS: VerbSet = {
   approve: { need: ["id", "file", "revision"], may: ["by"] },
   // Lancer (T-133) : le geste qui crée la pile et fait partir le ticket. Approuver le plan ne crée rien.
   launch: { need: ["id"], may: ["by"] },
+  // Cocher ou décocher une option du ticket (T-133) : seul l'humain, jamais le Pilote ni un exécuteur.
+  option: { need: ["id", "option", "on"], may: ["by"] },
   // Le carnet (T-113) : l'humain le lit, seul ; le Pilote n'a aucun verbe de lecture (voir `notebook-add` plus bas).
   notebook: { need: [] },
   // T-128.3 : « Consolider maintenant » : la consolidation du carnet prend le premier exécuteur libre (au moins une observation en attente).
@@ -432,12 +436,24 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
     });
     await writeLinksBy(host, t.id, it.links);
     if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
+    await applyBriefOptions(d, t.id, it.links);
     all.push(t);
     ids.push(t.id);
     created += 1;
   }
   d.log(`create-tickets: ${created} created, ${ids.length - created} already there`);
   return { ok: true, tickets: ids };
+}
+
+// Les options que l'envoi des briefs a posées (T-133, `forge briefs push`) passent au ticket créé depuis eux, avec leur
+// auteur et leur heure : c'est l'humain qui les a cochées à l'envoi, le Pilote ne fait que créer. Un adaptateur qui ne
+// garde pas les options les perd, et le journal le dit : le ticket se prépare alors par les gestes.
+async function applyBriefOptions(d: ChannelDeps, id: string, links: BriefLink[]): Promise<void> {
+  const options = optionsOfBriefs(store(d), links.map((l) => l.path));
+  if (Object.keys(options).length === 0) return;
+  const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
+  d.log(r === undefined ? `create-tickets ${id}: the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`
+    : `create-tickets ${id}: options of its briefs: ${Object.keys(options).join(", ")}`);
 }
 
 // Les tickets attendus (T-12) : une liste d'ids de tickets, sans doublon, 20 au plus.
@@ -1021,6 +1037,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return approve(d, ticketId(req.id), req);
     case "launch":
       return launch(d, ticketId(req.id), label(req.by, "launch"));
+    case "option":
+      return optionGesture(d, ticketId(req.id), req);
     case "inbox":
       return inbox(d, ticketId(req.id));
     case "ask":
@@ -1044,7 +1062,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const v = await tickets.addRevision({ ticket: id, file: "spec", text: body, note });
       await tickets.setPreparation({ ticket: id, phase: "spec-review", pilotWrote: true });
       d.log(`propose-spec ${id}: revision ${v.revision}, ${Buffer.byteLength(body, "utf8")} bytes`);
-      return { ok: true, revision: v.revision };
+      return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };
     }
     case "ack": {
       const id = ticketId(req.id);
@@ -1949,6 +1967,8 @@ function line(v: unknown, what: string): string {
 function label(v: unknown, verb: string): string | null {
   if (v === undefined || v === null) return null;
   if (!isLabel(v)) throw new ChannelError(`${verb}: by must be one line of at most 64 bytes, without control characters`);
+  // Le nom d'une approbation automatique (T-133) : un geste n'est jamais enregistré sous ce nom.
+  if (v === AUTO_APPROVER) throw new ChannelError(`${verb}: ${AUTO_APPROVER} is the name forge approves under when an option asks it`);
   return v;
 }
 
@@ -2246,7 +2266,9 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   const v = await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
   const extra = await afterApproval(d, id, v);
   d.log(`approve ${id}: ${file} ${revision}`);
-  return gestureReply(tickets, id, { already: false, ...extra });
+  // L'option de lancement lance dès que la spec et le plan en cours sont approuvés, par un geste ou par une option.
+  const launched = file === "split" ? await autoLaunch(d, id) : {};
+  return gestureReply(tickets, id, { already: false, ...extra, ...launched });
 }
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
@@ -2304,6 +2326,80 @@ async function launch(d: ChannelDeps, id: string, by: string | null): Promise<Ch
   return gestureReply(tickets, id, { already: false, subtasks });
 }
 
+// Les options (T-133). `autoApprove` : la version que le Pilote vient de déposer est approuvée si l'option de son fichier
+// est cochée, sous le nom réservé de forge, avec celui qui avait coché ; l'option se décoche d'abord (une version, pas la
+// suivante : un arrêt entre les deux laisse la version à l'humain, jamais la suivante approuvée sans lui). Ce que l'option
+// laisse passer est un texte d'agent que personne n'a lu : la version le porte (`approvedBy`, `optionBy`).
+async function autoApprove(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
+  const { tickets } = d;
+  const name = approvalOption(v.file);
+  const stamp = (await tickets.getTicket({ id })).options?.[name];
+  if (stamp === undefined) return {};
+  await writeOptions(d, id, name, null);
+  const approved = await tickets.approveRevision({ ticket: id, file: v.file, revision: v.revision, by: AUTO_APPROVER, optionBy: stamp.by });
+  await afterApproval(d, id, approved);
+  d.log(`approve ${id}: ${v.file} ${v.revision} by the option ${name} that ${stamp.by} ticked`);
+  return { autoApproved: true, ...(v.file === "split" ? await autoLaunch(d, id) : {}) };
+}
+
+// `autoLaunch` : l'option de lancement lance dès que la spec et le plan en cours sont approuvés. Un refus du lancement
+// (une base absente du miroir, un dépôt vide) ne défait pas l'approbation déjà écrite : le ticket reste « prêt », et
+// l'humain lance par son geste ; la raison est dite dans la réponse et dans le journal.
+async function autoLaunch(d: ChannelDeps, id: string): Promise<Record<string, unknown>> {
+  const { tickets } = d;
+  const stamp = (await tickets.getTicket({ id })).options?.launch;
+  if (stamp === undefined) return {};
+  const [prep, revisions] = await Promise.all([tickets.getPreparation({ ticket: id }), tickets.listRevisions({ ticket: id })]);
+  if (!isReady(prep, revisions)) return {};
+  try {
+    await launch(d, id, AUTO_APPROVER);
+  } catch (e) {
+    if (!(e instanceof ChannelError || e instanceof ConnectorError)) throw e;
+    d.log(`launch ${id}: the option launch (ticked by ${stamp.by}) did not launch: ${e.message}`);
+    return { launchRefused: e.message };
+  }
+  d.log(`launch ${id}: by the option launch that ${stamp.by} ticked`);
+  return { autoLaunched: true };
+}
+
+// La liste complète des options du ticket, avec `name` posée (`by`, maintenant) ou retirée (null). Un adaptateur qui ne
+// connaît pas l'opération la refuse, `undefined` rendu par son client : le canal le dit, forge ne coche rien seul.
+const NO_OPTIONS = "the ticket manager's adapter does not keep options (setTicketOptions): approve and launch by the gestures";
+async function writeOptions(d: ChannelDeps, id: string, name: OptionName, by: string | null): Promise<Ticket> {
+  const { tickets } = d;
+  if (tickets.setTicketOptions === undefined) throw new ChannelError(NO_OPTIONS, "refused");
+  const t = await tickets.getTicket({ id });
+  const { [name]: _old, ...keep } = t.options ?? {};
+  const next: TicketOptions = by === null ? keep : { ...keep, [name]: { by, at: new Date().toISOString() } };
+  const r: Ticket | undefined = await tickets.setTicketOptions({ id, options: next });
+  if (r === undefined) throw new ChannelError(NO_OPTIONS, "refused");
+  return r;
+}
+
+// `option` : l'humain coche ou décoche une option d'un ticket qui n'est pas lancé. Cochée déjà : rejoué, sans changer son
+// auteur ni son heure. Le lancement coché sur un ticket déjà « prêt » lance tout de suite ; une option d'approbation vaut
+// pour la version qui sera déposée après, pas pour celle qui attend (l'humain l'approuve par son geste).
+async function optionGesture(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (typeof req.option !== "string" || !(OPTION_NAMES as readonly string[]).includes(req.option)) {
+    throw new ChannelError(`option: option must be one of ${OPTION_NAMES.join(", ")}`);
+  }
+  const name = req.option as OptionName;
+  if (typeof req.on !== "boolean") throw new ChannelError("option: on must be true or false");
+  const by = label(req.by, "option");
+  const t = await tickets.getTicket({ id });
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (t.status === "cancelled" || t.status === "done" || prep?.phase === "launched" || !(t.status === "todo" || t.status === "spec")) {
+    throw new ChannelError(`${id} is ${t.status}: an option is ticked only before the launch`, "phase");
+  }
+  const has = t.options?.[name] !== undefined;
+  if (has === req.on) return gestureReply(tickets, id, { already: true });
+  await writeOptions(d, id, name, req.on ? (by ?? "human") : null);
+  d.log(`option ${id}: ${name} ${req.on ? "ticked" : "cleared"}${by === null ? "" : ` by ${by}`}`);
+  const launched = req.on && name === "launch" ? await autoLaunch(d, id) : {};
+  return gestureReply(tickets, id, { already: false, ...launched });
+}
+
 // `inbox` : ce que le Pilote lit avant d'agir (décision 85) ; il en note l'heure.
 async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
   const { tickets } = d;
@@ -2321,12 +2417,12 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
   const news = humanWrites(questions, comments, since);
   const now = await tickets.setPreparation({ ticket: id, pilotRead: true });
   const version = (v: Revision | null) => v === null ? null
-    : { revision: v.revision, note: v.note, at: v.at, approvedAt: v.approvedAt, text: v.text, items: v.items };
+    : { revision: v.revision, note: v.note, at: v.at, approvedAt: v.approvedAt, approval: approvalOf(v), text: v.text, items: v.items };
   const said = (c: Comment) => ({ id: c.id, kind: c.kind, at: c.at, by: c.by, text: c.text });
   d.log(`inbox ${id}`);
   return {
     ok: true,
-    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories },
+    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options) },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
@@ -2396,7 +2492,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
   const v = await tickets.addRevision({ ticket: id, file: "split", items, note });
   await tickets.setPreparation({ ticket: id, phase: "split-review", pilotWrote: true });
   d.log(`propose-split ${id}: revision ${v.revision}, ${items.length} sub-tasks`);
-  return { ok: true, revision: v.revision };
+  return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };
 }
 
 // Les verbes d'un même ticket passent l'un après l'autre, sur les deux canaux,

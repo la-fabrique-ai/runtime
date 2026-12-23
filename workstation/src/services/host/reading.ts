@@ -65,7 +65,9 @@ export type ChainLine = { by: string; at: string };
 export type PassLine = { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: string } };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
-export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null };
+// `approval` (T-133, absent from an older host): by a gesture (who, when) or by an option (the reserved name, who ticked it).
+export type ApprovalLine = { kind: "gesture"; by: string | null; at: string } | { kind: "automatic"; by: string; at: string; optionBy: string | null };
+export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null; approval?: ApprovalLine | null };
 export type SplitItemLine = { repository: string; title: string; text: string; covers: string[] };
 export type PreparationLine = {
   phase: string; since: string; openedBy: string | null; interviewEnded: boolean; pilot: PilotLine;
@@ -87,6 +89,8 @@ export type TicketWhole = {
   ticket: {
     id: string; title: string; description: string; status: string; priority: number; repositories: { name: string; base: string }[]; updatedAt?: string | null;
     createdBy?: string | null;
+    // The options the human ticked (T-133): which, by whom, when; absent from an older host.
+    options?: { option: string; by: string; at: string }[];
   };
   held: boolean; lastQa: "ok" | "ko" | null;
   // What it waits for from the human, and since when (#240, lot 3); absent from an older host.
@@ -214,8 +218,10 @@ export const stageFieldsOk = (t: Obj) => (t.stage === undefined || wordOk(t.stag
 const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "working" || p.state === "waiting") &&
   (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since);
 const PHASE = /^[a-z][a-z-]{0,39}$/;
+const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
+  (isObj(a) && (a.kind === "gesture" || a.kind === "automatic") && strOrNull(a.by) && isIsoDate(a.at) && (a.optionBy === undefined || strOrNull(a.optionBy)));
 const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
-  (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy);
+  (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval);
 const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str);
 const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
   isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&
@@ -268,7 +274,8 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   const t = v.ticket;
   if (!isObj(t) || !str(t.id) || !str(t.title) || !str(t.description) || !str(t.status) || !int(t.priority) ||
     !list(t.repositories, (r): r is { name: string; base: string } => isObj(r) && str(r.name) && str(r.base)) || !dateOk(t.updatedAt) ||
-    !(t.createdBy === undefined || strOrNull(t.createdBy))) throw bad();
+    !(t.createdBy === undefined || strOrNull(t.createdBy)) ||
+    !(t.options === undefined || list(t.options, (o): o is { option: string; by: string; at: string } => isObj(o) && str(o.option) && str(o.by) && isIsoDate(o.at)))) throw bad();
   if (typeof v.held !== "boolean" || !qa(v.lastQa) || !heldReasonOk(v.heldReason) || !baseOk(v) || !waitsOk(v) || !awaitsOk(v.awaits) || !dateOk(v.waitingSince) || !stageFieldsOk(v)) throw bad();
   if (!list(v.briefs, (b): b is TicketWhole["briefs"][number] => isObj(b) && str(b.path) && strOrNull(b.hash) && typeof b.present === "boolean")) throw bad();
   if (!list(v.subtasks, (s): s is TicketWhole["subtasks"][number] => isObj(s) && str(s.id) && str(s.repository) && int(s.position) && int(s.rank) &&

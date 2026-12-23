@@ -19,6 +19,7 @@ import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
+import { optionsList } from "../../../shared/src/ticket/approval.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
@@ -328,7 +329,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
       // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.
-      createdBy: tk.createdBy ?? null },
+      createdBy: tk.createdBy ?? null,
+      // Les options que l'humain a cochées (T-133) : qui et quand ; vide d'un ticket sans option ou d'un contrôle d'avant.
+      options: optionsList(tk.options) },
     held,
     // Pourquoi il est retenu (#240) : two-kos, no-defect, ou null.
     heldReason: heldReason(tk, comments),

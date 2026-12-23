@@ -3,6 +3,7 @@
 // 92), la dernière version d'un fichier, et les fichiers de mission écrits des
 // questions répondues et de la version approuvée.
 import type { Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
+import { approvalOf, AUTO_APPROVAL_NOTICE } from "./approval.ts";
 
 // Les textes de l'humain sur un écran : des commentaires d'auteur `human` (décision 86).
 export const HUMAN_AUTHOR = "human";
@@ -119,7 +120,11 @@ export function preparationAwaits(prep: Preparation, questions: Request[], revis
 // texte et les sous-tâches de la dernière, et qui doit l'étape suivante.
 export function preparationReading(prep: Preparation, questions: Request[], revisions: Revision[], comments: Comment[]) {
   const versions = (file: RevisionFile) => revisions.filter((r) => r.file === file).sort((a, b) => a.revision - b.revision)
-    .map((r) => ({ revision: r.revision, writtenAt: r.at, note: r.note, approvedAt: r.approvedAt, approvedBy: r.approvedBy }));
+    .map((r) => ({
+      revision: r.revision, writtenAt: r.at, note: r.note, approvedAt: r.approvedAt, approvedBy: r.approvedBy,
+      // Comment elle a été approuvée (T-133) : par un geste (qui, quand) ou par une option (le nom réservé, qui l'avait cochée).
+      approval: approvalOf(r), ...(approvalOf(r)?.kind === "automatic" ? { notice: AUTO_APPROVAL_NOTICE } : {}),
+    }));
   return {
     phase: prep.phase, since: prep.at, openedBy: prep.openedBy, interviewEnded: prep.interviewEndedAt !== null,
     pilot: pilotState(prep, questions, comments),

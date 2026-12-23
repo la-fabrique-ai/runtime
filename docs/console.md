@@ -575,7 +575,7 @@ approval and a change request are the gestures `ticket.read` offers in
 shown (`spec.validate`, `spec.change`, `plan.launch`, `plan.change`). Approving the split (`plan.launch`) keeps the plan and creates nothing: once the spec and the split in progress are approved, the preparation's `offers.launch` is true (the host offers `ticket.launch`) and the third gesture, `plan.start`, launches the ticket. The
 host refuses a version that is no longer the last one (`stale`), and the
 screen reads the ticket again. A change goes with a gesture made of its
-content: the same change sent twice is recorded once.
+content: the same change sent twice is recorded once. The options of the preparation (`ticket.option`: approve the spec, approve the split, launch, T-133) are a verb of the protocol and `options` and `approval` fields of `ticket.read`; the console has no screen for them yet, they are ticked with `forge ticket <id> option` or `forge briefs push`.
 - **An outcome in doubt** (no answer from the host for a write, `timeout`,
   `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
   `outcome_unknown`. For an answer, the engine first reads the ticket once:

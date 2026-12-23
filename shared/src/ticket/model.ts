@@ -61,6 +61,9 @@ export type Ticket = {
   // geste a interrompue pour lui. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, et forge fait sans
   // (aucun ticket n'y est marqué, et le geste y est refusé).
   pass?: PassStamp;
+  // Les options cochées par l'humain (T-133) : facultatif, un gestionnaire qui ne les connaît pas ne les donne pas,
+  // et aucune option n'y est cochée. Une option absente est décochée.
+  options?: TicketOptions;
 };
 
 // Qui a posé l'option « enchaîner », et quand.
@@ -70,6 +73,13 @@ export type ChainStamp = { by: string; at: string };
 // facultatif : absent quand un exécuteur était libre, ou que le ticket attend). `subtask` est null pour une QA ou un examen.
 export type InterruptedMission = { ticket: string; subtask: string | null; mission: "dev" | "rebase" | "qa" | "recheck" };
 export type PassStamp = { by: string; at: string; interrupted?: InterruptedMission };
+
+// Les trois options d'un ticket (T-133) : approuver la spec, approuver le plan, lancer, chacune posée par l'humain
+// (`by`, `at`). Une option d'approbation vaut pour une version, puis se décoche.
+export const OPTION_NAMES = ["approve-spec", "approve-plan", "launch"] as const;
+export type OptionName = (typeof OPTION_NAMES)[number];
+export type OptionStamp = { by: string; at: string };
+export type TicketOptions = Partial<Record<OptionName, OptionStamp>>;
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
 export type Sprint = { name: string; state: string };
@@ -132,6 +142,9 @@ export type SplitItem = { repository: string; title: string; text: string; cover
 export type Revision = {
   ticket: string; file: RevisionFile; revision: number; text: string | null; items: SplitItem[] | null;
   note: string; at: string; approvedAt: string | null; approvedBy: string | null;
+  // Facultatif (T-133) : qui avait coché l'option quand la version a été approuvée automatiquement (`approvedBy` est
+  // alors `AUTO_APPROVER`) ; null ou absent pour un geste.
+  optionBy?: string | null;
 };
 export type Mission = { spec: string | null; answers: string | null; split: string | null };
 export type Problem = { id: string; message: string };
@@ -223,6 +236,18 @@ export const isSprint = (v: unknown): v is Sprint => typeof v === "object" && v 
 // Un rang : des caractères ASCII visibles, 255 au plus (comparés octet par octet).
 export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,255}$/.test(v);
 
+// Les options : un objet dont chaque clé est une option connue, posée par `by` à `at`. Une clé d'un gestionnaire plus
+// récent est refusée, jamais gardée : une option qu'on ne sait pas lire n'est pas une option cochée.
+export function parseOptions(raw: unknown): TicketOptions {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ConnectorError("ticket: options must be an object");
+  const out: TicketOptions = {};
+  for (const [name, stamp] of Object.entries(raw)) {
+    if (!(OPTION_NAMES as readonly string[]).includes(name)) throw new ConnectorError(`ticket: unknown option ${JSON.stringify(name).slice(0, 40)}`);
+    out[name as OptionName] = { by: field(stamp, "option", "by", isLabel), at: field(stamp, "option", "at", isIsoDate) };
+  }
+  return out;
+}
+
 const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTicketId) && new Set(v).size === v.length;
 
 const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
@@ -238,7 +263,7 @@ const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !
 
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -254,6 +279,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
     ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
     ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
+    ...(planning.options !== undefined && { options: parseOptions(planning.options) }),
   };
 }
 
@@ -347,6 +373,7 @@ export function parseRevision(raw: unknown): Revision {
     at: field(raw, "revision", "at", isIsoDate),
     approvedAt: field(raw, "revision", "approvedAt", nullOr(isIsoDate)),
     approvedBy: field(raw, "revision", "approvedBy", nullOr(isLabel)),
+    ...((raw as { optionBy?: unknown }).optionBy !== undefined && { optionBy: field(raw, "revision", "optionBy", nullOr(isLabel)) }),
   };
 }
 
