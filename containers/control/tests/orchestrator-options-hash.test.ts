@@ -11,7 +11,7 @@ import type { Connector } from "../src/tickets/connector.ts";
 import type { HostApi } from "../src/orchestrator/host-client.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 import { setLinksOnHost } from "../../../host/src/services/briefs/write.ts";
-import { writeBriefOptions } from "../../../host/src/services/briefs/options.ts";
+import { spendBriefOptions, writeBriefOptions } from "../../../host/src/services/briefs/options.ts";
 import { briefOptionsPath, entryHash, readSetOptions } from "../../../shared/src/ticket/brief-options.ts";
 import { hashBrief, type BriefLink } from "../../../shared/src/ticket/brief-links.ts";
 
@@ -27,7 +27,7 @@ async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; store: str
   const logs: string[] = [];
   const host = {
     base: async () => ({ base: "main", present: true }),
-    setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b),
+    setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => void spendBriefOptions(store, e),
     // Ce que l'hôte fait d'un `write-brief` : le texte prend la place du fichier.
     writeBrief: async (set: string, path: string, text: string) => (writeFileSync(join(store, set, path), text), { tickets: [] }),
   } as unknown as HostApi;

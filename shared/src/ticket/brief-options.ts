@@ -117,3 +117,19 @@ export function chainOfBriefs(store: string, paths: readonly string[], onError?:
   const mine = paths.map((p) => entryOfLink(store, p, onError).chain);
   return mine.length > 0 && mine.every((c) => c !== undefined) ? mine[0] : undefined;
 }
+
+// Les entrées d'options que ces liens (`<jeu>/<chemin>`) citent, avec l'empreinte rangée à l'envoi : celles que la création
+// d'un ticket dépense (T-139, une option vaut une fois). Une entrée sans option ni empreinte n'y est pas.
+export type SpentEntry = { set: string; name: string; hash: string };
+export function optionEntriesOf(store: string, paths: readonly string[]): SpentEntry[] {
+  const out: SpentEntry[] = [];
+  for (const p of paths) {
+    const cut = p.indexOf("/");
+    if (cut === -1) continue;
+    const set = p.slice(0, cut);
+    const name = entryName(p.slice(cut + 1));
+    const { hash, ...rest } = readSetOptions(store, set)[name] ?? {};
+    if (hash !== undefined && Object.keys(rest).length > 0 && !out.some((e) => e.set === set && e.name === name)) out.push({ set, name, hash });
+  }
+  return out;
+}
