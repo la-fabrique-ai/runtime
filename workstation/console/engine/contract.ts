@@ -358,7 +358,7 @@ export interface MissionDetail extends Mission {
    * The gestures the host offers on the preparation now (`actions` of ticket.read), each at the version it names:
    * approve or ask a change of the spec or the split.
    */
-  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true };
+  offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true; specRequest?: true };
   /** The host announces `ticket.launch`: approving the plan only makes the ticket ready, and launching it is a gesture of its own. Absent from an older host, where the approval launches. */
   launchable?: true;
   /** The options ticked on the ticket (T-133), each with who ticked it and when; absent from a host that does not know them. */
@@ -566,6 +566,8 @@ export interface Payloads {
   "spec.validate": OfMission & { revision: number };
   "spec.change": OfMission & { text: string; revision: number };
   "plan.launch": OfMission & { revision: number };
+  /** Ask for the spec once the interview is closed and every question answered (ticket.spec-request, T-133): the answers are then fixed and Pilot writes the spec. Offered by the host only when possible. */
+  "spec.request": OfMission;
   /** Launch a ticket whose spec and plan are approved (ticket.launch, T-133): its sub-tasks are created and the development starts. Approving the plan (plan.launch above) creates nothing. */
   "plan.start": OfMission;
   /** Tick (`on`) or untick an option of a ticket still in preparation (ticket.option, T-133): the human's gesture, never Pilot's. */
@@ -656,6 +658,7 @@ export interface Results {
   "spec.write": MissionDetail;
   "spec.change": MissionDetail;
   "spec.validate": MissionDetail;
+  "spec.request": MissionDetail;
   "pilot.spec": MissionDetail;
   "plan.team": MissionDetail;
   "plan.launch": MissionDetail;
