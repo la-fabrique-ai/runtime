@@ -310,15 +310,11 @@ test("Review Focus 1: a ticket the channel does not know is refused before any g
   await assert.rejects(cmdPilot(setup([]), ["nope"], {}), /usage: forge pilot \[<ticket>\]/);
 }));
 
-test("decision 84: forge pilot on a ticket prepared on a screen is refused before any mirror, and types nothing", withProject(async () => {
-  for (const fresh of [false, true]) {
-    const ctx = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"spec-review"}}' }, state("idle"), SENT]);
-    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /T-3 is prepared on a screen \(phase spec-review\)/);
-    assert.ok(!ctx.calls.some(argv => argv.includes("git") || argv.includes("hc")), lines(ctx).join("\n"));
+test("T-133: forge pilot opens a ticket in preparation as it opens any other", withProject(async () => {
+  for (const phase of ["interview", "spec-review", "launched"]) {
+    const ctx = setup([{ match: "forge-team ticket T-3", stdout: `{"preparation":{"phase":"${phase}"}}` }, state("idle"), SENT]);
+    assert.equal(await cmdPilot(ctx, ["T-3"], {}), 0, phase);
   }
-  // Lancé, c'est un ticket comme un autre.
-  const launched = setup([{ match: "forge-team ticket T-3", stdout: '{"preparation":{"phase":"launched"}}' }, state("idle"), SENT]);
-  assert.equal(await cmdPilot(launched, ["T-3"], {}), 0);
 }));
 
 test("Review Focus 2: with a dead Pilot session, hc run comes before hc send", withProject(async () => {

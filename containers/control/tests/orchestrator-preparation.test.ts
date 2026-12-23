@@ -121,13 +121,13 @@ test("phase refusals: a Pilot verb, a gesture, prepare on a ticket opened in the
   const approve = await human(d, { op: "approve", id: "T-1", file: "spec", revision: 1 });
   assert.equal(approve.code, "phase");
   assert.match(approve.error!, /interview/);
-  // Un ticket ouvert dans le terminal : aucun geste, aucun verbe du §5.
+  // Un ticket ouvert dans le terminal a la même préparation (T-133) : les gestes de l'humain et les verbes du Pilote y vont.
   const other = await tickets.createTicket({ title: "Other", description: "d", repositories: [{ name: "web", base: "main" }] });
   assert.equal((await pilot(d, { op: "open", id: other.id })).ok, true);
-  assert.equal((await human(d, { op: "prepare", id: other.id })).code, "phase");
-  assert.equal((await human(d, { op: "tell", id: other.id, text: "hi", gesture: "g-9" })).code, "phase");
-  assert.equal((await pilot(d, { op: "inbox", id: other.id })).ok, false);
-  assert.equal(await tickets.getPreparation({ ticket: other.id }), null);
+  assert.equal((await human(d, { op: "prepare", id: other.id })).already, true);
+  assert.equal((await human(d, { op: "tell", id: other.id, text: "hi", gesture: "g-9" })).ok, true);
+  assert.equal((await pilot(d, { op: "inbox", id: other.id })).ok, true);
+  assert.equal((await tickets.getPreparation({ ticket: other.id }))!.phase, "interview");
 });
 
 test("one replay of each kind answers already: prepare, answer, spec-request, approve, a gesture id", async () => {
@@ -190,37 +190,6 @@ test("a developer's request refuses --revision and --accept; a question of the P
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", text: "10" })).ok, true);
   await tickets.openRequest({ ticket: "T-1", text: "A question of the Pilot?", context: "c" });
   assert.match((await human(d, { op: "answer", id: "T-1", request: "2", text: "x" })).error!, /revision/);
-});
-
-test("decision 84: open, write-mission, create-stack and answer-request are refused on a ticket in preparation", async () => {
-  const { d, tickets } = await setup();
-  await human(d, { op: "prepare", id: "T-1" });
-  await pilot(d, { op: "ask", id: "T-1", questions: QUESTIONS });
-  for (const req of [
-    { op: "open", id: "T-1" },
-    { op: "write-mission", id: "T-1", file: "spec", text: "x" },
-    { op: "create-stack", id: "T-1", subtasks: [{ repository: "web", title: "A", text: "a" }] },
-    { op: "answer-request", id: "T-1", request: "1", text: "x" },
-  ]) {
-    const r = await pilot(d, req);
-    assert.equal(r.ok, false, req.op);
-    assert.match(r.error!, /prepared on a screen/, req.op);
-  }
-  assert.equal((await tickets.listRequests({ ticket: "T-1" }))[0]!.answer, null);
-  assert.deepEqual(await tickets.listSubtasks({ ticket: "T-1" }), []);
-  // Le ticket voit sa préparation (forge pilot la lit).
-  assert.equal(((await pilot(d, { op: "ticket", id: "T-1" })).preparation as { phase: string }).phase, "interview");
-  // Lancé, c'est un ticket comme un autre : la demande d'un développeur se répond par le Pilote.
-  await tickets.setPreparation({ ticket: "T-1", phase: "launched" });
-  await tickets.setTicketStatus({ id: "T-1", status: "dev" });
-  const s = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
-  const r = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: "Which limit?" });
-  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: r.id, text: "10" })).ok, true);
-  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: "1", text: "x" })).ok, false, "never a question of the Pilot");
-  // La question de forge sur un sans objet : seul l'humain y répond (ses réponses comptent vers la borne de deux).
-  const q = await tickets.openRequest({ ticket: "T-1", subtask: s.id, text: `[forge no-object] ${s.id}\n${s.id} was returned as having no object, but it carries: x.\n` });
-  assert.equal((await pilot(d, { op: "answer-request", id: "T-1", request: q.id, text: "send it back" })).ok, false, "never forge's no-object question");
-  assert.equal((await tickets.listRequests({ ticket: "T-1" })).find((x) => x.id === q.id)!.answer, null);
 });
 
 test("a question of the Pilot written like a brief change is not one: brief-changed still stops the ticket", async () => {

@@ -71,9 +71,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team mission <id> <spec|answers|split> | --json
        forge-team problems [--json]
        forge-team open <id>
-       forge-team write-mission <id> <spec|answers|split>   (the text on stdin)
-       forge-team create-stack <id>                         (a JSON array of {repository, title, text} on stdin)
-       forge-team answer-request <id> <n>                   (the answer on stdin)
+       forge-team write-mission <id> <spec|answers|split>   (the text on stdin; only after the launch, for a spec that the review changes)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
        forge-team discard-fixes <id> <review>               (discard a review that forge refused, the reason on stdin: the human reads it with what was removed)
@@ -85,7 +83,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
        forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
-  on a ticket prepared on a screen (Prepare the ticket, in forge):
+  the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
        forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
        forge-team end-interview <id>
@@ -137,20 +135,6 @@ function controlRequest(command, args) {
       exactly(2, "a ticket id and spec, answers or split");
       if (!FILES.includes(args[1])) usage("the file is spec, answers or split");
       return { op: "write-mission", id: args[0], file: args[1], text: readStdin("text") };
-    case "create-stack": {
-      exactly(1, "a ticket id");
-      let subtasks;
-      try {
-        subtasks = JSON.parse(readStdin("list of sub-tasks"));
-      } catch {
-        usage("create-stack reads a JSON array of {repository, title, text} on stdin");
-      }
-      if (!Array.isArray(subtasks)) usage("create-stack reads a JSON array of {repository, title, text} on stdin");
-      return { op: "create-stack", id: args[0], subtasks };
-    }
-    case "answer-request":
-      exactly(2, "a ticket id and a request number");
-      return { op: "answer-request", id: args[0], request: args[1], text: readStdin("answer") };
     case "comment":
       exactly(1, "a ticket id");
       return { op: "comment", id: args[0], text: readStdin("text") };
@@ -509,7 +493,6 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) w(JSON.stringify(reply.problems));
       else for (const p of reply.problems) w(p);
       return;
-    case "create-stack":
     case "create-fixes":
       w(reply.pending ? "ok pending (forge creates the fixes at the first safe moment)" : `ok ${reply.subtasks.join(" ")}`);
       return;

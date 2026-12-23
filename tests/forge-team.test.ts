@@ -122,14 +122,11 @@ test("done --report-file sends the file; a missing report file exits 64 and send
 // Le container de contrôle : la socket du canal existe (ici, celle du faux serveur).
 const control = (args: string[], stdin = "") => run(args, stdin, join(dir, "absent.sock"), join(dir, "api.sock"));
 
-test("control: create-stack sends the JSON array read on stdin; a stdin that is not an array exits 64", async () => {
-  answer = '{"ok":true,"subtasks":["T-1.1","T-1.2"]}';
-  const list = [{ repository: "web", text: "one" }, { repository: "api", text: "two" }];
-  const r = await control(["create-stack", "T-1"], JSON.stringify(list));
-  assert.deepEqual([r.code, r.stdout], [0, "ok T-1.1 T-1.2\n"]);
-  assert.equal(received[0], JSON.stringify({ op: "create-stack", id: "T-1", subtasks: list }));
-  assert.equal((await control(["create-stack", "T-1"], '{"a":1}')).code, 64);
-  assert.equal(received.length, 1);
+test("control: create-stack and answer-request are no longer commands: exit 64, nothing sent", async () => {
+  const before = received.length;
+  assert.equal((await control(["create-stack", "T-1"], "[]")).code, 64);
+  assert.equal((await control(["answer-request", "T-1", "1"], "50")).code, 64);
+  assert.equal(received.length, before);
 });
 
 test("control: ticket prints a request without answer as WAITING", async () => {
