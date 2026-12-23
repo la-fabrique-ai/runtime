@@ -39,7 +39,7 @@ test("the loop waits only where the next step comes back to the human within min
     ["ticket.approve", { file: "spec", revision: 2 }], ["ticket.request-change", { file: "split", revision: 1 }]] as const) {
     assert.equal(handsOver(verb, params), true, verb);
   }
-  // Approving the split launches the ticket; an executor's request answered and a retry give the work back to the orchestrator.
+  // Approving the split creates nothing (launching is another gesture); an executor's request answered and a retry give the work back to the orchestrator.
   for (const [verb, params] of [["ticket.approve", { file: "split", revision: 2 }], ["request.answer", { request: 5 }], ["ticket.retry", {}]] as const) {
     assert.equal(handsOver(verb, params), false, verb);
   }
