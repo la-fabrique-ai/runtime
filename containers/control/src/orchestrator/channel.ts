@@ -79,7 +79,7 @@ const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}
 
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; mirrorWaits?: () => Map<string, string>; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
-  retry?: (ticket: string) => number;
+  retry?: (ticket: string) => number | Promise<number>;
   // Le carnet (T-113) : le canal de l'humain le lit ; les deux y déposent (le Pilote, une entrée de la revue de l'humain).
   notebook?: Notebook;
   // T-128.3 : la demande « Consolider maintenant », les échecs de suite (le canal de l'humain seulement).
@@ -1151,7 +1151,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
       label(req.by, "retry");
-      const cleared = d.retry(id);
+      const cleared = await d.retry(id);
       d.log(`retry ${id}: ${cleared} wait${cleared === 1 ? "" : "s"} forgotten`);
       // `already` : rien n'attendait (décision 98).
       // Un id inconnu reste « rien n'attendait », comme avant : sa phase est null.

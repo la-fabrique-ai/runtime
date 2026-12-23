@@ -17,6 +17,7 @@ import { socketHost } from "./orchestrator/host-client.ts";
 import { serveChannel } from "./orchestrator/channel.ts";
 import { clearWaits, convertAllPending, fileCursor, tick, type ErrorRun, type IdleRun, type PrepareFault, type Unreturned } from "./orchestrator/tick.ts";
 import { fileControl } from "./orchestrator/consolidation-start.ts";
+import { resetLost } from "./orchestrator/lost.ts";
 import { fileNotebook } from "./orchestrator/notebook.ts";
 
 export type Args = {
@@ -183,7 +184,8 @@ async function main(): Promise<number> {
     if (args.human !== null) {
       human = serveChannel({
         tickets, problems, mirrorWaits: () => lastMirrorWaits, log: (line) => console.log(`[orchestrator] human: ${line}`), briefs: args.briefs, host, notebook, consolidation,
-        retry: (id) => clearWaits(refusals, why, id, restarts, unreturned, errors),
+        // Les attentes en mémoire, puis le compte des pannes gardé sur le ticket (T-138).
+        retry: async (id) => clearWaits(refusals, why, id, restarts, unreturned, errors) + await resetLost(tickets, id),
         // Sous les 10 s du client du canal réservé.
         ...(studioDemand && { studioSync: () => studioDemand.request(STUDIO_SYNC_WAIT_MS) }),
       }, { path: args.human, group: null, verbs: "human" }, stopChannel.signal);
