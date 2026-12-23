@@ -701,7 +701,7 @@ receive it: that is Codex today (see "What the Pilot does with them" below).
 | Where | `~/.claude/agents/<name>.md` | `~/.config/opencode/agents/<name>.md` | `~/.codex/agents/<name>.toml` (converge removes the old `~/.codex/forge-agents`) |
 | Started with | the Agent tool | the task tool | `spawn_agent` (`agent_type` set to the name) |
 | "No write" | held (`tools` list without Edit, Write) | held (`permission: edit: deny`) | **not held**: Codex cannot take `apply_patch` from a role; the text says it |
-| "No shell" (none of the four today) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
+| "No shell" (the two readers of the QA) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
 | Model | the session's; `scout` is `haiku`, or your small model | the session's; `scout` takes your small model if you set one | the same as OpenCode |
 | The repository's own sub-agent (`.claude/agents/`) | read by Claude Code | not translated: the QA gives the file to the general sub-agent | the same, with a general `spawn_agent` |
 | No sub-agent possible | n/a | the QA reviews itself and says so in "Needs your attention" | the same |
