@@ -35,8 +35,9 @@ test("the mark is read with its author, time, file and version, and refused when
   const t = { id: "T-1", title: "t", description: "d", status: "dev", priority: 0, repositories: [], updatedAt: AT, gesture: null, createdBy: null };
   const stamp = { by: "alice", at: AT, file: "split", revision: 2 };
   assert.deepEqual(parseTicket({ ...t, changing: stamp }).changing, stamp);
+  assert.deepEqual(parseTicket({ ...t, changing: { ...stamp, file: "brief" } }).changing, { ...stamp, file: "brief" });
   assert.equal(parseTicket(t).changing, undefined);
-  for (const bad of [{ by: "alice", at: AT }, { ...stamp, file: "brief" }, { ...stamp, revision: 0 }, { ...stamp, extra: 1 }, { ...stamp, at: "yesterday" }]) {
+  for (const bad of [{ by: "alice", at: AT }, { ...stamp, file: "other" }, { ...stamp, revision: 0 }, { ...stamp, extra: 1 }, { ...stamp, at: "yesterday" }]) {
     assert.throws(() => parseTicket({ ...t, changing: bad }), JSON.stringify(bad));
   }
 });
