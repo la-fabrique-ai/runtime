@@ -72,6 +72,7 @@ import {
 } from "./replacement-qa.ts";
 import {
   decide,
+  KO_LIMIT,
   VERDICT_AUTHOR,
   VERDICT_LINE,
   verdictsOf,
@@ -515,7 +516,7 @@ export function replacedSinceVerdict(comments: Comment[]): boolean {
   return comments.some((c, i) => i > verdict && (first(c).startsWith("[forge replay]") || first(c).startsWith("[forge rebase]")));
 }
 
-export const heldNote = (verdict: string): string => `The QA found defects twice in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
+export const heldNote = (verdict: string): string => `The QA found defects ${KO_LIMIT} times in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
 
 // L'entrée en `human-review`, par tous les chemins (verdict de la QA, ticket retenu avant T-115) :
 // le compte rendu de relecture (T-24), puis le statut. Rien n'est écrit deux fois

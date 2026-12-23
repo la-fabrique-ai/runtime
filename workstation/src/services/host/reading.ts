@@ -148,11 +148,11 @@ export type RunLine = {
 };
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: "fixes" | "held for the human" | "to human review"; at: string;
-  subtask: string | null; ran: string[]; defects: { subtask: string | null; text: string }[]; fixes: string[];
+  subtask: string | null; ran: string[]; defects: { subtask: string | null; text: string; reason?: string }[]; fixes: string[];
   // The qa-report comment of the same pass; absent from an older host.
   reportId?: string | null;
 };
-// Why a held ticket is held: a second QA in a row found defects, or the QA said ko without naming one.
+// Why a held ticket is held: the QAs in a row found defects (three, T-143; the word `two-kos` is from before), or the QA said ko without naming one.
 export type HeldReason = "two-kos" | "no-defect";
 const heldReasonOk = (v: unknown) => v === undefined || v === null || v === "two-kos" || v === "no-defect";
 export type BriefSetReply = { set: string; files: { path: string; bytes: number; text: boolean }[] };
@@ -201,7 +201,9 @@ const working = (w: unknown) => isObj(w) && subtaskId(w.subtask) && (w.executor 
 const qaPass = (p: unknown): p is QaPass => isObj(p) && (p.verdict === "ok" || p.verdict === "ko") && int(p.event) &&
   (p.outcome === "fixes" || p.outcome === "held for the human" || p.outcome === "to human review") && str(p.at) &&
   (p.subtask === null || subtaskId(p.subtask)) && list(p.ran, str) && list(p.fixes, subtaskId) &&
-  list(p.defects, (d): d is QaPass["defects"][number] => isObj(d) && (d.subtask === null || subtaskId(d.subtask)) && str(d.text)) &&
+  list(p.defects, (d): d is QaPass["defects"][number] => isObj(d) && (d.subtask === null || subtaskId(d.subtask)) && str(d.text) &&
+    // T-143: the reason of a defect, optional (absent from an older host); a word of the closed list, kept as it is when a newer host adds one.
+    (d.reason === undefined || (str(d.reason) && /^[a-z][a-z-]{0,39}$/.test(d.reason)))) &&
   (p.reportId === undefined || p.reportId === null || isCommentId(p.reportId));
 
 // Where a stack stands against its base (§5.5): absent from an older host.
@@ -368,7 +370,7 @@ const KNOWN_AWAITS = ["answer", "review", "merge"];
 
 // What waits for the human, by order of precedence; null: nothing.
 export function waitsFor(t: TicketLine): string | null {
-  if (t.held) return "waits for you after two failed QAs";
+  if (t.held) return "waits for you after three failed QAs";
   if (typeof t.awaits === "string" && Object.hasOwn(PREPARATION_WAITS, t.awaits)) return PREPARATION_WAITS[t.awaits]!;
   // A value of a newer host: shown as it is, never dropped.
   if (typeof t.awaits === "string" && !KNOWN_AWAITS.includes(t.awaits)) return `waits for you (${p(t.awaits)})`;

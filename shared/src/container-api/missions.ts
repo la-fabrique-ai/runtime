@@ -57,8 +57,14 @@ export type SessionState = "none" | "idle" | "working" | "done" | "blocked" | "e
 
 export type ExecutorStatus = { name: string; mission: HeldMission | null; session: SessionState };
 
-// Le compte rendu structuré d'une QA ; `subtask` null : un défaut transverse.
-export type QaDefect = { subtask: string | null; text: string };
+// Pourquoi un défaut retient le ticket (T-143), une liste fermée de trois que l'hôte applique au `done` :
+// `unmet` : le ticket le demande et le code ne le fait pas ; `introduced` : le changement le casse ou l'introduit ;
+// `aggravated` : un défaut ancien que le changement rend atteignable ou aggrave.
+export const DEFECT_REASONS = ["unmet", "introduced", "aggravated"] as const;
+export type DefectReason = (typeof DEFECT_REASONS)[number];
+// Le compte rendu structuré d'une QA ; `subtask` null : un défaut transverse. `reason` (T-143) est optionnel :
+// un rapport d'avant, ou une lecture d'un hôte plus ancien, n'en a pas.
+export type QaDefect = { subtask: string | null; text: string; reason?: DefectReason };
 // `ran` : ce que la QA a lancé et exercé, une ligne chacun (décision du
 // mainteneur après la recette des briefs : pas d'ok sans).
 //
@@ -73,7 +79,7 @@ export type PrText = { subtask: string; title: string; body: string };
 // le plus important d'abord ; `observations` ce que la QA voit et qui ne retient pas le
 // ticket (T-113) : des entrées du carnet, des textes d'agent que l'orchestrateur garde et que
 // l'humain lit, jamais du travail. Vide ou absent dans le cas normal.
-export type QaFinding = { subtask: string | null; file: string; line: number; text: string };
+export type QaFinding = { subtask: string | null; file: string; line: number; text: string; reason?: DefectReason };
 export type QaReview = { commit: string; findings: QaFinding[]; notRead: string[]; deduced: string[] };
 export type QaRequired = { name: string; commit: string; verdict: "ok" | "ko"; findings: QaFinding[] };
 // Le genre d'une entrée du carnet : un défaut qui existait avant le ticket, une faille, une amélioration, une idée.
@@ -98,7 +104,7 @@ export type QaReport = {
 // titre qu'un test qui échoue : même chemin, même correctif.
 export function allDefects(qa: QaReport): QaDefect[] {
   const found = [...(qa.review?.findings ?? []), ...(qa.required ?? []).flatMap((r) => r.findings)];
-  return [...qa.defects, ...found.map((f) => ({ subtask: f.subtask, text: `${f.file}:${f.line}: ${f.text}` }))];
+  return [...qa.defects, ...found.map((f) => ({ subtask: f.subtask, text: `${f.file}:${f.line}: ${f.text}`, ...(f.reason === undefined ? {} : { reason: f.reason }) }))];
 }
 
 // `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre

@@ -1,6 +1,6 @@
 // La borne de la boucle QA/correctifs (décision du mainteneur, spec §3) : au
-// deuxième verdict ko de suite d'un ticket, l'orchestrateur ne crée aucun
-// correctif ; il garde les défauts dans le ticket et l'envoie à l'humain.
+// troisième verdict ko de suite d'un ticket (deux avant T-143), l'orchestrateur
+// ne crée aucun correctif ; il garde les défauts dans le ticket et l'envoie à l'humain.
 //
 // Le compte se relit dans le ticket, jamais ailleurs : à chaque verdict,
 // l'orchestrateur écrit un commentaire (auteur `orchestrator`, genre `note`)
@@ -13,7 +13,7 @@
 // déjà décidée ; relu après un autre tour (le nombre a grandi : des correctifs
 // faits, une revue), il ne s'applique plus.
 import { isCommentId, isSubtaskId, type Comment, type Run, type Ticket } from "./model.ts";
-import { allDefects, type QaReport } from "../container-api/missions.ts";
+import { allDefects, DEFECT_REASONS, type DefectReason, type QaReport } from "../container-api/missions.ts";
 
 export const VERDICT_AUTHOR = "orchestrator";
 export type Outcome = "fixes" | "held for the human" | "to human review";
@@ -37,7 +37,11 @@ export function verdictsOf(comments: Comment[]): Verdict[] {
   return out;
 }
 
-// Les ko qui ont créé des correctifs depuis le dernier passage en human-review.
+// Les refus de suite avant de retenir le ticket pour l'humain (T-143) : les deux premiers créent des correctifs, le troisième retient.
+export const KO_LIMIT = 3;
+
+// Les ko qui ont créé des correctifs depuis le dernier passage en human-review (ok, ou ko retenu : le compte repart de zéro,
+// donc aussi quand l'humain relance un ticket retenu).
 export function koStreak(verdicts: Verdict[]): number {
   let n = 0;
   for (const v of verdicts) n = v.outcome === "fixes" ? n + 1 : 0;
@@ -45,13 +49,13 @@ export function koStreak(verdicts: Verdict[]): number {
 }
 
 // Ce que décide un verdict : un ok, en human-review ; un ko, des correctifs,
-// sauf s'il suit déjà un ko de suite. Un ko sans défaut (l'hôte le refuse à
+// sauf s'il suit déjà KO_LIMIT - 1 ko de suite. Un ko sans défaut (l'hôte le refuse à
 // `done`) ne ferait aucun correctif et renverrait le ticket en qa : il va à
 // l'humain.
 export function decide(qa: QaReport, verdicts: Verdict[]): Outcome {
   if (qa.verdict === "ok") return "to human review";
   if (allDefects(qa).length === 0) return "held for the human";
-  return koStreak(verdicts) >= 1 ? "held for the human" : "fixes";
+  return koStreak(verdicts) >= KO_LIMIT - 1 ? "held for the human" : "fixes";
 }
 
 // Le commentaire d'un verdict. Retenu, il garde chaque défaut avec sa
@@ -75,12 +79,13 @@ export function verdictText(
   const indent = (t: string) => t.replace(/\n+$/, "").replace(/\n/g, "\n  ");
   const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
   const all = allDefects(qa);
-  const defects = all.map((d) => `- ${d.subtask ?? "(transverse)"}: ${indent(d.text)}`).join("\n");
+  // La raison (T-143), quand le défaut en a une, ouvre son texte : `- <sous-tâche>: [<raison>] <texte>`. Un lecteur d'avant la lit dans le texte.
+  const defects = all.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.reason === undefined ? "" : `[${d.reason}] `}${indent(d.text)}`).join("\n");
   if (outcome !== "held for the human") return all.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
   if (all.length === 0) {
     return `${head}\n${ran}\n${NO_DEFECT}\n`;
   }
-  return `${head}\n${ran}\nA second QA in a row found defects: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
+  return `${head}\n${ran}\nThe QA found defects ${KO_LIMIT} times in a row: no fix was created, the human decides with the Pilot.\n\n${defects}\n`;
 }
 
 // La phrase d'un ko retenu sans défaut nommé, que heldReason relit.
@@ -91,11 +96,12 @@ const NO_DEFECT = "The QA said ko without naming a defect: no fix was created, t
 // défauts : null et des listes vides.
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: Outcome; at: string; subtask: string | null;
-  ran: string[]; defects: { subtask: string | null; text: string }[]; fixes: string[]; reportId: string | null;
+  ran: string[]; defects: { subtask: string | null; text: string; reason?: DefectReason }[]; fixes: string[]; reportId: string | null;
 };
 
 // Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
 const DEFECT = /^- (\S+): (.*)$/;
+const REASON = new RegExp(`^\\[(${DEFECT_REASONS.join("|")})\\] `);
 
 export function qaPasses(comments: Comment[]): QaPass[] {
   const out: QaPass[] = [];
@@ -119,7 +125,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
     const reportId = named ?? lastReport;
     lastReport = null;
     const ran: string[] = [];
-    const defects: { subtask: string | null; text: string }[] = [];
+    const defects: { subtask: string | null; text: string; reason?: DefectReason }[] = [];
     let section: "head" | "ran" | "rest" = "head";
     for (const l of lines.slice(1)) {
       if (l === "Ran:") { section = "ran"; continue; }
@@ -131,7 +137,11 @@ export function qaPasses(comments: Comment[]): QaPass[] {
       if (section === "head" && l === "") { section = "rest"; continue; }
       if (section !== "rest") continue;
       const d = DEFECT.exec(l);
-      if (d && (d[1] === "(transverse)" || isSubtaskId(d[1]))) defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: d[2] });
+      if (d && (d[1] === "(transverse)" || isSubtaskId(d[1]))) {
+        // La raison (T-143) : `[<raison>] ` en tête du texte, un mot de la liste fermée ; un autre crochet reste dans le texte.
+        const r = REASON.exec(d[2]!);
+        defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: r ? d[2]!.slice(r[0].length) : d[2]!, ...(r ? { reason: r[1] as DefectReason } : {}) });
+      }
       else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
     }
     out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes, reportId });
@@ -140,7 +150,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
 }
 
 // Le dernier verdict du ticket, pour forge ship et forge team status : null
-// sans QA. `held` : un ticket en human-review après deux QA en échec.
+// sans QA. `held` : un ticket en human-review après KO_LIMIT QA en échec.
 export function lastVerdict(comments: Comment[]): Verdict | null {
   return verdictsOf(comments).at(-1) ?? null;
 }
@@ -148,8 +158,8 @@ export function lastVerdict(comments: Comment[]): Verdict | null {
 export const heldForHuman = (t: Ticket, comments: Comment[]): boolean =>
   t.status === "human-review" && lastVerdict(comments)?.outcome === "held for the human";
 
-// Pourquoi un ticket est retenu (#240, lot 1) : « two-kos », une deuxième QA de
-// suite a trouvé des défauts ; « no-defect », la QA a dit ko sans en nommer.
+// Pourquoi un ticket est retenu (#240, lot 1) : « two-kos » (le mot est resté, un poste d'avant le lit ; il dit aujourd'hui
+// KO_LIMIT QA de suite), les QA de suite ont trouvé des défauts ; « no-defect », la QA a dit ko sans en nommer.
 // null pour un ticket qui n'est pas retenu.
 export type HeldReason = "two-kos" | "no-defect";
 export function heldReason(t: Ticket, comments: Comment[]): HeldReason | null {

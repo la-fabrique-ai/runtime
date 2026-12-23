@@ -20,7 +20,7 @@ export const CI_MARK = "[forge ci]";
 export const CI_KINDS = ["green", "red", "unverified", "base-red", "base-unverified", "base-green", "none", "held"] as const;
 export type CiKind = (typeof CI_KINDS)[number];
 // Le nombre de rouges de suite, sur une même branche, qui retient le ticket pour l'humain. Ce n'est pas le seuil de la QA
-// (deux ko, `koStreak`) : les deux comptes sont séparés, et aucun n'est lu de l'autre.
+// (trois ko, `KO_LIMIT`) : les deux comptes sont séparés, et aucun n'est lu de l'autre.
 export const CI_RED_LIMIT = 3;
 
 const SHA = "(?:[0-9a-f]{40}|[0-9a-f]{64})";

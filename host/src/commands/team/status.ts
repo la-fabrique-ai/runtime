@@ -94,7 +94,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     const idWidth = Math.max(...tickets.map((t) => t.id.length));
     const statusWidth = Math.max(...tickets.map((t) => t.status.length));
     for (const t of tickets) {
-      const waits = t.held === true ? "  (waits for you after two failed QAs)"
+      const waits = t.held === true ? "  (waits for you after three failed QAs)"
         : t.waiting > 0 ? `  (waits for ${t.waiting} answer${t.waiting === 1 ? "" : "s"})` : "";
       const on = t.dependsOn ?? [];
       const gone = on.find((x) => x.status === "cancelled");

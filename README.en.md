@@ -26,7 +26,7 @@ The agents write the specs, the code and the QA.
 - 🎫 **Driven by tickets.** A Pilot agent turns your brief into tickets, specs
   and sub-tasks with you, and an orchestrator hands each one to a free executor.
 - 🧪 **Tested before you look.** Each finished ticket goes through QA on its
-  own. Defects become fixes, and after two failed QAs in a row the ticket
+  own. Defects become fixes, and after three failed QAs in a row the ticket
   comes back to you.
 - 📚 **Stacked and reviewable.** You get one pull request per sub-task, stacked
   on GitHub, re-signed with your key.

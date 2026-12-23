@@ -271,7 +271,7 @@ work is in the refreshed mirror starts from the default branch, as before.
 Only that information is new for a ticket base: it needs nothing more than
 `dependsOn` ([the connector](connector.md#what-a-ticket-waits-for-optional)).
 
-What waits for you, in this order: a ticket held after two failed QAs, a
+What waits for you, in this order: a ticket held after three failed QAs, a
 question to answer, a review (`human-review`), a merge (`pr-review`).
 `forge ticket` prints each open request, and where to answer it. At a
 terminal, handling a ticket is the loop: `forge` opens on what waits for you,
@@ -548,9 +548,9 @@ one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
 `human-review`. The QA's report is kept in the ticket. On entering `human-review` forge also writes one **review report**, assembled from the sections the agents wrote in their reports: what needs your attention first (what was not verified and why, the critical files touched, the verdict line of a security review, the decisions taken for you), then what was done, then what was verified. `forge ticket` and the console show it first; the original comments stay readable behind it. The **QA** also writes the title and body of each pull request of the stack, when it succeeds: one per implementation sub-task still to ship, from the whole difference of its branch with its base and from the developers' reports (developers write no pull request text). It follows the convention of the repository (the Git host's pull request template, then the repository's instructions for agents and contributors: language, title form, blocks); without one it writes a plain default (a one-line conventional title, what changes and why, the critical files the branch's difference touches as the repositories' READMEs list them, what was not verified). Runtime imposes no format and judges neither the language nor the content: it checks that each sub-task to ship has a one-line title and a body within the bounds below, and refuses a text that shows a shell ate words from it (an empty list item, "touched: , , ,", two spaces between two words outside a code block, except the two accepted forms, two spaces after a final period and after the quote sign of a line: an unquoted heredoc turns every word between backticks into nothing), with the reason, so the QA rewrites the file. A QA that says ok without the text of one of them is refused at its `done`, naming what is missing: it completes its report and reports again, it does not start over by itself (an ok on a stack with nothing left to ship, everything merged, needs none). Should the orchestrator itself still receive such an ok (a host not yet updated), it refuses it and runs the QA again, at most three times in a row: then a `qa-refused` problem tells you (`forge tickets`, `forge team status`) and the QA waits for **Retry what is stuck**; a QA that finds defects writes nothing; a QA run again replaces the texts of the previous one, and a sub-task whose pull request is already merged keeps the text published. A sub-task without a text (a ticket from before this change, an older host) ships with the mechanical text: the sub-task's title, with its commits' subjects as the body, never a line of a report. `forge ship` shows each proposal and lets you edit it before anything is published (below). The loop has a bound:
-at the second QA in a row that finds defects, no fix is created; the defects
+at the third QA in a row that finds defects, no fix is created (the first two create fixes; an ok, or a ticket held and sent back, starts the count again); the defects
 stay in the ticket, each with its sub-task, and the ticket comes to you in
-`human-review` (`forge tickets` says it waits for you after two failed QAs). Sort them with the Pilot like a review. A review that creates fixes
+`human-review` (`forge tickets` says it waits for you after three failed QAs). Sort them with the Pilot like a review. A review that creates fixes
 starts the count again, and `forge ship` asks you before shipping a ticket
 whose last QA failed. A QA with a doubt the
 spec does not settle asks like a developer, `spec-reader` first, then you: the
@@ -576,7 +576,7 @@ executor at a time:
    goes back to `dev`, and no QA starts. Once the fix is returned (and the branches above it rebased), the check resumes
    at that branch; the green branches below keep their result.
 3. **Three reds in a row on the same branch**: the ticket is held for you in `human-review`, like after failed QAs, and no
-   more fix is created. This count is the CI's own: it is not the QA's (two failed QAs hold the ticket), and neither
+   more fix is created. This count is the CI's own: it is not the QA's (three failed QAs hold the ticket), and neither
    adds to the other.
 4. **Not red, not verified.** A command that does not end in its time, and an executor that fails (it is tried once more,
    then given up), leave the branch "not verified": no fix, and the review report says why.
