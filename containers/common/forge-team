@@ -13,7 +13,8 @@
 // celles d'un exécuteur, vers l'API de l'hôte :
 //
 //   forge-team done [--report-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]] [--notebook-file <fichier>]
-//                                       ta mission est faite et commitée ; le compte rendu est gardé ;
+//                                       ta mission est faite et commitée ; le compte rendu est gardé, et
+//                                       requis pour un développement, un correctif et un replacement ;
 //                                       une QA rend son compte rendu structuré (JSON) par le second
 //   forge-team ask [--recommended-file <fichier>] [--type <functional|technical|security>]
 //                                       une question pour l'humain (sur stdin) : ton travail en cours,
@@ -62,6 +63,7 @@ function readApiConfig() {
   process.exit(2);
 }
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
+       (--report-file is required for a development, a fix and a rebase mission)
        forge-team ask [--recommended-file <file>] [--type <functional|technical|security>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
        forge-team interim --report-file <file>   (only when forge stops your mission: your interim report, within the time it gives)

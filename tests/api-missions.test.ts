@@ -606,7 +606,7 @@ test("a git call that times out refuses the verb, and the queue goes on", async 
   hangs = ["fetch --no-tags src"];
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  assert.deepEqual(await call(E2, { op: "done" }), { ok: false, error: "copying agent/T-1.2 to the team mirror timed out after 120 s" });
+  assert.deepEqual(await call(E2, { op: "done", report: "r" }), { ok: false, error: "copying agent/T-1.2 to the team mirror timed out after 120 s" });
   hangs = [];
   assert.deepEqual(await call(CONTROL, { op: "release", to: E2 }), { ok: true });
 });
@@ -735,7 +735,8 @@ test("an executor's status is its mission", async () => {
 test("done with nothing beyond the base is refused", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
+  assert.equal((await call(E1, { op: "done" }) as { code?: string }).code, "report-required");
+  refused(await call(E1, { op: "done", report: "r" }), /nothing committed on agent\/T-1\.1 beyond origin\/main.*no-object/);
   assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
 });
 
@@ -752,7 +753,7 @@ test("done with tracked changes in any of the executor's clones, or a clone that
       `${E1}: git status in /workspace/api did not answer: try done again`],
   ] as [ExecRule[], string][]) {
     setup([...rules, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-    assert.deepEqual(await call(E1, { op: "done" }), { ok: false, error });
+    assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: false, error });
     assert.ok(!joined().some((c) => c.includes("fetch --no-tags src")));
   }
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
@@ -766,7 +767,7 @@ test("a kept clean clone state is not what done reads, and a release forgets it"
   const clean = fakeContext();
   clean.exec = async () => ({ code: 0, stdout: "", stderr: "" });
   await cloneStates(clean, E1, cfg.project!);
-  refused(await call(E1, { op: "done" }), /uncommitted changes/);
+  refused(await call(E1, { op: "done", report: "r" }), /uncommitted changes/);
   // Kept clean again, then the release: the next read goes to the clone.
   await cloneStates(clean, E1, cfg.project!);
   assert.equal(await call(CONTROL, { op: "release", to: E1 }).then((r) => r.ok), true);
@@ -776,14 +777,14 @@ test("a kept clean clone state is not what done reads, and a release forgets it"
 });
 
 test("done without a mission is refused", async () => {
-  refused(await call(E1, { op: "done" }), /holds no mission/);
+  refused(await call(E1, { op: "done", report: "r" }), /holds no mission/);
 });
 
 test("done in an executor that has no clone of a repository added to the config says so, not that git did not answer (#190)", async () => {
   hold(E1, held());
   setup([{ match: "/workspace/api -c core.fsmonitor=false", code: 128, stderr: "fatal: cannot change to '/workspace/api'" },
     { match: "-- test -d /workspace/api/.git", code: 1 }, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  const r = await call(E1, { op: "done" });
+  const r = await call(E1, { op: "done", report: "r" });
   assert.equal(r.ok, false);
   assert.match((r as { error: string }).error, /\/workspace\/api.*forge team converge/);
 });
@@ -791,7 +792,7 @@ test("done in an executor that has no clone of a repository added to the config 
 test("done fetches the branch into repo-web.agents.git, and events(0) returns it with last", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  const r = await call(E1, { op: "done" });
+  const r = await call(E1, { op: "done", report: "r" });
   assert.deepEqual(r, { ok: true, id: 1 });
   const fetch = ctx.calls.find((c) => c[0] === "git" && c.includes("fetch"))!;
   assert.ok(fetch.includes(`--git-dir=${repoTeamMirror("web")}`), fetch.join(" "));
@@ -801,7 +802,7 @@ test("done fetches the branch into repo-web.agents.git, and events(0) returns it
   // Chaque objet reçu de l'exécuteur est vérifié (règle 1).
   assert.ok(fetch.includes("fetch.fsckObjects=true"), fetch.join(" "));
   const ev = await call(CONTROL, { op: "events", after: 0 });
-  assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: null, mission: "dev", qa: null }], last: 1 });
+  assert.deepEqual(ev, { ok: true, events: [{ id: 1, kind: "done", executor: E1, ticket: "T-1", subtask: "T-1.1", branch: "agent/T-1.1", report: "r", mission: "dev", qa: null }], last: 1 });
   // Les lectures acceptées du contrôle ne vont pas au journal : `last` ne bouge pas.
   assert.deepEqual(await call(CONTROL, { op: "events", after: 1 }), { ok: true, events: [], last: 1 });
   await call(CONTROL, { op: "status" });
@@ -815,7 +816,7 @@ test("two done calls racing: event ids follow their append order", async () => {
   hold(E1, held());
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2", base: "agent/T-1.1" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  const [a, b] = await Promise.all([call(E1, { op: "done" }), call(CONTROL, { op: "status" }), call(E2, { op: "done" })]).then(([x, , y]) => [x, y]);
+  const [a, b] = await Promise.all([call(E1, { op: "done", report: "r" }), call(CONTROL, { op: "status" }), call(E2, { op: "done", report: "r" })]).then(([x, , y]) => [x, y]);
   const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { id: number; executor: string }[]; last: number };
   const order = d.journal.entries().filter((e) => e.op === "done").map((e) => e.id);
   assert.deepEqual(ev.events.map((e) => e.id), order);
@@ -829,7 +830,7 @@ test("two done calls racing: event ids follow their append order", async () => {
 test("status and events replies pass the orchestrator's client", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  await call(E1, { op: "done" });
+  await call(E1, { op: "done", report: "r" });
   await withHost(async (host) => {
     const status = await host.status();
     assert.deepEqual(status.map((e) => [e.name, e.mission?.subtask ?? null]), [[E1, "T-1.1"], [E2, null]]);
@@ -900,7 +901,7 @@ test("done with a report gives an event with that report; {op:done} alone still 
   assert.ok(r.id > 0);
   hold(E2, held({ subtask: "T-1.2", branch: "agent/T-1.2" }));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
-  assert.equal((await call(E2, { op: "done" })).ok, true);
+  assert.equal((await call(E2, { op: "done", report: "r" })).ok, true);
   assert.deepEqual(await call(E2, { op: "done", force: true }), { ok: false, error: 'done: unknown field: "force"' });
 });
 
@@ -1145,7 +1146,7 @@ test("a done records as builtOn its base's tip in the host's origin mirror, not 
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
     { match: "rev-parse --verify --quiet refs/remotes/origin/main", stdout: `${OLD}\n` },
     tipRule(repoOriginMirror("web"), "refs/heads/main", SHA)]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, SHA);
   const calls = joined();
   assert.ok(calls.some((c) => c.endsWith(teamAncestor(SHA, TEAM_BRANCH))), calls.join("\n"));
@@ -1159,7 +1160,7 @@ test("a stacked done records as builtOn its base's tip in the host's team mirror
   setup([{ match: "rev-list --count team/agent/T-1.1..agent/T-1.2", stdout: "1\n" },
     { match: "rev-parse --verify --quiet refs/remotes/team/agent/T-1.1", stdout: `${OLD}\n` },
     tipRule(repoTeamMirror("web"), TEAM_BRANCH, SHA)]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.2")?.builtOn, SHA);
   assert.ok(joined().some((c) => c.endsWith(teamAncestor(SHA, "refs/heads/agent/T-1.2"))), joined().join("\n"));
 });
@@ -1170,7 +1171,7 @@ test("a done whose copied branch does not hold the host's base tip leaves builtO
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" },
     tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: teamAncestor(SHA, TEAM_BRANCH), code: 1 }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 1 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 1 });
   assert.equal(branchRecord("web", "agent/T-1.1")?.builtOn, OLD);
 });
 
@@ -1505,9 +1506,9 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
 test("a dev done cannot carry pull request texts: only the QA of a ticket deposits them", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  assert.deepEqual(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), { ok: false, error: "this is not a QA mission" });
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), { ok: false, error: "this is not a QA mission" });
   hold(E1, held({ kind: "qa", ticket: "T-2", subtask: "T-2.2", branch: "agent/T-2.2", base: "agent/T-2.1" }));
-  refused(await call(E1, { op: "done", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
+  refused(await call(E1, { op: "done", report: "r", qa: { ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW } }), /qa\.ticket is T-1: this mission is the QA of T-2/);
 });
 
 // T-49 (règle 2) : la pile de la mission de QA est tenue par l'hôte, qui refuse au done un ok sans
@@ -1573,7 +1574,7 @@ test("a QA done without its report, a dev done carrying a report of QA: refused"
   refused(await call(E1, { op: "done" }), /--qa-report-file/);
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);
-  assert.deepEqual(await call(E1, { op: "done", qa: KO }), { ok: false, error: "this is not a QA mission" });
+  assert.deepEqual(await call(E1, { op: "done", report: "r", qa: KO }), { ok: false, error: "this is not a QA mission" });
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
 });
 
@@ -1587,7 +1588,7 @@ test("a recheck assign detaches the clone like a QA and records no branch", asyn
 
 test("a recheck done copies nothing and carries its report and its kind; it takes no QA report, no ask, no no-object", async () => {
   hold(E1, recheckHeld());
-  refused(await call(E1, { op: "done", qa: KO }), /not a QA mission/);
+  refused(await call(E1, { op: "done", report: "r", qa: KO }), /not a QA mission/);
   refused(await call(E1, { op: "ask", text: "which?" }), /recheck mission ends with forge-team done/);
   refused(await call(E1, { op: "no-object", text: "nothing" }), /recheck mission ends with forge-team done/);
   assert.deepEqual(await call(E1, { op: "done", report: "Verdict: replace\nReason: x" }), { ok: true, id: 4 });
@@ -1605,11 +1606,11 @@ test("a recheck done on a clone with tracked changes is refused: it can only dis
 test("a rebase done must stand on its base's tip, with a commit beyond it: refused and nothing copied otherwise", async () => {
   hold(E1, rebaseHeld());
   setup([notAncestor("team/agent/T-1.1", "agent/T-1.2"), { match: "rev-list --count", stdout: "1\n" }]);
-  refused(await call(E1, { op: "done" }), /does not stand on agent\/T-1\.1/);
+  refused(await call(E1, { op: "done", report: "r" }), /does not stand on agent\/T-1\.1/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch")));
   // Rendu vide : rien au-delà de la base, rien de copié.
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
+  refused(await call(E1, { op: "done", report: "r" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch") && c.includes("src")));
   setup([{ match: "rev-list --count", stdout: "1\n" }]);
   // Les refus d'avant ont pris les ids 1 et 2 du journal.
@@ -1721,14 +1722,14 @@ test("a fix done with nothing beyond what the team mirror holds of its branch is
   const TIP = "4".repeat(40);
   const inTeam = tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TIP);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "0\n" }]);
-  refused(await call(E1, { op: "done" }), /beyond team\/agent\/T-1\.1.*no-object/);
+  refused(await call(E1, { op: "done", report: "r" }), /beyond team\/agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   // Le second cas du 17 décembre : sa cible n'existe plus, le correctif n'a rien à commiter : il se rend sans objet.
   assert.equal((await call(E1, { op: "no-object", text: "The code this fix targets was removed by T-1.1's second commit." })).ok, true);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("src")));
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
   setup([inTeam, { match: "rev-list --count origin/main..agent/T-1.1", stdout: "3\n" }, { match: `rev-list --count ${TIP}..agent/T-1.1`, stdout: "1\n" }]);
-  assert.deepEqual(await call(E1, { op: "done" }), { ok: true, id: 3 });
+  assert.deepEqual(await call(E1, { op: "done", report: "r" }), { ok: true, id: 3 });
 });
 
 
