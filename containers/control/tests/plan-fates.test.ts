@@ -184,6 +184,20 @@ test("throwing the work away asks for a yes and says what it sets aside; without
   assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 3);
 });
 
+test("an approval sent again does not skip the yes of a discard the first pass did not make", async () => {
+  const { tickets, host, d } = await changing();
+  await tickets.setSubtaskStatus({ id: "T-2.2", status: "done" });
+  host.executors[0]!.mission = null;
+  await deposit(d, [keep("T-2.1", "s1"), item({ subtask: "T-2.2", fate: "redo", text: "from scratch" })]);
+  // La version est approuvée, le geste s'est arrêté avant d'appliquer (le changement reste ouvert).
+  await tickets.approveRevision({ ticket: "T-2", file: "split", revision: 2, by: "alice" });
+  const no = await approve(d, { discard: ["T-2.2"] });
+  assert.deepEqual([no.ok, no.code], [false, "refused"]);
+  assert.deepEqual((await texts(tickets)).map((x) => x[1]), ["done", "done"]);
+  assert.equal((await approve(d, { discard: ["T-2.2"], confirm: true })).ok, true);
+  assert.deepEqual((await texts(tickets)).map((x) => x[1]), ["done", "cancelled", "ready"]);
+});
+
 test("work is not thrown away under a sub-task stacked on it that the plan keeps", async () => {
   const { tickets, d } = await changing();
   await deposit(d, [item({ subtask: "T-2.1", fate: "redo", text: "again" }), keep("T-2.2", "s2")]);

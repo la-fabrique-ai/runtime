@@ -49,7 +49,7 @@ import type { ExecutorStatus } from "../../../../shared/src/container-api/missio
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { applyPlan, checkDiscard, discardWarning } from "./plan-apply.ts";
-import { changesStack, fatesOf, FatesError, replayPlan } from "./plan-fates.ts";
+import { changesStack, fatesOf, FatesError, replayPlan, type FatePlan } from "./plan-fates.ts";
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -2538,17 +2538,22 @@ async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile
   } else {
     const subtasks = await tickets.listSubtasks({ ticket: id });
     const items = last.items!;
+    const requireYes = async (plan: FatePlan, ids: string[], all: Subtask[]): Promise<void> => {
+      if (ids.length === 0) return;
+      checkDiscard(plan, ids, all);
+      if (req.confirm !== true) throw new FatesError(discardWarning(id, ids, all));
+    };
     try {
       const plan = replay ? replayPlan(items, subtasks) : fatesOf(items, subtasks, mergedOf((await tickets.listComments({ ticket: id })).comments));
       if (!replay) {
         if (plan.redone.length > 0 && tickets.setSubtaskText === undefined) {
           throw new FatesError("the ticket base does not keep the text of a sub-task (its adapter does not know setSubtaskText): a version that redoes a sub-task cannot be approved");
         }
-        if (discard.length > 0) {
-          checkDiscard(plan, discard, subtasks);
-          if (req.confirm !== true) throw new FatesError(discardWarning(id, discard, subtasks));
-        }
+        await requireYes(plan, discard, subtasks);
         await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
+      } else {
+        // Rejoué : une jetée que la première passe n'a pas faite demande son oui comme au premier geste.
+        await requireYes(plan, discard.filter((x) => subtasks.find((s) => s.id === x)?.status !== "cancelled"), subtasks);
       }
       applied = await applyPlan({ tickets, host: d.host, log: d.log }, id, plan, discard, items);
       await tickets.writeMission({ ticket: id, file: "split", text: splitText(items) });
