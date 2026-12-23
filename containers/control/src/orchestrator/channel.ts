@@ -1851,14 +1851,22 @@ async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   return reply(t.id, false);
 }
 
-// `notebook` (canal de l'humain seulement) : les entrées, urgentes d'abord puis les plus récentes, bornées en nombre ;
+// `notebook` (canal de l'humain seulement) : les entrées, urgentes d'abord puis les plus récentes, bornées en nombre
+// (toutes les urgentes sont rendues, même au-delà de la borne ; `notReturned` dit combien d'autres ne le sont pas) ;
 // chaque entrée a été bornée à l'écriture et l'est encore à la lecture (`parseEntry`). Rien ne sort par un autre verbe.
 export const NOTEBOOK_READ_MAX = 100;
 function readNotebook(d: ChannelDeps): ChannelReply {
   if (d.notebook === undefined) throw new ChannelError("the notebook is not kept here", "refused");
   const all = d.notebook.list();
-  return { ok: true, entries: all.slice(0, NOTEBOOK_READ_MAX), truncated: all.length > NOTEBOOK_READ_MAX };
+  // `list` met les urgentes en tête : la borne ne les coupe jamais.
+  const urgent = all.filter((e) => e.urgent).length;
+  const entries = all.slice(0, Math.max(NOTEBOOK_READ_MAX, urgent));
+  return { ok: true, entries, truncated: entries.length < all.length, notReturned: all.length - entries.length };
 }
+
+// Ce que le Pilote dépose par ticket : au-delà, le verbe refuse. Le Pilote ne dépose que des points non bloquants de
+// la revue de l'humain, et ne lit pas le carnet : sans borne, un texte qu'il a relayé pourrait le remplir.
+export const PILOT_OBSERVATIONS_MAX = 5;
 
 // `notebook-add` (Pilote) : un point non bloquant de la revue de l'humain. Mêmes bornes que le rapport de QA
 // (`cleanObservation`) ; jamais urgent (l'urgence est celle d'une faille vue par une QA) ; l'auteur est la revue de
@@ -1872,6 +1880,11 @@ async function addToNotebook(d: ChannelDeps, id: string, req: Obj): Promise<Chan
   const entry = entryFrom({ id: `hr-${randomUUID()}`, ticket: id, event: null, at: new Date().toISOString(), author: "pilot" },
     { kind: req.kind as NotebookKind, title: req.title, files, text: req.text, urgent: false });
   if (entry === null) throw new ChannelError(`notebook-add: kind is one of ${NOTEBOOK_KINDS.join(", ")}; the title is one line of at most ${OBSERVATION_TITLE_MAX} bytes; the text is at most ${OBSERVATION_TEXT_MAX} bytes; at most ${OBSERVATION_FILES_MAX} files of at most ${OBSERVATION_FILE_MAX} bytes`);
+  if (d.notebook.list(id).filter((e) => e.author === "pilot").length >= PILOT_OBSERVATIONS_MAX) {
+    throw new ChannelError(`notebook-add: ${id} already holds ${PILOT_OBSERVATIONS_MAX} entries from the Pilot, the most one ticket takes: keep the points that matter`);
+  }
+  // Le même contrôle que le rapport de QA, fait par l'hôte qui tient la liste des secrets (et sur ce qui sera écrit).
+  await hostOf(d).checkNotebookEntry({ title: entry.title, text: entry.text, files: entry.files });
   d.notebook.add(entry);
   d.log(`notebook-add ${id}: ${entry.id}`);
   return { ok: true };

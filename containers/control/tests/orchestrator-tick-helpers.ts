@@ -145,6 +145,8 @@ export class FakeHost implements HostApi {
   // T-109 : le total de jetons que la session « a consommé » ; `null` : aucune session lue.
   consumed: number | null = null;
   usageReads = 0;
+  async checkNotebookEntry(): Promise<void> {}
+
   async usage(): Promise<SessionUsage | null> {
     this.usageReads++;
     if (this.consumed === null) return null;

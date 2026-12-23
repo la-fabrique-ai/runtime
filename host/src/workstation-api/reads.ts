@@ -350,7 +350,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
 export async function readNotebook(ctx: Context): Promise<Result<"notebook.read">> {
   const reply = await humanCall(ctx, { op: "notebook" });
   if (!Array.isArray(reply.entries) || typeof reply.truncated !== "boolean") throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
-  return { entries: reply.entries, truncated: reply.truncated } as Result<"notebook.read">;
+  // `notReturned` (T-128) : combien d'entrées la lecture n'a pas rendues ; absent d'un orchestrateur d'avant.
+  return { entries: reply.entries, truncated: reply.truncated, ...(typeof reply.notReturned === "number" ? { notReturned: reply.notReturned } : {}) } as Result<"notebook.read">;
 }
 
 // `ticket.revision` : une version entière (lot 4, §7).

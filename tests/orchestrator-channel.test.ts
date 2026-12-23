@@ -15,6 +15,7 @@ import { handleChannel, inTurn, serveChannel, type ChannelDeps } from "../contai
 import { hashBrief, linksPath, readLinks, readPilotMarks } from "../shared/src/ticket/brief-links.ts";
 import { verdictText } from "../shared/src/ticket/verdicts.ts";
 import { fileNotebook } from "../containers/control/src/orchestrator/notebook.ts";
+import { checkObservationTexts } from "../host/src/container-api/limits.ts";
 import { lastPreviewed } from "../shared/src/ticket/previewed.ts";
 
 async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; logs: string[]; dir: string }> {
@@ -1460,7 +1461,9 @@ const withNotebook = async () => {
   const s = await setup();
   const dir = mkdtempSync(join(tmpdir(), "notebook-"));
   const notebook = fileNotebook(dir);
-  return { ...s, d: { ...s.d, notebook }, notebook };
+  // L'hôte, avec son vrai contrôle des textes du carnet (sans secret ici : le refus d'un secret a son fichier, notebook-pilot-deposit).
+  const host = basesHost({}, [], { checkNotebookEntry: async (e: { title: string; text: string; files: string[] }) => checkObservationTexts(e, "entry", []) });
+  return { ...s, d: { ...s.d, notebook, host }, notebook };
 };
 
 test("notebook: the verbs that follow-up proposals had are unknown to both channels", async () => {

@@ -112,6 +112,9 @@ export interface HostApi {
   // tickets qui pointent vers lui), et les liens d'un ticket.
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
+  // Le contrôle des secrets et des bornes de texte d'une entrée que le Pilote dépose au carnet : la liste des secrets
+  // est à l'hôte. Refuse (HostError) ; ne rend rien d'autre que « ok ».
+  checkNotebookEntry(entry: { title: string; text: string; files: string[] }): Promise<void>;
   // Ce qu'un document du Studio met dans un jeu, ou retire (text null), si le
   // fichier a encore le hash `expect` (spec de la synchro des briefs, §5.4).
   syncBrief(set: string, path: string, text: string | null, expect: string | null): Promise<BriefSynced>;
@@ -541,6 +544,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
+    checkNotebookEntry: (e) => run({ op: "notebook-check", title: e.title, text: e.text, files: e.files }, () => undefined),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
