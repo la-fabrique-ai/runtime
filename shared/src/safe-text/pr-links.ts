@@ -1,0 +1,398 @@
+// What a pull request body does on GitHub without a click (T-140): a remote image is
+// loaded when the page opens, a mention notifies, a closing word closes an issue at the
+// merge, a link shows a text and goes elsewhere. `neutralizePrBody` is the one program
+// that makes the body inert, for the host (at `done` of a QA) and for `forge ship`:
+//   - a link shows its address in clear, in the three writings (inline, by reference,
+//     HTML `<a>`); the address is written in a `<code>` element, which does not act;
+//   - a mention (`@name`, `@org/team`) and the reference after a closing word
+//     (`closes #12`, `fixes owner/repo#12`, `resolves <issue address>`) are put in `<code>`;
+//   - only an image whose address is a path of the repository stays an image; any other
+//     (remote address, HTML `<img>`, `<source>`, `<video>`, reference) becomes the address in clear;
+//   - HTML comments (`<!--`, `<!`, `<?`) are shown as text: nothing is hidden in a body.
+// A fenced block and a code span are left alone: nothing in them acts. The text is read left
+// to right, once, with bounded look-aheads: no nested quantifier, a long and hostile body
+// costs its length. The function is applied until the text no longer changes, so that its
+// result is a fixed point: applying it again changes nothing (idempotent), and a rewrite
+// that would make a closing word and its reference meet is caught by the next round.
+// Why `<code>` and not a backtick: it acts alike in a Markdown paragraph and in an HTML block,
+// and GitHub neither links nor notifies in a code element. The shapes written here are the
+// only ones the reader skips as already neutral, so that a text written by an agent cannot
+// borrow them: their content is limited to characters that cannot open a construct.
+import { decodeReference, REFERENCE } from "./pr-secrets.ts";
+
+const LOOK = 2048; // the longest address, tag or title that is read; a longer one is refused
+const FIXED_POINT_ROUNDS = 4;
+
+export type Neutralized = { ok: true; body: string } | { ok: false; problem: string };
+
+class TooLong extends Error {}
+
+type Edit = { s: number; e: number; r: string };
+
+// What a `<code>` we write may hold without a character reference: nothing that opens a construct.
+const CODE_LITERAL = /[A-Za-z0-9 /:.%?=#+@,-]/;
+export function codeWrap(s: string): string {
+  let out = "<code>";
+  for (const ch of s) out += CODE_LITERAL.test(ch) ? ch : `&#${ch.codePointAt(0)};`;
+  return `${out}</code>`;
+}
+const NEUTRAL = /<code>(?:[A-Za-z0-9 /:.%?=#+@,-]|&#[0-9]{1,7};)*<\/code>/y;
+const AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]{0,2048}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255})>/y;
+const TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)/y;
+const AT_ENTITY = /&(?:#0*64|#[xX]0*40|commat);/y;
+const NUM_ENTITY = /&#([0-9]{1,7}|[xX][0-9a-fA-F]{1,6});/y;
+const PUNCT = /[!-/:-@[-`{-~]/;
+const WORD = /[A-Za-z0-9_]/;
+const ALNUM = /[A-Za-z0-9]/;
+
+const CLOSING = new RegExp(
+  String.raw`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t\n]+((?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#[0-9]+|GH-[0-9]+|(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:issues|pull)\/[0-9]+)`,
+  "iy",
+);
+
+const MEDIA = new Set(["img", "image", "source", "video", "audio", "track", "embed", "iframe", "object", "input"]);
+const URL_ATTRS = new Set(["src", "srcset", "poster", "data", "href", "xlink:href", "formaction", "action", "background", "longdesc", "data-canonical-src", "data-src"]);
+const KEPT_ATTRS = new Set(["src", "srcset", "alt", "width", "height", "sizes", "media", "type", "loading"]);
+
+// An address that is a path of the repository: no scheme, no `//`, no leading slash, no
+// query, nothing that a browser could read as another place.
+const REPO_PATH = /^[A-Za-z0-9._~%+@=,/-]+(?:#[A-Za-z0-9_.~%+@=,/-]*)?$/;
+export const isRepoPath = (s: string): boolean => !s.startsWith("/") && REPO_PATH.test(s);
+
+const decodeAddress = (s: string): string => s.replace(REFERENCE, decodeReference).trim();
+
+function decodedChar(u: string, j: number): [string, number] {
+  if (u[j] === "&") {
+    NUM_ENTITY.lastIndex = j;
+    const m = NUM_ENTITY.exec(u);
+    if (m !== null) {
+      const cp = m[1]![0] === "x" || m[1]![0] === "X" ? Number.parseInt(m[1]!.slice(1), 16) : Number.parseInt(m[1]!, 10);
+      if (cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) return [String.fromCodePoint(cp), m[0].length];
+    }
+  }
+  return [u[j] ?? "", 1];
+}
+
+// `@name` or `@org/team` from `from` (the `@` or its character reference); the end and the name as GitHub reads it.
+function readMention(u: string, from: number, at: number): { end: number; name: string } | null {
+  let j = from + at;
+  let name = "@";
+  let [ch, len] = decodedChar(u, j);
+  if (!ALNUM.test(ch)) return null;
+  while (ALNUM.test(ch) || ch === "-") { name += ch; j += len; [ch, len] = decodedChar(u, j); }
+  if (ch === "/") {
+    let slug = "";
+    let k = j + len;
+    let [c2, l2] = decodedChar(u, k);
+    while (c2 !== "" && /[A-Za-z0-9_.-]/.test(c2)) { slug += c2; k += l2; [c2, l2] = decodedChar(u, k); }
+    if (slug !== "") { name += `/${slug}`; j = k; }
+  }
+  return { end: j, name };
+}
+
+type Attr = { name: string; value: string };
+// An opening tag read as the HTML parser reads it: attributes, quotes only after `=`. Null when
+// no `>` ends it within the look-ahead (then it is no tag, or the text is refused: see the caller).
+function readTag(u: string, from: number): { end: number; attrs: Attr[] } | null {
+  const limit = Math.min(u.length, from + LOOK);
+  let j = from + 1;
+  if (u[j] === "/") j++;
+  while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
+  const attrs: Attr[] = [];
+  while (j < limit) {
+    const c = u[j]!;
+    if (c === ">") return { end: j + 1, attrs };
+    if (/[\s/]/.test(c)) { j++; continue; }
+    let s = j;
+    j++;
+    while (j < limit && !/[\s/>=]/.test(u[j]!)) j++;
+    const name = u.slice(s, j).toLowerCase();
+    while (j < limit && /\s/.test(u[j]!)) j++;
+    let value = "";
+    if (u[j] === "=") {
+      j++;
+      while (j < limit && /\s/.test(u[j]!)) j++;
+      const q = u[j];
+      if (q === '"' || q === "'") {
+        const close = u.indexOf(q, j + 1);
+        if (close < 0 || close >= limit) return null;
+        value = u.slice(j + 1, close);
+        j = close + 1;
+      } else {
+        s = j;
+        while (j < limit && !/[\s>]/.test(u[j]!)) j++;
+        value = u.slice(s, j);
+      }
+    }
+    attrs.push({ name, value });
+  }
+  return null;
+}
+
+type Dest = { end: number; dest: string; hasTitle: boolean };
+// The `(…)` of an inline link or image, from just after the `(`: the address, a title, the `)`.
+function readDest(u: string, from: number): Dest | null {
+  const limit = Math.min(u.length, from + LOOK);
+  let j = from;
+  const blanks = () => { while (j < limit && /[ \t\n]/.test(u[j]!)) j++; };
+  blanks();
+  let dest: string;
+  if (u[j] === "<") {
+    const s = ++j;
+    while (j < limit && u[j] !== ">" && u[j] !== "\n" && u[j] !== "<") j += u[j] === "\\" ? 2 : 1;
+    if (u[j] !== ">") { if (j >= limit && u.length > limit) throw new TooLong(); return null; }
+    dest = u.slice(s, j++);
+  } else {
+    const s = j;
+    let depth = 0;
+    while (j < limit && !/[\s\x00-\x1f]/.test(u[j]!)) {
+      const c = u[j]!;
+      if (c === "\\" && PUNCT.test(u[j + 1] ?? "")) { j += 2; continue; }
+      if (c === "(") depth++;
+      else if (c === ")") { if (depth === 0) break; depth--; }
+      j++;
+    }
+    if (j >= limit && u.length > limit) throw new TooLong();
+    dest = u.slice(s, j);
+  }
+  blanks();
+  let hasTitle = false;
+  const q = u[j];
+  if (q === '"' || q === "'" || q === "(") {
+    const closer = q === "(" ? ")" : q;
+    let k = j + 1;
+    while (k < limit && u[k] !== closer) k += u[k] === "\\" ? 2 : 1;
+    if (k >= limit) { if (u.length > limit) throw new TooLong(); return null; }
+    hasTitle = true;
+    j = k + 1;
+    blanks();
+  }
+  if (u[j] !== ")") return null;
+  return { end: j + 1, dest, hasTitle };
+}
+
+// Is the backtick run of length `len` at `at` the start of a code span? The index of the end of the span, or -1.
+function spanEnd(runs: Map<number, number[]>, len: number, after: number): number {
+  const starts = runs.get(len);
+  if (starts === undefined) return -1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid]! < after) lo = mid + 1; else hi = mid; }
+  return lo < starts.length ? starts[lo]! + len : -1;
+}
+
+// A link reference definition (`[label]: address`) at the start of a line, in a quote or a list item too.
+function definitionAt(u: string, p: number): number {
+  let j = p;
+  for (;;) {
+    while (u[j] === " " || u[j] === "\t") j++;
+    if (u[j] === ">") { j++; continue; }
+    const m = /^(?:[-*+]|[0-9]{1,9}[.)])[ \t]/.exec(u.slice(j, j + 12));
+    if (m !== null) { j += m[0].length; continue; }
+    break;
+  }
+  if (u[j] !== "[" || u[j + 1] === "^") return -1;
+  const limit = Math.min(u.length, j + 1000);
+  for (let k = j + 1; k < limit; k++) {
+    const c = u[k];
+    if (c === "\\") { k++; continue; }
+    if (c === "[") return -1;
+    if (c === "]") return u[k + 1] === ":" ? j : -1;
+  }
+  return -1;
+}
+
+function pass(u: string): string {
+  const n = u.length;
+  const edits: Edit[] = [];
+  // Backtick runs, by length, for the code spans.
+  const runs = new Map<number, number[]>();
+  for (let k = 0; k < n; k++) {
+    if (u[k] !== "`") continue;
+    let e = k;
+    while (u[e] === "`") e++;
+    const list = runs.get(e - k);
+    if (list === undefined) runs.set(e - k, [k]); else list.push(k);
+    k = e - 1;
+  }
+  // Definitions are broken, wherever they stand: no reference can then lead anywhere hidden.
+  for (let p = 0; p <= n; p = u.indexOf("\n", p) < 0 ? n + 1 : u.indexOf("\n", p) + 1) {
+    const at = definitionAt(u, p);
+    if (at >= 0) edits.push({ s: at, e: at, r: "\\" });
+  }
+  const stack: { pos: number; start: number; image: boolean }[] = [];
+  let pending: { href: string; after: number } | null = null;
+  const flush = (where: number) => {
+    if (pending !== null && pending.href !== "") edits.push({ s: where, e: where, r: ` (${codeWrap(pending.href)})` });
+    pending = null;
+  };
+  // A mention right after a letter is no mention (`a@b.com`), unless what stands before it is a mention
+  // we just wrapped: the closing `</code>` is then what precedes it.
+  let wrappedAt = -1;
+  const afterWord = (k: number) => WORD.test(u[k - 1] ?? "") && k !== wrappedAt;
+  let i = 0;
+  while (i < n) {
+    const c = u[i]!;
+    if (c === "\\") {
+      const next = u[i + 1] ?? "";
+      if (next === "@") {
+        const m = !afterWord(i) ? readMention(u, i + 1, 1) : null;
+        if (m !== null) { edits.push({ s: i, e: m.end, r: codeWrap(m.name) }); i = wrappedAt = m.end; continue; }
+      }
+      i += PUNCT.test(next) ? 2 : 1;
+      continue;
+    }
+    if (c === "`") {
+      let e = i;
+      while (u[e] === "`") e++;
+      const end = spanEnd(runs, e - i, e);
+      i = end >= 0 ? end : e;
+      continue;
+    }
+    if (c === "<") {
+      if (u[i + 1] === "!" || u[i + 1] === "?") { edits.push({ s: i, e: i + 1, r: "&lt;" }); i++; continue; }
+      NEUTRAL.lastIndex = i;
+      const w = NEUTRAL.exec(u);
+      if (w !== null) { i += w[0].length; continue; }
+      AUTOLINK.lastIndex = i;
+      const a = AUTOLINK.exec(u);
+      if (a !== null) { i += a[0].length; continue; }
+      TAG.lastIndex = i;
+      const t = TAG.exec(u);
+      i++;
+      if (t === null) continue;
+      const name = t[2]!.toLowerCase();
+      const closing = t[1] === "/";
+      if (name !== "a" && !(MEDIA.has(name) && !closing)) continue;
+      const tag = readTag(u, i - 1);
+      if (tag === null) { if (u.length - (i - 1) > LOOK) throw new TooLong(); continue; }
+      const start = i - 1;
+      i = tag.end;
+      if (name === "a") {
+        if (closing) {
+          if (pending !== null) {
+            const text = u.slice(pending.after, start).trim();
+            if (pending.href === "" || text === pending.href) edits.push({ s: start, e: i, r: "" });
+            else edits.push({ s: start, e: i, r: ` (${codeWrap(pending.href)})` });
+            pending = null;
+          }
+          continue;
+        }
+        flush(start);
+        const href = tag.attrs.find((a2) => a2.name === "href");
+        pending = { href: href === undefined ? "" : decodeAddress(href.value), after: i };
+        edits.push({ s: start, e: i, r: "" });
+        continue;
+      }
+      const urls: string[] = [];
+      for (const a2 of tag.attrs) {
+        if (!URL_ATTRS.has(a2.name)) continue;
+        if (a2.name === "srcset") for (const cand of a2.value.split(",")) { const f = decodeAddress(cand.trim().split(/\s+/)[0] ?? ""); if (f !== "") urls.push(f); }
+        else { const v = decodeAddress(a2.value); if (v !== "") urls.push(v); }
+      }
+      const keepable = (name === "img" || name === "source") &&
+        tag.attrs.every((a2) => KEPT_ATTRS.has(a2.name) && /^[A-Za-z0-9 ._:/%#+,-]*$/.test(a2.value)) && urls.every(isRepoPath);
+      if (keepable) continue;
+      if (urls.length === 0 && name !== "img" && name !== "image") continue;
+      const alt = tag.attrs.find((a2) => a2.name === "alt")?.value.trim() ?? "";
+      const shown = `${alt !== "" ? `${codeWrap(decodeAddress(alt))} ` : ""}${urls.length > 0 ? `(${urls.map(codeWrap).join(", ")})` : ""}`.trim();
+      edits.push({ s: start, e: i, r: shown });
+      continue;
+    }
+    if (c === "!" && u[i + 1] === "[") { stack.push({ pos: i, start: i + 2, image: true }); i += 2; continue; }
+    if (c === "[") { stack.push({ pos: i, start: i + 1, image: false }); i++; continue; }
+    if (c === "]") {
+      const open = stack.pop();
+      if (open !== undefined && u[i + 1] === "(") {
+        const d = readDest(u, i + 2);
+        if (d !== null) {
+          const dest = decodeAddress(d.dest);
+          const text = u.slice(open.start, i).trim();
+          const plain = open.image ? isRepoPath(dest) : !d.hasTitle && (text === d.dest.trim() || text === dest);
+          if (dest !== "" && !plain) {
+            edits.push({ s: open.pos, e: open.start, r: "" });
+            edits.push({ s: i, e: d.end, r: ` (${codeWrap(dest)})` });
+          }
+          i = d.end;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+    const atLen = c === "@" ? 1 : c === "&" ? (AT_ENTITY.lastIndex = i, AT_ENTITY.exec(u)?.[0].length ?? 0) : 0;
+    if (atLen > 0) {
+      const m = !afterWord(i) ? readMention(u, i, atLen) : null;
+      if (m !== null) { edits.push({ s: i, e: m.end, r: codeWrap(m.name) }); i = wrappedAt = m.end; continue; }
+      i += atLen;
+      continue;
+    }
+    if (/[CcFfRr]/.test(c) && !WORD.test(u[i - 1] ?? "")) {
+      CLOSING.lastIndex = i;
+      const m = CLOSING.exec(u);
+      if (m !== null) {
+        const ref = m[1]!;
+        const refStart = i + m[0].length - ref.length;
+        edits.push({ s: refStart, e: refStart + ref.length, r: codeWrap(ref) });
+        i += m[0].length;
+        continue;
+      }
+    }
+    i++;
+  }
+  flush(n);
+  if (edits.length === 0) return u;
+  edits.sort((a, b) => a.s - b.s || a.e - b.e);
+  let out = "";
+  let at = 0;
+  for (const e of edits) {
+    if (e.s < at) throw new Error("overlapping edits");
+    out += u.slice(at, e.s) + e.r;
+    at = e.e;
+  }
+  return out + u.slice(at);
+}
+
+// The body cut in paragraphs and fenced blocks. A fence is recognised at the start of a line
+// only, with no indent, no quote sign: anything less certain is read as text and neutralized
+// (a code block that GitHub would show as code is then touched, a text it would act on never stays).
+function transform(body: string): string {
+  const lines = body.split("\n");
+  const out: string[] = [];
+  let unit: string[] = [];
+  let fence: { ch: string; len: number } | null = null;
+  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"))); unit = []; } };
+  for (const line of lines) {
+    if (fence !== null) {
+      out.push(line);
+      const f = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (f !== null && f[1]![0] === fence.ch && f[1]!.length >= fence.len) fence = null;
+      continue;
+    }
+    const open = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open !== null && !(open[1]![0] === "`" && open[2]!.includes("`"))) {
+      flushUnit();
+      fence = { ch: open[1]![0]!, len: open[1]!.length };
+      out.push(line);
+      continue;
+    }
+    if (line.trim() === "") { flushUnit(); out.push(line); continue; }
+    unit.push(line);
+  }
+  flushUnit();
+  return out.join("\n");
+}
+
+export function neutralizePrBody(body: string): Neutralized {
+  try {
+    let text = body;
+    for (let round = 0; round < FIXED_POINT_ROUNDS; round++) {
+      const next = transform(text);
+      if (next === text) return { ok: true, body: text };
+      text = next;
+    }
+    return { ok: false, problem: "its links, mentions or closing words could not be made inert: simplify the text" };
+  } catch (e) {
+    if (e instanceof TooLong) return { ok: false, problem: `a link address, a title or an HTML tag is longer than ${LOOK} characters: shorten it` };
+    throw e;
+  }
+}
