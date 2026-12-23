@@ -257,11 +257,11 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
   }
 
   // La ligne `chain` d'un en-tête : du JSON d'une ligne ; illisible, une erreur du ticket (jamais l'option posée).
-  function chainOf(value: string, path: string): unknown {
+  function chainOf(value: string, path: string, line = "chain"): unknown {
     try {
       return JSON.parse(value);
     } catch {
-      throw new ConnectorError(`${path}: the chain line is not valid JSON`);
+      throw new ConnectorError(`${path}: the ${line} line is not valid JSON`);
     }
   }
 
@@ -285,6 +285,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
       // « Enchaîner » (T-134) : `chain: {"by":"…","at":"…"}` ; absent, l'option n'est pas posée.
       ...(fields.chain ? { chain: chainOf(fields.chain, path) } : {}),
+      // « Faire passer maintenant » (T-134) : `pass: {"by":"…","at":"…","interrupted":{…}}` ; absent, pas de marque.
+      ...(fields.pass ? { pass: chainOf(fields.pass, path, "pass") } : {}),
     }), id, path);
   }
 
@@ -899,6 +901,16 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // Validé comme à la lecture : un auteur d'une ligne, une date ISO.
       const stamp = chain === null ? null : parseTicket({ ...loadTicket(id), chain }).chain!;
       replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { chain: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketPass({ id, pass }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { pass: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un auteur d'une ligne, une date ISO, une mission interrompue bien formée.
+      const stamp = pass === null ? null : parseTicket({ ...loadTicket(id), pass }).pass!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { pass: JSON.stringify(stamp) }) }, current.body));
       return loadTicket(id);
     },
     async setTicketPriority({ id, priority }) {

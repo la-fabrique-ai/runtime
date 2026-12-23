@@ -47,6 +47,7 @@ import { cmdTicketPrs } from "./commands/ticket/prs.ts";
 import { cmdTicketDepends } from "./commands/ticket/depends.ts";
 import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { cmdTicketChain } from "./commands/ticket/chain.ts";
+import { cmdTicketPass } from "./commands/ticket/pass.ts";
 import { cmdTicketMerged } from "./commands/ticket/merged.ts";
 import { cmdTicketReplace } from "./commands/ticket/replace.ts";
 import { help, usage } from "./ui/help.ts";
@@ -165,6 +166,10 @@ async function dispatch(
       if (b === "chain") {
         if (positionals.length !== 4) throw new UsageError("forge ticket <id> chain on|off [--host <name>]");
         return cmdTicketChain(ctx, a, positionals[3], { host: laptop.host });
+      }
+      if (b === "pass") {
+        if (positionals.length !== 4) throw new UsageError("forge ticket <id> pass on|off [--host <name>]");
+        return cmdTicketPass(ctx, a, positionals[3], { host: laptop.host });
       }
       if (b === "merged") {
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> merged [--host <name>]");

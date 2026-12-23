@@ -202,6 +202,8 @@ export type StatusTicketLine = {
   startsFrom?: { ticket: string; branch: string } | null;
   // « Enchaîner » (T-134) : qui a posé l'option et quand ; null sans elle ; absent d'un contrôle d'avant.
   chain?: { by: string; at: string } | null;
+  // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission que le geste a interrompue pour lui ; null sans marque ; absent d'un contrôle d'avant.
+  pass?: { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: "dev" | "rebase" | "qa" | "recheck" } } | null;
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.

@@ -16,8 +16,9 @@ import { onConsolidated } from "./consolidation-return.ts";
 import { startConsolidation, startOf, watchConsolidation, type ConsolidationControl } from "./consolidation-start.ts";
 import { pendingOf } from "./consolidation.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
+import { passedTickets, type Passed } from "../../../../shared/src/ticket/pass.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
-import { askedByLive, candidates, qaCandidates, queueOrder, RANK, RuleError, finished, type Candidate, type Rank } from "./rule.ts";
+import { askedByLive, candidates, qaCandidates, queueOrder, RANK, RuleError, finished, passedOrder, type Candidate, type Rank } from "./rule.ts";
 import { verdictsOf, wasReviewed } from "../../../../shared/src/ticket/verdicts.ts";
 import { applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
@@ -572,6 +573,17 @@ async function effectiveOf(d: TickDeps, report: TickReport): Promise<Map<string,
   }
 }
 
+// Les tickets qui passent maintenant (T-134), d'après la marque `pass` de chaque ticket non terminé (sans elle, aucun).
+async function passedOf(d: TickDeps, report: TickReport): Promise<Map<string, Passed>> {
+  try {
+    return passedTickets((await d.tickets.listTickets({})).tickets);
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `pass-now marks: ${message(e)}`);
+    return new Map();
+  }
+}
+
 // Les tickets de `dev` que leurs attentes retiennent ce tour-ci. Un ticket attendu annulé arrête
 // le ticket avec un problème qui le nomme ; une base illisible ou un miroir pas encore rafraîchi
 // retient le ticket et le dit.
@@ -1080,7 +1092,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // restantes pour un ticket commencé, ticket le plus ancien) ; chaque liste de candidats s'y range.
   const effective = await effectiveOf(d, report);
   const remaining = new Map(picture.map((p) => [p.ticket.id, live(p.subtasks).filter((x) => x.status !== "done").length]));
-  const order = { effective, remaining };
+  // Les tickets que « faire passer maintenant » met devant tous les rangs (T-134) : marqués, ou attendus par un marqué.
+  const passed = await passedOf(d, report);
+  const order = { effective, remaining, passed };
   const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
   qa.candidates = queueOrder(qa.candidates, () => RANK.qa, order);
   say(report, "ticket-invalid", ...qa.problems);
@@ -1129,84 +1143,92 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   };
 
-  // Rang 1 : les replacements confiés à un agent, avant tout le reste.
-  await dispatchDev(found.candidates.filter((c) => rankOfCandidate.get(c) === RANK.rebase));
-
-  const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
-  for (const q of qa.candidates) {
-    const key = `${q.ticket.id} qa`;
-    if (qaHeld.has(q.ticket.id) || refusals.has(key)) continue;
-    // La cascade : la plus basse branche qui n'est plus posée sur la pointe de
-    // ce qu'il y a en dessous est rebasée d'abord ; aucune QA sur une pile périmée.
-    let states;
-    try {
-      states = await host.stack(q.stack);
-    } catch (e) {
-      if (!(e instanceof HostError)) throw e;
-      say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
-      continue;
-    }
-    const holdFirst = q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket));
-    let stale = staleIndex(states, holdFirst);
-    // Renvoyé en QA par une note de retour (geste de l'humain, examen « à replacer », arrêt entre le statut et le
-    // replacement) : la première branche en retard est replacée même si l'hôte la dit `current` (elle se rejoue
-    // sans conflit), sinon la QA repartirait sur les mêmes commits.
-    if (stale < 0 && !holdFirst && states[0]?.behind === true && replayPending((await tickets.listComments({ ticket: q.ticket.id })).comments)) stale = 0;
-    // Un replacement dont la réponse s'est perdue est repris avant tout : s'il va à un agent, ne tient
-    // pas ou attend, la QA ne part pas sur cette pile ce tour-ci.
-    if (stale < 0 && !settled.has(q.ticket.id)) {
-      const resumed = await settleLostReplays(tickets, host, q, report, held, settled);
-      if (resumed !== "all") continue;
-    }
-    if (stale >= 0) {
-      touched.add(q.ticket.id);
-      // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
-      // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
-      if ((await replaceFrom(tickets, host, q, stale, report, held, settled)) !== "all") continue;
-    }
-    // La commande de CI du dépôt, sans agent, sur la base puis sur chaque branche (T-127.3) : la QA ne part que si elle est tenue.
-    const gate = await ciGate({ tickets, host, q, states, free, busy: ciBusy, report, now: t });
-    if (gate !== "go") {
-      if (gate === "stopped") touched.add(q.ticket.id);
-      continue;
-    }
-    // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
-    for (;;) {
-      const to = free.shift();
-      if (to === undefined) break;
-      const ex = executors.find((e) => e.name === to)!;
-      if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed, d.notebook)) {
-        ex.mission = heldOf(q);
-        report.qa.push({ ticket: q.ticket.id, verdict: "started" });
-        break;
-      }
-      if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
-      refused(key, to, !failed.has(unansweredBy(to)));
-      break;
-    }
-  }
-
-  // Les examens dus (T-56) : au rang des QA, après elles, avant le développement neuf ; un seul par ticket.
+  // Le travail d'un ticket que `keep` retient, dans l'ordre des rangs. Un ticket marqué « faire passer maintenant » (T-134)
+  // est servi avant tous les autres, le premier marqué d'abord, chacun avec ses replacements, sa QA, ses examens et ses
+  // sous-tâches dans leur ordre ; ce qui reste est servi par rang.
   const examKey = (id: string) => `${id}.recheck`;
-  for (const e of queueOrder(exams.map((x) => ({ ...x, ticket: x.q.ticket })), () => RANK.qa, order)) {
-    const id = e.q.ticket.id;
-    if (examHeld.has(id) || refusals.has(examKey(id))) continue;
-    for (;;) {
-      const to = free.shift();
-      if (to === undefined) break;
-      if (await launchRecheck(tickets, host, to, e, report, failed)) {
-        executors.find((x) => x.name === to)!.mission = heldOf(e.q, "recheck");
-        examHeld.add(id);
+  const qaHeldNow = () => new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
+  const dispatchFor = async (keep: (ticket: string) => boolean): Promise<void> => {
+    // Rang 1 : les replacements confiés à un agent, avant tout le reste.
+    await dispatchDev(found.candidates.filter((c) => keep(c.ticket.id) && rankOfCandidate.get(c) === RANK.rebase));
+
+    const qaHeld = qaHeldNow();
+    for (const q of qa.candidates.filter((x) => keep(x.ticket.id))) {
+      const key = `${q.ticket.id} qa`;
+      if (qaHeld.has(q.ticket.id) || refusals.has(key)) continue;
+      // La cascade : la plus basse branche qui n'est plus posée sur la pointe de
+      // ce qu'il y a en dessous est rebasée d'abord ; aucune QA sur une pile périmée.
+      let states;
+      try {
+        states = await host.stack(q.stack);
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        say(report, "host-error", `${q.ticket.id}: stack: ${e.message}`);
+        continue;
+      }
+      const holdFirst = q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket));
+      let stale = staleIndex(states, holdFirst);
+      // Renvoyé en QA par une note de retour (geste de l'humain, examen « à replacer », arrêt entre le statut et le
+      // replacement) : la première branche en retard est replacée même si l'hôte la dit `current` (elle se rejoue
+      // sans conflit), sinon la QA repartirait sur les mêmes commits.
+      if (stale < 0 && !holdFirst && states[0]?.behind === true && replayPending((await tickets.listComments({ ticket: q.ticket.id })).comments)) stale = 0;
+      // Un replacement dont la réponse s'est perdue est repris avant tout : s'il va à un agent, ne tient
+      // pas ou attend, la QA ne part pas sur cette pile ce tour-ci.
+      if (stale < 0 && !settled.has(q.ticket.id)) {
+        const resumed = await settleLostReplays(tickets, host, q, report, held, settled);
+        if (resumed !== "all") continue;
+      }
+      if (stale >= 0) {
+        touched.add(q.ticket.id);
+        // Le programme replace ce qui se rejoue sans conflit ; un agent seulement
+        // sur la branche qui en a un. Tout replacé : la QA part dans ce tour.
+        if ((await replaceFrom(tickets, host, q, stale, report, held, settled)) !== "all") continue;
+      }
+      // La commande de CI du dépôt, sans agent, sur la base puis sur chaque branche (T-127.3) : la QA ne part que si elle est tenue.
+      const gate = await ciGate({ tickets, host, q, states, free, busy: ciBusy, report, now: t });
+      if (gate !== "go") {
+        if (gate === "stopped") touched.add(q.ticket.id);
+        continue;
+      }
+      // Une préparation de clone qui échoue envoie la mission à l'exécuteur libre suivant.
+      for (;;) {
+        const to = free.shift();
+        if (to === undefined) break;
+        const ex = executors.find((e) => e.name === to)!;
+        if (await launchQa(tickets, host, to, q, report, d.briefs ?? null, failed, d.notebook)) {
+          ex.mission = heldOf(q);
+          report.qa.push({ ticket: q.ticket.id, verdict: "started" });
+          break;
+        }
+        if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
+        refused(key, to, !failed.has(unansweredBy(to)));
         break;
       }
-      if (failed.prepared.has(to)) continue;
-      refused(examKey(id), to, !failed.has(unansweredBy(to)));
-      break;
     }
-  }
 
-  // Rangs 3 et 4 : les tickets commencés, puis les développements neufs.
-  await dispatchDev(found.candidates);
+    // Les examens dus (T-56) : au rang des QA, après elles, avant le développement neuf ; un seul par ticket.
+    for (const e of queueOrder(exams.filter((x) => keep(x.q.ticket.id)).map((x) => ({ ...x, ticket: x.q.ticket })), () => RANK.qa, order)) {
+      const id = e.q.ticket.id;
+      if (examHeld.has(id) || refusals.has(examKey(id))) continue;
+      for (;;) {
+        const to = free.shift();
+        if (to === undefined) break;
+        if (await launchRecheck(tickets, host, to, e, report, failed)) {
+          executors.find((x) => x.name === to)!.mission = heldOf(e.q, "recheck");
+          examHeld.add(id);
+          break;
+        }
+        if (failed.prepared.has(to)) continue;
+        refused(examKey(id), to, !failed.has(unansweredBy(to)));
+        break;
+      }
+    }
+
+    // Rangs 3 et 4 : les tickets commencés, puis les développements neufs.
+    await dispatchDev(found.candidates.filter((c) => keep(c.ticket.id)));
+  };
+  for (const id of passedOrder(passed)) await dispatchFor((x) => x === id);
+  await dispatchFor((x) => !passed.has(x));
 
   // La consolidation du carnet, seule (T-128.3) : le dernier rang. Rien d'autre n'attend un exécuteur : aucune QA, aucun examen,
   // aucun développement candidat qui ne soit parti ce tour-ci.
@@ -1214,7 +1236,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const startedQa = new Set(report.qa.filter((r) => r.verdict === "started").map((r) => r.ticket));
     const launched = new Set(report.assigned.map((a) => a.subtask));
     const waiting =
-      qa.candidates.some((q) => !qaHeld.has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
+      qa.candidates.some((q) => !qaHeldNow().has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
       exams.some((e) => !examHeld.has(e.q.ticket.id)) ||
       found.candidates.some((c) => !launched.has(c.subtask.id));
     if (startOf({ pending: pendingIds(), state: d.consolidation.read(), othersWaiting: waiting, now: t }) === "auto") await consolidate();

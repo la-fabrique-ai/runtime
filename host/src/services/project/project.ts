@@ -129,6 +129,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team for-repo <owner/repo> | task-base <repository> | upload-pack <repository>   (read by forge fetch and forge ship)
        forge team merge-ticket <ticket> [confirm]   (the human's "this ticket is merged": checks every branch in the repository, says what it undoes, and only with confirm does it)
        forge team chain-ticket <ticket> on|off [confirm]   (the human's "chain" option: starts from the ticket it waits for as soon as its QA passes; without confirm it only says what it would change)
+       forge team pass-ticket <ticket> on|off [confirm]   (the human's "pass now": the ticket goes before every rank of the queue; without confirm it only says which mission it would stop, or that it waits)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)
        forge team briefs-push <set> <seen> | briefs-versions <set> | briefs-send <set> | briefs-sent <set> | briefs-list | briefs-changed <change> | briefs-remove <set>

@@ -67,6 +67,10 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   const dep = dependsNote(reply, true);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
   if (reply.chain) ctx.out(`chained by ${p(reply.chain.by)}: it starts from the ticket it waits for as soon as that one passes its QA (forge ticket ${t.id} chain off removes it)`);
+  if (reply.pass) {
+    const i = reply.pass.interrupted;
+    ctx.out(`passes now, by ${p(reply.pass.by)} (forge ticket ${t.id} pass off removes the mark)${i ? `; it stopped the ${p(i.mission)} mission of ${p(i.ticket)}${i.subtask === null ? "" : ` (${p(i.subtask)})`}` : ""}`);
+  }
   // Each review deposited: what it waits for, or that it is closed (the ticket is cancelled or done).
   for (const r of reply.pendingFixes ?? []) {
     const closed = r.wait === "closed";

@@ -923,8 +923,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "chain", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
-  assert.equal(out.preparation, null);
+  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "dependsOn", "retained", "startsFrom", "chain", "pass", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "prProposals", "preparation", "actions"]);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);

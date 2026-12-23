@@ -2,8 +2,8 @@
 
 When an executor is free and several things could use it, the orchestrator picks
 by one order, the same for every kind of work. It is the order of the hand-out:
-it decides what starts next, never what stops (a mission that runs is not taken
-back for a more urgent one).
+it decides what starts next, never what stops: a mission that runs is taken back only
+by the gesture of the human, [pass now](#pass-now-the-gesture-of-the-human).
 
 ## The ranks
 
@@ -78,4 +78,42 @@ keep it, **set the option on each ticket of a night's chain** before you leave
 built yet: it follows in a small ticket, on the mechanism of the options set at the sending
 of a brief.
 
-The "pass now" gesture is described on this page when it lands.
+## Pass now: the gesture of the human
+
+`forge ticket <id> pass on` says "this one, now". It puts a **mark** on the ticket, with the name
+given and the time (`pass` in [reading](reading.md)), and the mark holds until the ticket is
+`done` or cancelled, or until `forge ticket <id> pass off` removes it.
+
+- **A marked ticket goes before every rank.** Among marked tickets, the first marked goes first.
+  Its sub-tasks, its QA, its fixes and its replacements go before the rest, in the order of the
+  ranks between them.
+- **The tickets a marked ticket waits for go before it**, in the order only: nothing is stopped to
+  start them. They do not carry the mark, but the gesture does not stop their missions either (the
+  marked ticket cannot start without them).
+- **If an executor is free, the ticket takes it.** If none is, forge stops one mission with the
+  operation that stops a mission (the agent has 60 seconds to commit, the commits and the interim
+  report are kept): the **worst placed in the queue among the tickets that are not marked**, that
+  is the last of the order above. A QA and a replacement given to an agent have the first ranks, so
+  they are the last to be stopped. The sub-task of the stopped mission becomes ready again and goes
+  again at its own rank. `forge ticket <id>` says which mission was stopped for the ticket.
+- **A marked ticket is never stopped.** If every executor carries a marked ticket (or none
+  answers), nothing is stopped: the ticket waits, first of the queue, and sending the gesture again
+  later stops a mission once one is not marked.
+- **It does nothing else.** The mark does not launch a ticket that is not launched, answers no
+  question and lifts no wait; on a ticket with nothing to hand out the gesture sets the mark and
+  says so.
+
+The gesture is in two steps, as `forge ticket <id> merged` is: first the host says what it would do
+(which mission of which ticket it would stop, or that the ticket waits), and the command asks; a no
+changes nothing. Only the human's channel carries it, with the name given: the Pilot and the
+executors have no verb that sets the mark, and the Pilot's `priority` verb stops nothing, it changes
+the number only. With an adapter of the ticket manager that does not keep the mark (see
+[the connector](connector.md#the-pass-now-mark-optional)) the gesture is refused, saying so, and the
+queue keeps its order by rank.
+
+### What the tick changes
+
+The hand-out first serves the marked tickets, one after the other in the order of their marks, each
+with its replacements, QA, re-checks and sub-tasks in the order of the ranks; then everything else
+by rank. Nothing else in what the tick does changes: the interruption is made by the gesture, not
+by the tick.

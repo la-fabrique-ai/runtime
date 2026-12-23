@@ -38,8 +38,12 @@ import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, di
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
-import { activeSubtask, askedByLive, finished, RuleError, stacksToWatch } from "./rule.ts";
-import { DELIVERED, PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
+import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
+import { DELIVERED, PASSED_QA, candidateBranch, stackedOn, waitsOf } from "./waits.ts";
+import { missionRank, planPass, type PassWork } from "./pass-plan.ts";
+import { passedTickets } from "../../../../shared/src/ticket/pass.ts";
+import { effectivePriorities } from "../../../../shared/src/ticket/effective-priority.ts";
+import type { ExecutorStatus } from "../../../../shared/src/container-api/missions.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
@@ -135,6 +139,10 @@ const HUMAN_VERBS: VerbSet = {
   // T-134 : l'option « enchaîner » d'un ticket (`chain` : vrai la pose, faux la retire), en deux temps comme `merge-ticket` ;
   // sans `confirm` une lecture qui dit ce que le geste change. Réservé à l'humain : ni le Pilote ni un exécuteur n'ont ce verbe.
   "chain-ticket": { need: ["id", "chain"], may: ["confirm", "by"] },
+  // T-134 : « faire passer maintenant » (`pass` : vrai pose la marque, faux la retire), en deux temps ; sans `confirm` une lecture
+  // qui dit quelle mission le geste interromprait, de quel ticket, ou qu'il attendra. Réservé à l'humain, avec son auteur :
+  // ni le Pilote ni un exécuteur n'ont ce verbe (le verbe `priority` du Pilote n'interrompt rien).
+  "pass-ticket": { need: ["id", "pass"], may: ["confirm", "by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -824,6 +832,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,
             // « Enchaîner » (T-134) : qui a posé l'option et quand ; null sans l'option, et d'un adaptateur qui ne la garde pas.
             chain: t.chain ?? null,
+            // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission interrompue pour lui ; null sans marque.
+            pass: t.pass ?? null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -1134,6 +1144,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return mergeTicket(d, req);
     case "chain-ticket":
       return chainTicket(d, req);
+    case "pass-ticket":
+      return passTicket(d, req);
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
@@ -1457,6 +1469,122 @@ async function chainTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     d.log(`chain-ticket ${id}: ${chain ? `set by ${by}` : "removed"}`);
   }
   return { ok: true, already, confirmed: true, chain, waits, effect: already ? "none" : effect, price, phase, wake: false };
+}
+
+// `pass-ticket` (T-134), le geste de l'humain « faire passer maintenant » : pose sur le ticket une marque, avec son auteur et
+// son heure, qui le met devant tous les rangs de la file jusqu'à sa fin (terminé, annulé) ou jusqu'à ce que `pass: false` la
+// retire. Deux temps, comme `merge-ticket` : sans `confirm`, une lecture qui dit `effect` (et la mission qu'elle interromprait,
+// `interrupts`), sans rien écrire ; avec, il pose la marque puis fait ce qu'il a dit.
+//  - `effect` : "free-executor" (un exécuteur est libre : le ticket le prend), "interrupts" (la mission la moins bien placée
+//    parmi les tickets non marqués est arrêtée par l'opération d'arrêt de T-132, raison `priority`, ses commits gardés ; sa
+//    sous-tâche redevient prête et reprend à son rang), "waits" (tous les exécuteurs portent des tickets marqués, ou
+//    aucun n'est joignable : rien n'est interrompu, le ticket est premier de la file), "running" (une mission le tient déjà),
+//    "nothing" (rien à distribuer : la marque est posée, elle ne lance pas un ticket non lancé, ne répond à rien et ne lève
+//    aucune attente) ;
+//  - `interrupts` : `{ticket, subtask, mission}` de la mission arrêtée, ou null.
+// La mission interrompue est gardée dans la marque : la lecture du ticket dit pour qui elle l'a été.
+async function passTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const id = ticketId(req.id);
+  const by = label(req.by, "pass-ticket") ?? HUMAN_AUTHOR;
+  if (typeof req.pass !== "boolean") throw new ChannelError("pass-ticket: pass is true (mark the ticket) or false (remove the mark)");
+  if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("pass-ticket: confirm is true or absent");
+  const t = await tickets.getTicket({ id });
+  if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}`, "phase");
+  if (tickets.setTicketPass === undefined) {
+    throw new ChannelError("pass-ticket: the ticket base does not keep the pass-now mark (its adapter does not know setTicketPass): the queue keeps its order by rank", "refused");
+  }
+  const pass = req.pass;
+  const phase = await phaseOf(tickets, id);
+  if (!pass) {
+    const already = t.pass === undefined;
+    if (req.confirm === true && !already) {
+      if (await tickets.setTicketPass({ id, pass: null }) === undefined) throw new ChannelError("pass-ticket: the ticket base does not keep the pass-now mark (its adapter does not know setTicketPass)", "refused");
+      d.log(`pass-ticket ${id}: mark removed`);
+    }
+    return { ok: true, already, confirmed: req.confirm === true, pass, effect: "none", interrupts: null, phase, wake: false };
+  }
+  const stamp = t.pass ?? { by, at: new Date().toISOString() };
+  const plan = await passPlanOf(d, t, stamp);
+  // Déjà marqué : seul un geste qui interrompt encore (une mission libérée entre-temps) a quelque chose à faire.
+  const already = t.pass !== undefined;
+  const said = { ok: true as const, already, pass, effect: plan.effect, interrupts: plan.interrupts === null ? null : { ticket: plan.interrupts.ticket, subtask: plan.interrupts.subtask, mission: plan.interrupts.mission }, phase, wake: false };
+  if (req.confirm !== true) return { ...said, confirmed: false };
+  if (!already) {
+    if (await tickets.setTicketPass({ id, pass: stamp }) === undefined) throw new ChannelError("pass-ticket: the ticket base does not keep the pass-now mark (its adapter does not know setTicketPass)", "refused");
+    d.log(`pass-ticket ${id}: marked by ${by}`);
+  }
+  if (plan.interrupts !== null && d.host) {
+    const { executor, ...mission } = plan.interrupts;
+    try {
+      await d.host.stop(executor, "priority");
+    } catch (e) {
+      throw new ChannelError(`${id} is marked, but ${mission.ticket}'s mission on ${executor} was not stopped: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
+    }
+    await tickets.setTicketPass({ id, pass: { ...stamp, interrupted: mission } });
+    d.log(`pass-ticket ${id}: stopped ${mission.mission} of ${mission.ticket} on ${executor}`);
+  }
+  return { ...said, confirmed: true };
+}
+
+// Ce que le geste ferait de `t` marqué par `stamp` : ce qu'il a à distribuer, les exécuteurs, et l'ordre de la file.
+async function passPlanOf(d: ChannelDeps, t: Ticket, stamp: NonNullable<Ticket["pass"]>) {
+  const { tickets } = d;
+  const work = await passWork(d, t);
+  if (work !== "qa" && work !== "dev") return planPass(work, [], new Set(), () => RANK.fresh, () => t);
+  let executors: ExecutorStatus[];
+  try {
+    executors = d.host ? await d.host.status() : [];
+  } catch (e) {
+    throw new ChannelError(`pass-ticket: the host does not answer (${e instanceof Error ? e.message : String(e)})`, "refused");
+  }
+  const all = (await tickets.listTickets({})).tickets;
+  const passed = passedTickets(all.map((x) => (x.id === t.id ? { ...x, pass: stamp } : x)));
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const ranks = new Map<string, ReturnType<typeof missionRank>>();
+  const remaining = new Map<string, number>();
+  for (const e of executors) {
+    const m = e.mission;
+    if (m === null) continue;
+    const subtasks = await tickets.listSubtasks({ ticket: m.ticket });
+    remaining.set(m.ticket, live(subtasks).filter((x) => x.status !== "done").length);
+    const runs = await tickets.listRuns({ ticket: m.ticket });
+    const mine = subtasks.find((x) => x.id === m.subtask);
+    // Un développement d'un ticket commencé : un correctif, une sous-tâche reprise, ou un ticket qui a déjà du travail fait.
+    const begun = mine?.kind === "fix" || runs.some((r) => r.subtask !== m.subtask) || runs.filter((r) => r.subtask === m.subtask).length > 1
+      || subtasks.some((x) => x.id !== m.subtask && x.status === "done");
+    ranks.set(e.name, missionRank(m, begun));
+  }
+  return planPass(
+    work, executors, new Set(passed.keys()), (e) => ranks.get(e.name)!,
+    (id) => byId.get(id) ?? t, { effective: effectivePriorities(all).byId, remaining, passed },
+  );
+}
+
+// Ce que le ticket a à distribuer maintenant : une QA, une sous-tâche prête, rien (retenu par une question, une attente, un
+// statut qui n'a rien à lancer), ou une mission le tient déjà.
+async function passWork(d: ChannelDeps, t: Ticket): Promise<PassWork> {
+  const { tickets } = d;
+  if (t.status !== "dev" && t.status !== "qa") return null;
+  let held: ExecutorStatus[] = [];
+  try {
+    held = d.host ? await d.host.status() : [];
+  } catch {
+    held = [];
+  }
+  if (held.some((e) => e.mission?.ticket === t.id)) return "running";
+  const subtasks = await tickets.listSubtasks({ ticket: t.id });
+  if (askedByLive(subtasks, await tickets.listRequests({ ticket: t.id, open: true })).some((r) => r.answer === null && fromDeveloper(r))) return null;
+  if (t.status === "qa") return finished(subtasks) ? "qa" : null;
+  const s = activeSubtask(subtasks);
+  if (s === null || s.status !== "ready") return null;
+  // Une attente qui retient encore le ticket (la marque ne la lève pas) : pas de travail à distribuer.
+  if ((t.dependsOn ?? []).length > 0 && await notBegun(tickets, t.id)) {
+    const byId = new Map((await tickets.listTickets({})).tickets.map((x) => [x.id, x]));
+    if (waitsOf(t, byId).kind !== "free" && (await stackedOn(tickets, t, false)) === null) return null;
+    if (d.mirrorWaits?.().get(t.id) !== undefined) return null;
+  }
+  return "dev";
 }
 
 // Un ticket commencé : une sous-tâche confiée ou finie, ou un passage ouvert (la règle de `notBegun`).
