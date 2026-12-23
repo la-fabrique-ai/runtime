@@ -531,6 +531,9 @@ const ASIDE_LABEL: Record<string, string> = { fixed: "déjà réglé dans le cod
 export function consolidationLine(state: NotebookConsolidationView | undefined): string {
   if (state === undefined) return "";
   if (state.running) return "Une consolidation est en cours sur un exécuteur.";
+  if (state.blocked === "instruction-too-large") return "La consolidation ne peut pas partir : même réduite, sa consigne ne tient pas.";
+  if (state.blocked === "notebook-too-large") return "La consolidation ne peut pas partir : le carnet dépasse les bornes de l’hôte (200 sujets, 2 000 observations).";
+  if (state.blocked === "no-repository") return "La consolidation ne peut pas partir : aucun dépôt n’est connu par les tickets.";
   if (state.requested) return "Consolidation demandée : elle attend le premier exécuteur libre.";
   if (state.stopped) return `La consolidation ne repart plus seule après ${state.failures} échecs de suite : « Consolider maintenant » la relance.`;
   return "";

@@ -3,6 +3,7 @@
 // sub-task to an executor, its QA tests the stack. Nothing is invented here;
 // what the runtime does not say yet stays empty.
 import { machineName } from "../../src/services/herdr/machines.ts";
+import { CONSOLIDATION_BLOCKS } from "../../../shared/src/ticket/subjects.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
@@ -377,7 +378,8 @@ export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"],
   }
   if (reply.consolidation !== undefined) {
     const c = reply.consolidation;
-    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true } satisfies NotebookConsolidationView;
+    const blocked = (CONSOLIDATION_BLOCKS as readonly unknown[]).includes(c.blocked) ? (c.blocked as NonNullable<NotebookConsolidationView["blocked"]>) : null;
+    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true, blocked } satisfies NotebookConsolidationView;
   }
   return out;
 }

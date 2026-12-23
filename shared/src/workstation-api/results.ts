@@ -7,6 +7,7 @@ import type { HeldMission, SessionState } from "../container-api/missions.ts";
 import type { ProjectMember } from "../config/project-config.ts";
 import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
+import { CONSOLIDATION_BLOCKS } from "../ticket/subjects.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -106,7 +107,7 @@ export const notebookReadResult = z.looseObject({
   entries: z.array(notebookEntry), truncated: z.boolean(), notReturned: z.number().int().min(0).optional(),
   subjects: z.array(notebookSubject).optional(), subjectsNotReturned: z.number().int().min(0).optional(),
   pending: z.array(str).optional(), setAside: z.array(notebookSetAside).optional(), setAsideNotReturned: z.number().int().min(0).optional(),
-  consolidation: z.looseObject({ requested: z.boolean(), running: z.boolean(), failures: z.number().int().min(0), stopped: z.boolean() }).optional(),
+  consolidation: z.looseObject({ requested: z.boolean(), running: z.boolean(), failures: z.number().int().min(0), stopped: z.boolean(), blocked: z.enum(CONSOLIDATION_BLOCKS).nullable().optional() }).optional(),
 });
 export const notebookConsolidateResult = z.looseObject({ pending: z.number().int().min(0), running: z.boolean(), already: z.boolean() });
 

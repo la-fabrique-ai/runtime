@@ -10,9 +10,10 @@ import { chmodSync, readFileSync, readdirSync, renameSync, statSync, writeFileSy
 import { dirname, join } from "node:path";
 import { CONSOLIDATE_SUBTASK, INSTRUCTION_MAX, type MissionSpec } from "../../../../shared/src/container-api/missions.ts";
 import { TICKET_STATUSES } from "../../../../shared/src/ticket/model.ts";
+import type { ConsolidationBlock } from "../../../../shared/src/ticket/subjects.ts";
 import { isPrepareFailure, isReadRefusal } from "../../../../shared/src/ticket/prepare-messages.ts";
 import type { Connector } from "../tickets/connector.ts";
-import { consolidateInstruction, consolidationOf, type IndexLine } from "./consolidation.ts";
+import { planConsolidation, type IndexLine } from "./consolidation.ts";
 import { HostError, HostTimeout } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { Notebook } from "./notebook.ts";
@@ -35,6 +36,8 @@ export type ConsolidationState = {
   retryAt: number;
   // Depuis quand la session de la consolidation est finie ou inactive sans avoir rendu (ms) ; null sinon. En mémoire seulement.
   silentSince: number | null;
+  // Pourquoi une consolidation due n'a pas pu partir au dernier essai (code fermé), ou null. En mémoire seulement.
+  blocked: ConsolidationBlock | null;
 };
 
 export type ConsolidationControl = {
@@ -42,7 +45,7 @@ export type ConsolidationControl = {
   update(change: (s: ConsolidationState) => void): void;
 };
 
-const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0, silentSince: null });
+const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0, silentSince: null, blocked: null });
 
 export function memoryControl(): ConsolidationControl {
   let s = fresh();
@@ -59,7 +62,7 @@ export function fileControl(file: string): ConsolidationControl {
         requested: typeof v.requested === "string" ? v.requested : null,
         failures: Number.isInteger(v.failures) && v.failures! >= 0 ? v.failures! : 0,
         given: Array.isArray(v.given) ? v.given.filter((x): x is string => typeof x === "string") : [],
-        running: false, retryAt: 0, silentSince: null,
+        running: false, retryAt: 0, silentSince: null, blocked: null,
       };
     } catch {
       return fresh();
@@ -204,24 +207,25 @@ export async function startConsolidation(a: {
 }): Promise<boolean> {
   const { host, notebook, control, report } = a;
   let mission: MissionSpec;
+  // Elle ne peut pas partir : dit tel quel, sous un code fermé ; le prochain essai n'est qu'après `retryMs` (rien ne change plus vite).
+  const blockedBy = (code: ConsolidationBlock): false => {
+    say(report, "notice", `notebook consolidation: it cannot start (${code})`);
+    control.update((s) => { s.blocked = code; s.retryAt = a.now + a.retryMs; });
+    return false;
+  };
   try {
     const { lines, repositories } = await ticketIndex(a.tickets);
     const repository = repositories[0];
-    if (repository === undefined) {
-      say(report, "notice", "notebook consolidation: no repository is known from the tickets: it cannot start yet");
-      return false;
-    }
+    if (repository === undefined) return blockedBy("no-repository");
     const briefs = briefIndex(a.store);
-    // Au plus ce que la consigne peut porter : moins d'observations (les plus anciennes), le reste attend la suivante.
-    let c = consolidationOf(notebook);
-    let instruction = consolidateInstruction(c, { tickets: lines, briefs }, repositories);
-    while (Buffer.byteLength(instruction) > INSTRUCTION_MAX && c.pending.length > 1) {
-      c = consolidationOf(notebook, Math.max(1, Math.floor(c.pending.length / 2)));
-      instruction = consolidateInstruction(c, { tickets: lines, briefs }, repositories);
-    }
-    if (Buffer.byteLength(instruction) > INSTRUCTION_MAX) {
-      say(report, "notice", "notebook consolidation: what it must read does not fit one instruction: it cannot start");
-      return false;
+    // Toujours une consigne qui tient, sauf si le carnet dépasse les bornes de l'hôte ou que même la plus réduite est trop longue :
+    // un code fermé que la lecture du carnet rend (T-137).
+    const plan = planConsolidation(notebook, { tickets: lines, briefs }, repositories, INSTRUCTION_MAX);
+    if (!plan.ok) return blockedBy(plan.code);
+    control.update((s) => { s.blocked = null; });
+    const c = plan.consolidation, instruction = plan.instruction;
+    if (plan.reduction.titleOnly || plan.reduction.summarized.length > 0 || plan.reduction.indexes !== "full" || c.waiting > 0) {
+      say(report, "notice", "notebook consolidation: its instruction was reduced to fit (retained subjects by title, older subjects in summary, indexes, then fewer pending observations)");
     }
     mission = {
       kind: "consolidate", ticket: "", subtask: CONSOLIDATE_SUBTASK, repository, branch: "", base: "", instruction,

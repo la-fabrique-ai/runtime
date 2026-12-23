@@ -34,6 +34,8 @@ export const SUBJECT_TITLE_MAX = OBSERVATION_TITLE_MAX;
 export const SUBJECT_TEXT_MAX = OBSERVATION_TEXT_MAX;
 export const SUBJECT_OBSERVATIONS_MAX = 500;
 export const CONSOLIDATE_PENDING_MAX = 200;
+// Ce que l'hôte accepte d'un cadre : au plus 200 sujets, et `known` (T-137).
+export const SUBJECTS_FRAME_MAX = 4 * SUBJECTS_MAX;
 export const CONSOLIDATE_KNOWN_MAX = 2000;
 export const SET_ASIDE_REF_MAX = 200;
 
@@ -58,6 +60,11 @@ export type ConsolidationResult = { subjects: ResultSubject[]; setAside: SetAsid
 // Ce que l'orchestrateur a donné à la mission, que l'hôte garde pour vérifier le résultat : les observations en attente,
 // toutes celles qu'un sujet porte ou qui attendent (`known`, avec leur urgence), les sujets avec leur état et l'empreinte de
 // ce qu'ils disent (le texte d'un sujet retenu n'est pas recopié : son empreinte suffit à voir qu'il n'est pas changé).
+// Pourquoi une consolidation due ne peut pas partir (T-137), un code fermé que la lecture du carnet rend : la consigne ne tient
+// pas même réduite, le carnet dépasse les bornes de l'hôte (200 sujets, 2 000 observations connues), ou aucun dépôt n'est connu.
+export const CONSOLIDATION_BLOCKS = ["instruction-too-large", "notebook-too-large", "no-repository"] as const;
+export type ConsolidationBlock = (typeof CONSOLIDATION_BLOCKS)[number];
+
 export type FrameSubject = { id: string; state: SubjectState; digest: string; observations: string[] };
 export type ConsolidationFrame = { pending: string[]; known: { id: string; urgent: boolean }[]; subjects: FrameSubject[] };
 
@@ -165,7 +172,7 @@ export function parseConsolidationFrame(v: unknown): ConsolidationFrame {
     return { id: k.id as string, urgent: k.urgent as boolean };
   });
   if (new Set(known.map((k) => k.id)).size !== known.length) return bad("known holds an observation twice");
-  if (!Array.isArray(v.subjects) || v.subjects.length > 4 * SUBJECTS_MAX) return bad("subjects is a list");
+  if (!Array.isArray(v.subjects) || v.subjects.length > SUBJECTS_FRAME_MAX) return bad("subjects is a list");
   const subjects = v.subjects.map((s: unknown): FrameSubject => {
     if (!isObj(s) || !isEntryId(s.id) || !(SUBJECT_STATES as readonly unknown[]).includes(s.state) || typeof s.digest !== "string" || !/^[0-9a-f]{64}$/.test(s.digest)) {
       return bad("subjects holds {id, state, digest, observations}");
