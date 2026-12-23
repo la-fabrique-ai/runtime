@@ -55,6 +55,8 @@ const CLOSING = new RegExp(
   "iy",
 );
 
+// The alt text of a kept image is not read for closing words: it holds no reference (`#`, `/`, `:`) and no `GH-N`.
+const SAFE_ALT = /^(?!.*gh-[0-9])[A-Za-z0-9 ._,-]*$/is;
 const MEDIA = new Set(["img", "image", "source", "video", "audio", "track", "embed", "iframe", "object", "input"]);
 const URL_ATTRS = new Set(["src", "srcset", "poster", "data", "href", "xlink:href", "formaction", "action", "background", "longdesc", "data-canonical-src", "data-src"]);
 const KEPT_ATTRS = new Set(["src", "srcset", "alt", "width", "height", "sizes", "media", "type", "loading"]);
@@ -93,6 +95,54 @@ function readMention(u: string, from: number, at: number): { end: number; name: 
     if (slug !== "") { name += `/${slug}`; j = k; }
   }
   return { end: j, name };
+}
+
+// The end of the raw HTML tag at `from` (a `<`) as CommonMark reads it, the grammar GitHub's parser follows: -1 when it
+// is no tag (the text is then read as Markdown: a link or an image after it is live), -2 when the look-ahead ran out
+// before its end. Strict on purpose: a tag that a browser would read but CommonMark does not is text here.
+// A tag that crosses a line is read as text: a block (a heading, an item, a quote line) may start on the next line, which a
+// tag cannot span, so that what is there is neutralized; for a tag that did span, only too much.
+const WS = /[ \t]/;
+function strictTagEnd(u: string, from: number): number {
+  const limit = Math.min(u.length, from + LOOK);
+  let j = from + 1;
+  const ws = () => { const s = j; while (j < limit && WS.test(u[j]!)) j++; return j > s; };
+  if (u[j] === "/") {
+    j++;
+    if (!/[A-Za-z]/.test(u[j] ?? "")) return -1;
+    while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
+    ws();
+    if (j >= limit) return u.length > limit ? -2 : -1;
+    return u[j] === ">" ? j + 1 : -1;
+  }
+  if (!/[A-Za-z]/.test(u[j] ?? "")) return -1;
+  while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
+  for (;;) {
+    const spaced = ws();
+    if (j >= limit) return u.length > limit ? -2 : -1;
+    const c = u[j]!;
+    if (c === ">") return j + 1;
+    if (c === "/") return u[j + 1] === ">" ? j + 2 : (j + 1 >= limit && u.length > limit ? -2 : -1);
+    if (!spaced || !/[A-Za-z_:]/.test(c)) return -1;
+    while (j < limit && /[A-Za-z0-9_.:-]/.test(u[j]!)) j++;
+    const before = j;
+    ws();
+    if (u[j] !== "=") { j = before; continue; }
+    j++;
+    ws();
+    const q = u[j];
+    if (q === '"' || q === "'") {
+      let close = j + 1;
+      while (close < limit && u[close] !== q && u[close] !== "\n") close++;
+      if (close >= limit) return u.length > limit ? -2 : -1;
+      if (u[close] !== q) return -1;
+      j = close + 1;
+    } else {
+      const s0 = j;
+      while (j < limit && !/[ \t\n"'=<>`]/.test(u[j]!)) j++;
+      if (j === s0) return -1;
+    }
+  }
 }
 
 type Attr = { name: string; value: string };
@@ -160,7 +210,8 @@ function readDestAt(u: string, from: number, reach: (j: number) => void): Dest |
   } else {
     const s = j;
     let depth = 0;
-    while (j < limit && !/[\s\x00-\x1f]/.test(u[j]!)) {
+    // A bare address ends at an ASCII space or control only (as GitHub reads it): a no-break space is part of it.
+    while (j < limit && !/[ \x00-\x1f\x7f]/.test(u[j]!)) {
       const c = u[j]!;
       if (c === "\\" && PUNCT.test(u[j + 1] ?? "")) { j += 2; continue; }
       if (c === "(") depth++;
@@ -219,7 +270,9 @@ function definitionAt(u: string, p: number): number {
   return -1;
 }
 
-function pass(u: string): string {
+// `rawHtml`: the unit holds an HTML block (it starts with a tag line): GitHub reads it as raw HTML up to the blank line and
+// no backtick is a code span there. Read as text: what is in backticks is neutralized, only too much.
+function pass(u: string, rawHtml = false): string {
   const n = u.length;
   const meter: Meter = { left: 16 * n + 4096 };
   const edits: Edit[] = [];
@@ -248,6 +301,16 @@ function pass(u: string): string {
   // we just wrapped: the closing `</code>` is then what precedes it.
   let wrappedAt = -1;
   const afterWord = (k: number) => WORD.test(u[k - 1] ?? "") && k !== wrappedAt;
+  let spansOff = rawHtml;
+  let lineEnd = -1;
+  // A table row is cut at its `|` before its inline content is read, even inside backticks: on a line with one, a
+  // backtick run opens no span (what is in it is read as text and neutralized: only too much).
+  const pipeLines = new Set<number>();
+  for (let ls = 0, k = 0; k <= n; k++) {
+    if (k < n && u[k] !== "\n") continue;
+    if (u.slice(ls, k).includes("|")) pipeLines.add(k);
+    ls = k + 1;
+  }
   let i = 0;
   while (i < n) {
     const c = u[i]!;
@@ -263,8 +326,11 @@ function pass(u: string): string {
     if (c === "`") {
       let e = i;
       while (u[e] === "`") e++;
+      // A code span never crosses a block, and a unit may hold several (list items, quote lines, rows): the closing
+      // run must stand on the same line. A span on several lines is then read as text, and neutralized: only too much.
+      if (lineEnd < e) { lineEnd = u.indexOf("\n", e); if (lineEnd < 0) lineEnd = n; }
       const end = spanEnd(runs, e - i, e);
-      i = end >= 0 ? end : e;
+      i = !spansOff && end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
       continue;
     }
     if (c === "<") {
@@ -281,7 +347,15 @@ function pass(u: string): string {
       if (t === null) continue;
       const name = t[2]!.toLowerCase();
       const closing = t[1] === "/";
-      if (name !== "a" && !(MEDIA.has(name) && !closing)) continue;
+      // An `<a>` or a media tag is read as a browser reads it, and rewritten: what GitHub reads as a tag goes with its
+      // attributes, and what only a browser would read goes too. Any other tag is skipped only where CommonMark reads it
+      // as a tag (its attributes are then inert); where it reads text, the text is read as Markdown here too.
+      const keep = name === "a" || (MEDIA.has(name) && !closing);
+      const se = keep ? 0 : strictTagEnd(u, i - 1);
+      if (!keep) {
+        if (se === -2) spansOff = true; else if (se > 0) i = se;
+        continue;
+      }
       const tag = readTag(u, i - 1, meter);
       if (tag === null) { if (u.length - (i - 1) > LOOK) throw new TooLong(); continue; }
       const start = i - 1;
@@ -309,7 +383,7 @@ function pass(u: string): string {
         else { const v = decodeAddress(a2.value); if (v !== "") urls.push(v); }
       }
       const keepable = (name === "img" || name === "source") &&
-        tag.attrs.every((a2) => KEPT_ATTRS.has(a2.name) && /^[A-Za-z0-9 ._:/%#+,-]*$/.test(a2.value)) && urls.every(isRepoPath);
+        tag.attrs.every((a2) => KEPT_ATTRS.has(a2.name) && /^[A-Za-z0-9 ._:/%#+,-]*$/.test(a2.value) && (a2.name !== "alt" || SAFE_ALT.test(a2.value))) && urls.every(isRepoPath);
       if (keepable) continue;
       if (urls.length === 0 && name !== "img" && name !== "image") continue;
       const alt = tag.attrs.find((a2) => a2.name === "alt")?.value.trim() ?? "";
@@ -364,7 +438,8 @@ function pass(u: string): string {
   let out = "";
   let at = 0;
   for (const e of edits) {
-    if (e.s < at) throw new Error("overlapping edits");
+    // A break of a definition that stands inside a text another edit replaces goes with it; any other overlap is not read with certainty.
+    if (e.s < at) { if (e.s === e.e && e.r === "\\") continue; throw new TooLong(); }
     out += u.slice(at, e.s) + e.r;
     at = e.e;
   }
@@ -394,14 +469,31 @@ function fenceLike(line: string): boolean {
 // the text, and so does a line that opens an HTML block (until its blank line, GitHub reads no fence there):
 // what is read as text is neutralized, a code block that GitHub would show as code is then touched, and a text
 // that GitHub would act on never stays.
+// What a line holds once the quote signs, the list markers and the indent in front of it are taken off, in one
+// left-to-right scan: GitHub reads an HTML block that starts after them too.
+function blockRest(line: string): string {
+  let k = 0;
+  for (;;) {
+    while (line[k] === " " || line[k] === "\t") k++;
+    const c = line[k];
+    if (c === ">") { k++; continue; }
+    if ((c === "-" || c === "*" || c === "+") && (line[k + 1] === " " || line[k + 1] === "\t")) { k += 2; continue; }
+    const d = /^[0-9]{1,9}[.)][ \t]/.exec(line.slice(k, k + 12));
+    if (d !== null) { k += d[0].length; continue; }
+    return line.slice(k, k + 12);
+  }
+}
+
 function transform(body: string): string {
   const lines = body.split("\n");
   const out: string[] = [];
   let unit: string[] = [];
+  let unitHtml = false;
+  let rawFromHere = false;
   let fence: { ch: string; len: number } | null = null;
   let doubt = false;
   let html = false;
-  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"))); unit = []; } };
+  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"), unitHtml || rawFromHere)); unit = []; } unitHtml = false; };
   for (const line of lines) {
     if (fence !== null) {
       out.push(line);
@@ -417,8 +509,15 @@ function transform(body: string): string {
       out.push(line);
       continue;
     }
+    // An HTML block of the first kind (pre, script, style, textarea) runs to its closing tag, blank lines included:
+    // GitHub reads no fence in it, and we cannot tell where it ends cheaply: the trust ends here.
+    // The same for the lines after it: the code spans too are off from here to the end (it may run to the end of the text).
+    const rest = blockRest(line);
+    if (/^<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(rest)) { doubt = true; rawFromHere = true; }
+    if (/^<[A-Za-z/!?]/.test(rest)) unitHtml = true;
     if (fenceLike(line)) doubt = true;
     if (/^ {0,3}<[A-Za-z/!?]/.test(line)) html = true;
+    if (html || rawFromHere) unitHtml = true;
     unit.push(line);
   }
   flushUnit();
@@ -426,6 +525,9 @@ function transform(body: string): string {
 }
 
 export function neutralizePrBody(body: string): Neutralized {
+  // The text is cleaned of control characters before it comes here (cleanPrText); a reader that is not sure how GitHub
+  // reads one in an address does not guess: the text is refused.
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(body)) return { ok: false, problem: "it holds a control character: remove it" };
   try {
     let text = body;
     for (let round = 0; round < FIXED_POINT_ROUNDS; round++) {

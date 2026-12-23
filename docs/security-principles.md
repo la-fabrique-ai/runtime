@@ -314,16 +314,23 @@ is said in the report.
   machine the rules do not change. Not covered: the marker is no defence
   against root in a VM executor, where the agent already has passwordless
   `sudo` (the VM is the isolation).
-- The text of a pull request is published as the human saw it (T-85,
-  decision of the maintainer). `forge ship` no longer neutralizes it and no
-  longer refuses a mention (`@login`), a reference to another repository, raw
-  HTML, a link or a backslash: an agent can therefore make GitHub notify
-  someone or point at another repository under the human's name. What bounds
-  it: the human reads every text before it is published and can edit it or
-  stop (principle 10), everyone knows agents wrote it (forge ends every pull
-  request with `Written by the Runtime agent team.`), and what stays refused is
-  what cannot be taken back: a secret of the eight recognized shapes, invisible
-  and control characters (removed), a title or body out of bounds. The
-  neutralization refused legitimate texts and cost more than it protected.
+- The text of a pull request is made inert by four fixed checks, in both modes
+  (T-140, which reverses the T-85 decision to neutralize nothing). One program
+  function in `shared/src/safe-text/` makes a link show its address, makes a
+  mention (`@login`, `@org/team`) and a closing word followed by a reference
+  inert, turns every image that is not a path of the repository into a plain
+  link, and refuses a secret or a value of the host (the reason is given, never
+  the value). Code blocks and backtick passages are left alone: nothing acts
+  there. The text written by the team passes it twice: when the QA returns
+  (`done`), and again where it leaves, in `forge ship` in supervised mode. An
+  agent can therefore no longer make GitHub notify someone, close an issue,
+  load a remote image or hide an address under the human's name. Only a text
+  the human edits in `forge ship` is published as written: it is the human's
+  own, and only its size and the secret check apply. The body is bounded by
+  GitHub's limit, less the author line forge adds (`Written by the Runtime
+  agent team.`). The human still reads every text before it is published
+  (principle 10). Not covered yet: the relay of the contributor mode must make
+  the same second pass before the App publishes; this is an open obligation of
+  that publisher, not something the relay does today.
 
 The full list is in [the security model](executors.md#security-model).

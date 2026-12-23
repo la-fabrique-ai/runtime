@@ -216,11 +216,11 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text);
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by);
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
-      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text);
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by);
       urls.set(subtask.id, pr.url);
       withPr.push(branch);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);

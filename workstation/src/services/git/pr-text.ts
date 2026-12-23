@@ -1,15 +1,22 @@
 // The title and body of a pull request that a container proposed, on their way
-// to GitHub under the human's name (spec T-24). The text is the agent's: it is
-// cleaned, bounded and checked for secrets here, and forge ship shows it to the
-// human before anything is published (commands/git/ship-texts.ts). It is
-// published as the human saw it: forge neutralizes nothing and refuses no
-// markdown, mention or reference (T-85, decision of the maintainer: the human
-// reads every text, and everyone knows agents wrote it). A text that fails a
-// check is refused, never repaired: the human edits it, or takes the mechanical text.
+// to GitHub under the human's name (spec T-24). The text is the agent's: it goes
+// through the one function of the shared folder that makes the four checks
+// (shared/src/safe-text/pr-check.ts, T-140), the same the host applied at `done`
+// of the QA: a secret or a size out of bound is refused, never repaired; a link
+// shows its address, a mention and a closing word are made inert, only an image
+// of the repository stays an image. forge ship shows the text as it will leave,
+// whole (commands/git/ship-texts.ts), and passes it through the checks again just
+// before it is published (services/git/pr.ts). T-140 reverses the decision of T-85
+// (nothing neutralized in this mode): one rule for the two modes, and a remote
+// image acts when the page opens, which the source does not always show.
+// A text the human edits is the human's own: only the size and the secrets are
+// checked, and it is published as written.
 export { PR_TITLE_MAX, PR_BODY_MAX, cleanPrText, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { isEmptyTitle } from "../../../../shared/src/safe-text/title.ts";
+import { cleanPrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { AUTHOR_LINE, PR_TITLE_MAX, PR_BODY_MAX, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { prSecretProblems } from "../../../../shared/src/safe-text/pr-secrets.ts";
+import { checkPrText } from "../../../../shared/src/safe-text/pr-check.ts";
 
 // The line forge ship ends every pull request it publishes with (T-85): defined in the shared
 // folder, where the bound of the body takes it off. Not part of the text the agent writes.
@@ -38,11 +45,26 @@ export function prTextProblems(t: PrText): string[] {
   return prSecretProblems(`${t.title}\n${t.body}`);
 }
 
+// Who wrote a text: the team (the four checks apply and the text is made inert) or the human, who retouched it
+// in the editor of forge ship (only the size and the secrets are checked, the text is theirs).
+export type TextBy = "agent" | "human";
+export type Publishable = { ok: true; text: PrText } | { ok: false; problems: string[] };
+
+// The text as it will be published (before the author line), or why it may not be. Run by forge ship
+// when it shows the text and again, on what leaves, by the code that creates or edits the pull request:
+// the function is idempotent, so a text already made inert comes back unchanged.
+export function publishedText(t: PrText, by: TextBy): Publishable {
+  if (by === "agent") return checkPrText(t);
+  const clean = cleanPrText(t);
+  const problems = prTextProblems(clean);
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, text: clean };
+}
+
 // What GitHub closes when the pull request is merged: a closing keyword followed
 // by `#N`, `owner/repo#N`, `GH-N` (an autolink prefix: a false announcement is
-// accepted) or the address of an issue. Not refused, an agent's text may close
-// an issue, but forge ship shows it apart so that the human sees it before
-// publishing (spec T-24). Each match is announced as written, so that
+// accepted) or the address of an issue. The team's text no longer holds one (the closing words are made
+// inert, T-140); the text the human wrote may, and forge ship shows it apart so that the human sees it
+// before publishing (spec T-24). Each match is announced as written, so that
 // `other/repo#5` is not announced as `#5`. Read on the plain text, as the human saw it.
 const CLOSING = new RegExp(
   String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?#\d+|GH-\d+|(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/\d+(?!\w))`,

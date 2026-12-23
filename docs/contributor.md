@@ -198,6 +198,23 @@ protocol verb (`contributor.state`, `.link`, `.key`, `.check`, `.set`, `.remove`
 see [reading](reading.md)) so the console can walk the same path. The commands
 above are the non-interactive form.
 
+## What is published
+
+Nothing yet (see the top of this page): the relay container holds the key and
+publishes no pull request. When it does, the text of a pull request is the
+agent team's, published under the App's name before you read it, so the rule
+is fixed now. The four checks of the pull request text (T-140: links in clear,
+mentions and closing words made inert, only the repository's own images kept, a
+secret refuses the text; [executors](executors.md)) are one function of the
+shared folder, `checkPrText` (`shared/src/safe-text/pr-check.ts`), and the
+publisher must run it on the text that leaves, not trust the text kept on the
+ticket (it passed once, at `done` of the QA; a text changed since must not leave
+unchecked). A refusal publishes nothing and says why, without the value of a
+secret. `forge ship` does the same in supervised mode ([commands](commands.md)).
+The body is bound by GitHub's 65 536 characters, less the author line. The
+images that `gh --attach` uploads are out of this rule: the program that
+publishes adds them after the checks.
+
 ## What comes next
 
 Publishing, bringing GitHub's state back, and the switch of `forge ship`,
