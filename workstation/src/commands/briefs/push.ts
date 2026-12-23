@@ -84,8 +84,10 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
     // Les options de l'envoi (T-133) : un paramètre de la commande, jamais une ligne d'un brief ; un hôte qui ne les garde pas
     // refuse l'envoi plutôt que de les perdre en silence.
     const chosen = [...(opts.approveSpec ? ["approve-spec"] : []), ...(opts.approvePlan ? ["approve-plan"] : []), ...(opts.launch ? ["launch"] : [])];
-    if (chosen.length > 0) requireCapability(await readCapabilities(ctx, host), "briefs.options", "options on the briefs you send");
-    const optionsArg = chosen.length === 0 ? [] : [`options=${JSON.stringify({ by: "human", options: chosen })}`];
+    if (chosen.length > 0 || opts.chain) requireCapability(await readCapabilities(ctx, host), "briefs.options", "options on the briefs you send");
+    // `--chain` (T-136) : une clé de plus de la même donnée ; un hôte qui ne la connaît pas refuse l'envoi plutôt que de la perdre.
+    if (opts.chain) requireCapability(await readCapabilities(ctx, host), "briefs.chain", "the chain option on the briefs you send");
+    const optionsArg = chosen.length === 0 && !opts.chain ? [] : [`options=${JSON.stringify({ by: "human", options: chosen, ...(opts.chain && { chain: true }) })}`];
     const send = () => remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : []), ...optionsArg], { inputFile: archive });
     let r = await send();
     // The way out of a deadlock: the host holds a file the Pilot wrote and nobody pulled, in a brief at the version this

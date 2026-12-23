@@ -84,7 +84,7 @@ Work
                                     A set's files, or one text file
   briefs entries <set> [--host <name>]
                                     The entries of a set (a file, or a folder) and where each stands
-  briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--host <name>]
+  briefs push [<folder>] [--name <set>] [--brief <brief>] [--force] [--chain] [--host <name>]
                                     Send the briefs that changed here (or the one named) to the host, each replacing
                                     its own copy; the host refuses a brief it changed since you last saw it, and a
                                     push never removes a brief. --force replaces what the host holds of a brief

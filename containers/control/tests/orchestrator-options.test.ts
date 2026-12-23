@@ -245,3 +245,24 @@ test("a base that does not keep options applies none of a brief's, and says so",
   assert.equal((await tickets.getTicket({ id: (r.tickets as string[])[0]! })).options, undefined);
   assert.ok(logs.some((l) => /does not keep options/.test(l)), logs.join("\n"));
 });
+
+test("the chain option a push gave to a brief passes to the ticket created from it; with two briefs one lacks it, nothing is set", async () => {
+  const { d, tickets } = await setup();
+  const store = briefStore();
+  withStore(d, store);
+  writeBriefOptions(store, "shop", ["stories", "mock.md"], { by: "alice", options: [], chain: true }, () => "2026-12-23T08:00:00.000Z");
+  const one = await pilot(d, { op: "create-tickets", tickets: NEW(["shop/stories/s1.md"]) });
+  assert.deepEqual((await tickets.getTicket({ id: (one.tickets as string[])[0]! })).chain, { by: "alice", at: "2026-12-23T08:00:00.000Z" });
+  writeBriefOptions(store, "shop", ["mock.md"], null);
+  const two = await pilot(d, { op: "create-tickets", tickets: [{ title: "Cart 2", text: "The cart 2.", repository: "web", briefs: ["shop/stories/s1.md", "shop/mock.md"] }] });
+  assert.equal((await tickets.getTicket({ id: (two.tickets as string[])[0]! })).chain, undefined);
+});
+
+test("a base that does not keep the chain option applies none, and says so", async () => {
+  const { d, logs } = await setup(["setTicketChain"]);
+  const store = briefStore();
+  withStore(d, store);
+  writeBriefOptions(store, "shop", ["stories"], { by: "alice", options: [], chain: true });
+  assert.equal((await pilot(d, { op: "create-tickets", tickets: NEW(["shop/stories/s1.md"]) })).ok, true);
+  assert.ok(logs.some((l) => /does not keep the chain option/.test(l)), logs.join("\n"));
+});
