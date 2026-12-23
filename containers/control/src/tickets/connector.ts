@@ -3,6 +3,7 @@ import type {
   Comment,
   CommentKind,
   Mission,
+  PassStamp,
   MissionFile,
   Preparation,
   PreparationPhase,
@@ -105,4 +106,8 @@ export interface Connector {
   // adaptateur qui ne la connaît pas ne donne pas `chain` : l'option n'y est jamais cochée, forge fait comme par défaut
   // (un ticket qui part du travail d'un autre attend sa livraison), et la poser y est refusé.
   setTicketChain?(a: { id: string; chain: ChainStamp | null }): Promise<Ticket>;
+  // Facultative (T-134) : la marque « faire passer maintenant » d'un ticket, posée (`pass` : qui, quand, et la mission que le
+  // geste a interrompue pour lui) ou retirée (`null`). Un adaptateur qui ne la connaît pas ne donne pas `pass` : aucun ticket
+  // n'y est marqué, la file suit son ordre par rang, et le geste y est refusé (jamais ignoré en silence).
+  setTicketPass?(a: { id: string; pass: PassStamp | null }): Promise<Ticket>;
 }

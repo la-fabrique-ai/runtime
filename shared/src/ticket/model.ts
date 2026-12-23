@@ -57,10 +57,19 @@ export type Ticket = {
   // la QA de celui-ci ; absente, il attend que sa revue soit validée. Facultatif : un gestionnaire qui ne la connaît pas ne
   // la donne pas, et forge fait comme par défaut (le ticket attend la livraison).
   chain?: ChainStamp;
+  // « Faire passer maintenant » (T-134) : la marque posée par l'humain, avec son auteur et son heure, et la mission que le
+  // geste a interrompue pour lui. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, et forge fait sans
+  // (aucun ticket n'y est marqué, et le geste y est refusé).
+  pass?: PassStamp;
 };
 
 // Qui a posé l'option « enchaîner », et quand.
 export type ChainStamp = { by: string; at: string };
+
+// Qui a fait passer le ticket maintenant, quand, et la mission que le geste a interrompue pour lui (`interrupted`,
+// facultatif : absent quand un exécuteur était libre, ou que le ticket attend). `subtask` est null pour une QA ou un examen.
+export type InterruptedMission = { ticket: string; subtask: string | null; mission: "dev" | "rebase" | "qa" | "recheck" };
+export type PassStamp = { by: string; at: string; interrupted?: InterruptedMission };
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
 export type Sprint = { name: string; state: string };
@@ -219,9 +228,17 @@ const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(i
 const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
   Object.keys(v).length === 2 && isLabel((v as ChainStamp).by) && isIsoDate((v as ChainStamp).at);
 
+const MISSIONS: readonly unknown[] = ["dev", "rebase", "qa", "recheck"];
+const isInterrupted = (v: unknown): v is InterruptedMission => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 3 && isTicketId((v as InterruptedMission).ticket) &&
+  ((v as InterruptedMission).subtask === null || isSubtaskId((v as InterruptedMission).subtask)) && MISSIONS.includes((v as InterruptedMission).mission);
+const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).every((k) => k === "by" || k === "at" || k === "interrupted") && isLabel((v as PassStamp).by) && isIsoDate((v as PassStamp).at) &&
+  ((v as PassStamp).interrupted === undefined || isInterrupted((v as PassStamp).interrupted));
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -236,6 +253,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
     ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
+    ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
   };
 }
 
