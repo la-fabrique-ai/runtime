@@ -117,7 +117,7 @@ test("« Lancer » asks first: a no sends nothing, a yes sends once", () => {
   press("plan-launch");
   press("plan-launch-yes");
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0]!.slice(0, 2), ["T-3", undefined]);
+  assert.deepEqual([sent[0]?.[0], sent[0]?.[1]], ["T-3", undefined]);
 });
 
 test("a launch that was never confirmed sends nothing, whoever calls it", () => {
