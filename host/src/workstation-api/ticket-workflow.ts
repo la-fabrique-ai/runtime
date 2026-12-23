@@ -22,8 +22,15 @@ export type GestureOp = (typeof GESTURE_OPS)[number];
 
 export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
 
+// Ce que le Pilote apprend de la pause d'un ticket et de sa reprise (T-145) : une ligne fixe, tapée dans sa session si elle tourne.
+// Le ticket seul y entre, jamais un texte d'agent ni de l'humain. Rien n'est lancé pour la dire : un Pilote arrêté la lit
+// dans sa boîte de réception (`forge-team inbox`, `parked`).
+export const pausedLine = (id: string) =>
+  `[forge] ${id}: the human paused this ticket; what you file is kept, nothing follows from it before the ticket resumes (forge-team inbox ${id})`;
+export const resumedLine = (id: string) => `[forge] ${id}: the human resumed this ticket (forge-team inbox ${id})`;
+
 // La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
-const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
+export const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
 
 // Le temps qui reste avant `end` (Date.now()) borne chaque commande et chaque attente ;
 // passé `end`, une commande répond tout de suite comme expirée.

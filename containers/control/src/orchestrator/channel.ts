@@ -1080,8 +1080,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return requestChange(d, ticketId(req.id), req);
     case "approve":
       return approve(d, ticketId(req.id), req);
-    case "launch":
-      return launch(d, ticketId(req.id), label(req.by, "launch"));
+    case "launch": {
+      // Lancer un ticket en pause lève la pause (T-145) : un geste qui demande au ticket d'avancer vaut reprise.
+      // Les gestes d'un ticket passent l'un après l'autre (`inTurn`) : lancer et mettre en pause en même temps, le dernier arrivé l'emporte.
+      const id = ticketId(req.id);
+      const reply = await launch(d, id, label(req.by, "launch"));
+      return reply.ok ? { ...reply, resumed: await liftPause(d, id) } : reply;
+    }
     case "option":
       return optionGesture(d, ticketId(req.id), req);
     case "inbox":
@@ -1546,8 +1551,11 @@ async function passTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   const plan = await passPlanOf(d, t, stamp);
   // Déjà marqué : seul un geste qui interrompt encore (une mission libérée entre-temps) a quelque chose à faire.
   const already = t.pass !== undefined;
-  const said = { ok: true as const, already, pass, effect: plan.effect, interrupts: plan.interrupts === null ? null : { ticket: plan.interrupts.ticket, subtask: plan.interrupts.subtask, mission: plan.interrupts.mission }, phase, wake: false };
+  // « Faire passer maintenant » demande au ticket d'avancer : sur un ticket en pause (T-145), il vaut reprise (`resumes`).
+  const resumes = t.parked !== undefined;
+  const said = { ok: true as const, already, pass, resumes, effect: plan.effect, interrupts: plan.interrupts === null ? null : { ticket: plan.interrupts.ticket, subtask: plan.interrupts.subtask, mission: plan.interrupts.mission }, phase, wake: false };
   if (req.confirm !== true) return { ...said, confirmed: false };
+  if (resumes) await liftPause(d, id);
   if (!already) {
     if (await tickets.setTicketPass({ id, pass: stamp }) === undefined) throw new ChannelError("pass-ticket: the ticket base does not keep the pass-now mark (its adapter does not know setTicketPass)", "refused");
     d.log(`pass-ticket ${id}: marked by ${by}`);
@@ -1566,9 +1574,13 @@ async function passTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 }
 
 // `pause-ticket` et `resume-ticket` (T-145), les gestes de l'humain : poser sur un ticket qui n'est ni terminé ni annulé la
-// marque de pause (qui, quand), ou la retirer. Rejoué, le geste ne change ni l'auteur ni l'heure (`already`). Ce que la
-// pause arrête et ce qui la lève viennent avec la suite : ici la marque, que le tour et les lectures lisent. Un adaptateur
-// qui ne garde pas la marque le refuse, jamais en silence.
+// marque de pause (qui, quand), ou la retirer. Rejoué, le geste ne change ni l'auteur ni l'heure (`already`). Un
+// adaptateur qui ne garde pas la marque le refuse, jamais en silence.
+// À la pause, les missions en cours du ticket sont arrêtées par l'opération d'arrêt de T-132 (raison `paused` : 60 s pour
+// commiter, le commit de travail en cours, le compte rendu d'étape ; leurs sous-tâches redeviennent prêtes à l'évènement
+// `stopped`, leurs exécuteurs sont libérés). La marque est posée avant, jamais après : rien ne repart pendant le délai.
+// Rejoué, le geste redemande l'arrêt des missions que le ticket tient encore (un arrêt refusé se renvoie).
+// Reprendre ne démarre rien : la marque tombe, le tour suivant distribue à son rang.
 async function pauseGesture(d: ChannelDeps, pause: boolean, id: string, by: string | null): Promise<ChannelReply> {
   const { tickets } = d;
   const verb = pause ? "pause-ticket" : "resume-ticket";
@@ -1576,15 +1588,58 @@ async function pauseGesture(d: ChannelDeps, pause: boolean, id: string, by: stri
   if (pause && (t.status === "done" || t.status === "cancelled")) throw new ChannelError(`${id} is ${t.status}: it is not paused`, "phase");
   const phase = await phaseOf(tickets, id);
   const already = (t.parked !== undefined) === pause;
-  if (already) return { ok: true, already: true, parked: t.parked ?? null, phase, wake: false };
-  if (tickets.setTicketParked === undefined) {
-    throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
+  let parked = t.parked ?? null;
+  if (!already) {
+    if (tickets.setTicketParked === undefined) {
+      throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
+    }
+    // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
+    const after: Ticket | undefined = await tickets.setTicketParked({ id, parked: pause ? { by: by ?? HUMAN_AUTHOR, at: new Date().toISOString() } : null });
+    if (after === undefined) throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
+    parked = after.parked ?? null;
+    d.log(`${verb} ${id}: ${pause ? `paused by ${after.parked?.by ?? "human"}` : "resumed"}`);
   }
-  // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
-  const after: Ticket | undefined = await tickets.setTicketParked({ id, parked: pause ? { by: by ?? HUMAN_AUTHOR, at: new Date().toISOString() } : null });
-  if (after === undefined) throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
-  d.log(`${verb} ${id}: ${pause ? `paused by ${after.parked?.by ?? "human"}` : "resumed"}`);
-  return { ok: true, already: false, parked: after.parked ?? null, phase, wake: false };
+  const stopped = pause ? await stopMissionsOf(d, id) : [];
+  return { ok: true, already, parked, stopped, phase, wake: false };
+}
+
+// Les missions que le ticket tient, arrêtées (raison `paused`) : `{executor, subtask, mission}` de chacune. L'hôte laisse 60 s
+// à l'agent et n'en fait qu'un arrêt par exécuteur, redemandé ou non. Sans hôte (un contrôle sans exécuteurs), rien à arrêter.
+// Un arrêt qui échoue ne défait pas la marque : le geste est refusé, et renvoyé il finit ce qui reste.
+async function stopMissionsOf(d: ChannelDeps, id: string): Promise<{ executor: string; subtask: string; mission: string }[]> {
+  if (!d.host) return [];
+  let held: ExecutorStatus[];
+  try {
+    held = await d.host.status();
+  } catch (e) {
+    throw new ChannelError(`${id} is paused, but the host does not answer, so its missions were not stopped: ${e instanceof Error ? e.message : String(e)}; send the gesture again`, "refused");
+  }
+  const stopped: { executor: string; subtask: string; mission: string }[] = [];
+  for (const e of held) {
+    const m = e.mission;
+    if (m === null || m.ticket !== id || m.kind === "consolidate") continue;
+    try {
+      await d.host.stop(e.name, "paused");
+    } catch (err) {
+      throw new ChannelError(`${id} is paused, but ${m.subtask}'s mission on ${e.name} was not stopped: ${err instanceof Error ? err.message : String(err)}; send the gesture again`, "refused");
+    }
+    stopped.push({ executor: e.name, subtask: m.subtask, mission: m.kind });
+    d.log(`pause-ticket ${id}: stopped ${m.kind} ${m.subtask} on ${e.name}`);
+  }
+  return stopped;
+}
+
+// Lever la pause d'un ticket par un geste qui lui demande d'avancer (`launch`, `pass-ticket`) : vrai quand la marque tombe.
+// Les gestes d'un ticket se jouent l'un après l'autre : une pause arrivée après ce geste vient après lui et l'emporte.
+async function liftPause(d: ChannelDeps, id: string): Promise<boolean> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  if (t.parked === undefined) return false;
+  if (tickets.setTicketParked === undefined || await tickets.setTicketParked({ id, parked: null }) === undefined) {
+    throw new ChannelError(`${id} is paused and the ticket base does not keep the pause of a ticket: it was not resumed`, "refused");
+  }
+  d.log(`${id}: the pause is lifted by a gesture that asks the ticket to go on`);
+  return true;
 }
 
 // Ce que le geste ferait de `t` marqué par `stamp` : ce qu'il a à distribuer, les exécuteurs, et l'ordre de la file.
@@ -2500,7 +2555,9 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
   d.log(`inbox ${id}`);
   return {
     ok: true,
-    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options) },
+    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options),
+      // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause.
+      parked: ticket.parked ?? null },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.

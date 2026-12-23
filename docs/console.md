@@ -410,6 +410,12 @@ do); this is the human's way to ask for the replacement anyway, and Pilot has no
 rank until it ends, and `interrupted` names the mission that was stopped for it. A host that does not announce the
 capability carries no `pass`, and the console shows nothing.
 
+**Pause a ticket.** The console has no screen for this gesture yet: it is `forge ticket <id> pause` and
+`resume` ([pause a ticket](tickets.md#pause-a-ticket)), capability `ticket.pause`. When `ticket.read` or the
+list carries `parked` (`{by, at}`), the ticket is paused: its state is `you` with the reason `paused`, and
+`waitingSince` is `null` (the time of the pause is `stateSince`). A host whose capabilities lack `ticket.pause`
+carries no `parked`, and the console shows nothing. It is not the pause of an executor (`paused`).
+
 **Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
 `–` (none) and the words `urgente`, `haute`, `normale`, `basse` (1 to 4, 1 the most urgent), the current one lit; pressing another sends
 `ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next

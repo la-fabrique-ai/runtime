@@ -106,6 +106,9 @@ given and the time (`pass` in [reading](reading.md)), and the mark holds until t
 - **A marked ticket is never stopped.** If every executor carries a marked ticket (or none
   answers), nothing is stopped: the ticket waits, first of the queue, and sending the gesture again
   later stops a mission once one is not marked.
+- **On a paused ticket it resumes.** The gesture asks the ticket to go on, so it lifts the pause of
+  the ticket ([pause a ticket](tickets.md#pause-a-ticket)): the reading says `resumes`, and the mark
+  falls with the confirmation. `pass off` does not.
 - **It does nothing else.** The mark does not launch a ticket that is not launched, answers no
   question and lifts no wait; on a ticket with nothing to hand out the gesture sets the mark and
   says so.

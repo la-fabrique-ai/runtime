@@ -2,18 +2,42 @@
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { humanClient, humanGesture, requireTicketId } from "../../workstation-api/control.ts";
+import { PILOT_DOWN, pausedLine, resumedLine } from "../../workstation-api/ticket-workflow.ts";
+import { sessionState, typeNotice } from "../../services/sessions/hc-session.ts";
+import { CONTROL } from "../../services/project/project.ts";
 
 export async function mergedCommand(ctx: Context, a: string | undefined): Promise<number> {
   return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
 }
 
 // forge team pause-ticket <ticket> | resume-ticket <ticket> (hôte, T-145) : mettre un ticket en pause, ou le reprendre, au canal réservé de
-// l'humain. Pas la pause d'un exécuteur (`forge team pause <exécuteur>`). La réponse est une ligne JSON.
+// l'humain. Pas la pause d'un exécuteur (`forge team pause <exécuteur>`). La réponse est une ligne JSON ; `pilot` dit si la
+// session du Pilote, quand elle tourne, a reçu la ligne fixe qui l'en informe (`told`, `not told`, ou `null` : rien à dire,
+// geste rejoué ou Pilote arrêté, qui lit la pause dans sa boîte de réception). Un échec de la ligne ne défait pas le geste.
 export async function pauseTicketCommand(ctx: Context, a: string | undefined, pause: boolean): Promise<number> {
   const id = requireTicketId(a);
   const r = await humanClient(ctx, { op: pause ? "pause-ticket" : "resume-ticket", id });
-  if (r.code === 0) ctx.out(r.reply);
-  return r.code;
+  if (r.code !== 0) return r.code;
+  let reply: Record<string, unknown>;
+  try {
+    reply = JSON.parse(r.reply) as Record<string, unknown>;
+  } catch {
+    ctx.out(r.reply);
+    return 0;
+  }
+  let pilot: "told" | "not told" | null = null;
+  if (reply.already === false) {
+    try {
+      if (!PILOT_DOWN.includes(await sessionState(ctx, CONTROL))) {
+        await typeNotice(ctx, CONTROL, pause ? pausedLine(id) : resumedLine(id));
+        pilot = "told";
+      }
+    } catch {
+      pilot = "not told";
+    }
+  }
+  ctx.out(JSON.stringify({ ...reply, pilot }));
+  return 0;
 }
 
 // forge team chain-ticket <ticket> on|off [confirm] (hôte, T-134) : l'option « enchaîner » du ticket, au canal réservé
