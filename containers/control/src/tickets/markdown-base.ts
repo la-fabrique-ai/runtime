@@ -256,6 +256,15 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     if (!existsSync(join(ticketDir(id), "ticket.md"))) throw new ConnectorNotFound(`ticket not found: ${id}`);
   }
 
+  // La ligne `chain` d'un en-tête : du JSON d'une ligne ; illisible, une erreur du ticket (jamais l'option posée).
+  function chainOf(value: string, path: string): unknown {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new ConnectorError(`${path}: the chain line is not valid JSON`);
+    }
+  }
+
   function loadTicket(id: string): Ticket {
     const path = join(ticketDir(id), "ticket.md");
     requireTicket(id);
@@ -274,6 +283,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       ...planningOf(fields),
       // Les tickets attendus (T-12) : `depends-on: T-3,T-5` ; absent, aucun.
       ...(fields["depends-on"] ? { dependsOn: fields["depends-on"].split(",") } : {}),
+      // « Enchaîner » (T-134) : `chain: {"by":"…","at":"…"}` ; absent, l'option n'est pas posée.
+      ...(fields.chain ? { chain: chainOf(fields.chain, path) } : {}),
     }), id, path);
   }
 
@@ -878,6 +889,16 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const current = readDocument(path);
       const { "depends-on": _old, ...keep } = current.fields;
       replaceFile(path, formatDocument({ ...keep, ...(dependsOn.length > 0 ? { "depends-on": dependsOn.join(",") } : {}) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketChain({ id, chain }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { chain: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un auteur d'une ligne, une date ISO.
+      const stamp = chain === null ? null : parseTicket({ ...loadTicket(id), chain }).chain!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { chain: JSON.stringify(stamp) }) }, current.body));
       return loadTicket(id);
     },
     async setTicketPriority({ id, priority }) {

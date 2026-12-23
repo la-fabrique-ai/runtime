@@ -200,6 +200,8 @@ export type StatusTicketLine = {
   refusedFixes?: number; pendingFixes?: number; pendingWait?: "replacement" | "development" | "qa" | "answer" | "creation" | "closed" | null;
   // Le ticket dont il part (T-23) : un ticket qui n'attend qu'un ticket, passé sa QA, part de sa branche et n'est plus retenu. Absent d'un contrôle d'avant.
   startsFrom?: { ticket: string; branch: string } | null;
+  // « Enchaîner » (T-134) : qui a posé l'option et quand ; null sans elle ; absent d'un contrôle d'avant.
+  chain?: { by: string; at: string } | null;
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.

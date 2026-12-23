@@ -45,12 +45,12 @@ import { contributorCommand } from "./contributor.ts";
 import { relayReadyCommand } from "./relay-ready.ts";
 import { repoCheckCommand } from "./repo-check.ts";
 import { shippedCommand } from "./shipped.ts";
-import { mergedCommand, mergeTicketCommand } from "./merged.ts";
+import { chainTicketCommand, mergedCommand, mergeTicketCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 import { receiveCommand } from "./receive.ts";
 
 const SUBCOMMANDS = [
-  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "merge-ticket", "peer-comments", "pr-states",
+  "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "merge-ticket", "chain-ticket", "peer-comments", "pr-states",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
   "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
 ];
@@ -103,6 +103,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "shipped": return shippedCommand(ctx, a, opts);
     case "merged": return mergedCommand(ctx, a);
     case "merge-ticket": return mergeTicketCommand(ctx, a, b);
+    case "chain-ticket": return chainTicketCommand(ctx, a, b, args[3]);
     case "pr-states": return prStatesCommand(ctx, a, opts.stdin ?? readStdin);
     case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);

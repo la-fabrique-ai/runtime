@@ -194,11 +194,14 @@ stop the calculation; the orchestrator says it as a problem.
 #### Starting from the branch of the ticket it waits for
 
 A ticket that waits for **one** ticket of the **same repository** does not wait
-for the merge. Once the ticket it waits for has passed its QA (`human-review`,
-`pr-review` or `done`), its first sub-task starts from the top of that ticket's
-stack (its last sub-task), not from the default branch. Before that, while the
-other ticket is in development or in QA, its branches are still rewritten by
-fixes, so the ticket stays held back as above. A ticket already `done` whose
+for the merge. Once the review of the ticket it waits for is validated (it is
+delivered: `pr-review` or `done`), or, with the "chain" option
+(`forge ticket <id> chain on`, see [the order of the queue](queue-order.md#chaining-an-option-of-the-ticket)),
+once its QA has passed (`human-review`, `pr-review` or `done`), its first sub-task
+starts from the top of that ticket's stack (its last sub-task), not from the
+default branch. Before that, while the other ticket is in development or in QA
+(or, without the option, in review), its branches may still be rewritten, so
+the ticket stays held back as above. A ticket already `done` whose
 work is in the refreshed mirror starts from the default branch, as before.
 
 - `forge tickets`, `forge ticket`, `forge team status` and the console say

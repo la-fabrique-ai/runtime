@@ -39,7 +39,7 @@ import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/t
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RuleError, stacksToWatch } from "./rule.ts";
-import { PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
+import { DELIVERED, PASSED_QA, candidateBranch, stackedOn } from "./waits.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { isNoObjectAsk } from "./no-object-ask.ts";
@@ -132,6 +132,9 @@ const HUMAN_VERBS: VerbSet = {
   retry: { need: ["id"] },
   // T-72 : « ce ticket est fusionné », dans tout état ; sans `confirm` une lecture qui dit ce que le geste défait.
   "merge-ticket": { need: ["id"], may: ["confirm", "by"] },
+  // T-134 : l'option « enchaîner » d'un ticket (`chain` : vrai la pose, faux la retire), en deux temps comme `merge-ticket` ;
+  // sans `confirm` une lecture qui dit ce que le geste change. Réservé à l'humain : ni le Pilote ni un exécuteur n'ont ce verbe.
+  "chain-ticket": { need: ["id", "chain"], may: ["confirm", "by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -813,6 +816,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             // T-28.2 : retenu par son miroir, que l'hôte rafraîchit seul (une attente) ; null sinon.
             mirrorWait: mirrorWaitOf(t, i),
             startsFrom: fromOf.get(t.id) ? { ticket: t.dependsOn![0]!, branch: fromOf.get(t.id)! } : null,
+            // « Enchaîner » (T-134) : qui a posé l'option et quand ; null sans l'option, et d'un adaptateur qui ne la garde pas.
+            chain: t.chain ?? null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -1121,6 +1126,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "merge-ticket":
       return mergeTicket(d, req);
+    case "chain-ticket":
+      return chainTicket(d, req);
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
@@ -1396,6 +1403,58 @@ async function mergeTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   d.log(`merge-ticket ${id}: ${impl.length} sub-task${impl.length === 1 ? "" : "s"} merged, done`);
   return { ok: true, already: false, confirmed: true, merged: impl.map((s) => s.id), undoes, phase: await phaseOf(tickets, id), wake: false };
 }
+
+// `chain-ticket` (T-134), le geste de l'humain qui pose ou retire l'option « enchaîner » sur un ticket, et sur ce
+// ticket seulement. Par défaut un ticket qui part du travail d'un autre attend que la revue de celui-ci soit validée
+// (livré) ; avec l'option il part dès sa QA, et une revue qui change le ticket du bas fait alors replacer celui-ci.
+// Deux temps, comme `merge-ticket` : sans `confirm`, une lecture qui dit l'effet (`effect`) et le prix (`price`),
+// sans rien écrire ; avec, il écrit la marque (qui, quand). Un ticket déjà commencé sur la branche d'un autre y reste,
+// option ou non : le geste le dit (`effect: "none"`).
+//  - `effect` : "starts-now" (il part tout de suite de la pile attendue), "starts-at-qa" (il partira dès la QA du ticket
+//    attendu), "waits" (il attendra la livraison du ticket attendu), "none" (rien ne change maintenant) ;
+//  - `price` : "replaced-on-review" quand la pose l'expose à un replacement si la revue change le ticket attendu.
+async function chainTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const id = ticketId(req.id);
+  const by = label(req.by, "chain-ticket") ?? HUMAN_AUTHOR;
+  if (typeof req.chain !== "boolean") throw new ChannelError("chain-ticket: chain is true (set the option) or false (remove it)");
+  if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("chain-ticket: confirm is true or absent");
+  const t = await tickets.getTicket({ id });
+  if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}`, "phase");
+  if (tickets.setTicketChain === undefined) {
+    throw new ChannelError("chain-ticket: the ticket base does not keep the chain option (its adapter does not know setTicketChain): the ticket waits for the review of the ticket it starts from", "refused");
+  }
+  const chain = req.chain;
+  const already = (t.chain !== undefined) === chain;
+  // L'effet d'après ce que le ticket attend : un seul ticket, du même dépôt, avec une pile à lui (comme `startsFrom`).
+  const on = t.dependsOn ?? [];
+  let effect: "starts-now" | "starts-at-qa" | "waits" | "none" = "none";
+  let waits: string | null = null;
+  if (on.length === 1 && !(await begunOf(tickets, id))) {
+    waits = on[0]!;
+    const waited = await tickets.getTicket({ id: waits });
+    const same = t.repositories.length === 1 && waited.repositories.length === 1 && t.repositories[0]!.name === waited.repositories[0]!.name;
+    if (same && waited.status !== "cancelled") {
+      const passed = PASSED_QA.includes(waited.status);
+      const delivered = DELIVERED.includes(waited.status);
+      if (chain) effect = delivered ? "none" : passed ? "starts-now" : "starts-at-qa";
+      else effect = passed && !delivered ? "waits" : "none";
+    }
+  }
+  const price = chain && !already && waits !== null ? "replaced-on-review" : null;
+  const phase = await phaseOf(tickets, id);
+  if (req.confirm !== true) return { ok: true, already, confirmed: false, chain, waits, effect: already ? "none" : effect, price, phase, wake: false };
+  if (!already) {
+    // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
+    const after: Ticket | undefined = await tickets.setTicketChain({ id, chain: chain ? { by, at: new Date().toISOString() } : null });
+    if (after === undefined) throw new ChannelError("chain-ticket: the ticket base does not keep the chain option (its adapter does not know setTicketChain)", "refused");
+    d.log(`chain-ticket ${id}: ${chain ? `set by ${by}` : "removed"}`);
+  }
+  return { ok: true, already, confirmed: true, chain, waits, effect: already ? "none" : effect, price, phase, wake: false };
+}
+
+// Un ticket commencé : une sous-tâche confiée ou finie, ou un passage ouvert (la règle de `notBegun`).
+const begunOf = async (tickets: Connector, id: string): Promise<boolean> => !(await notBegun(tickets, id));
 
 // `pr-states` (décision 50), le geste de l'hôte que lance `forge sync` : les
 // sous-tâches du ticket dont la PR est fusionnée. Chacune est une sous-tâche

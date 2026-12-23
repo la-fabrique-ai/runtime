@@ -1,4 +1,5 @@
 import type {
+  ChainStamp,
   Comment,
   CommentKind,
   Mission,
@@ -100,4 +101,8 @@ export interface Connector {
   // Ticket), qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne
   // pas `dependsOn` : aucun ticket n'y attend rien, et poser une attente y est refusé.
   setTicketDependsOn?(a: { id: string; dependsOn: string[] }): Promise<Ticket>;
+  // Facultative (T-134) : l'option « enchaîner » d'un ticket, posée (`chain` : qui, quand) ou retirée (`null`). Un
+  // adaptateur qui ne la connaît pas ne donne pas `chain` : l'option n'y est jamais cochée, forge fait comme par défaut
+  // (un ticket qui part du travail d'un autre attend sa livraison), et la poser y est refusé.
+  setTicketChain?(a: { id: string; chain: ChainStamp | null }): Promise<Ticket>;
 }

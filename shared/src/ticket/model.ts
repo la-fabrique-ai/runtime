@@ -53,7 +53,14 @@ export type Ticket = {
   // Les tickets qu'il attend (T-12) : facultatif, un gestionnaire qui ne connaît pas
   // la donnée ne la donne pas, et aucun ticket n'y attend rien. Sans doublon, sans lui-même.
   dependsOn?: string[];
+  // « Enchaîner » (T-134) : l'option posée par l'humain, qui laisse le ticket partir du travail de celui qu'il attend dès
+  // la QA de celui-ci ; absente, il attend que sa revue soit validée. Facultatif : un gestionnaire qui ne la connaît pas ne
+  // la donne pas, et forge fait comme par défaut (le ticket attend la livraison).
+  chain?: ChainStamp;
 };
+
+// Qui a posé l'option « enchaîner », et quand.
+export type ChainStamp = { by: string; at: string };
 
 // `planned` ou `active` ; un autre état d'un gestionnaire plus récent est gardé tel quel.
 export type Sprint = { name: string; state: string };
@@ -209,9 +216,12 @@ export const isRank = (v: unknown): v is string => typeof v === "string" && /^[\
 
 const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTicketId) && new Set(v).size === v.length;
 
+const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 2 && isLabel((v as ChainStamp).by) && isIsoDate((v as ChainStamp).at);
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -225,6 +235,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.sprint !== undefined && { sprint: field(raw, "ticket", "sprint", nullOr(isSprint)) }),
     ...(planning.rank !== undefined && { rank: field(raw, "ticket", "rank", nullOr(isRank)) }),
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
+    ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
   };
 }
 

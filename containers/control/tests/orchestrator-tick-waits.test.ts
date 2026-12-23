@@ -245,11 +245,15 @@ async function waited(tickets: Connector, status: "dev" | "qa" | "human-review" 
   await tickets.setTicketStatus({ id: "T-1", status });
 }
 
+// T-134 : par défaut un ticket part de la pile attendue une fois sa revue validée ; ces tests suivent l'option « enchaîner ».
+const chained = (tickets: Connector, id: string) => tickets.setTicketChain!({ id, chain: { by: "human", at: "2026-12-23T10:00:00.000Z" } });
+
 const baseOf = (host: FakeHost, subtask: string) => host.assigned.find((x) => x.mission.subtask === subtask)?.mission.base;
 
 test("a ticket that waits for one ticket starts from its top once that ticket has passed its QA, not before", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);
+  await chained(tickets, "T-3");
   const host = new FakeHost(["a", "b", "c", "d"]);
   host.fetchedAt = 1e15;
   for (const before of ["dev", "qa"] as const) {
@@ -274,6 +278,7 @@ test("several awaited tickets: the ticket stays held until they are merged, what
 test("a ticket that starts from another is put back on it when it conflicts with the rewritten branch, and not otherwise", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);
+  await chained(tickets, "T-3");
   await waited(tickets, "human-review");
   const host = new FakeHost(["a", "b", "c"]);
   const cursor = memCursor();
@@ -299,6 +304,7 @@ test("a ticket that starts from another is put back on it when it conflicts with
 test("a ticket that starts from another is not put back while that ticket is back in dev or qa, only once it passed its QA again", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);
+  await chained(tickets, "T-3");
   await waited(tickets, "human-review");
   const host = new FakeHost(["a", "b", "c"]);
   const cursor = memCursor();
@@ -350,6 +356,7 @@ test("the awaited ticket cancelled: a developer request copying the first line d
 test("the awaited ticket cancelled after the ticket started from it: it stops with a question, nothing is thrown away", async () => {
   const { tickets } = await setup();
   await waiter(tickets, ["T-1"]);
+  await chained(tickets, "T-3");
   await tickets.createSubtask({ ticket: "T-3", repository: "web", position: 2, rank: 2, kind: "implementation", title: "Second", text: "s2" });
   await waited(tickets, "human-review");
   const host = new FakeHost(["a", "b", "c", "d"]);

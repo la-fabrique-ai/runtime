@@ -7,6 +7,18 @@ export async function mergedCommand(ctx: Context, a: string | undefined): Promis
   return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
 }
 
+// forge team chain-ticket <ticket> on|off [confirm] (hôte, T-134) : l'option « enchaîner » du ticket, au canal réservé
+// de l'humain. Sans `confirm`, une lecture : la réponse (une ligne JSON) dit l'effet et le prix du geste ; avec, il le fait.
+export async function chainTicketCommand(ctx: Context, a: string | undefined, setting: string | undefined, word: string | undefined): Promise<number> {
+  const id = requireTicketId(a);
+  if ((setting !== "on" && setting !== "off") || (word !== undefined && word !== "confirm")) {
+    throw new ForgeError(`forge team chain-ticket takes a ticket, on or off and, to do it, confirm: forge team chain-ticket ${id} on confirm`);
+  }
+  const r = await humanClient(ctx, { op: "chain-ticket", id, chain: setting === "on", ...(word === "confirm" ? { confirm: true } : {}) });
+  if (r.code === 0) ctx.out(r.reply);
+  return r.code;
+}
+
 // forge team merge-ticket <ticket> [confirm] (hôte, T-72) : « ce ticket est fusionné », dans tout état où du code
 // vit. Le canal réservé vérifie dans le dépôt de l'hôte que chaque branche est dans le socle, jamais sur la parole
 // du poste. Sans `confirm`, une lecture : sa réponse (une ligne JSON) dit ce que le geste défait. Avec, il le fait.

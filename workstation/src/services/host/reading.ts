@@ -48,6 +48,8 @@ export type TicketLine = {
   mirrorWait?: string | null;
   // The ticket it starts from (T-23): the candidate branch of the one ticket it waits for; the ticket is placed on it when `retained` is false. Absent from an older host.
   startsFrom?: StartsFrom | null;
+  // The "chain" option (T-134): who set it and when; null without it; absent from an older host.
+  chain?: ChainLine | null;
   // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
   paused?: PausedLine[];
   // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
@@ -57,6 +59,7 @@ export type TicketLine = {
 export type StateReasonLine = { code: string; id?: string };
 export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
+export type ChainLine = { by: string; at: string };
 export type WaitLine = { id: string; status: string; satisfied: boolean };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
 export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null };
@@ -86,6 +89,8 @@ export type TicketWhole = {
   awaits?: string | null; waitingSince?: string | null;
   // What it waits for, and whether that holds it back (T-12); absent from an older host.
   dependsOn?: WaitLine[]; retained?: boolean; mirrorWait?: string | null; startsFrom?: StartsFrom | null;
+  // The "chain" option (T-134); absent from an older host.
+  chain?: ChainLine | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
@@ -226,7 +231,8 @@ const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
 const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
 const pausedLine = (x: unknown): x is PausedLine => isObj(x) && str(x.executor) && str(x.subtask) && (x.by === "human" || x.by === "preview") && str(x.since);
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
-const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom);
+const chainOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at));
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom) && chainOk(t.chain);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&

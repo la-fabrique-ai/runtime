@@ -2,7 +2,7 @@
 
 forge runs teams of Claude Code agents that work from tickets. It reads and
 writes those tickets through a **connector**: one interface, twenty-three
-operations and three optional ones. The connector that ships with forge is a folder of Markdown files
+operations and four optional ones. The connector that ships with forge is a folder of Markdown files
 (the *Markdown base*). This page tells you how to write a connector for
 another ticket manager (Linear, Jira, your own) as an **adapter**: a program of
 your own, in any language, that forge runs.
@@ -146,6 +146,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `createdBy` | string or `null`: the name the screen gave, one line of 64 bytes at most without control characters; `null` when none was given |
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
 | `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
+| `chain` | optional, `{by, at}`: the "chain" option of the ticket ([tickets](queue-order.md#chaining-an-option-of-the-ticket)), set by the human; `by` one line of 64 bytes at most without control characters, `at` an ISO 8601 date. Leave it out when the option is not set, and always when your manager does not keep it |
 | `rank` | optional, string or `null`: its rank in your manager's backlog order, 1 to 255 visible ASCII characters, compared byte by byte between the tickets of your manager only. Leave it out when your manager has no such order |
 
 **Sub-task**
@@ -257,7 +258,7 @@ and why.
 
 > The required checks of #380 are gone (T-115): the orchestrator no longer reads a spec section or `V<n>:` lines, and a request it opened with the context `required checks` holds nothing any more. The connector did not change; an adapter keeps such a request as any other, and forge ignores it.
 
-## The twenty-three operations, and three optional
+## The twenty-three operations, and four optional
 
 ### Read
 
@@ -300,6 +301,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `op` | `args` | `result` |
 |---|---|---|
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
+| `setTicketChain` | `{id, chain: {by, at} \| null}` | the Ticket, with its new `chain` (left out when `chain` is `null`) |
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
@@ -338,6 +340,23 @@ itself, a loop, directly or through several tickets, a cancelled ticket) are
 made by forge before it calls your adapter, so you do not have to repeat them;
 the Markdown base makes them too. A ticket that is launched (`dev` or later)
 does not change what it waits for.
+
+### The "chain" option (optional)
+
+A ticket that starts from the work of another waits, by default, until the review of
+that other ticket is validated (it is delivered: `pr-review` or `done`). The human can
+set the "chain" option on the ticket, and then it starts as soon as the QA of the other
+passes ([the order of the queue](queue-order.md#chaining-an-option-of-the-ticket)).
+`setTicketChain` writes it: `{by, at}` sets the option (the name the human gave, the time
+of the gesture), `null` removes it; the Ticket returned carries `chain` or leaves it out.
+Only the human's reserved channel carries the gesture, with its author; the Pilot and the
+executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves
+`chain` out of every Ticket and answers `unknown op "setTicketChain"` to the write. For such
+an adapter the option is never set and forge does what it does by default: a ticket that
+starts from another waits for its delivery. The human's gesture is **refused**, with a
+message that says the ticket base does not keep the option; it is never ignored in silence.
 
 ### Changing a ticket's priority (optional)
 
