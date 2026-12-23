@@ -42,6 +42,7 @@ import { currentMemoryProblems } from "../services/project/memory-state.ts";
 
 const GIT_MS = 20_000; // comme celui de container-api/missions.ts : un git de l'hôte
 import { pausedFor, PAUSED_KEY, DRAIN_KEY, readDrain, readPaused } from "../container-api/pause-marks.ts";
+import { readStop, STOP_KEY } from "../container-api/stop.ts";
 import type { PauseLine, PauseState } from "../../../shared/src/workstation-api/results.ts";
 
 // La pause d'un exécuteur, faite ou demandée ; null sans marque.
@@ -148,6 +149,11 @@ export async function memberStatuses(
     if (waits !== undefined) row.restart = waits;
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     if (pause !== null) text = `${text}; ${pauseText(pause)}`;
+    const stop = m.kind === "executor" && held !== null ? readStop(inst?.config[STOP_KEY]) : null;
+    if (stop !== null) {
+      row.stopping = { since: stop.at };
+      text = `${text}; its mission is being stopped since ${stop.at}`;
+    }
     // Le redémarrage que l'hôte a tenté d'une VM libre et qui a échoué : il ne le retente pas.
     const failed = inst?.config[RESTART_FAILED_KEY];
     if (failed !== undefined) {

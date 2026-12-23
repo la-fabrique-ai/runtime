@@ -177,6 +177,8 @@ export type ProjectMemberStatus = {
   restart?: string;
   // Un exécuteur en pause, ou qui attend son repos pour l'être (T-30) : depuis quand, et par qui. Absent sinon, et d'un hôte plus ancien.
   pause?: PauseState;
+  // Une mission en arrêt (T-132) : forge l'arrête et lui laisse 60 s ; depuis quand. Absent sinon, et d'un hôte plus ancien.
+  stopping?: { since: string };
 };
 // Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
 export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };

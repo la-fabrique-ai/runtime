@@ -289,6 +289,19 @@ cannot declare itself green or the base red. While a check runs, the executor ca
 (the setting's time plus five minutes): `assign` and a second `ci-run` refuse it. One check per executor; the orchestrator
 decides how many run at once and in what order.
 
+## Stopping a mission (T-132)
+
+The host can stop the mission an executor holds without losing the agent's work. The orchestrator asks for it with the `stop` verb of the host API (`{"op":"stop","to":<executor>,"reason"?:<code>}`; the reason is one of `cancelled`, `paused`, `changes`, `priority`). It is not a verb of an executor's socket: an executor cannot stop another one. An orchestrator that only knows `release` keeps working.
+
+The host answers at once, then does the rest on its own, **outside the mission lock** (each decision, marking and releasing, takes the lock; the wait does not, so the other executors keep receiving and returning missions):
+
+1. The executor is marked **stopping** (`user.forge.stopping`, an instance config key only the host writes). Its status line in `forge team status` says "its mission is being stopped since …", the API gives it no new mission, and the orchestrator reads its session as `paused`, so it does not take it for a lost session.
+2. For Claude Code and Codex, the host interrupts the session (`hc interrupt`: the stop key, `esc`; it kills nothing and stops the running turn with the command it launched) and types a fixed line: forge is stopping the mission, the agent has 60 seconds, commit what holds together and start nothing new. The line is a constant of the host plus one fixed sentence per reason code; no text from a request, a ticket or an agent enters it. OpenCode runs a mission with `opencode run`, which has no turn to interrupt: it goes from the mark straight to step 3, and no line is typed.
+3. The host waits for the 60 seconds, counted from the mark, or until the session is gone.
+4. It kills the session, copies the commits the team mirror does not have, and releases the executor (which clears the mark). The commit of the work in progress is added between the kill and the copy by a later step of T-132.
+
+A stop asked twice is one stop. If the host or the orchestrator restarts during the delay, the next `status` the orchestrator reads resumes it from the mark: a mark older than the delay goes straight to step 4. A failure of the copy loses nothing: the mission and the clone stay, the mark is lifted, the session is dead (the orchestrator treats it as a lost session) and the host journal and log say why.
+
 ## Security model
 
 | Threat | What stands in the way |
