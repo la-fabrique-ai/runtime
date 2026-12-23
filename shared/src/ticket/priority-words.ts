@@ -9,7 +9,7 @@ const FRENCH: Record<string, number> = { aucune: 0, urgente: 1, haute: 2, normal
 // Le mot d'un nombre de 0 à 4 ; un autre nombre (un hôte plus récent) reste un nombre.
 export const priorityWord = (priority: number): string => WORDS[priority] ?? String(priority);
 
-// Un mot ou un nombre de 0 à 4 (aussi « P2 »), insensible à la casse ; null quand ce n'est ni l'un ni l'autre.
+// Un mot (anglais ou français) ou un nombre de 0 à 4 (pas « P2 » : refusé), insensible à la casse ; null quand ce n'est ni l'un ni l'autre.
 export function parsePriority(raw: string): 0 | 1 | 2 | 3 | 4 | null {
   const s = raw.trim().toLowerCase();
   if (/^[0-4]$/.test(s)) return Number(s) as 0 | 1 | 2 | 3 | 4;
