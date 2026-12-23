@@ -904,7 +904,7 @@ test("tickets.list lists the tickets under way, as the channel reads them", asyn
   assert.equal(await viaRpc(ctx, "tickets.list"), 0);
   // Sans pile (la réponse d'un contrôle d'avant), ni base ni dépôt.
   assert.deepEqual(JSON.parse(ctx.out_lines.at(-1)!), {
-    ...TICKETS_FULL, tickets: TICKETS_FULL.tickets.map((t) => ({ ...t, base: null, baseBranch: null, repository: null })),
+    ...TICKETS_FULL, awaitingReview: 0, tickets: TICKETS_FULL.tickets.map((t) => ({ ...t, base: null, baseBranch: null, repository: null })),
   });
   // Without a status, every ticket that is not done or cancelled.
   const call = ctx.calls.map((c) => c.join(" ")).find((c) => c.includes("forge-team tickets"))!;
