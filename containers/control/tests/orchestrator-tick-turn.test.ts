@@ -322,7 +322,7 @@ test("ordre : une mission en cours n'est jamais retirée quand une autre priorit
   assert.deepEqual(r.assigned, []);
   assert.deepEqual(host.calls.filter((c) => c.startsWith("release")), []);
   assert.equal(host.executors[0].mission?.subtask, low);
-  // L'exécuteur libéré, la nouvelle priorité décide.
+  // L'exécuteur libéré, le ticket commencé (rang 3) reprend avant le neuf plus prioritaire (rang 4).
   host.executors[0].mission = null;
-  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: "T-2.1", executor: "a" }]);
+  assert.deepEqual((await turn({ tickets, host, cursor })).assigned, [{ subtask: low, executor: "a" }]);
 });
