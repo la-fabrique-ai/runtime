@@ -28,6 +28,14 @@ Between the second and the third gesture the ticket is at the stage `ready`, the
 
 If the orchestrator stopped while a launch was under way (the stack created, the ticket gone on, the phase not yet `launched`), launching again finishes what is missing and creates no sub-task twice. A ticket already launched answers `already` with its sub-tasks.
 
+## A question has a type, an answer is a gesture
+
+A question can carry a **type**, optional, from a closed list: `functional` (what the product does for a user), `technical` (how it is built) or `security` (what a hostile actor gains, what a secret exposes). The one who asks gives it: the Pilot in the `type` of a question of `ask`, an executor with `forge-team ask --type <type>`. Without a type the question has none. Any other value, a free text included, is refused (by the Pilot's channel, and by the host for an executor). The readings give it (`type` of each question and request, `null` without one; [reading](reading.md)), and the answers file a mission reads names it.
+
+An answer counts only when you give it by a gesture: the console, the loop of `forge` or `request.answer`. If you answer in the Pilot's terminal, the Pilot does not write it on the ticket; it tells you to answer with the gesture.
+
+A ticket base that does not know the type keeps the question and gives it back without a type ([connector](connector.md)).
+
 ## Where the gestures are
 
 - the protocol: `ticket.approve`, `ticket.launch` ([reading](reading.md)); a host announces the second with the capability `ticket.launch` in `hello`, and a host without it launches when the split is approved, as it did;

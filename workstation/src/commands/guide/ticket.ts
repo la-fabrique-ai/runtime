@@ -141,7 +141,7 @@ async function readEntry(ctx: Context, host: LaptopHost, whole: TicketWhole): Pr
   }
   for (const q of prep?.questions.filter((x) => x.answer === null) ?? []) {
     ctx.out("");
-    ctx.out(`Question ${p(q.id)} of the Pilot:`);
+    ctx.out(`Question ${p(q.id)} of the Pilot${q.type ? ` (${q.type})` : ""}:`);
     for (const l of p(q.text).replace(/\n$/, "").split("\n")) ctx.out(`  ${l}`);
     if (q.recommended !== null) ctx.out(`  recommended: ${p(q.recommended)}`);
   }

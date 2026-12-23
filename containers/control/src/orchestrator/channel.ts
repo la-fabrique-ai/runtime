@@ -26,7 +26,7 @@ import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
-import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
+import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
   Comment, MissionFile, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
@@ -2428,7 +2428,7 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
     qaPoints: comments.filter(isAddedNote).map(said),
     questions: questions.map((q) => ({
-      id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
+      id: q.id, text: q.text, context: q.context, type: q.type ?? null, recommended: q.recommended, answer: q.answer, revision: q.revision, answeredAt: q.answeredAt,
     })),
     since,
     news: { answers: news.answers.map((q) => q.id), texts: news.texts.map(said) },
@@ -2444,17 +2444,24 @@ async function askQuestions(d: ChannelDeps, id: string, raw: unknown): Promise<C
   if (!Array.isArray(raw) || raw.length > QUESTIONS_MAX) throw new ChannelError(`ask: questions must be a list of at most ${QUESTIONS_MAX} questions`);
   const items = raw.map((x, i) => {
     const at = `ask: question ${i + 1}`;
-    if (!isObj(x) || Object.keys(x).length !== 3 || !("text" in x) || !("context" in x) || !("recommended" in x)) {
-      throw new ChannelError(`${at} must be {"text", "context", "recommended"}, all three: a proposal is a complete answer`);
+    // Trois champs, plus `type` facultatif (T-133) : une valeur de la liste fermée, jamais un texte libre.
+    if (!isObj(x) || !("text" in x) || !("context" in x) || !("recommended" in x) || Object.keys(x).some((k) => !["text", "context", "recommended", "type"].includes(k))) {
+      throw new ChannelError(`${at} must be {"text", "context", "recommended"} (and "type", optional): a proposal is a complete answer`);
     }
-    return { text: text(x.text, `${at}: text`), context: line(x.context, `${at}: context`), recommended: text(x.recommended, `${at}: recommended`) };
+    if ("type" in x && x.type !== null && !isQuestionType(x.type)) {
+      throw new ChannelError(`${at}: type must be one of ${QUESTION_TYPES.join(", ")}`);
+    }
+    return {
+      text: text(x.text, `${at}: text`), context: line(x.context, `${at}: context`), recommended: text(x.recommended, `${at}: recommended`),
+      ...(isQuestionType(x.type) ? { type: x.type } : {}),
+    };
   });
   await prepared(tickets, id, "ask", ["interview"]);
   const open = questionsOf(await tickets.listRequests({ ticket: id, open: true }));
   const opened: string[] = [];
   for (const q of items) {
     if (open.some((o) => o.text === q.text)) continue;
-    const r = await tickets.openRequest({ ticket: id, text: q.text, recommended: q.recommended, context: q.context });
+    const r = await tickets.openRequest({ ticket: id, text: q.text, recommended: q.recommended, context: q.context, ...(q.type !== undefined ? { type: q.type } : {}) });
     open.push(r);
     opened.push(r.id);
   }

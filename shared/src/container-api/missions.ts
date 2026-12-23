@@ -114,6 +114,8 @@ export type DoneEvent = {
 // rien rendre).
 export type AskEvent = {
   id: number; kind: "ask"; executor: string; ticket: string; subtask: string; text: string; recommended: string | null;
+  // Facultatif (T-133) : le type que l'exécuteur a donné à sa question ; absent, sans type.
+  type?: "functional" | "technical" | "security";
   mission: MissionKind;
 };
 // Une mission rendue comme sans objet (T-48) : la sous-tâche n'a rien à changer, `text` en

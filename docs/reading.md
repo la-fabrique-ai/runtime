@@ -353,7 +353,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
                "runs": [{"id": "4", "executor": "agent-executor-1", "kind": "dev",
                          "startedAt": "2026-11-29T09:00:00.000Z", "endedAt": "2026-11-29T10:00:00.000Z",
                          "outcome": "done"}]}],
- "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "recommended": null, "answer": null}],
+ "requests": [{"id": "2", "subtask": "T-3.2", "text": "…", "type": null, "recommended": null, "answer": null}],
  "comments": [{"id": "000004", "author": "agent-executor-1", "kind": "note", "subtask": "T-3.1",
                "at": "2026-11-29T10:00:00Z", "text": "[forge report] T-3.1\n\n…"}],
  "mission": {"spec": "…", "answers": null, "split": "…"},
@@ -434,7 +434,10 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   on before runs existed has none. `title` and `runs` are absent from an
   older host's answer.
 - `requests`: a developer's requests; `answer` is `null` while the human has
-  not answered. The Pilot's questions on a ticket prepared on a screen are
+  not answered; `type` (T-133) is the type the executor gave its question
+  (`functional`, `technical` or `security`), `null` without one, absent from an
+  older host. In `preparation.questions` the Pilot's questions carry it the same way,
+  and so does the `inbox` of the Pilot. The Pilot's questions on a ticket prepared on a screen are
   never here: they are in `preparation.questions`.
 - `comments`, oldest first: `kind` is `note`, `qa-report`, `link`,
   `answer`, or one of the human's texts on a screen (author `human`):
@@ -561,7 +564,7 @@ the terminal (absent from an older host's answer), else:
 {"phase": "spec-review", "since": "2026-12-04T09:12:00.000Z", "openedBy": "Ada",
  "interviewEnded": true,
  "pilot": {"state": "waiting", "on": null, "since": "2026-12-04T09:12:00.000Z"},
- "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.",
+ "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.", "type": "functional",
                 "recommended": "20", "answer": "20", "revision": 1, "at": "2026-12-04T08:50:00.000Z",
                 "answeredAt": "2026-12-04T09:00:00.000Z", "answeredBy": "Ada"}],
  "spec": {"revisions": [{"revision": 1, "writtenAt": "2026-12-04T09:12:00.000Z", "note": "From your two answers.",

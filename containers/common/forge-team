@@ -15,7 +15,7 @@
 //   forge-team done [--report-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]] [--notebook-file <fichier>]
 //                                       ta mission est faite et commitée ; le compte rendu est gardé ;
 //                                       une QA rend son compte rendu structuré (JSON) par le second
-//   forge-team ask [--recommended-file <fichier>]
+//   forge-team ask [--recommended-file <fichier>] [--type <functional|technical|security>]
 //                                       une question pour l'humain (sur stdin) : ton travail en cours,
 //                                       commité, est rendu, et ce container va être libéré
 //   forge-team no-object                la sous-tâche que tu tiens n'a rien à changer (sur stdin, la raison) :
@@ -62,7 +62,7 @@ function readApiConfig() {
   process.exit(2);
 }
 const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
-       forge-team ask [--recommended-file <file>]   (the question for the human on stdin)
+       forge-team ask [--recommended-file <file>] [--type <functional|technical|security>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
        forge-team interim --report-file <file>   (only when forge stops your mission: your interim report, within the time it gives)
        forge-team status`;
@@ -85,7 +85,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
   the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
-       forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
+       forge-team ask <id>                                  (a JSON array of {text, context, recommended, type?} on stdin; [] for none)
        forge-team end-interview <id>
        forge-team propose-spec <id> --note-file <file>      (the spec on stdin)
        forge-team ack <id>
@@ -185,7 +185,7 @@ function controlRequest(command, args) {
       return { op: command, id: args[0] };
     case "ask": {
       exactly(1, "a ticket id");
-      const shape = "ask reads a JSON array of {text, context, recommended} on stdin ([] when nothing changes)";
+      const shape = "ask reads a JSON array of {text, context, recommended, type?} on stdin ([] when nothing changes)";
       let questions;
       try {
         questions = JSON.parse(readStdin("list of questions"));
@@ -299,12 +299,18 @@ function request() {
       return { op: "status" };
     case "ask": {
       let recommended = null;
-      if (args.length === 2 && args[0] === "--recommended-file") {
-        recommended = readFile(args[1], "recommended answer file").replace(/[\r\n]+$/, "");
-      } else if (args.length > 0) {
-        usage("ask takes only --recommended-file <file>: the question is read from stdin");
+      let type = null;
+      // `--recommended-file <fichier>` et `--type <functional|technical|security>`, chacun une fois, dans l'ordre qu'on veut.
+      for (let i = 0; i < args.length; i += 2) {
+        if (args[i] === "--recommended-file" && i + 1 < args.length && recommended === null) {
+          recommended = readFile(args[i + 1], "recommended answer file").replace(/[\r\n]+$/, "");
+        } else if (args[i] === "--type" && i + 1 < args.length && type === null) {
+          type = args[i + 1];
+        } else {
+          usage("ask takes only --recommended-file <file> and --type <functional|technical|security>: the question is read from stdin");
+        }
       }
-      return { op: "ask", text: readStdin("question"), recommended };
+      return { op: "ask", text: readStdin("question"), recommended, ...(type === null ? {} : { type }) };
     }
     case "no-object":
       if (args.length > 0) usage("no-object takes no argument: the reason is read from stdin");
@@ -466,6 +472,7 @@ function printControl(req, reply) {
       w("## Requests");
       for (const r of reply.requests) {
         w(`request ${r.id} on ${r.subtask}: ${r.answer === null ? "WAITING" : "answered"}`);
+        if (r.type != null) w(`type: ${r.type}`);
         w(r.text);
         if (r.recommended !== null) w(`recommended: ${r.recommended}`);
         if (r.answer !== null) w(`answer: ${r.answer}`);

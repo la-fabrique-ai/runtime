@@ -107,11 +107,11 @@ export class FakeHost implements HostApi {
   }
   // Ce que fait l'agent : il finit sa mission, l'hôte émet `done`.
   // L'agent rend son travail en cours avec une question pour l'humain.
-  ask(name: string, text: string, recommended: string | null = null): void {
+  ask(name: string, text: string, recommended: string | null = null, type?: "functional" | "technical" | "security"): void {
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
     e.session = "done";
-    this.events_.push({ id: this.events_.length + 1, kind: "ask", executor: name, ticket: m.ticket, subtask: m.subtask, text, recommended, mission: m.kind });
+    this.events_.push({ id: this.events_.length + 1, kind: "ask", executor: name, ticket: m.ticket, subtask: m.subtask, text, recommended, ...(type === undefined ? {} : { type }), mission: m.kind });
   }
   // L'agent rend sa sous-tâche comme sans objet, avec sa raison (T-48).
   noObject(name: string, text: string): void {

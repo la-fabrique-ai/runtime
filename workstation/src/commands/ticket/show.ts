@@ -102,7 +102,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     const who = prep.pilot.state === "working" ? `the Pilot works on the ${prep.pilot.on ?? "ticket"}` : "waits for you";
     ctx.out(`Preparation: ${p(prep.phase)} (${prep.phase === "launched" ? "launched" : who})`);
     for (const q of prep.questions) {
-      ctx.out(`  question ${p(q.id)} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
+      ctx.out(`  question ${p(q.id)}${q.type ? ` [${q.type}]` : ""} (revision ${q.revision}): ${p(q.text.split("\n", 1)[0] ?? "")}`);
       ctx.out(q.answer === null
         ? `    proposed: ${p(q.recommended ?? "")}  (answer it: open the ticket in forge)`
         : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);
@@ -152,7 +152,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     ctx.out("");
     ctx.out("Waiting for you:");
     for (const r of open) {
-      ctx.out(`  request ${p(r.id)} on ${p(r.subtask)}:`);
+      ctx.out(`  request ${p(r.id)} on ${p(r.subtask)}${r.type ? ` [${r.type}]` : ""}:`);
       for (const l of p(r.text).replace(/\n$/, "").split("\n")) ctx.out(`    ${l}`);
       if (r.recommended !== null) ctx.out(`    recommended: ${p(r.recommended)}`);
       ctx.out("    answer it: open the ticket in forge");

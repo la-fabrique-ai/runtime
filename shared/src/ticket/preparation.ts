@@ -68,6 +68,7 @@ export function pilotState(prep: Preparation, questions: Request[], comments: Co
 export function answersText(questions: Request[]): string {
   const blocks = questions.map((q, i) => [
     `## Question ${i + 1}`, "", q.text, "",
+    ...(q.type == null ? [] : [`Type: ${q.type}`, ""]),
     ...(q.context === null ? [] : [`Why it was asked: ${q.context}`, ""]),
     ...(q.recommended === null ? [] : [`Proposed by the Pilot: ${q.recommended}`, ""]),
     "### The human's answer", "", q.answer ?? "", "",
@@ -129,7 +130,7 @@ export function preparationReading(prep: Preparation, questions: Request[], revi
     phase: prep.phase, since: prep.at, openedBy: prep.openedBy, interviewEnded: prep.interviewEndedAt !== null,
     pilot: pilotState(prep, questions, comments),
     questions: questions.map((q) => ({
-      id: q.id, text: q.text, context: q.context, recommended: q.recommended, answer: q.answer, revision: q.revision,
+      id: q.id, text: q.text, context: q.context, type: q.type ?? null, recommended: q.recommended, answer: q.answer, revision: q.revision,
       at: q.at, answeredAt: q.answeredAt, answeredBy: q.answeredBy,
     })),
     spec: { revisions: versions("spec"), text: lastRevision(revisions, "spec")?.text ?? null },

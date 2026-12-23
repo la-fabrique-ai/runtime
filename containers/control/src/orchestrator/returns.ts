@@ -530,7 +530,7 @@ export async function onAsk(tickets: Connector, host: HostApi, ev: AskEvent, rep
 }
 
 // La demande d'un ask, sur `subtask`, sauf si elle est déjà ouverte (relu).
-async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended">, subtask: string, own = false): Promise<void> {
+async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text" | "recommended" | "type">, subtask: string, own = false): Promise<void> {
   const rec = ev.recommended;
   const multi = rec !== null && /[\r\n]/.test(rec);
   // Une question ne prend jamais la première ligne d'une demande de brief
@@ -540,7 +540,7 @@ async function openOnce(tickets: Connector, ev: Pick<AskEvent, "ticket" | "text"
   const text = multi ? `${asked}\n\nRecommended answer:\n${rec}` : asked;
   const open = await tickets.listRequests({ ticket: ev.ticket, open: true });
   if (!open.some((r) => r.subtask === subtask && r.text === text)) {
-    await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(rec !== null && !multi ? { recommended: rec } : {}) });
+    await tickets.openRequest({ ticket: ev.ticket, subtask, text, ...(rec !== null && !multi ? { recommended: rec } : {}), ...(ev.type === undefined ? {} : { type: ev.type }) });
   }
 }
 
