@@ -376,6 +376,11 @@ export async function closeRuns(
   }
 }
 
+// Une sous-tâche annulée, ou un correctif dont la cible est annulée : l'humain a décidé, aucun chemin de reprise ne la relance (T-135).
+export function cancelledOrTargetCancelled(s: { status: string; kind: string; fixes: string | null }, subtasks: readonly { id: string; status: string }[]): boolean {
+  return s.status === "cancelled" || (s.kind === "fix" && s.fixes !== null && subtasks.some((x) => x.id === s.fixes && x.status === "cancelled"));
+}
+
 // Une libération par l'orchestrateur, hors d'un done ou d'un ask : le passage
 // ouvert finit `released`.
 export async function releaseRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string, publish = false): Promise<void> {
@@ -921,8 +926,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const s = picture.find((p) => p.ticket.id === m.ticket)?.subtasks.find((x) => x.id === m.subtask);
     if (!s) continue;
     // Un correctif sort avec sa cible annulée (`live`) : son exécuteur n'a plus rien à y faire.
-    const gone = s.status === "done" || s.status === "cancelled" ||
-      (s.kind === "fix" && s.fixes !== null && picture.find((p) => p.ticket.id === m.ticket)?.subtasks.some((x) => x.id === s.fixes && x.status === "cancelled") === true);
+    const gone = s.status === "done" || cancelledOrTargetCancelled(s, picture.find((p) => p.ticket.id === m.ticket)?.subtasks ?? []);
     if (gone) {
       // Sous-tâche finie, ou annulée par l'humain (ou sa cible) dont la libération a échoué (`cancel-subtask`),
       // exécuteur jamais libéré (release perdu) : on le libère, à chaque tour tant qu'il la tient.

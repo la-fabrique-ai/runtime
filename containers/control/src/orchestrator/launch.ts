@@ -44,6 +44,7 @@ import {
   noteResult,
 } from "./exams.ts";
 import {
+  cancelledOrTargetCancelled,
   codeOf,
   describe,
   Failed,
@@ -111,6 +112,20 @@ export async function recover(
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
     say(report, "notice", `${held.ticket}: ${held.subtask} is no longer to do, ${ex.name} released`);
+    return false;
+  }
+  if (cancelledOrTargetCancelled(s, entry.subtasks)) {
+    // Annulée par l'humain (ou sa cible) : la session perdue n'est jamais relancée, la sous-tâche garde son statut.
+    try {
+      await releaseRun(tickets, host, report, ex.name, held.ticket);
+    } catch (e) {
+      // Une libération qui échoue : l'exécuteur reste tenu, le tour suivant la retente (jamais une reprise).
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${held.ticket}: ${held.subtask} is cancelled, ${ex.name} not released: ${message(e)}`);
+      return false;
+    }
+    ex.mission = null;
+    say(report, "notice", `${held.ticket}: ${held.subtask} is cancelled, ${ex.name} released, not resumed`);
     return false;
   }
   let base: string;
