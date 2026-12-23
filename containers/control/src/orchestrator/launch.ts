@@ -21,6 +21,9 @@ import {
   isBriefChange,
 } from "./brief-change.ts";
 import {
+  noteLost,
+} from "./lost.ts";
+import {
   branchOf,
   missionBase,
   RuleError,
@@ -104,6 +107,7 @@ export async function recover(
     // pile (jamais une QA sur une pile périmée).
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
+    await noteLost(tickets, report, held.ticket, "qa", "session-lost", ex.name);
     if (entry?.ticket.status !== "qa") say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
     return false;
   }
@@ -159,7 +163,10 @@ export async function recover(
   // qui ne démarre pas fait retirer la clé par l'hôte : l'exécuteur ne tient
   // plus rien, et le tour suivant remet la sous-tâche `ready`.
   if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, afterError ? "error" : true, failed, report, store, same)) {
-    if (!afterError) restarts.set(s.id, count + 1);
+    if (!afterError) {
+      restarts.set(s.id, count + 1);
+      await noteLost(tickets, report, held.ticket, s.id, "session-lost", ex.name);
+    }
     ex.mission = { ...held, kind, base, branch };
     report.recovered.push(s.id);
     return true;

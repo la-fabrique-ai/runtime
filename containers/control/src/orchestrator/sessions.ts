@@ -20,6 +20,9 @@ import {
   recover,
 } from "./launch.ts";
 import {
+  noteLost,
+} from "./lost.ts";
+import {
   codeOf,
   Failed,
   local,
@@ -332,6 +335,7 @@ export async function watchUnreturned(
       say(report, codeOf(e), `${where}: the mission is released, but the note could not be written: ${message(e)}`);
     }
     ex.mission = null;
+    await noteLost(tickets, report, m.ticket, qa ? "qa" : m.subtask, stall ? "idle" : errored ? "error" : "unreturned", ex.name);
     errors.delete(key);
     idle.delete(key);
     u.handovers += 1;
