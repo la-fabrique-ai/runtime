@@ -678,13 +678,20 @@ sends it only to a host that has it, and an older host's `agents.read` simply la
 
 ### The sub-agents of each tool
 
-The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`)
+The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`,
+and the QA's `conformity-reader`, `security-reader` and `runner`)
 are written once, in `containers/common/agents/<name>.md`, and rendered for each tool, in
 the place and the form that tool reads, at each converge. Each source says whether a bound
 (shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
 hold is not installed for that tool, and the tool's instructions say it does not exist there
-and what the agent does instead. Today the four have a shell and no write, and their "no
-write" is wished, so all four are installed under every tool. A fifth, `pilot-reader`,
+and what the agent does instead. Today the first four have a shell and no write, and their "no
+write" is wished, so they are installed under every tool. The QA's three are wished too, so
+they are installed under every tool: `conformity-reader` and `security-reader` have no shell
+and no write (they read files; the QA gives them the diff as files outside the repository),
+and `runner` has a shell and no write. What each tool holds of them is the table below: under
+Claude Code and OpenCode the tool itself removes the write tools from all three and the shell
+from the two readers; under Codex neither bound is counted as held, the readers get
+`shell_tool = false` and their text says what they do not do. Only the QA starts them. Another, `pilot-reader`,
 is for the Pilot only (the control's `roles.json`, never the executors'): it has no shell and
 no write, both *required*, and takes the session's model. A tool that cannot hold both does not
 receive it: that is Codex today (see "What the Pilot does with them" below).
@@ -694,7 +701,7 @@ receive it: that is Codex today (see "What the Pilot does with them" below).
 | Where | `~/.claude/agents/<name>.md` | `~/.config/opencode/agents/<name>.md` | `~/.codex/agents/<name>.toml` (converge removes the old `~/.codex/forge-agents`) |
 | Started with | the Agent tool | the task tool | `spawn_agent` (`agent_type` set to the name) |
 | "No write" | held (`tools` list without Edit, Write) | held (`permission: edit: deny`) | **not held**: Codex cannot take `apply_patch` from a role; the text says it |
-| "No shell" (none of the four today) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
+| "No shell" (the two readers of the QA) | held (`tools` without Bash) | held (`permission: bash: deny`) | not counted as held: `features.shell_tool = false` is written, but a role applying it was not tried without a model login |
 | Model | the session's; `scout` is `haiku`, or your small model | the session's; `scout` takes your small model if you set one | the same as OpenCode |
 | The repository's own sub-agent (`.claude/agents/`) | read by Claude Code | not translated: the QA gives the file to the general sub-agent | the same, with a general `spawn_agent` |
 | No sub-agent possible | n/a | the QA reviews itself and says so in "Needs your attention" | the same |
