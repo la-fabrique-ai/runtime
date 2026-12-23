@@ -28,6 +28,7 @@ import { CONTROL, executorName, projectMembers, repoOriginMirror, repoTeamMirror
 import { TRUST_SCRIPT, trustedDirs } from "../host/src/services/project/provision.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../host/src/services/incus/containers.ts";
 import { withMissionLock } from "../host/src/container-api/mission-lock.ts";
+import { PR_BODY_MAX } from "../shared/src/safe-text/pr-text.ts";
 
 // readStoreFile vérifie le fichier ouvert par /proc/self/fd, que seul Linux a (l'hôte est sous Linux) :
 // ailleurs, les tests qui lisent un fichier du magasin sont sautés, avec cette raison.
@@ -1466,7 +1467,7 @@ test("a QA report's pull request texts: an ok carries them, once per sub-task of
   assert.throws(ok([text(), text({ title: "again" })]), /qa\.prs\[1\]: T-1\.1 has two texts/);
   assert.throws(ok([text({ title: "two\nlines" })]), /qa\.prs\[0\]\.title must be one non-empty line/);
   assert.throws(ok([text({ title: "x".repeat(201) })]), /title is longer than 200/);
-  assert.throws(ok([text({ body: "x".repeat(20_001) })]), /body is longer than 20000/);
+  assert.throws(ok([text({ body: "x".repeat(PR_BODY_MAX + 1) })]), new RegExp(`body is longer than ${PR_BODY_MAX}`));
   assert.throws(ok([text({ body: " " })]), /qa\.prs\[0\]\.body must be a non-empty string/);
   assert.throws(ok([text({ body: "uses tok-123" })]), /qa\.prs\[0\]\.body.*secret/);
   // Un titre que `parseProposal` retirerait de son dièse ou de son `title:` serait lu autrement qu'écrit : refusé, avec la raison.
@@ -1496,7 +1497,7 @@ test("a QA report's pull request texts are cleaned and counted like forge ship d
   }
   // At the bound, accepted on both sides; one past it, refused on both sides. Outside the basic plane a character counts one.
   for (const unit of ["x", "\u{1F600}"]) {
-    for (const [n, ok] of [[20_000, true], [20_001, false]] as const) {
+    for (const [n, ok] of [[PR_BODY_MAX, true], [PR_BODY_MAX + 1, false]] as const) {
       const body = unit.repeat(n);
       const host = (() => { try { send("feat: x", body)(); return true; } catch { return false; } })();
       const ship = prTextProblems(cleanPrText({ title: "feat: x", body })).length === 0;

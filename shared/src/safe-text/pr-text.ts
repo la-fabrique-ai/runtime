@@ -12,7 +12,14 @@ export { INVISIBLE };
 export type PrText = { title: string; body: string };
 
 export const PR_TITLE_MAX = 200;
-export const PR_BODY_MAX = 20_000;
+
+// The line `forge ship` ends every pull request it publishes with (T-85), and the blank line before it. It is
+// not part of the text the agent writes: its length is taken off GitHub's bound.
+export const AUTHOR_LINE = "Written by the Runtime agent team.";
+// GitHub's bound for a pull request body is 65 536 characters (checked: the API refuses a longer body
+// with "Body is too long (maximum is 65536 characters)", counted in characters, not bytes).
+export const GITHUB_BODY_MAX = 65_536;
+export const PR_BODY_MAX = GITHUB_BODY_MAX - [..."\n\n" + AUTHOR_LINE].length;
 
 const PICTO = /^\p{Extended_Pictographic}$/u;
 

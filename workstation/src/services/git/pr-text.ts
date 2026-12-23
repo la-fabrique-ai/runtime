@@ -8,12 +8,12 @@
 // check is refused, never repaired: the human edits it, or takes the mechanical text.
 export { PR_TITLE_MAX, PR_BODY_MAX, cleanPrText, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
 import { isEmptyTitle } from "../../../../shared/src/safe-text/title.ts";
-import { PR_TITLE_MAX, PR_BODY_MAX, prLength, stripInvisible, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
-import { printableText } from "../../../../shared/src/safe-text/printable.ts";
+import { AUTHOR_LINE, PR_TITLE_MAX, PR_BODY_MAX, prLength, type PrText } from "../../../../shared/src/safe-text/pr-text.ts";
+import { prSecretProblems } from "../../../../shared/src/safe-text/pr-secrets.ts";
 
-// The line forge ship ends every pull request it publishes with (T-85). It is
-// not part of the text the agent writes, nor of the PR_BODY_MAX bound.
-export const AUTHOR_LINE = "Written by the Runtime agent team.";
+// The line forge ship ends every pull request it publishes with (T-85): defined in the shared
+// folder, where the bound of the body takes it off. Not part of the text the agent writes.
+export { AUTHOR_LINE };
 
 // The body with the author line as its last line, once: recognized by its exact
 // last line, so a redelivery (or a body that already carries it) does not double it.
@@ -21,42 +21,6 @@ export function withAuthorLine(t: PrText): PrText {
   const body = t.body.trimEnd();
   if (body.split("\n").at(-1) === AUTHOR_LINE) return { title: t.title, body };
   return { title: t.title, body: body === "" ? AUTHOR_LINE : `${body}\n\n${AUTHOR_LINE}` };
-}
-
-// The shapes of the secrets that most often end up in a text: refusing the
-// likely ones is the point, a scanner of the whole text is not.
-const SECRETS: [string, RegExp][] = [
-  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/],
-  ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
-  ["an API key", /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/],
-  ["a Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/],
-  ["a credential in a URL", /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]{3,}@/i],
-  ["a secret assignment", /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["']?[^\s"'`]{8,}/i],
-];
-
-// The text as GitHub displays it, for the secret check only (what is published
-// is never this reading): HTML comments removed, character references decoded
-// (the named ones of the table, decimal and hexadecimal), a backslash before a
-// punctuation character removed, invisible and control characters removed.
-const REFERENCE = /\\[!-/:-@[-`{-~]|&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});|&[A-Za-z][A-Za-z0-9]*;/g;
-const BASIC: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", commat: "@", sol: "/", bsol: "\\", period: ".", num: "#",
-  lpar: "(", rpar: ")", lsqb: "[", rsqb: "]", lbrace: "{", rbrace: "}", lcub: "{", rcub: "}", ast: "*", lowbar: "_",
-  colon: ":", semi: ";", comma: ",", excl: "!", quest: "?", plus: "+", equals: "=", dollar: "$", percnt: "%",
-  grave: "`", vert: "|", verbar: "|", Hat: "^", UnderBar: "_", lowline: "_", midast: "*", lbrack: "[", rbrack: "]",
-  Tab: "\t", NewLine: "\n", hyphen: "-", dash: "-",
-};
-function decodeOne(m: string): string {
-  if (m.startsWith("\\")) return m.slice(1);
-  if (!m.startsWith("&#")) return BASIC[m.slice(1, -1)] ?? m;
-  const hex = m[2] === "x" || m[2] === "X";
-  const cp = Number.parseInt(m.slice(hex ? 3 : 2, -1), hex ? 16 : 10);
-  return (cp === 9 || cp === 10 || cp >= 0x20) && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : m;
-}
-function displayed(text: string): string {
-  return stripInvisible(printableText(text.replace(/<!--[\s\S]*?-->/g, "").replace(REFERENCE, decodeOne)));
 }
 
 // Why `t` (cleaned: the text that will be published) may not be published; []
@@ -71,10 +35,7 @@ export function prTextProblems(t: PrText): string[] {
   const own = t.body.trimEnd().split("\n").at(-1) === AUTHOR_LINE ? t.body.trimEnd().slice(0, -AUTHOR_LINE.length).trimEnd() : t.body;
   if (prLength(own) > PR_BODY_MAX) out.push(`the body is longer than ${PR_BODY_MAX} characters`);
   if (out.length > 0) return out;
-  const text = `${t.title}\n${t.body}`;
-  const views = [text, displayed(text)];
-  for (const [what, re] of SECRETS) if (views.some((v) => re.test(v))) out.push(`it holds what looks like a secret (${what})`);
-  return out;
+  return prSecretProblems(`${t.title}\n${t.body}`);
 }
 
 // What GitHub closes when the pull request is merged: a closing keyword followed

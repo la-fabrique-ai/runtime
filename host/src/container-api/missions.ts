@@ -52,6 +52,7 @@ import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { queueNotice } from "../services/sessions/pilot-queue.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { checkPrText } from "../../../shared/src/safe-text/pr-check.ts";
 import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
@@ -913,7 +914,12 @@ function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets:
       const what = sign.kind === "empty-item" ? `an empty list item (${sign.fragment})` : `a hole where a word was (${sign.fragment})`;
       throw new ForgeError(`done: ${where}.${field} has ${what}: a shell probably ate the words between backticks; write the file with the file-writing tool or a quoted heredoc (<<'EOF'), then give it again`);
     }
-    return { subtask, title: clean.title, body: clean.body };
+    // The four checks of T-140, by the one function the workstation shares: a secret or a value forge handed
+    // out refuses the text (the reason, never the value); the links, the mentions, the closing words and the
+    // remote images are made inert, and the text so rendered is the one kept on the ticket.
+    const checked = checkPrText(clean, { hostValues: secrets });
+    if (!checked.ok) throw new ForgeError(`done: ${where}: ${checked.problems.join("; ")}: rewrite the file and give it again`);
+    return { subtask, title: checked.text.title, body: checked.text.body };
   });
 }
 

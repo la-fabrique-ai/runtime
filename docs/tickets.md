@@ -763,7 +763,7 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   nothing. The text comes from a container and is published under your name,
   so it is cleaned of control and invisible characters and checked, **also
   after your edit**: a title over 200 characters (or on several lines, or
-  empty) or a body over 20000, and what looks like a secret, are refused, and
+  empty) or a body over 65 500 characters (GitHub's 65 536, less the author line), and what looks like a secret, are refused, and
   the question then offers no way to publish it as it is. Nothing else is
   refused or changed: forge **does not neutralize** the text (T-85). A mention,
   a reference to another repository, HTML, a link, a backslash or a character
@@ -771,7 +771,7 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   knows agents wrote it. The text shown to you is the one that goes out, whole,
   never cut, **with the line `Written by the Runtime agent team.` that forge
   adds at the end of every pull request** (once: a text that already ends with
-  that line does not get it twice; the line is not part of the 20000
+  that line does not get it twice; the line is not part of the 65 500
   characters); you publish it by the usual choice (open with this text,
   replace), and there is no "publish as it is" question. The mechanical text
   follows the same rule. A closed issue is
