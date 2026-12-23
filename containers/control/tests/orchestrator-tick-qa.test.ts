@@ -45,8 +45,8 @@ test("QA ko : un correctif à la position de A, une sous-tâche en haut, le tick
   assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "ko" }]);
   const subs = await tickets.listSubtasks({ ticket: "T-2" });
   assert.deepEqual(subs.slice(2).map((s) => [s.kind, s.fixes, s.position, s.text.trimEnd()]), [
-    ["fix", "T-2.1", 1, "the list is empty"],
-    ["implementation", null, 3, "slow"],
+    ["fix", "T-2.1", 1, "Defects to fix:\n\n1.\n  the list is empty"],
+    ["implementation", null, 3, "Defects to fix:\n\n1.\n  slow"],
   ]);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
   const { comments } = await tickets.listComments({ ticket: "T-2" });
@@ -78,8 +78,8 @@ test("QA ko : un constat de la relecture de la pile, sans défaut lancé, crée 
   assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "ko" }]);
   const subs = await tickets.listSubtasks({ ticket: "T-2" });
   assert.deepEqual(subs.slice(2).map((s) => [s.kind, s.fixes, s.text.trimEnd()]), [
-    ["fix", "T-2.1", "src/a.ts:12: the promise has no code behind it"],
-    ["implementation", null, "src/b.ts:3: a secret is logged"],
+    ["fix", "T-2.1", "Defects to fix:\n\n1.\n  src/a.ts:12: the promise has no code behind it"],
+    ["implementation", null, "Defects to fix:\n\n1.\n  src/b.ts:3: a secret is logged"],
   ]);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
 });
@@ -233,7 +233,7 @@ test("QA ok : le ticket en human-review ; un done de QA pour un ticket en dev ne
   assert.equal((await other.tickets.listComments({ ticket: "T-2" })).comments.length, 0);
 });
 
-test("QA ko : une base qui échoue au deuxième défaut ne perd pas les suivants ; le tour d'après les crée", async () => {
+test("QA ko : une base qui échoue au deuxième correctif ne perd pas le suivant ; le tour d'après le crée, sans refaire le premier", async () => {
   const { tickets, host, cursor } = await inQa();
   let fail = 1;
   const flaky: Connector = {
@@ -247,7 +247,7 @@ test("QA ko : une base qui échoue au deuxième défaut ne perd pas les suivants
   await turn({ tickets: flaky, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa");
   await turn({ tickets: flaky, host, cursor });
-  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-2" })).slice(2).map((s) => s.text.trimEnd()), ["d1", "d2", "d3"]);
+  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-2" })).slice(2).map((s) => s.text.trimEnd()), ["Defects to fix:\n\n1.\n  d1\n\n2.\n  d2", "Defects to fix:\n\n1.\n  d3"]);
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev");
 });
 

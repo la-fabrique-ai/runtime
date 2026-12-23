@@ -540,10 +540,16 @@ When every sub-task of a ticket is `done`, a free executor tests the top of its
 stack, which holds the whole ticket: a **QA** mission, on a detached commit,
 that runs the project's checks and exercises what the ticket changes, as a user
 would, then reports a verdict and a list of defects. QA takes free executors
-before development does: finishing a ticket comes before starting one. Each
-defect becomes a **fix**, a sub-task on the branch of the sub-task it belongs to
-(or, when it belongs to none, a new sub-task on top of the stack); the ticket
-goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
+before development does: finishing a ticket comes before starting one. A refusal
+creates **one fix per sub-task named** (a sub-task on its branch; a defect named
+on a fix goes with the sub-task the fix corrects) and **one for all the defects
+that name none** (a new sub-task on top of the stack; so do those that name a
+cancelled or unknown sub-task). Each fix lists its defects one by one, numbered,
+with their reason when they have one, and its developer reports on each number.
+A defect the QA wrote twice (word for word) is listed once; two different texts
+stay both. A list too long for one mission is cut into several fixes of the same
+target, each defect whole in one of them. The kept verdict still lists every
+defect; the ticket goes back to `dev`. Once a fix is done, the sub-tasks above it are **rebased**
 one by one, each by a mission that replays its own commits onto the branch
 below, then the QA runs again. Before any QA, a stack whose base moved (a
 commit on `main`) is rebased first. A clean QA sends the ticket to
