@@ -2555,7 +2555,9 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
   d.log(`inbox ${id}`);
   return {
     ok: true,
-    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options) },
+    ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options),
+      // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause.
+      parked: ticket.parked ?? null },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
