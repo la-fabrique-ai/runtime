@@ -512,6 +512,12 @@ async function writeDependsOn(d: ChannelDeps, id: string, next: string[], what: 
   if (r === undefined) {
     throw new ChannelError(`${what}: the ticket base does not keep what a ticket waits for (its adapter does not know setTicketDependsOn): ${id} cannot wait for ${next.join(", ")}`, "refused");
   }
+  // T-134 : l'option « enchaîner » a été donnée pour les tickets attendus d'alors ; le Pilote qui change l'attente
+  // d'un ticket la retire (le ticket attend alors la livraison, le comportement par défaut), l'humain la repose.
+  if (!human && t.chain !== undefined && tickets.setTicketChain !== undefined) {
+    await tickets.setTicketChain({ id, chain: null });
+    d.log(`set-depends-on ${id}: the chain option is removed with the change of what it waits for`);
+  }
   if (human && !unlaunched) await answerCancelledQuestions(d, r, t.dependsOn ?? []);
   if (recovers) await replaceOnNewBase(d, r);
   return r;

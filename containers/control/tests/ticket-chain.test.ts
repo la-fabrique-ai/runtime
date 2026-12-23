@@ -151,3 +151,10 @@ test("the option goes through the adapter protocol; an adapter that does not kno
   const r = await human({ tickets: without as Connector, problems: () => [], log: () => {} } as ChannelDeps, { op: "chain-ticket", id: "T-1", chain: true, confirm: true });
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
 });
+
+test("the Pilot changing what a chained ticket waits for removes the option the human gave for the former wait", async () => {
+  const { tickets } = await stacked("human-review", true);
+  const d = channelOn(tickets);
+  assert.equal((await pilot(d, { op: "set-depends-on", id: "T-3", on: ["T-2"] })).ok, true);
+  assert.equal((await tickets.getTicket({ id: "T-3" })).chain, undefined);
+});
