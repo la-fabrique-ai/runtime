@@ -92,9 +92,20 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
 // prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
 export type ApiReply = { ok: true; [k: string]: unknown } | { ok: false; error: string; code?: string };
 export const BASE_NOT_MERGED = "base-not-merged";
+// `report-required` (T-141) : `done` d'un développement, d'un correctif ou d'un replacement sans compte rendu.
+export const REPORT_REQUIRED = "report-required";
 export class CodedRefusal extends ForgeError {
   code: string;
   constructor(message: string, code: string) { super(message); this.code = code; }
+}
+
+// Le compte rendu est obligatoire à `done` pour un développement, un correctif et un replacement (`dev`, `rebase`) ;
+// la QA, l'examen et la consolidation ont le leur par ailleurs, et `ask`, `no-object` n'en rendent pas.
+export function requireReport(kind: MissionKind, req: { op: string; report?: string | null }): void {
+  if (req.op !== "done" || readsOnly(kind) || (req.report ?? null) !== null) return;
+  throw new CodedRefusal(
+    "done: a development, a fix and a rebase mission end with a report: write it to a file with the file-writing tool " +
+    "(or a quoted heredoc, <<'EOF'), then run forge-team done --report-file <file>", REPORT_REQUIRED);
 }
 
 // `assign`, `release` et `done` du service passent un à la fois, tous
@@ -2796,6 +2807,7 @@ async function handBack(
     throw new ForgeError(`${caller.name} holds no mission: there is nothing to ${req.op === "done" ? "report done" : req.op === "ask" ? "ask about" : "return"}`);
   }
   if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+  requireReport(m.kind, req);
   // Une QA n'a pas de sous-tâche à rendre sans objet : son doute passe par `ask`, son verdict par `done`.
   if (req.op === "no-object" && m.kind === "qa") throw new ForgeError("a QA mission is not returned as without object: end it with forge-team done --qa-report-file");
   // Un examen (T-56) rend un verdict, jamais une question ni un « sans objet » : un doute y est « à replacer ».
