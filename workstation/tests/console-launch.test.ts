@@ -98,7 +98,7 @@ function drawing() {
 function screen() {
   const one: any = Object.create(Console.prototype);
   Object.assign(one, { launching: null, launchError: "", prepSending: null });
-  const sent: unknown[][] = [];
+  const sent: any[][] = [];
   one.startTicket = (...args: unknown[]) => sent.push(args);
   const cx = { notify() {} };
   const draw = () => { const found = drawing(); one.launchControl("T-3", undefined, "plan"); return found; };
