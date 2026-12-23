@@ -9235,7 +9235,7 @@ export default class Console extends View {
         }
       } else {
         this.specError = reply.error.message;
-        if (gestureOutcome(reply) === "unknown" && turn === this.opens) this.follow(cx);
+        if (turn === this.opens) this.follow(cx); // refused or unknown: the ticket is read again, and the button follows its offer
       }
       this.relist(cx);
       cx.notify();
