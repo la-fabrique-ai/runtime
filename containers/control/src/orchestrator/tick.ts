@@ -1147,11 +1147,12 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // est servi avant tous les autres, le premier marqué d'abord, chacun avec ses replacements, sa QA, ses examens et ses
   // sous-tâches dans leur ordre ; ce qui reste est servi par rang.
   const examKey = (id: string) => `${id}.recheck`;
+  const qaHeldNow = () => new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   const dispatchFor = async (keep: (ticket: string) => boolean): Promise<void> => {
     // Rang 1 : les replacements confiés à un agent, avant tout le reste.
     await dispatchDev(found.candidates.filter((c) => keep(c.ticket.id) && rankOfCandidate.get(c) === RANK.rebase));
 
-    const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
+    const qaHeld = qaHeldNow();
     for (const q of qa.candidates.filter((x) => keep(x.ticket.id))) {
       const key = `${q.ticket.id} qa`;
       if (qaHeld.has(q.ticket.id) || refusals.has(key)) continue;
@@ -1235,7 +1236,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     const startedQa = new Set(report.qa.filter((r) => r.verdict === "started").map((r) => r.ticket));
     const launched = new Set(report.assigned.map((a) => a.subtask));
     const waiting =
-      qa.candidates.some((q) => !qaHeld.has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
+      qa.candidates.some((q) => !qaHeldNow().has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
       exams.some((e) => !examHeld.has(e.q.ticket.id)) ||
       found.candidates.some((c) => !launched.has(c.subtask.id));
     if (startOf({ pending: pendingIds(), state: d.consolidation.read(), othersWaiting: waiting, now: t }) === "auto") await consolidate();
