@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { apiDataDir } from "../services/config/paths.ts";
 import type { ConsolidationResult } from "../../../shared/src/ticket/subjects.ts";
-import type { HeldMission, QaReport } from "../../../shared/src/container-api/missions.ts";
+import type { HeldMission, QaReport, StopLoss } from "../../../shared/src/container-api/missions.ts";
 import type { MissionVerb } from "./missions.ts";
 
 // Les verbes de mission (api/missions.ts). Un journal tenu avant le modèle à
@@ -36,6 +36,8 @@ export type Entry = {
   interim?: true;
   // Le type de la question d'un ask (T-133), quand le développeur en donne un.
   type?: "functional" | "technical" | "security";
+  // `stopped` (T-135) : la cause, un code fermé, quand le travail non commité n'a pas pu être gardé.
+  lost?: StopLoss;
   // Le compte rendu structuré du `done` d'une QA.
   qa?: QaReport;
   // Le résultat vérifié du `done` d'une consolidation (T-128).

@@ -7,6 +7,7 @@
 // clone) et `run` (une commande de l'instance), ce qui garde les bornes et les délais à un seul endroit.
 import type { ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
+import type { StopLoss } from "../../../shared/src/container-api/missions.ts";
 
 export const WIP_MESSAGE = "chore: work in progress (mission stopped by forge)";
 // Les bornes du commit : un fichier plus gros, ou ce qui dépasse la somme ou le nombre, n'est pas pris. Il reste
@@ -40,9 +41,15 @@ export function parseStatus(stdout: string): { entries: Entry[]; nested: number 
   return { entries, nested };
 }
 
+// Une panne du commit, avec sa cause : un code de la liste fermée (STOP_LOSSES), jamais un texte de l'instance.
+export class WipError extends ForgeError {
+  readonly cause: StopLoss;
+  constructor(cause: StopLoss, message: string) { super(message); this.cause = cause; }
+}
+
 const chunks = <T>(xs: T[]): T[][] => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, (i + 1) * CHUNK));
-const fail = (step: string, r: ExecResult): ForgeError =>
-  new ForgeError(r.timedOut ? `${step} timed out` : `${step} failed: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
+const fail = (step: string, r: ExecResult): WipError =>
+  new WipError(r.timedOut ? "silent" : "git-failed", r.timedOut ? `${step} timed out` : `${step} failed: ${r.stderr.trim().split("\n")[0] || `exit code ${r.code}`}`);
 
 // Commite ce qui tient. Une panne (git qui échoue, délai, HEAD ailleurs que sur la branche) lève : rien n'est perdu,
 // le clone reste comme il est, et l'appelant le dit. Jamais de `clean`, de `reset` ni de `checkout`.
@@ -55,7 +62,7 @@ export async function commitWorkInProgress(git: WipGit, run: WipRun, dir: string
   // n'a pas à y trouver un commit qu'il n'attend pas.
   const head = await git(WIP_GIT_MS, "symbolic-ref", "-q", "HEAD");
   if (head.code !== 0 || head.stdout.trim() !== `refs/heads/${branch}`) {
-    throw new ForgeError(`the clone is not on ${branch}: the work in progress is left as it is`);
+    throw new WipError("not-on-branch", `the clone is not on ${branch}: the work in progress is left as it is`);
   }
   // Les tailles : un `stat` par lot, dans l'ordre (les chemins ne passent que dans l'argv).
   const taken: string[] = [];

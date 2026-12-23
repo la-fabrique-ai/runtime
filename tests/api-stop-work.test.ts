@@ -32,7 +32,7 @@ let d: ApiDeps;
 let clock: number;
 let session: string;
 // Le clone de l'exécuteur, simulé : ses changements, ce qui est indexé, les commits ajoutés, la copie.
-let clone: { changes: { xy: string; path: string; size: number; tracked: boolean }[]; staged: boolean; commits: string[][]; ahead: number; head: string; aborted: number; copies: number; copyFails: boolean };
+let clone: { changes: { xy: string; path: string; size: number; tracked: boolean }[]; staged: boolean; commits: string[][]; ahead: number; head: string; aborted: number; resets: number; copies: number; copyFails: boolean; gitFails: boolean; silent: boolean; slow: boolean };
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "forge-api-stopwork-"));
@@ -44,7 +44,7 @@ beforeEach(() => {
   for (const name of [CONTROL, E1]) fake.addInstance("agent-forge", name, { status: "Running" });
   session = "working";
   clock = START;
-  clone = { changes: [], staged: false, commits: [], ahead: 0, head: "refs/heads/agent/T-1.1", aborted: 0, copies: 0, copyFails: false };
+  clone = { changes: [], staged: false, commits: [], ahead: 0, head: "refs/heads/agent/T-1.1", aborted: 0, resets: 0, copies: 0, copyFails: false, gitFails: false, silent: false, slow: false };
   const own = fakeContext({ incus: fake, rules: [] });
   ctx = own;
   const inner = own.exec;
@@ -79,18 +79,22 @@ beforeEach(() => {
         const args = cmd.slice(gi + 1).filter((a) => a !== "--no-optional-locks");
         const sub = args.slice(args.findIndex((a, i) => i > 1 && !a.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "-C") );
         const name = sub[0] === "--literal-pathspecs" ? "add" : sub[0];
+        if (name === "status" && clone.silent) return { code: 1, stdout: "", stderr: "", timedOut: true };
+        if (name === "status" && clone.gitFails) return ok("", 128);
         if (name === "status" && sub.includes("-z")) return ok(clone.changes.map((c) => `${c.xy} ${c.path}`).join("\0") + (clone.changes.length ? "\0" : ""));
         if (name === "status") return ok(clone.changes.filter((c) => c.tracked).map((c) => `${c.xy} ${c.path}\n`).join(""));
         if (name === "symbolic-ref") return ok(clone.head + "\n");
         if (name === "add") { clone.staged = true; return ok(); }
         if (name === "diff") return ok("", clone.staged ? 1 : 0);
         if (name === "commit") {
+          if (clone.slow) clock += 10 * 60_000;
           clone.commits.push(cmd);
           const left = clone.changes.filter((c) => c.size > WIP_FILE_MAX);
           clone.changes = left; clone.staged = false; clone.ahead += 1;
           return ok();
         }
         if (name === "rev-list") return ok(`${clone.ahead}\n`);
+        if (name === "reset") { clone.resets += 1; clone.changes = clone.changes.filter((c) => !c.tracked); return ok(); }
         if (name === "rebase") { clone.aborted += 1; clone.changes = []; return ok(); }
         return ok();
       }
@@ -131,27 +135,80 @@ test("a dev mission stopped with uncommitted work: committed in the instance, co
   assert.notEqual((await rows()).session, "unknown");
 });
 
-// Règle 4 : un échec de la copie ne libère pas l'exécuteur ; rien n'est nettoyé.
-test("a failed copy keeps the mission and the clone, and never cleans", async () => {
+// T-135, règle 3 : un arrêt dont l'enregistrement échoue finit quand même par une libération, avec la cause dite par un code fermé.
+// Ce qui est commité reste, le clone est remis en état, l'exécuteur n'est pas `unknown`, aucun problème n'est levé.
+const stoppedEvents = async () => (await events()).filter((e) => e.kind === "stopped");
+const freed = async (lost: string) => {
+  // Les pannes simulées sont levées : l'état du clone se relit ensuite comme à un tour normal.
+  clone.silent = false; clone.gitFails = false; clone.copyFails = false;
+  assert.equal(keys()[MISSION_KEY], undefined, "the executor is released");
+  assert.equal(keys()[STOP_KEY], undefined);
+  assert.equal(clone.changes.filter((c) => c.tracked).length, 0, "no tracked change is left to make the clone unknown");
+  assert.notEqual((await rows()).session, "unknown");
+  const ev = await stoppedEvents();
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0]!.lost, lost);
+  assert.equal(ev[0]!.kind, "stopped");
+  assert.ok(!ctx.calls.some((c) => /\bclean\b/.test(c.join(" "))), "never a clean");
+};
+const events = async () => ((await call(CONTROL, { op: "events", after: 0 })) as unknown as { events: Record<string, unknown>[] }).events;
+const work = () => { clone.changes = [{ xy: " M", path: "a.ts", size: 10, tracked: true }]; };
+
+test("a failed copy releases the executor and says copy-failed; the commit stays", async () => {
   holding(DEV);
-  clone.changes = [{ xy: " M", path: "a.ts", size: 10, tracked: true }];
+  work();
   clone.copyFails = true;
   await stop();
-  assert.ok(keys()[MISSION_KEY], "the mission is still held");
-  assert.equal(keys()[STOP_KEY], undefined, "the mark is lifted: the next turn does not loop");
   assert.equal(clone.commits.length, 1, "the commit stays in the clone");
-  const all = ctx.calls.map((c) => c.join(" "));
-  assert.ok(!all.some((c) => /\b(clean|reset|checkout|stash)\b/.test(c.split("--")[1] ?? "")), "no forced cleaning");
+  await freed("copy-failed");
 });
 
-// Règle 4 : un fichier trop gros n'est pas pris ; le clone reste alors sale, donc gardé et non libéré.
-test("a file over the bound is left out; a tracked one keeps the mission and the clone", async () => {
+test("a file over the bound is left out: the executor is released, too-large", async () => {
   holding(DEV);
   clone.changes = [{ xy: " M", path: "ok.ts", size: 10, tracked: true }, { xy: " M", path: "huge.bin", size: WIP_FILE_MAX + 1, tracked: true }];
   await stop();
   assert.equal(clone.commits.length, 1);
-  assert.deepEqual(clone.changes.map((c) => c.path), ["huge.bin"]);
-  assert.ok(keys()[MISSION_KEY], "kept: the clone is not clean");
+  await freed("too-large");
+});
+
+test("HEAD off the mission branch (a rebase under way): no commit, released, not-on-branch; the rebase is abandoned", async () => {
+  holding(DEV);
+  clone.head = "refs/heads/other";
+  clone.ahead = 2;
+  work();
+  await stop();
+  assert.equal(clone.commits.length, 0);
+  assert.ok(clone.aborted >= 1, "the rebase is abandoned");
+  assert.equal(clone.copies, 1, "what was committed is still copied");
+  await freed("not-on-branch");
+});
+
+test("an instance that does not answer: released, silent", async () => {
+  holding(DEV);
+  work();
+  clone.silent = true;
+  await stop();
+  await freed("silent");
+});
+
+test("a git that fails: released, git-failed", async () => {
+  holding(DEV);
+  work();
+  clone.gitFails = true;
+  await stop();
+  await freed("git-failed");
+});
+
+// Règle 1 : la fin de l'arrêt a une échéance d'ensemble ; passée, on libère, et la file et le verrou sont rendus.
+test("a finish that outlasts its deadline releases the executor and gives back the queue and the lock", async () => {
+  holding(DEV);
+  work();
+  clone.slow = true;
+  d.stopFinishMs = 120_000;
+  await stop();
+  await freed("deadline");
+  // La file et le verrou sont rendus : une autre décision sous `exclusive()` passe tout de suite.
+  assert.equal(((await call(CONTROL, { op: "status" })) as { ok: boolean }).ok, true);
 });
 
 // Règle 4 : rien à commiter, pas de commit vide ; le clone est copié et libéré.
@@ -162,16 +219,6 @@ test("a clean clone gets no commit", async () => {
   assert.equal(clone.commits.length, 0);
   assert.equal(clone.copies, 1);
   assert.equal(keys()[MISSION_KEY], undefined);
-});
-
-// Une branche ailleurs (rebase en cours dans une mission dev, tête détachée) : pas de commit, rien n'est perdu.
-test("HEAD off the mission branch: no commit, the mission is kept", async () => {
-  holding(DEV);
-  clone.head = "refs/heads/other";
-  clone.changes = [{ xy: " M", path: "a.ts", size: 10, tracked: true }];
-  await stop();
-  assert.equal(clone.commits.length, 0);
-  assert.ok(keys()[MISSION_KEY]);
 });
 
 // Règle 6 : la mission retirée en plein travail ne laisse plus l'exécuteur `unknown` (avant : changements suivis, clone sale).

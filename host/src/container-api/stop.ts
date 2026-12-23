@@ -7,12 +7,19 @@
 // Seuls l'orchestrateur (sa socket) et la main de l'humain l'appellent. La ligne tapée est fixe : aucun texte
 // d'une requête, d'un ticket ou d'un agent n'y entre ; la raison est un code d'une liste fermée.
 
+import type { StopLoss } from "../../../shared/src/container-api/missions.ts";
 import { WIP_MESSAGE } from "./stop-commit.ts";
 
 // La marque, une clé de config de l'instance que l'hôte seul écrit : `{"at": <ISO>, "reason"?: <code>}`.
 export const STOP_KEY = "user.forge.stopping";
 export const STOP_WAIT_MS = 60_000;
 export const STOP_POLL_MS = 2_000;
+// T-135 : l'échéance d'ensemble de la fin d'un arrêt (tuer la session, commiter, copier), tenue sous la file et le verrou
+// des missions. Chaque git a la sienne ; celle-ci borne leur somme : passée, plus aucun appel n'est lancé, c'est un échec
+// comme les autres et l'exécuteur est libéré. Le sauvetage qui suit un échec (défaire ce qui reste, copier ce qui est
+// commité) a la sienne, plus courte : le tout tient en moins de quatre minutes, la libération mise à part.
+export const STOP_FINISH_MS = 150_000;
+export const STOP_SALVAGE_MS = 60_000;
 
 export const STOP_REASONS = ["cancelled", "paused", "changes", "priority"] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
@@ -53,11 +60,12 @@ export function stopLine(reason?: StopReason): string {
 }
 
 // Le compte rendu minimal et fixe, quand l'agent n'a rien rendu : aucun texte d'un agent, d'un ticket ou d'une requête.
-export function minimalReport(kind: string, committed: boolean): string {
+export function minimalReport(kind: string, committed: boolean, lost?: StopLoss): string {
   const work = kind === "dev"
     ? committed ? `forge committed what was not committed, in a work-in-progress commit (${WIP_MESSAGE}).` : "Nothing was left uncommitted: forge made no commit."
     : "This kind of mission leaves no commit to keep.";
-  return `This mission was interrupted by forge. ${work} The agent gave no interim report.`;
+  const loss = lost === undefined ? "" : ` The uncommitted work could not be kept (${lost}): the next mission restarts from what was committed.`;
+  return `This mission was interrupted by forge. ${work}${loss} The agent gave no interim report.`;
 }
 
 export type StopOps = {

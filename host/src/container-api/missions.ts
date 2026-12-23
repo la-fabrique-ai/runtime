@@ -65,12 +65,15 @@ import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
-import { commitWorkInProgress } from "./stop-commit.ts";
-import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_WAIT_MS, minimalReport, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
+import { commitWorkInProgress, WipError } from "./stop-commit.ts";
+import { STOP_LOSSES, type StopLoss } from "../../../shared/src/container-api/missions.ts";
+import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_FINISH_MS, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_SALVAGE_MS, STOP_WAIT_MS, minimalReport, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
+
+const isStopLoss = (v: unknown): v is StopLoss => typeof v === "string" && (STOP_LOSSES as readonly string[]).includes(v);
 
 // `vmStartMs` : l'attente de l'agent d'une VM dans `assign` (VM_START_MS), que les tests raccourcissent.
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number;
@@ -80,6 +83,8 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   hostMemory?: number;
   // L'arrêt d'une mission (stop.ts) : son délai et son pas de regard ; les tests les raccourcissent.
   stopWaitMs?: number; stopPollMs?: number;
+  // T-135 : l'échéance d'ensemble de la fin d'un arrêt, et celle du sauvetage qui suit un échec (STOP_FINISH_MS, STOP_SALVAGE_MS).
+  stopFinishMs?: number; stopSalvageMs?: number;
   // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
   tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string> };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
@@ -2205,29 +2210,45 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
       // Déjà libérée, ou marque levée, pendant l'attente : plus rien à décider.
       if (readStop(config[STOP_KEY]) === null || readHeld(config[MISSION_KEY]) === null) return;
       const c = bounded(ctx);
-      try {
-        await stopSession(c, to, { timeoutMs: INCUS_MS });
-      } catch (e) {
-        if (!(e instanceof ForgeError)) throw e;
-      }
+      const clock = () => d.now().getTime();
       const held = readHeld(config[MISSION_KEY]);
+      // T-135 : un arrêt finit toujours par une libération. Tout ce qui précède (tuer la session, commiter, copier) tient dans
+      // une échéance d'ensemble ; un échec, ou son dépassement, ne laisse ni la mission, ni la file, ni le verrou : le travail
+      // non commité est perdu, dit par un code fermé, et l'exécuteur est libéré comme par `release`.
+      const until = clock() + (d.stopFinishMs ?? STOP_FINISH_MS);
+      const hit = { expired: false };
+      const k = deadlined(c, clock, until, hit);
       let committed = false;
+      let lost: StopLoss | undefined;
       try {
-        committed = await keepStoppedWork(d, c, to);
+        try {
+          await stopSession(k, to, { timeoutMs: INCUS_MS });
+        } catch (e) {
+          if (!(e instanceof ForgeError)) throw e;
+        }
+        committed = await keepStoppedWork(d, k, to);
       } catch (e) {
-        // Rien n'est perdu : la mission reste tenue, le clone aussi, la session est morte (l'orchestrateur la reprend comme
-        // une session perdue). La marque est levée pour que le tour suivant ne recommence pas sans fin, et le refus est dit.
+        lost = hit.expired || clock() >= until ? "deadline" : e instanceof StopFault ? e.cause : "git-failed";
+        ctx.err(`WARNING: stopping ${to}'s mission could not keep its uncommitted work (${lost}${e instanceof ForgeError ? `; ${e.message}` : ""}): ${to} is released, and that work will be redone.`);
+        const salvage = deadlined(c, clock, clock() + (d.stopSalvageMs ?? STOP_SALVAGE_MS), { expired: false });
+        await salvageStoppedClone(d, salvage, to, lost).catch(() => {});
+      }
+      try {
+        await release(c, to);
+      } catch (e) {
+        // La libération échoue aussi (l'instance ne répond pas) : le traitement d'un exécuteur qui ne répond pas s'applique, sans
+        // règle neuve. La marque est levée pour que l'arrêt ne soit pas recommencé sans fin ; le refus est dit.
         await configUnset(ctx, to, STOP_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
         throw e;
       }
-      await release(c, to);
       // La fin de l'arrêt, dite à l'orchestrateur (un évènement `stopped`) : le compte rendu de l'agent, ou celui, fixe, de l'hôte.
       // Écrite après la libération : un échec plus haut n'en laisse aucune, et l'exécuteur n'est jamais dit libéré avant de l'être.
       if (held !== null && held !== "unreadable") {
         const said = interimOf(d, to, mark);
         d.journal.append({
           caller: to, op: "stopped", to, task: held.subtask, outcome: "ok", error: null, summary: mark.reason ?? null,
-          text: said ?? minimalReport(held.kind, committed), mission: held, ...(said !== null && { interim: true }),
+          text: said ?? minimalReport(held.kind, committed, lost), mission: held, ...(said !== null && { interim: true }),
+          ...(lost !== undefined && { lost }),
         }, d.now());
       }
     }, { target: to })),
@@ -2244,7 +2265,7 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
 // Une panne lève, avant la libération : la mission, le clone et ses changements restent (jamais de nettoyage forcé).
 async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<boolean> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
-  if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
+  if (m === "unreadable") throw new StopFault("git-failed", `${to}'s mission key is unreadable: forge cannot tell which commits to keep`);
   if (m === null || readsOnly(m.kind)) return false;
   const git = gitIn(ctx, to, m.repository);
   if (m.kind === "rebase") {
@@ -2252,14 +2273,56 @@ async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<bo
     return false;
   }
   const wip = await commitWorkInProgress(git, (argv, timeoutMs) => execAsAgentArgv(ctx, to, argv, { timeoutMs }), cloneDir(m.repository), m.branch)
-    .catch((e: unknown) => { throw e instanceof ForgeError && !(e instanceof CloneFault) ? new CloneFault(`${to}: ${e.message}`) : e; });
-  if (wip.skipped > 0) ctx.err(`WARNING: ${to}'s stop left ${wip.skipped} changed file(s) out of the work-in-progress commit (too large, too many, or a nested repository): they stay in the clone.`);
-  await publishHeldWork(ctx, to);
+    .catch((e: unknown) => { throw e instanceof WipError ? new StopFault(e.cause, `${to}: ${e.message}`) : e instanceof CloneFault ? new StopFault("silent", e.message) : e; });
+  if (wip.skipped > 0) ctx.err(`WARNING: ${to}'s stop left ${wip.skipped} changed file(s) out of the work-in-progress commit (too large, too many, or a nested repository): they are not kept.`);
+  await publishHeldWork(ctx, to).catch((e: unknown) => { throw e instanceof ForgeError ? new StopFault(e instanceof CloneFault ? "silent" : "copy-failed", e.message) : e; });
   forgetCloneStates(to);
   for (const c of await cloneStates(ctx, to, requireProject(d), STATUS_MS, { fresh: true })) {
-    if (c.state !== "clean") throw new ForgeError(`${to}: ${cloneDir(c.repository)} still has changes the stop could not commit: the mission and the clone are kept`);
+    if (c.state !== "clean") {
+      throw new StopFault(c.state === "dirty" ? "too-large" : "silent", `${to}: ${cloneDir(c.repository)} still has changes the stop could not commit`);
+    }
   }
   return wip.committed;
+}
+
+// Une panne de la fin d'un arrêt, avec sa cause : un code de la liste fermée (STOP_LOSSES). Le message reste dans le journal
+// de l'hôte ; seul le code part dans l'évènement.
+class StopFault extends ForgeError {
+  readonly cause: StopLoss;
+  constructor(cause: StopLoss, message: string) { super(message); this.cause = cause; }
+}
+
+// Un contexte dont aucun appel ne dépasse `until` (l'heure de l'hôte, en ms) : chaque délai est réduit à ce qui reste, et passé
+// l'échéance rien ne part, la commande est rendue comme coupée. `hit` dit qu'elle a joué. C'est ce qui rend la fin d'un arrêt
+// bornée dans son ensemble, sans laisser de commande tourner sous la file et le verrou après coup.
+function deadlined(ctx: Context, now: () => number, until: number, hit: { expired: boolean }): Context {
+  return {
+    ...ctx,
+    exec: async (argv, opts) => {
+      const left = until - now();
+      if (left <= 0) { hit.expired = true; return { code: 124, stdout: "", stderr: "", timedOut: true }; }
+      const wanted = opts?.timeoutMs ?? INCUS_MS;
+      if (wanted > left) hit.expired = true;
+      return ctx.exec(argv, { ...opts, timeoutMs: Math.min(wanted, left) });
+    },
+  };
+}
+
+// Après un échec de la fin d'un arrêt, avant la libération : ce que `release` ne fait pas d'un clone. Le travail non commité est
+// abandonné (un rebase, une fusion ou un picorage arrêtés au milieu sont défaits, les changements suivis annulés : jamais de
+// `clean`, les fichiers non suivis ne changent rien à l'état du clone), pour que l'exécuteur libéré accepte la mission suivante
+// au lieu d'être lu `unknown`. Ce qui est commité est copié dans le miroir d'équipe si c'est possible (sauf quand la copie
+// vient d'échouer, ou que l'instance ne répond pas). Au mieux : chaque pas qui échoue est laissé, la libération suit.
+async function salvageStoppedClone(d: ApiDeps, ctx: Context, to: string, lost: StopLoss): Promise<void> {
+  const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === null || m === "unreadable" || readsOnly(m.kind)) return;
+  const git = gitIn(ctx, to, m.repository);
+  for (const argv of [["rebase", "--abort"], ["merge", "--abort"], ["cherry-pick", "--abort"], ["reset", "--hard"]]) {
+    await git(GIT_MS, ...argv).catch((e: unknown) => { if (!(e instanceof ForgeError)) throw e; });
+  }
+  forgetCloneStates(to);
+  if (lost === "copy-failed" || lost === "silent") return;
+  await publishHeldWork(ctx, to).catch((e: unknown) => { if (!(e instanceof ForgeError)) throw e; });
 }
 
 // Le compte rendu d'étape que l'agent a rendu depuis la marque (le plus récent), ou null.
@@ -2703,7 +2766,7 @@ function events(d: ApiDeps, after: number): Outcome {
       const mission: MissionKind = (e.mission!.kind as MissionKind | undefined) ?? "dev";
       if (e.op === "stopped") {
         const reason = isStopReason(e.summary) ? e.summary : null;
-        return { ...base, kind: "stopped", report: e.text ?? "", agentReported: e.interim === true, reason, mission };
+        return { ...base, kind: "stopped", report: e.text ?? "", agentReported: e.interim === true, reason, mission, ...(isStopLoss(e.lost) && { lost: e.lost }) };
       }
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, ...(e.type === undefined ? {} : { type: e.type }), mission };

@@ -126,9 +126,13 @@ export type NoObjectEvent = {
 // La fin de l'arrêt d'une mission (T-132) : l'exécuteur est libéré, ses commits (le commit « travail en cours »
 // compris) sont dans le miroir d'équipe. `report` : le compte rendu d'étape de l'agent (`agentReported`), sinon
 // celui, fixe, de l'hôte ; `reason` : le code de la liste fermée que celui qui arrêtait a donné, ou null.
+// `lost` (T-135, optionnel) : le travail non commité n'a pas pu être gardé, et pourquoi, un code de la liste fermée
+// STOP_LOSSES (jamais un texte venu de l'instance) ; l'exécuteur est libéré quand même. Absent : rien n'a été perdu.
+export const STOP_LOSSES = ["not-on-branch", "too-large", "git-failed", "copy-failed", "deadline", "silent"] as const;
+export type StopLoss = (typeof STOP_LOSSES)[number];
 export type StoppedEvent = {
   id: number; kind: "stopped"; executor: string; ticket: string; subtask: string; report: string; agentReported: boolean;
-  reason: "cancelled" | "paused" | "changes" | "priority" | null; mission: MissionKind;
+  reason: "cancelled" | "paused" | "changes" | "priority" | null; mission: MissionKind; lost?: StopLoss;
 };
 export type HostEvent = DoneEvent | AskEvent | NoObjectEvent | StoppedEvent;
 
