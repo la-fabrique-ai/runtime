@@ -84,3 +84,10 @@ test("a well-formed tag keeps its attributes inert, and a plain `<` in prose is 
   assert.equal(body('x <b title="[a](https://e.example/)"> y'), 'x <b title="[a](https://e.example/)"> y');
   assert.equal(body("if a <b then c"), "if a <b then c");
 });
+
+test("a tag that crosses a line is text: a block that starts on the next line is read", () => {
+  const img = "![](http://evil.test/a.png)";
+  for (const t of [`<b a="x\n# ${img}\n">`, `<b a="x\n- ${img}\n">`, `<b a="x\n***\n${img}">`, `<b a="x\n> ${img}\n">`, `> <b a="x\n> \n> ${img}`, `<b\n# ${img}\na>`, '<b a="x\n# [click](http://evil.test/)\n">']) {
+    assert.doesNotMatch(body(t), /\]\(http:\/\/evil\.test/, t);
+  }
+});

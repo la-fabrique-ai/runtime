@@ -100,7 +100,9 @@ function readMention(u: string, from: number, at: number): { end: number; name: 
 // The end of the raw HTML tag at `from` (a `<`) as CommonMark reads it, the grammar GitHub's parser follows: -1 when it
 // is no tag (the text is then read as Markdown: a link or an image after it is live), -2 when the look-ahead ran out
 // before its end. Strict on purpose: a tag that a browser would read but CommonMark does not is text here.
-const WS = /[ \t\n]/;
+// A tag that crosses a line is read as text: a block (a heading, an item, a quote line) may start on the next line, which a
+// tag cannot span, so that what is there is neutralized; for a tag that did span, only too much.
+const WS = /[ \t]/;
 function strictTagEnd(u: string, from: number): number {
   const limit = Math.min(u.length, from + LOOK);
   let j = from + 1;
@@ -130,8 +132,10 @@ function strictTagEnd(u: string, from: number): number {
     ws();
     const q = u[j];
     if (q === '"' || q === "'") {
-      const close = u.indexOf(q, j + 1);
-      if (close < 0 || close >= limit) return u.length > limit ? -2 : -1;
+      let close = j + 1;
+      while (close < limit && u[close] !== q && u[close] !== "\n") close++;
+      if (close >= limit) return u.length > limit ? -2 : -1;
+      if (u[close] !== q) return -1;
       j = close + 1;
     } else {
       const s0 = j;
