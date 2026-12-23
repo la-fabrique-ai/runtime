@@ -25,7 +25,7 @@ test("a push with options keeps them for the brief it sends, and a push after it
   const tar = archive();
   const stdinBytes = async () => tar;
   assert.equal(await cmdTeam(project().ctx, ["briefs-push", "shop", '{"a.md":null}', 'options={"by":"human","options":["launch"]}'], { stdinBytes }), 0);
-  assert.deepEqual(Object.keys(readSetOptions(store(), "shop")["a.md"]!), ["launch"]);
+  assert.deepEqual(Object.keys(readSetOptions(store(), "shop")["a.md"]!).sort(), ["hash", "launch"]);
   assert.equal(readSetOptions(store(), "shop")["a.md"]!.launch!.by, "human");
   assert.equal(await cmdTeam(project().ctx, ["briefs-push", "shop", '{"a.md":1}'], { stdinBytes }), 0);
   assert.deepEqual(readSetOptions(store(), "shop"), {});

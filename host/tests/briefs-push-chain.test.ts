@@ -2,7 +2,7 @@
 // par celui qui a envoyé ; une valeur qui n'est pas `true`, ou une clé inconnue, refuse tout.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePushOptions, writeBriefOptions } from "../src/services/briefs/options.ts";
@@ -12,6 +12,8 @@ const at = () => "2026-12-23T08:00:00.000Z";
 
 test("chain given at the push is kept for the brief, with who and when, and is not one of the three options", () => {
   const store = mkdtempSync(join(tmpdir(), "briefs-"));
+  mkdirSync(join(store, "shop"), { recursive: true });
+  for (const n of ["a.md", "b.md"]) writeFileSync(join(store, "shop", n), n);
   writeBriefOptions(store, "shop", ["a.md", "b.md"], parsePushOptions('{"by":"alice","options":[],"chain":true}'), at);
   assert.deepEqual(chainOfBriefs(store, ["shop/a.md"]), { by: "alice", at: at() });
   assert.deepEqual(optionsOfBriefs(store, ["shop/a.md"]), {});

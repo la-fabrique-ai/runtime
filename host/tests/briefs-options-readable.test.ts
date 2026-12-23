@@ -12,6 +12,8 @@ const given = { by: "human", options: ["launch" as const] };
 
 test("an options file written under a strict umask is readable by the group and the others, and so is its folder", () => {
   const store = mkdtempSync(join(tmpdir(), "briefs-"));
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "a.md"), "a");
   const old = process.umask(0o077);
   try {
     writeBriefOptions(store, "shop", ["a.md"], given);

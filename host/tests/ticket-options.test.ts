@@ -2,7 +2,7 @@
 // lectures, ce que `briefs-push` accepte ; règle 1 : le nom réservé n'est jamais donné par le poste.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { declaredCapabilities } from "../src/workstation-api/capabilities.ts";
@@ -40,11 +40,14 @@ test("a push takes its options as a parameter: a known list, each once, a name f
 
 test("a push gives exactly the options of the briefs it sends: the others keep theirs, a push without options clears them", () => {
   const store = mkdtempSync(join(tmpdir(), "forge-push-options-"));
+  mkdirSync(join(store, "shop"), { recursive: true });
+  for (const n of ["a.md", "b"]) writeFileSync(join(store, "shop", n), n);
   writeBriefOptions(store, "shop", ["a.md"], null);
   assert.equal(existsSync(briefOptionsPath(store, "shop")), false, "nothing to say, nothing written");
   writeBriefOptions(store, "shop", ["a.md", "b"], { by: "alice", options: ["launch"] }, () => "2026-12-23T08:00:00.000Z");
   writeBriefOptions(store, "shop", ["b"], { by: "bob", options: ["approve-plan"] }, () => "2026-12-23T09:00:00.000Z");
-  assert.deepEqual(readSetOptions(store, "shop"), {
+  const kept = Object.fromEntries(Object.entries(readSetOptions(store, "shop")).map(([k, { hash, ...rest }]) => [k, (assert.match(hash!, /^[0-9a-f]{64}$/), rest)]));
+  assert.deepEqual(kept, {
     "a.md": { launch: { by: "alice", at: "2026-12-23T08:00:00.000Z" } },
     b: { "approve-plan": { by: "bob", at: "2026-12-23T09:00:00.000Z" } },
   });
@@ -55,6 +58,8 @@ test("a push gives exactly the options of the briefs it sends: the others keep t
 
 test("a damaged options file ticks nothing", () => {
   const store = mkdtempSync(join(tmpdir(), "forge-push-options-"));
+  mkdirSync(join(store, "shop"), { recursive: true });
+  writeFileSync(join(store, "shop", "a.md"), "a");
   writeBriefOptions(store, "shop", ["a.md"], { by: "alice", options: ["launch"] });
   const path = briefOptionsPath(store, "shop");
   for (const text of ["{", "[]", '{"a.md":{"launch":{"by":"x"}}}', '{"a.md":{"teleport":{"by":"x","at":"2026-12-23T08:00:00.000Z"}}}']) {

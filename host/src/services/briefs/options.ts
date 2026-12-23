@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { AUTO_APPROVER } from "../../../../shared/src/ticket/approval.ts";
-import { briefOptionsPath, readSetOptions, type EntryOptions } from "../../../../shared/src/ticket/brief-options.ts";
+import { briefOptionsPath, entryHash, readSetOptions, type EntryOptions } from "../../../../shared/src/ticket/brief-options.ts";
 import { isLabel, OPTION_NAMES, type OptionName } from "../../../../shared/src/ticket/model.ts";
 import { readable } from "./write.ts";
 import { withBriefsLock } from "./versions.ts";
@@ -33,7 +33,7 @@ export function parsePushOptions(arg: string): PushOptions {
   return { by, options: options as OptionName[], ...(chain === true && { chain }) };
 }
 
-// Remplace les options des briefs `names` du jeu ; les autres briefs du jeu gardent les leurs.
+// Remplace les options des briefs `names` du jeu, une fois leur texte en place ; les autres briefs du jeu gardent les leurs.
 export function writeBriefOptions(store: string, set: string, names: readonly string[], given: PushOptions | null, now: () => string = () => new Date().toISOString()): void {
   // Lisible par le groupe de l'orchestrateur, quel que soit l'umask (comme le reste du dépôt des briefs).
   withBriefsLock(store, () => readable(() => {
@@ -45,7 +45,13 @@ export function writeBriefOptions(store: string, set: string, names: readonly st
     } else {
       const at = now();
       const stamp: EntryOptions = { ...Object.fromEntries(given.options.map((o) => [o, { by: given.by, at }])), ...(given.chain === true && { chain: { by: given.by, at } }) };
-      for (const n of names) all[n] = stamp;
+      // Avec l'empreinte du brief tel qu'il vient d'être reçu (T-139) : l'option ne vaut que pour ce texte. Un brief que
+      // l'hôte ne tient pas (aucune empreinte) n'a aucune option.
+      for (const n of names) {
+        const hash = entryHash(store, set, n);
+        if (hash === null) delete all[n];
+        else all[n] = { ...stamp, hash };
+      }
     }
     mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
     const tmp = `${path}.tmp-${process.pid}`;
