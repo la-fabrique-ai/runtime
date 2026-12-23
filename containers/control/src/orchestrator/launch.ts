@@ -104,8 +104,9 @@ export async function recover(
     // pile (jamais une QA sur une pile périmée).
     await releaseRun(tickets, host, report, ex.name, held.ticket);
     ex.mission = null;
-    await noteLost(tickets, report, held.ticket, "qa", "session-lost", ex.name);
-    if (entry?.ticket.status !== "qa") say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
+    // Une QA qui n'est plus à faire n'est pas une panne : elle ne compte pas contre la QA d'après.
+    if (entry?.ticket.status === "qa") await noteLost(tickets, report, held.ticket, "qa", "session-lost", ex.name);
+    else say(report, "notice", `${held.ticket}: its QA is no longer to do, ${ex.name} released`);
     return false;
   }
   const s = entry?.subtasks.find((x) => x.id === held.subtask);
