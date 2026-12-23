@@ -470,6 +470,8 @@ export interface NotebookConsolidationView {
   running: boolean;
   failures: number;
   stopped: boolean;
+  /** Why a due consolidation cannot start (T-137), a closed code; null when nothing blocks it. Optional: an older host does not give it. */
+  blocked?: "instruction-too-large" | "notebook-too-large" | "no-repository" | null;
 }
 
 /** Actions understood by the screen and their payloads. */

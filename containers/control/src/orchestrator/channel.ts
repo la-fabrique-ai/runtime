@@ -2085,6 +2085,8 @@ function readNotebook(d: ChannelDeps): ChannelReply {
     consolidation: {
       requested: state?.requested != null, running: state?.running === true, failures: state?.failures ?? 0,
       stopped: (state?.failures ?? 0) >= CONSOLIDATE_FAILURES_MAX,
+      // Un code fermé (T-137) quand la dernière tentative n'a pas pu partir ; null sinon, et tant qu'aucune observation n'attend.
+      blocked: pending.length > 0 ? (state?.blocked ?? null) : null,
     },
   };
 }

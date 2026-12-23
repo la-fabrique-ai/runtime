@@ -61,3 +61,10 @@ test("\"Consolider maintenant\" asks the host and gives back what it answered", 
   assert.deepEqual([data.pending, data.running, data.already], [3, true, false]);
   assert.equal(r.calls().filter((c) => c.verb === "notebook.consolidate").length, 1);
 });
+
+test("the closed code of a consolidation that cannot start reaches the screen", async (t) => {
+  const r = runtime(t);
+  r.put("hello", hello(["notebook.read"]));
+  r.put("notebook.read", { entries: [ENTRY], truncated: false, consolidation: { requested: true, running: false, failures: 0, stopped: false, blocked: "notebook-too-large" } });
+  assert.equal((await r.action("notebook.read", {})).data.consolidation.blocked, "notebook-too-large");
+});

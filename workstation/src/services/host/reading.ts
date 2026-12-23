@@ -314,7 +314,7 @@ export type NotebookReply = {
   entries: NotebookEntryLine[]; truncated: boolean; notReturned?: number;
   subjects?: NotebookSubjectLine[]; subjectsNotReturned?: number; pending?: string[];
   setAside?: NotebookSetAsideLine[]; setAsideNotReturned?: number;
-  consolidation?: { requested: boolean; running: boolean; failures: number; stopped: boolean };
+  consolidation?: { requested: boolean; running: boolean; failures: number; stopped: boolean; blocked?: string | null };
 };
 
 // The notebook, urgent entries first and then the most recent. A host without the capability does not know the notebook: the
