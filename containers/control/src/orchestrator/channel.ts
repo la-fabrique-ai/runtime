@@ -449,7 +449,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
 // auteur et leur heure : c'est l'humain qui les a cochées à l'envoi, le Pilote ne fait que créer. Un adaptateur qui ne
 // garde pas les options les perd, et le journal le dit : le ticket se prépare alors par les gestes.
 async function applyBriefOptions(d: ChannelDeps, id: string, links: BriefLink[]): Promise<void> {
-  const options = optionsOfBriefs(store(d), links.map((l) => l.path));
+  const options = optionsOfBriefs(store(d), links.map((l) => l.path), (m) => d.log(`create-tickets ${id}: ${m}`));
   if (Object.keys(options).length === 0) return;
   const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
   d.log(r === undefined ? `create-tickets ${id}: the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`

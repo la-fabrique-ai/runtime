@@ -8,6 +8,7 @@ import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { AUTO_APPROVER } from "../../../../shared/src/ticket/approval.ts";
 import { briefOptionsPath, readSetOptions } from "../../../../shared/src/ticket/brief-options.ts";
 import { isLabel, OPTION_NAMES, type OptionName, type TicketOptions } from "../../../../shared/src/ticket/model.ts";
+import { readable } from "./write.ts";
 import { withBriefsLock } from "./versions.ts";
 
 export type PushOptions = { by: string; options: OptionName[] };
@@ -33,7 +34,8 @@ export function parsePushOptions(arg: string): PushOptions {
 
 // Remplace les options des briefs `names` du jeu ; les autres briefs du jeu gardent les leurs.
 export function writeBriefOptions(store: string, set: string, names: readonly string[], given: PushOptions | null, now: () => string = () => new Date().toISOString()): void {
-  withBriefsLock(store, () => {
+  // Lisible par le groupe de l'orchestrateur, quel que soit l'umask (comme le reste du dépôt des briefs).
+  withBriefsLock(store, () => readable(() => {
     const path = briefOptionsPath(store, set);
     const all = readSetOptions(store, set);
     if (given === null || given.options.length === 0) {
@@ -43,9 +45,9 @@ export function writeBriefOptions(store: string, set: string, names: readonly st
       const stamp: TicketOptions = Object.fromEntries(given.options.map((o) => [o, { by: given.by, at: now() }]));
       for (const n of names) all[n] = stamp;
     }
-    mkdirSync(dirname(path), { recursive: true });
+    mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
     const tmp = `${path}.tmp-${process.pid}`;
-    writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o644 });
     renameSync(tmp, path);
-  });
+  }));
 }
