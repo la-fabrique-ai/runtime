@@ -62,6 +62,10 @@ export interface HostApi {
   // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
   assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
   release(to: string, opts?: { publish?: boolean }): Promise<void>;
+  // T-132 : arrête la mission de l'exécuteur sans rien perdre (60 s pour commiter et rendre un compte rendu d'étape, puis
+  // l'hôte copie les commits dans le miroir d'équipe et libère). Rend la main tout de suite ; demandé deux fois, il n'en
+  // fait qu'un. Un hôte d'avant le verbe ne le connaît pas : `release` d'avant (`released: true`), comme avant ce ticket.
+  stop(to: string, reason?: "cancelled" | "paused" | "changes" | "priority"): Promise<{ released: boolean }>;
   events(after: number): Promise<{ events: HostEvent[]; last: number }>;
   // Un état par branche, dans l'ordre demandé.
   stack(branches: StackBranch[]): Promise<StackState[]>;
@@ -491,6 +495,18 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       return { cleared: (r.cleared as string[]).filter((n) => /^(?:\.git\/[A-Za-z0-9._@+\/-]{1,200}|\d{1,6} more)$/.test(n)).slice(0, 21) };
     }),
     release: (to, opts) => run({ op: "release", to, ...(opts?.publish && { publish: true }) }, () => undefined),
+    stop: async (to, reason) => {
+      try {
+        return await run({ op: "stop", to, ...(reason !== undefined && { reason }) }, () => ({ released: false }));
+      } catch (e) {
+        // Un hôte d'avant le verbe : le geste d'avant, qui retire la mission d'un coup.
+        if (e instanceof HostError && !(e instanceof HostLost) && /is not a verb of the control container/.test(e.message)) {
+          await run({ op: "release", to }, () => undefined);
+          return { released: true };
+        }
+        throw e;
+      }
+    },
     events: (after) => run({ op: "events", after }, parseEvents),
     stack: (branches) => run({ op: "stack", branches }, (r) => parseStack(r, branches.length)),
     arrived: (repository, base, top, since) => run({ op: "arrived", repository, base, top, since }, parseArrived),

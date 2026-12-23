@@ -846,7 +846,11 @@ test("cancel-subtasks on a ticket that is not stopped by a changed brief is refu
 // Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
 test("cancel sets a ticket in dev cancelled, accepts one already cancelled, refuses a done one; the Pilot's channel has no cancel", async () => {
   const { d, tickets, logs } = await setup();
+  // T-132 : la mission en cours du ticket est arrêtée, jamais retirée d'un coup ; celle d'un autre ticket n'est pas touchée.
+  const stops: string[] = [];
+  d.host = { ...hostSeeing([], [{ name: "exec-1", subtask: "T-1.1" }, { name: "exec-9", subtask: "T-9.1" }]), stop: async (to: string, why?: string) => { stops.push(`${to} ${why}`); return { released: false }; } } as unknown as HostApi;
   assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true, already: false, phase: null, wake: false });
+  assert.deepEqual(stops, ["exec-1 cancelled"]);
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "cancelled");
   assert.ok(logs.includes("cancel T-1"));
   assert.deepEqual(await human(d, { op: "cancel", id: "T-1" }), { ok: true, already: true, phase: null, wake: false });
@@ -1259,7 +1263,7 @@ async function underway(): Promise<{ d: ChannelDeps; tickets: Connector; release
   await tickets.setSubtaskStatus({ id: "T-1.1", status: "in-dev" });
   await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 2, rank: 2, kind: "implementation", title: "A sub-task", text: "s2" });
   const released: string[] = [];
-  d.host = { ...hostSeeing([], [{ name: "exec-1", subtask: "T-1.1" }]), release: async (to: string) => void released.push(to) } as unknown as HostApi;
+  d.host = { ...hostSeeing([], [{ name: "exec-1", subtask: "T-1.1" }]), release: async (to: string) => void released.push(to), stop: async (to: string) => { released.push(to); return { released: false }; } } as unknown as HostApi;
   return { d, tickets, released };
 }
 

@@ -381,6 +381,16 @@ export async function releaseRun(tickets: Connector, host: HostApi, report: Tick
   await closeRuns(tickets, report, ticket, { executor }, "released");
 }
 
+// L'arrêt d'une mission dont le ticket ou la sous-tâche est annulé (T-132) : l'hôte laisse 60 s à l'agent, copie
+// ses commits (le commit « travail en cours » compris) dans le miroir d'équipe, libère l'exécuteur, puis journalise
+// `stopped` : `onStopped` garde le compte rendu d'étape et ferme le passage. Redemandé à chaque tour tant que
+// l'exécuteur tient la mission : l'hôte n'en fait qu'un. Un hôte d'avant le verbe a retiré la mission d'un coup :
+// le passage se ferme ici, comme avant.
+export async function stopRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string): Promise<void> {
+  const { released } = await host.stop(executor, "cancelled");
+  if (released) await closeRuns(tickets, report, ticket, { executor }, "released");
+}
+
 // « Retry what is stuck » (ticket.retry, dans la boucle de forge) : oublie les attentes du ticket (ses sous-tâches et sa
 // QA) et ses reprises comptées ; le tour suivant les retente. Rend le nombre
 // d'attentes oubliées.
@@ -870,8 +880,14 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       if (!local(e)) throw e;
       continue;
     }
-    await releaseRun(tickets, host, report, ex.name, m.ticket);
-    say(report, "notice", `${m.ticket}: cancelled, ${ex.name} released`);
+    try {
+      await stopRun(tickets, host, report, ex.name, m.ticket);
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${m.ticket}: cancelled, ${ex.name} not stopped: ${message(e)}`);
+      continue;
+    }
+    say(report, "notice", `${m.ticket}: cancelled, ${ex.name} is stopped`);
     ex.mission = null;
   }
   for (const ex of executors) {
@@ -898,7 +914,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // Sous-tâche finie, ou annulée par l'humain (ou sa cible) dont la libération a échoué (`cancel-subtask`),
       // exécuteur jamais libéré (release perdu) : on le libère, à chaque tour tant qu'il la tient.
       try {
-        await releaseRun(tickets, host, report, ex.name, m.ticket);
+        // Finie : libérée. Annulée : arrêtée sans rien perdre (T-132).
+        if (s.status === "done") await releaseRun(tickets, host, report, ex.name, m.ticket);
+        else await stopRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
       } catch (e) {
         if (!local(e) && !(e instanceof HostError)) throw e;

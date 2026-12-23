@@ -1074,6 +1074,16 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // l'échec d'une annulation déjà appliquée.
       const phase = await phaseOf(tickets, id);
       if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
+      // Les missions en cours du ticket sont arrêtées sans rien perdre (T-132). L'annulation est déjà écrite : un hôte
+      // qui ne répond pas ne la défait pas, le tour arrête ces missions au passage suivant.
+      if (d.host) {
+        try {
+          for (const e of await d.host.status()) if (e.mission?.ticket === id) await d.host.stop(e.name, "cancelled");
+        } catch (e) {
+          if (!(e instanceof HostError)) throw e;
+          d.log(`cancel ${id}: the host did not stop its missions: ${e.message}`);
+        }
+      }
       d.log(`cancel ${id}`);
       return { ok: true, already: t.status === "cancelled", phase, wake: false };
     }
@@ -1311,9 +1321,10 @@ async function cancelSubtask(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
   }
   if (holder !== undefined) {
     try {
-      await d.host.release(holder);
+      // L'arrêt de la mission (T-132) : 60 s pour commiter, puis ses commits sont dans le miroir d'équipe.
+      await d.host.stop(holder, "cancelled");
     } catch (e) {
-      throw new ChannelError(`${s.id} is cancelled, but its executor was not released: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
+      throw new ChannelError(`${s.id} is cancelled, but its executor was not stopped: ${e instanceof Error ? e.message : String(e)}; send it again`, "refused");
     }
   }
   // Il ne reste rien à faire : le ticket va en QA, comme quand la dernière sous-tâche finit.

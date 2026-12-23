@@ -177,14 +177,16 @@ test("a cancelled sub-task still held by an executor: released next turn, tried 
   const cursor = memCursor();
   await turn({ tickets, host, cursor });
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
-  const failing = host.release.bind(host);
-  host.release = async () => { throw new HostError("a is busy"); };
+  host.failStop = true;
   const r = await turn({ tickets, host, cursor });
   assert.ok(r.problems.some((p) => p.text.includes("T-2.1 is cancelled")), JSON.stringify(r.problems));
   assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask, "T-2.1");
-  host.release = failing;
+  host.failStop = false;
   await turn({ tickets, host, cursor });
-  assert.ok(host.calls.includes("release a"));
+  assert.ok(host.calls.includes("stop a cancelled"));
+  assert.ok(!host.calls.includes("release a"), "a cancelled sub-task's mission is stopped, never pulled at once");
+  host.stopped("a", "This mission was interrupted by forge.", false, "cancelled");
+  await turn({ tickets, host, cursor });
   assert.equal(host.executors.find((e) => e.name === "a")!.mission?.subtask ?? null, null);
 });
 
@@ -374,7 +376,7 @@ test("no-object of a fix of a done sub-task, in a ticket back in dev: the fix is
   assert.equal(await status(tickets, fix), "cancelled");
 });
 
-test("no-object of a ticket cancelled meanwhile: the executor is released, not left holding the mission (T-109)", async () => {
+test("no-object of a ticket cancelled meanwhile: the executor's mission is stopped, not left holding it (T-109)", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b", "c"]);
   const cursor = memCursor();
@@ -384,8 +386,8 @@ test("no-object of a ticket cancelled meanwhile: the executor is released, not l
   await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
   const r = await turn({ tickets, host, cursor });
   assert.ok(r.problems.some((p) => p.code === "notice" && p.text.includes("event 1")), JSON.stringify(r.problems));
-  assert.ok(host.calls.includes("release a"));
-  assert.equal(host.executors.find((e) => e.name === "a")!.mission, null);
+  assert.ok(host.calls.includes("stop a cancelled"));
+  assert.ok(!host.calls.includes("release a"));
 });
 
 test("no-object logged by A just before A was released does not cancel the sub-task now held by B", async () => {

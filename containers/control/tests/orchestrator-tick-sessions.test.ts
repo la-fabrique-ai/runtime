@@ -544,7 +544,7 @@ test("T-55: the QA of a ticket whose agent ended its turn without handing in is 
   assert.equal(qas(), 3);
 });
 
-test("T-55: an executor that holds the fix of a cancelled sub-task is released, every turn while it holds it", async () => {
+test("T-55: an executor that holds the fix of a cancelled sub-task is stopped, every turn while it holds it", async () => {
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
   const cursor = memCursor();
@@ -555,11 +555,14 @@ test("T-55: an executor that holds the fix of a cancelled sub-task is released, 
   host.executors[0].mission = { kind: "dev", ticket: "T-2", subtask: fix.id, repository: "web", branch: "agent/T-2.1", base: "origin/main" };
   host.executors[0].session = "working";
   await tickets.setSubtaskStatus({ id: "T-2.1", status: "cancelled" });
-  host.failRelease = true;
+  host.failStop = true;
   const r = await turn({ tickets, host, cursor });
   assert.ok(r.problems.some((p) => p.text.includes(fix.id)), JSON.stringify(r.problems));
   assert.equal(host.executors[0].mission?.subtask, fix.id);
-  host.failRelease = false;
+  host.failStop = false;
+  await turn({ tickets, host, cursor });
+  assert.ok(host.calls.includes("stop a cancelled"));
+  host.stopped("a", "This mission was interrupted by forge.", false, "cancelled");
   await turn({ tickets, host, cursor });
   assert.notEqual(host.executors[0].mission?.subtask, fix.id);
 });
