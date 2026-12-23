@@ -385,7 +385,7 @@ const KO = (text: string) => ({ verdict: "ko" as const, defects: [{ subtask: "T-
 const verdicts = async (tickets: Connector) =>
   (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge qa]")).map((c) => c.text.split("\n")[0]);
 
-test("QA bound: a first ko creates its fixes; a second ko in a row creates none, keeps its defects and sends the ticket to human-review", async () => {
+test("QA bound: the first two kos create their fixes; a third ko in a row creates none, keeps its defects and sends the ticket to human-review", async () => {
   const { tickets, host, cursor } = await inQa();
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
   host.qaDone("a", KO("empty list"));
@@ -396,13 +396,19 @@ test("QA bound: a first ko creates its fixes; a second ko in a row creates none,
 
   await backInQa(tickets, host);
   host.qaDone("a", KO("still empty"));
+  await turn({ tickets, host, cursor });
+  assert.equal((await tickets.getTicket({ id: "T-2" })).status, "dev", "a second ko still creates fixes");
+  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 6);
+
+  await backInQa(tickets, host);
+  host.qaDone("a", KO("empty again"));
   const r = await turn({ tickets, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
-  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 4, "no fix created");
-  assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: held for the human"]);
+  assert.equal((await tickets.listSubtasks({ ticket: "T-2" })).length, 6, "no fix created");
+  assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: fixes", "[forge qa] ko event 3: held for the human"]);
   // Each defect kept with its sub-task, readable by the Pilot.
   const held = (await tickets.listComments({ ticket: "T-2" })).comments.filter((c) => c.author === "orchestrator" && c.text.startsWith("[forge qa]")).at(-1)!.text;
-  assert.ok(held.includes("- T-2.1: still empty") && held.includes("- (transverse): still empty, again"), held);
+  assert.ok(held.includes("- T-2.1: empty again") && held.includes("- (transverse): empty again, again"), held);
   assert.deepEqual(r.qa, [{ ticket: "T-2", verdict: "ko" }]);
   assert.ok(host.calls.includes("release a"));
 });
@@ -410,11 +416,11 @@ test("QA bound: a first ko creates its fixes; a second ko in a row creates none,
 test("QA bound: after fixes created in a review, the next ko creates fixes again", async () => {
   const { tickets, host, cursor } = await inQa();
   await tickets.setTicketStatus({ id: "T-1", status: "todo" });
-  host.qaDone("a", KO("one"));
-  await turn({ tickets, host, cursor });
-  await backInQa(tickets, host);
-  host.qaDone("a", KO("two"));
-  await turn({ tickets, host, cursor });
+  for (const text of ["one", "two", "three"]) {
+    host.qaDone("a", KO(text));
+    await turn({ tickets, host, cursor });
+    if (text !== "three") await backInQa(tickets, host);
+  }
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "human-review");
   // The human's review creates fixes (the channel's create-fixes): the ticket goes back to dev, then qa.
   await tickets.createSubtask({ ticket: "T-2", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-2.1", title: "A sub-task", text: "from the review" });
@@ -439,10 +445,10 @@ test("QA bound: a verdict read again does not count twice", async () => {
   await turn({ tickets, host, cursor });
   assert.equal((await tickets.getTicket({ id: "T-2" })).status, "qa", "the old verdict is not applied again");
   assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes"]);
-  // The next ko is the second in a row, not the third.
+  // The next ko is the second in a row, not the third: it still creates fixes.
   host.qaDone("a", KO("two"));
   await turn({ tickets, host, cursor });
-  assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: held for the human"]);
+  assert.deepEqual(await verdicts(tickets), ["[forge qa] ko event 1: fixes", "[forge qa] ko event 2: fixes"]);
 });
 
 // Relecture de la PR 212 : le marqueur écrit, le statut échoue ; relu au tour
@@ -469,14 +475,14 @@ function failStatusOnce(tickets: Connector, to: string): Connector {
 
 for (const [name, first, second, status, verdict] of [
   ["fixes", null, KO("empty list"), "dev", "[forge qa] ko event 1: fixes"],
-  ["held for the human", KO("one"), KO("two"), "human-review", "[forge qa] ko event 2: held for the human"],
+  ["held for the human", [KO("one"), KO("two")], KO("three"), "human-review", "[forge qa] ko event 3: held for the human"],
   ["to human review", null, { verdict: "ok" as const, defects: [] as QaReport["defects"] }, "human-review", "[forge qa] ok event 1: to human review"],
 ] as const) {
   test(`QA bound: a verdict whose status failed (${name}) finishes on the next turn, from its marker`, async () => {
     const { tickets: base, host, cursor } = await inQa();
     await base.setTicketStatus({ id: "T-1", status: "todo" });
-    if (first !== null) {
-      host.qaDone("a", first);
+    for (const ko of first === null ? [] : Array.isArray(first) ? first : [first]) {
+      host.qaDone("a", ko);
       await turn({ tickets: base, host, cursor });
       await backInQa(base, host);
     }

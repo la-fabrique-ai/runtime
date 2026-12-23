@@ -456,11 +456,11 @@ test("status prints the tickets under way, by priority, and says when one waits 
   const at = out.indexOf("TICKETS");
   assert.ok(at > 0, out.join("\n"));
   assert.deepEqual(out.slice(at + 1, at + 3), ["T-2 human-review Spinner[31m", "T-1 dev Paginate (waits for 1 answer)"]);
-  // A ticket held for the human after two failed QAs says so.
+  // A ticket held for the human after three failed QAs says so.
   const held = project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[0], held: true }]) }, problems]).ctx;
   assert.equal(await cmdTeam(held, ["status"]), 0);
   const heldOut = held.out_lines.map((l) => l.split(/\s+/).join(" ").trim());
-  assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after two failed QAs)"), heldOut.join("\n"));
+  assert.ok(heldOut.includes("T-2 human-review Spinner[31m (waits for you after three failed QAs)"), heldOut.join("\n"));
   // T-23: a ticket that starts from another ticket's branch says so, and says it when that ticket was cancelled.
   const stacked = (status: string) => project(fake, [LIVE_IDLE, { match: "forge-team tickets --json", stdout: JSON.stringify([{ ...list[1], dependsOn: [{ id: "T-0", status, satisfied: false }], retained: false, startsFrom: { ticket: "T-0", branch: "agent/T-0.1" } }]) }, problems]).ctx;
   const live = stacked("human-review");

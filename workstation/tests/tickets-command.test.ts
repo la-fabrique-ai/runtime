@@ -55,7 +55,7 @@ test("forge tickets says what each ticket waits for, held first, then a count; -
   assert.equal(await cmdTickets(ctx, [], { host: "forge-local" }), 0);
   // The reason shown: held over the answers awaited; a ticket waiting for nothing says nothing.
   const [held, asks, review, merge, busy, count] = ctx.out_lines;
-  assert.match(held!, /^T-1 .*two failed QAs/);
+  assert.match(held!, /^T-1 .*three failed QAs/);
   assert.match(asks!, /^T-2 .*2 answers/);
   assert.match(review!, /^T-3 .*review/);
   assert.match(merge!, /^T-4 .*merge/);
