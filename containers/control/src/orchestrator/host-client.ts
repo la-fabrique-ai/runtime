@@ -5,7 +5,7 @@ import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../.
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
-  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
+  Arrived, AlignOutcome, ExecutorStatus, HeldMission, HostEvent, MissionKind, StoppedEvent, MissionSpec, ModelUsage, Overlap, QaFinding, QaReport, ReplaceOutcome, SessionState, SessionUsage, StackBranch, StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 
 // Contrat de l'API hôte, vu de l'orchestrateur (qui tourne dans un container).
@@ -55,6 +55,7 @@ import type {
 // (aucune mission ne lui est donnée) et la reprise ne le libère jamais.
 
 const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck", "consolidate"];
+const STOP_REASONS: readonly string[] = ["cancelled", "paused", "changes", "priority"];
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
@@ -229,6 +230,14 @@ function parseEvent(e: unknown): HostEvent {
   }
   if (e.kind === "no-object" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "mission"]) && isStr(e.text) && KINDS.includes(e.mission as string)) {
     return { ...base, kind: "no-object", text: e.text, mission: e.mission as MissionKind };
+  }
+  // T-132 : la fin de l'arrêt d'une mission. Un hôte qui n'arrête rien n'en journalise pas.
+  if (
+    e.kind === "stopped" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "report", "agentReported", "reason", "mission"]) &&
+    isStr(e.report) && typeof e.agentReported === "boolean" && KINDS.includes(e.mission as string) &&
+    (e.reason === null || (isStr(e.reason) && STOP_REASONS.includes(e.reason)))
+  ) {
+    return { ...base, kind: "stopped", report: e.report, agentReported: e.agentReported, reason: e.reason as StoppedEvent["reason"], mission: e.mission as MissionKind };
   }
   if (
     e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation"]) &&

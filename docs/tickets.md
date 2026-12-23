@@ -1021,6 +1021,12 @@ not handled yet.
 
 When forge stops a mission (see "Stopping a mission" in [executors.md](executors.md)) and the agent left changes in the clone, the host commits them with the fixed message `chore: work in progress (mission stopped by forge)`. It is a normal commit on the sub-task's branch, copied to the team mirror like any other: a ticket that is stopped keeps everything that was done. The next mission of the sub-task starts from that branch and keeps the commit or folds it into its own. `forge fetch` shows it in the list of commits like any other, so you see it in your review; `forge ship` does not treat it differently, so read it (or ask for it to be reworded) before you ship.
 
+### A stopped mission
+
+When forge stops a mission, the agent may give an **interim report** (`forge-team interim --report-file`) within the 60 seconds; if it gives none, the host writes a minimal fixed one (the mission was interrupted, the work-in-progress commit if there was one, no report from the agent). Either way it becomes a comment on the sub-task whose first line is `[forge interim] <sub-task>`, with the agent's text quoted as data. It is kept like a mission report (bounded, never read as a gesture), but it is not the final report: it does not enter the review report, and a final report written after it replaces it for the next mission. The run ends `released`; no new outcome exists.
+
+What becomes of the sub-task is decided by whoever stops the mission, not by the operation: a cancelled sub-task stays cancelled (the cancellation is recorded at once), and a sub-task still `in-dev` becomes `ready` again. Its next mission starts from its branch (work-in-progress commit included) and receives the interim report in an "Earlier mission, stopped by forge" section of its instruction, cut at 8 KiB. A QA or recheck mission that is stopped has nothing to resume: it starts over whole.
+
 ## Rules for getting work back
 
 - **Never run git yourself in `~/workspaces/<container>` on the host,** and do

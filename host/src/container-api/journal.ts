@@ -13,7 +13,8 @@ import type { MissionVerb } from "./missions.ts";
 // verbes des équipes) n'est plus écrit.
 // `pause` et `resume` : la main de l'humain seulement (forge team pause | resume), jamais un verbe d'une socket.
 // `abandon` : le geste de l'humain qui abandonne la branche d'un clone (`forge team abandon`), jamais un verbe du socket.
-export type JournalOp = MissionVerb | "pause" | "resume" | "abandon";
+// `stopped` : la fin d'un arrêt de mission (T-132), que l'hôte écrit lui-même ; l'orchestrateur la lit comme évènement.
+export type JournalOp = MissionVerb | "pause" | "resume" | "abandon" | "stopped";
 
 // `op` est null pour une ligne que le protocole n'a pas pu lire : elle n'a pas de verbe.
 // `notify` n'est pas un verbe : c'est un avis que forge a écrit de lui-même
@@ -31,6 +32,8 @@ export type Entry = {
   mission?: HeldMission;
   // La réponse recommandée d'un ask, quand le développeur en donne une.
   recommended?: string;
+  // `stopped` : le texte est le compte rendu d'étape de l'agent (sinon, celui, fixe, de l'hôte).
+  interim?: true;
   // Le compte rendu structuré du `done` d'une QA.
   qa?: QaReport;
   // Le résultat vérifié du `done` d'une consolidation (T-128).

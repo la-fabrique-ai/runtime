@@ -45,6 +45,7 @@ import {
   onAsk,
   onDone,
   onNoObject,
+  onStopped,
   onQaDone,
   replacedSinceVerdict,
   workSinceVerdict,
@@ -707,7 +708,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     let ok = true;
     if (!seen.has(ev.id)) {
       try {
-        if (ev.mission === "consolidate") await onConsolidated(host, ev, report, d.notebook, d.consolidation);
+        if (ev.kind === "stopped") await onStopped(tickets, ev, report);
+        else if (ev.mission === "consolidate") await onConsolidated(host, ev, report, d.notebook, d.consolidation);
         else if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);

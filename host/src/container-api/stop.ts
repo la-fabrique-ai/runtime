@@ -7,6 +7,8 @@
 // Seuls l'orchestrateur (sa socket) et la main de l'humain l'appellent. La ligne tapée est fixe : aucun texte
 // d'une requête, d'un ticket ou d'un agent n'y entre ; la raison est un code d'une liste fermée.
 
+import { WIP_MESSAGE } from "./stop-commit.ts";
+
 // La marque, une clé de config de l'instance que l'hôte seul écrit : `{"at": <ISO>, "reason"?: <code>}`.
 export const STOP_KEY = "user.forge.stopping";
 export const STOP_WAIT_MS = 60_000;
@@ -48,6 +50,14 @@ const REASON_TEXT: Record<StopReason, string> = {
 export function stopLine(reason?: StopReason): string {
   return `[forge] This mission is being stopped by forge: you have ${STOP_WAIT_MS / 1000} seconds. ` +
     `${reason === undefined ? "" : `${REASON_TEXT[reason]} `}Commit now what holds together, and start nothing new.`;
+}
+
+// Le compte rendu minimal et fixe, quand l'agent n'a rien rendu : aucun texte d'un agent, d'un ticket ou d'une requête.
+export function minimalReport(kind: string, committed: boolean): string {
+  const work = kind === "dev"
+    ? committed ? `forge committed what was not committed, in a work-in-progress commit (${WIP_MESSAGE}).` : "Nothing was left uncommitted: forge made no commit."
+    : "This kind of mission leaves no commit to keep.";
+  return `This mission was interrupted by forge. ${work} The agent gave no interim report.`;
 }
 
 export type StopOps = {

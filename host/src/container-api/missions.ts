@@ -65,7 +65,7 @@ import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limi
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress } from "./stop-commit.ts";
-import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_WAIT_MS, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
+import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_WAIT_MS, minimalReport, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
@@ -129,6 +129,8 @@ export type MissionRequest =
   // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
   // rend que sa propre mission (celle que l'hôte lit sur lui).
   | { op: "no-object"; text: string }
+  // T-132 : le compte rendu d'étape d'une mission que forge arrête (stop.ts), rendu par son propre agent.
+  | { op: "interim"; report: string }
   | { op: "stack"; branches: StackBranch[] }
   // T-56 : ce qui est arrivé sur `base` depuis le commit `since` (un point vérifié), contre ce que la pile
   // de `top` change ; lecture seule, rien n'est copié ni écrit. Un verbe du contrôle seul.
@@ -184,11 +186,11 @@ export type MissionVerb = MissionRequest["op"];
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
   control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "notebook-check", "usage", "tell"],
-  executor: ["done", "status", "ask", "no-object"],
+  executor: ["done", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -627,6 +629,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       checkText(text, INSTRUCTION_MAX, "reason", secrets);
       return { op: "no-object", text };
     }
+    case "interim": {
+      const report = json.report;
+      if (typeof report !== "string" || report.trim() === "") throw new ForgeError("interim: the report must be a non-empty string");
+      checkText(report, INSTRUCTION_MAX, "report", secrets);
+      return { op: "interim", report };
+    }
     default:
       return { op: "status" };
   }
@@ -959,7 +967,7 @@ function entryFields(
       : req?.op === "tell" ? `${req.what} ${req.ticket}` : req?.op === "stop" ? (req.reason ?? null) : null,
     text: req === null ? null
       : req.op === "assign" ? req.mission.instruction
-        : req.op === "done" ? req.report
+        : req.op === "done" || req.op === "interim" ? req.report
           : req.op === "ask" || req.op === "no-object" ? req.text : null,
     ...(mission === undefined ? {} : { mission }),
     ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
@@ -1288,6 +1296,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
         out.push({ branch: b.branch, seen: inMirror || branchRecord(b.repository, b.branch) !== null });
       }
       return { reply: () => ({ ok: true, branches: out }), quiet: true };
+    }
+    case "interim": {
+      const r = req;
+      return exclusive(() => withMissionLock(() => interimReport(d, caller, r), { target: caller.name }));
     }
     case "done":
     case "ask":
@@ -2176,7 +2188,9 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
       if (outcome === null || outcome === "exited") return;
       await typeNotice(ctx, to, stopLine(mark.reason)).catch(() => {});
     },
+    // L'agent a rendu son compte rendu d'étape (interimReport) : plus rien à attendre. Ou la session n'existe plus.
     sessionGone: async () => {
+      if (interimOf(d, to, mark) !== null) return true;
       const s = (await sessionInfo(ctx, to, STATUS_MS)).state;
       return s === "exited" || s === "none" || s === "lost";
     },
@@ -2190,8 +2204,10 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
       } catch (e) {
         if (!(e instanceof ForgeError)) throw e;
       }
+      const held = readHeld(config[MISSION_KEY]);
+      let committed = false;
       try {
-        await keepStoppedWork(d, c, to);
+        committed = await keepStoppedWork(d, c, to);
       } catch (e) {
         // Rien n'est perdu : la mission reste tenue, le clone aussi, la session est morte (l'orchestrateur la reprend comme
         // une session perdue). La marque est levée pour que le tour suivant ne recommence pas sans fin, et le refus est dit.
@@ -2199,6 +2215,15 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
         throw e;
       }
       await release(c, to);
+      // La fin de l'arrêt, dite à l'orchestrateur (un évènement `stopped`) : le compte rendu de l'agent, ou celui, fixe, de l'hôte.
+      // Écrite après la libération : un échec plus haut n'en laisse aucune, et l'exécuteur n'est jamais dit libéré avant de l'être.
+      if (held !== null && held !== "unreadable") {
+        const said = interimOf(d, to, mark);
+        d.journal.append({
+          caller: to, op: "stopped", to, task: held.subtask, outcome: "ok", error: null, summary: mark.reason ?? null,
+          text: said ?? minimalReport(held.kind, committed), mission: held, ...(said !== null && { interim: true }),
+        }, d.now());
+      }
     }, { target: to })),
     sleep, now: () => d.now().getTime(),
   }, mark, fresh, d.stopWaitMs ?? STOP_WAIT_MS, d.stopPollMs ?? STOP_POLL_MS, fail);
@@ -2211,14 +2236,14 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
 //   à la reprise), la branche revient où elle était et la marque REPLACING la laisse reprendre seule ;
 // - QA ou examen : rien n'est commité ni copié ; ce qu'elle a rendu est déjà dans le ticket, et elle repart entière.
 // Une panne lève, avant la libération : la mission, le clone et ses changements restent (jamais de nettoyage forcé).
-async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<void> {
+async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<boolean> {
   const m = readHeld(await configRead(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS }));
   if (m === "unreadable") throw new ForgeError(`${to}'s mission key is unreadable: forge cannot tell which commits to keep; release it by hand`);
-  if (m === null || readsOnly(m.kind)) return;
+  if (m === null || readsOnly(m.kind)) return false;
   const git = gitIn(ctx, to, m.repository);
   if (m.kind === "rebase") {
     await git(GIT_MS, "rebase", "--abort").catch((e: unknown) => { if (!(e instanceof ForgeError)) throw e; });
-    return;
+    return false;
   }
   const wip = await commitWorkInProgress(git, (argv, timeoutMs) => execAsAgentArgv(ctx, to, argv, { timeoutMs }), cloneDir(m.repository), m.branch)
     .catch((e: unknown) => { throw e instanceof ForgeError && !(e instanceof CloneFault) ? new CloneFault(`${to}: ${e.message}`) : e; });
@@ -2228,6 +2253,33 @@ async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<vo
   for (const c of await cloneStates(ctx, to, requireProject(d), STATUS_MS, { fresh: true })) {
     if (c.state !== "clean") throw new ForgeError(`${to}: ${cloneDir(c.repository)} still has changes the stop could not commit: the mission and the clone are kept`);
   }
+  return wip.committed;
+}
+
+// Le compte rendu d'étape que l'agent a rendu depuis la marque (le plus récent), ou null.
+function interimOf(d: ApiDeps, to: string, mark: Stopping): string | null {
+  d.journal.refresh();
+  const since = Date.parse(mark.at);
+  const e = d.journal.entries().filter((x) => x.op === "interim" && x.caller === to && x.outcome === "ok" && x.text !== null && Date.parse(x.time) >= since).at(-1);
+  return e?.text ?? null;
+}
+
+// Le rendu d'un compte rendu d'étape par l'agent de l'exécuteur marqué « en arrêt » (verbe `interim`, sa socket seule).
+// Sous la file et le verrou, comme la libération : un rendu n'arrive jamais au milieu d'elle. Un seul par arrêt ;
+// l'échéance est celle de l'hôte (celle de la marque), l'agent ne la prolonge pas : après elle, ou après la libération,
+// le rendu est refusé. Rien n'est copié ni commité ici : le commit de travail en cours reste à l'hôte.
+async function interimReport(d: ApiDeps, caller: ProjectMember, req: { op: "interim"; report: string }): Promise<Outcome> {
+  const m = readHeld(await configRead(d.ctx, caller.name, MISSION_KEY, { timeoutMs: INCUS_MS }));
+  if (m === null) throw new ForgeError(`${caller.name} holds no mission: there is no interim report to give`);
+  if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
+  const mark = readStop(await configRead(d.ctx, caller.name, STOP_KEY, { timeoutMs: INCUS_MS }));
+  if (mark === null) throw new ForgeError("forge is not stopping your mission: end it with forge-team done (or ask, or no-object)");
+  if (d.now().getTime() > Date.parse(mark.at) + (d.stopWaitMs ?? STOP_WAIT_MS)) {
+    throw new ForgeError("the time forge gave to stop this mission has passed: the interim report is refused; forge keeps your work and writes the report itself");
+  }
+  if (interimOf(d, caller.name, mark) !== null) throw new ForgeError("the interim report of this stop was already given");
+  const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
+  return { entry, reply: (id) => ({ ok: true, id }) };
 }
 
 async function publishHeldWork(ctx: Context, to: string): Promise<void> {
@@ -2637,12 +2689,16 @@ function events(d: ApiDeps, after: number): Outcome {
   const entries = d.journal.entries();
   const last = entries.reduce((max, e) => Math.max(max, e.id), 0);
   const list: HostEvent[] = entries
-    .filter((e) => (e.op === "done" || e.op === "ask" || e.op === "no-object") && e.outcome === "ok" && e.id > after && e.mission !== undefined)
+    .filter((e) => (e.op === "done" || e.op === "ask" || e.op === "no-object" || e.op === "stopped") && e.outcome === "ok" && e.id > after && e.mission !== undefined)
     .sort((a, b) => a.id - b.id)
     .map((e): HostEvent => {
       const base = { id: e.id, executor: e.caller, ticket: e.mission!.ticket, subtask: e.mission!.subtask };
       // Une ligne écrite par la partie 2 n'a pas d'autre genre que `dev`.
       const mission: MissionKind = (e.mission!.kind as MissionKind | undefined) ?? "dev";
+      if (e.op === "stopped") {
+        const reason = isStopReason(e.summary) ? e.summary : null;
+        return { ...base, kind: "stopped", report: e.text ?? "", agentReported: e.interim === true, reason, mission };
+      }
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, mission };
       return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }) };
