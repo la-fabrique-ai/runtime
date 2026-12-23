@@ -63,7 +63,9 @@ const reviewed = (a: HostAction): { file: Reviewed; revision: number } | null =>
 // The host's actions, in its order. Approving a version and asking a change of it are one entry, where the first of
 // them stood: its review, which shows the version whole before either is offered.
 function hostEntries(ctx: Context, host: LaptopHost, id: string, whole: TicketWhole): Entry[] {
-  const actions = whole.actions ?? [];
+  // A host that offers the comment (T-145) offers note and tell for an older screen: the comment takes their place here.
+  const all = whole.actions ?? [];
+  const actions = all.some((a) => a.verb === "ticket.comment") ? all.filter((a) => a.verb !== "ticket.note" && a.verb !== "ticket.tell") : all;
   const entries: Entry[] = [];
   const grouped = new Set<string>();
   for (const a of actions) {

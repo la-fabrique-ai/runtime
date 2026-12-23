@@ -618,6 +618,7 @@ and never checked; the loop sends none). One name is reserved: `orchestrator`, t
 | `ticket.note` `{id, text, gesture}` | ticket `todo`, or before `launched` | adds a precision (`detail`) |
 | `request.answer` `{id, request, accept? \| text?, revision?}` | `interview` for a question of the Pilot | answers a question of the Pilot (its proposal with `accept`, or a `text`; `revision` is the question's `revision` the screen saw), or a developer's request (a `text`, no `revision`) |
 | `ticket.tell` `{id, text, gesture}` | before `launched` | tells the Pilot something (`message`) |
+| `ticket.comment` `{id, text, gesture}` | any status, a ticket that is paused, `done` or `cancelled` too (T-145; capability `ticket.comment` of `hello`) | leaves a comment of the human on the ticket: a text kept with its author (`by`), as a `detail` (one kind: the precision and the message of `ticket.note` and `ticket.tell` are one here), that the Pilot reads (`forge-team inbox`, `forge-team ticket`) and the reads show among the ticket's `comments`. It stops nothing, enters no mission, lifts no pause and is never read as a gesture: whatever it says, nothing else changes. The text is bounded like the other texts of the channel, and kept once per `gesture`. `ticket.note` and `ticket.tell` stay accepted, with their phases, for a screen that does not know the comment yet. Reserved to the human: the Pilot's channel has no such verb |
 | `ticket.spec-request` `{id}` | `interview` | asks for the spec, once the interview is ended and every question answered; the answers are then fixed |
 | `ticket.request-change` `{id, file, revision, text, gesture}` | `spec-review`, `split-review`; the spec in `splitting` too | asks for a change on the last version; the phase goes back to writing it |
 | `ticket.approve` `{id, file, revision}` | `spec-review`, `split-review` | approves the last version. The spec's approval writes `spec.md` and goes to `splitting`. The split's approval keeps the plan and **creates nothing**: the phase stays `split-review` and the ticket is `ready` (stage `ready`, reason `launch`). A version that is no longer the last is refused with `stale` |
@@ -642,7 +643,7 @@ does no harm. A gesture that names a version or a revision is refused with
 `stale` when it is not the current one, an approval of a version that is no
 longer the last included; one in the wrong phase with `phase`
 ([the answer line](#the-protocols-answer-line)). A gesture that adds
-(`ticket.note`, `ticket.tell`, `ticket.request-change`) carries `gesture`, 1 to 64
+(`ticket.note`, `ticket.tell`, `ticket.comment`, `ticket.request-change`) carries `gesture`, 1 to 64
 characters of `[A-Za-z0-9._-]` the screen chooses: a comment that already
 carries it is not added again. `wake`: the Pilot owes the next step, and
 `pilot` says what forge did: `told` (one line typed in its session, the

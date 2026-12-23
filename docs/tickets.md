@@ -157,6 +157,13 @@ forge briefs show shop         # a brief set's files; shop/<path> prints a text 
 
 From a laptop: `forge ticket <id> pause` and `forge ticket <id> resume` (capability `ticket.pause`, [commands](commands.md)); on the host, `forge team pause-ticket <ticket>` and `forge team resume-ticket <ticket>`.
 
+### Comment at any stage
+
+A comment is a text of yours left on a ticket at any stage: before its launch, in development, in review, paused, even done or cancelled. It is the gesture `ticket.comment` (capability `ticket.comment`; in the loop of `forge`, **Comment on the ticket**; from a script, `forge call ticket.comment`), and it replaces the note and the message that only worked before the launch. It has one kind (a precision), not two. It is kept on the ticket with your name, once per gesture, bounded like the other texts of the channel, and the reads show it among the ticket's comments.
+
+- **The Pilot reads it** (`forge-team inbox` for a ticket it prepared, `forge-team ticket`). It is not a change: it stops nothing, enters no mission under way, lifts no pause, and is never read as a gesture (a comment that says "approve" approves nothing). If the Pilot reads a request for a change in it, it tells you, and you make the gesture.
+- `ticket.note` and `ticket.tell` stay accepted, with their phases, for a screen that does not know the comment yet.
+
 ### A ticket waits for other tickets
 
 A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
@@ -373,8 +380,9 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    the ticket is **ready**. Launching is a gesture of its own, after it ([the preparation](preparation.md)).
    From the launch on, it is a ticket like any other: the review goes through the Pilot's terminal.
 
+At any stage, **Comment on the ticket** leaves a text of yours on it ([comment at any stage](#comment-at-any-stage)).
 At any phase before the launch, **Tell the Pilot something** sends it a text,
-and **Add a note** adds a precision to the ticket. After each gesture the Pilot owes something on, forge types one
+and **Add a note** adds a precision to the ticket (a host that knows the comment offers it instead). After each gesture the Pilot owes something on, forge types one
 line in its session, the ticket's id and nothing you wrote; the Pilot reads
 what you wrote through its channel. You can also talk with it in its terminal,
 which a screen may show beside the ticket: that talk is not recorded, and what

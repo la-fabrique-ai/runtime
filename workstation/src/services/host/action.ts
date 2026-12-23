@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   "ticket.prepare": "Prepare the ticket (the Pilot interviews you)",
   "ticket.note": "Add a note",
   "ticket.tell": "Tell the Pilot something",
+  "ticket.comment": "Comment on the ticket",
   "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",

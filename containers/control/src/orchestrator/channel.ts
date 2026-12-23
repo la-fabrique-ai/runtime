@@ -159,6 +159,9 @@ const HUMAN_VERBS: VerbSet = {
   prepare: { need: ["id"], may: ["by"] },
   note: { need: ["id", "text", "gesture"], may: ["by"] },
   tell: { need: ["id", "text", "gesture"], may: ["by"] },
+  // T-145 : le commentaire de l'humain, à toute étape (il remplace `note` et `tell`, qui restent reçus pour un poste ancien).
+  // Un seul genre : `detail`, que le Pilote lit (`inbox`) ; ni le Pilote ni un exécuteur n'ont ce verbe.
+  "comment-ticket": { need: ["id", "text", "gesture"], may: ["by"] },
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
   approve: { need: ["id", "file", "revision"], may: ["by"] },
@@ -1073,6 +1076,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return prepareGesture(d, ticketId(req.id), label(req.by, "prepare"));
     case "note":
     case "tell":
+    case "comment-ticket":
       return textGesture(d, op, ticketId(req.id), req);
     case "spec-request":
       return specRequest(d, ticketId(req.id), label(req.by, "spec-request"));
@@ -2272,8 +2276,11 @@ async function prepareGesture(d: ChannelDeps, id: string, by: string | null): Pr
 }
 
 // `note` (une précision, aussi sur un ticket `todo`) et `tell` (un message au
-// Pilote) : un commentaire de l'humain, une fois par geste.
-async function textGesture(d: ChannelDeps, op: "note" | "tell", id: string, req: Obj): Promise<ChannelReply> {
+// Pilote) : un commentaire de l'humain, une fois par geste. `comment-ticket`
+// (T-145) les remplace : le même texte, à toute étape (un ticket terminé ou annulé
+// aussi), gardé comme une précision (`detail`). Il n'arrête rien, n'entre dans
+// aucune mission et n'est jamais lu comme un geste : c'est un texte, gardé tel quel.
+async function textGesture(d: ChannelDeps, op: "note" | "tell" | "comment-ticket", id: string, req: Obj): Promise<ChannelReply> {
   const { tickets } = d;
   const body = text(req.text, `${op}: text`);
   const gesture = gestureId(req.gesture, op);
@@ -2281,10 +2288,10 @@ async function textGesture(d: ChannelDeps, op: "note" | "tell", id: string, req:
   const { comments } = await tickets.listComments({ ticket: id });
   if (comments.some((c) => c.gesture === gesture)) return gestureReply(tickets, id, { already: true });
   const t = await tickets.getTicket({ id });
-  if (!(op === "note" && t.status === "todo" && await tickets.getPreparation({ ticket: id }) === null)) {
+  if (op !== "comment-ticket" && !(op === "note" && t.status === "todo" && await tickets.getPreparation({ ticket: id }) === null)) {
     await prepared(tickets, id, op, BEFORE_LAUNCH);
   }
-  const c = await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: op === "note" ? "detail" : "message", text: body, gesture, ...given(by) });
+  const c = await tickets.addComment({ ticket: id, author: HUMAN_AUTHOR, kind: op === "tell" ? "message" : "detail", text: body, gesture, ...given(by) });
   d.log(`${op} ${id}: comment ${c.id}`);
   return gestureReply(tickets, id, { already: false, comment: c.id });
 }
