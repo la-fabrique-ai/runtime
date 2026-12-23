@@ -678,13 +678,20 @@ sends it only to a host that has it, and an older host's `agents.read` simply la
 
 ### The sub-agents of each tool
 
-The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`)
+The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`,
+and the QA's `conformity-reader`, `security-reader` and `runner`)
 are written once, in `containers/common/agents/<name>.md`, and rendered for each tool, in
 the place and the form that tool reads, at each converge. Each source says whether a bound
 (shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
 hold is not installed for that tool, and the tool's instructions say it does not exist there
-and what the agent does instead. Today the four have a shell and no write, and their "no
-write" is wished, so all four are installed under every tool. A fifth, `pilot-reader`,
+and what the agent does instead. Today the first four have a shell and no write, and their "no
+write" is wished, so they are installed under every tool. The QA's three are wished too, so
+they are installed under every tool: `conformity-reader` and `security-reader` have no shell
+and no write (they read files; the QA gives them the diff as files outside the repository),
+and `runner` has a shell and no write. What each tool holds of them is the table below: under
+Claude Code and OpenCode the tool itself removes the write tools from all three and the shell
+from the two readers; under Codex neither bound is counted as held, the readers get
+`shell_tool = false` and their text says what they do not do. Only the QA starts them. Another, `pilot-reader`,
 is for the Pilot only (the control's `roles.json`, never the executors'): it has no shell and
 no write, both *required*, and takes the session's model. A tool that cannot hold both does not
 receive it: that is Codex today (see "What the Pilot does with them" below).
