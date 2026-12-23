@@ -415,29 +415,6 @@ test("a QA released by the human and taken again by another executor: the first 
   assert.deepEqual(await runsOf(tickets, "T-2"), [["T-2.2", "a", "qa", "released"], ["T-2.2", "b", "qa", null]]);
 });
 
-test("point 12 (#190): three restarts of the same sub-task, then none: the mission stays held, a problem agent-crashing; Retry what is stuck starts again", async () => {
-  const { tickets } = await setup();
-  const host = new FakeHost(["a", "b"]);
-  const cursor = memCursor();
-  const restarts = new Map<string, number>();
-  await turn({ tickets, host, cursor, restarts });
-  for (let i = 0; i < 3; i++) {
-    host.executors[1].session = "lost"; // b tient T-1.1
-    assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"], `restart ${i + 1}`);
-  }
-  host.executors[1].session = "lost";
-  host.calls = [];
-  const r = await turn({ tickets, host, cursor, restarts });
-  assert.deepEqual(r.recovered, []);
-  assert.deepEqual(host.calls.filter((c) => c.startsWith("assign") || c.startsWith("release")), []);
-  assert.equal(host.executors[1].mission?.subtask, "T-1.1");
-  const p = r.problems.find((x) => x.code === "agent-crashing");
-  assert.deepEqual([p?.ticket, p?.subtask], ["T-1", "T-1.1"], JSON.stringify(r.problems));
-  // ticket.retry T-1 : le compte repart de zéro, la reprise revient.
-  assert.ok(clearWaits(new Map(), new Map(), "T-1", restarts) >= 1);
-  assert.deepEqual((await turn({ tickets, host, cursor, restarts })).recovered, ["T-1.1"]);
-});
-
 test("point 13 (#190): a sub-task whose rank comes before the one below it in the stack is a ticket-invalid problem, and nothing is assigned", async () => {
   const dir = mkdtempSync(join(tmpdir(), "forge-tick-"));
   const tickets = openMarkdownBase(dir);
@@ -456,18 +433,16 @@ test("a resume the host keeps refusing stays a refusal: it opens no run, never c
   const { tickets } = await setup();
   const host = new FakeHost(["a", "b"]);
   const cursor = memCursor();
-  const restarts = new Map<string, number>();
-  await turn({ tickets, host, cursor, restarts });
+  await turn({ tickets, host, cursor });
   const before = (await runsOf(tickets, "T-1")).length;
   host.failAssign = (m) => (m.subtask === "T-1.1" ? new HostError("the clone diverged") : null);
   for (let i = 0; i < 5; i++) {
     host.executors[1].session = "lost";
-    const r = await turn({ tickets, host, cursor, restarts });
+    const r = await turn({ tickets, host, cursor });
     assert.deepEqual(r.problems.map((p) => p.code).filter((c) => c !== "notice"), ["mission-refused"], `turn ${i + 1}`);
   }
   assert.equal((await runsOf(tickets, "T-1")).length, before);
   assert.equal(await status(tickets, "T-1.1"), "in-dev");
-  assert.equal(restarts.get("T-1.1"), undefined);
 });
 
 test("squad paused in Le Studio: a new ticket waits, a started one goes on; resumed, the new one starts", async () => {

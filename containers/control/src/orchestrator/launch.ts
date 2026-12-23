@@ -24,6 +24,10 @@ import {
   noteLost,
 } from "./lost.ts";
 import {
+  LOSSES_ALLOWED,
+  priorLosses,
+} from "./loss-rule.ts";
+import {
   branchOf,
   missionBase,
   RuleError,
@@ -64,20 +68,14 @@ import {
   unansweredBy,
 } from "./tick.ts";
 
-// Un agent qui plante (#190, point 12) : une sous-tâche dont la session est
-// perdue est reprise au plus MAX_RESTARTS fois de suite ; à la suivante, elle
-// reste tenue sans reprise, et un problème `agent-crashing` le dit à chaque
-// tour. `restarts` compte, d'un tour à l'autre, les reprises de chaque
-// sous-tâche tant qu'un exécuteur la tient ; « Retry what is stuck » remet le compte à
-// zéro. En mémoire, comme `refusals` : un redémarrage l'oublie.
-export const MAX_RESTARTS = 3;
-
 // Une mission dont la session est perdue : relancée sur le même exécuteur en
 // reprise. L'hôte accepte l'assign de la sous-tâche que l'exécuteur tient : elle
 // n'est libérée d'abord que si la reprise change de forme (un rebase demandé
 // entre-temps, une autre base) ; refusée, la mission reste tenue et le tour
 // suivant la retrouve (#190, point 5). Si sa sous-tâche n'est plus à faire,
-// seulement libérée. Au-delà de MAX_RESTARTS reprises de suite, plus rien.
+// seulement libérée. Une mission déjà perdue une fois (le compte est celui du
+// ticket, loss-rule.ts) n'est plus reprise : libérée, sa panne notée, elle est
+// mise de côté par `holdLostTwice`.
 export async function recover(
   tickets: Connector,
   host: HostApi,
@@ -88,7 +86,6 @@ export async function recover(
   failed: Failed,
   report: TickReport,
   store: string | null,
-  restarts: Map<string, number>,
   afterError = false,
 ): Promise<boolean> {
   // Ticket illisible : déjà signalé, on ne touche à rien.
@@ -142,14 +139,23 @@ export async function recover(
     say(report, "ticket-invalid", `${held.ticket}: ${e.message}`);
     return false;
   }
-  const count = restarts.get(s.id) ?? 0;
-  // Une relance après une erreur a sa borne (ErrorRun), pas celle des sessions qui quittent.
-  if (!afterError && count >= MAX_RESTARTS) {
-    report.problems.push({
-      ticket: held.ticket, subtask: s.id, code: "agent-crashing", retryAt: null,
-      text: `${held.ticket}: ${s.id} on ${ex.name}: the agent's session ended ${count + 1} times in a row, forge no longer restarts it: read its screen with hc read ${ex.name}/agent, then open ${held.ticket} in forge and choose Retry what is stuck`,
-    });
-    return false;
+  // Une relance après une erreur passagère ne compte pas (ErrorRun la borne) ; une session qui quitte est une panne.
+  if (!afterError) {
+    const prior = await priorLosses(tickets, report, held.ticket, s.id);
+    if (prior === null) return false;
+    if (prior >= LOSSES_ALLOWED) {
+      // La deuxième panne : l'exécuteur est libéré, la panne est notée, rien n'est relancé.
+      try {
+        await releaseRun(tickets, host, report, ex.name, held.ticket);
+      } catch (e) {
+        if (!(e instanceof HostError)) throw e;
+        say(report, "host-error", `${held.ticket}: ${s.id} on ${ex.name}: lost a second time, not released: ${message(e)}`);
+        return false;
+      }
+      ex.mission = null;
+      await noteLost(tickets, report, held.ticket, s.id, "session-lost", ex.name);
+      return false;
+    }
   }
   const kind = held.kind === "rebase" || s.reason === "rebase" ? "rebase" : "dev";
   const same = held.kind === kind && held.repository === s.repository && held.base === base && held.branch === branch;
@@ -163,10 +169,7 @@ export async function recover(
   // qui ne démarre pas fait retirer la clé par l'hôte : l'exécuteur ne tient
   // plus rien, et le tour suivant remet la sous-tâche `ready`.
   if (await launch(tickets, host, ex.name, { ticket: entry.ticket, subtask: s, base, kind, branch }, afterError ? "error" : true, failed, report, store, same)) {
-    if (!afterError) {
-      restarts.set(s.id, count + 1);
-      await noteLost(tickets, report, held.ticket, s.id, "session-lost", ex.name);
-    }
+    if (!afterError) await noteLost(tickets, report, held.ticket, s.id, "session-lost", ex.name);
     ex.mission = { ...held, kind, base, branch };
     report.recovered.push(s.id);
     return true;

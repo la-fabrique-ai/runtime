@@ -63,6 +63,9 @@ import {
   watchUnreturned,
 } from "./sessions.ts";
 import {
+  holdLostTwice,
+} from "./loss-rule.ts";
+import {
   alignShipped,
   closeMergedTickets,
   replaceFrom,
@@ -74,9 +77,6 @@ export {
 export type {
   DueExam,
 } from "./exams.ts";
-export {
-  MAX_RESTARTS,
-} from "./launch.ts";
 export {
   convertAllPending,
   convertPendingProposals,
@@ -399,10 +399,10 @@ export async function stopRun(tickets: Connector, host: HostApi, report: TickRep
 }
 
 // « Retry what is stuck » (ticket.retry, dans la boucle de forge) : oublie les attentes du ticket (ses sous-tâches et sa
-// QA) et ses reprises comptées ; le tour suivant les retente. Rend le nombre
+// QA) ; le tour suivant les retente. Le compte des pannes, gardé sur le ticket, se remet à zéro à part (`resetLost`). Rend le nombre
 // d'attentes oubliées.
 export function clearWaits(
-  refusals: Map<string, number>, why: Map<string, Problem>, ticket: string, restarts: Map<string, number> = new Map(),
+  refusals: Map<string, number>, why: Map<string, Problem>, ticket: string,
   unreturned: Map<string, Unreturned> = new Map(), errors: Map<string, ErrorRun> = new Map(),
 ): number {
   let n = 0;
@@ -415,12 +415,6 @@ export function clearWaits(
   for (const key of [...unreturned.keys()]) {
     if (key === `${ticket} qa` || key.startsWith(`${ticket}.`)) {
       unreturned.delete(key);
-      n += 1;
-    }
-  }
-  for (const key of [...restarts.keys()]) {
-    if (key.startsWith(`${ticket}.`)) {
-      restarts.delete(key);
       n += 1;
     }
   }
@@ -446,7 +440,7 @@ type TickDeps = {
   // Le carnet (T-113) : où l'acceptation d'un rapport de QA écrit ses observations ; absent, aucune n'est gardée.
   notebook?: Notebook;
   refusals?: Map<string, number>; silent?: Map<string, number>; now?: () => number;
-  restarts?: Map<string, number>; working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>; idle?: Map<string, IdleRun>;
+  working?: Map<string, number>; unreturned?: Map<string, Unreturned>; errors?: Map<string, ErrorRun>; idle?: Map<string, IdleRun>;
   // Les préparations de clone échouées de chaque exécuteur (PrepareFault).
   prep?: Map<string, PrepareFault>;
   // Le problème de chaque attente de `refusals`, redit à chaque tour tant qu'elle dure.
@@ -676,7 +670,6 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const refusals = d.refusals ?? new Map<string, number>();
   const why = d.why ?? new Map<string, Problem>();
   const silent = d.silent ?? new Map<string, number>();
-  const restarts = d.restarts ?? new Map<string, number>();
   const working = d.working ?? new Map<string, number>();
   const unreturned = d.unreturned ?? new Map<string, Unreturned>();
   const errors = d.errors ?? new Map<string, ErrorRun>();
@@ -875,17 +868,15 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       ex.mission = null;
       continue;
     }
-    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null, restarts);
+    await recover(tickets, host, ex, ex.mission, picture, unreadable, failed, report, d.briefs ?? null);
   }
-  // Une sous-tâche que plus personne ne tient (un done, un ask, une libération)
-  // n'a plus de reprises comptées : « de suite » s'arrête avec sa mission.
-  const holding = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
-  for (const id of [...restarts.keys()]) if (!holding.has(id)) restarts.delete(id);
   for (const key of [...errors.keys()]) if (!executors.some((e) => e.mission && (e.mission.kind === "qa" ? `${e.mission.ticket} qa` : e.mission.subtask) === key)) errors.delete(key);
   await retryErrored(tickets, host, executors, picture, waiting, unreadable, failed, report, d.briefs ?? null, errors, now());
   watchSessions(executors, silent, working, now(), report);
   await watchIdle(host, executors, waiting, idle, now(), report);
-  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, refusals, why, errors, idle, now(), report);
+  await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, errors, idle, now(), report);
+  // Une mission perdue deux fois (le compte est celui du ticket) est mise de côté avant la distribution : « à vous ».
+  await holdLostTwice(tickets, picture, refusals, why, report);
   // Un exécuteur qui tient une mission d'un ticket annulé est libéré. La
   // photographie ne liste que les tickets `dev` et `qa` : le statut d'un ticket
   // tenu qui n'y est pas se demande.

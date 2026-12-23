@@ -23,6 +23,11 @@ import {
   noteLost,
 } from "./lost.ts";
 import {
+  LOSSES_ALLOWED,
+  priorLosses,
+} from "./loss-rule.ts";
+import type { LostKind } from "../../../../shared/src/ticket/lost.ts";
+import {
   codeOf,
   Failed,
   local,
@@ -52,15 +57,17 @@ export const STALLED_SESSION_MS = 90 * 60_000;
 // Un tour fini sans rendre la mission (T-48) : la session est `done` (ou `idle`), la mission
 // encore tenue, aucune demande n'attend l'humain. Après UNRETURNED_GRACE_MS, forge tape une ligne
 // qu'il écrit (une fois par mission) ; si la session a de nouveau fini et que UNRETURNED_AFTER_MS
-// ont passé sans évènement, la mission est libérée et sa sous-tâche redonnée, une fois. À la
-// seconde fois, elle est libérée et mise de côté avec un problème `agent-silent`, que seul
-// « Retry what is stuck » lève : jamais de relance sans fin, jamais une mission tenue sans fin.
+// ont passé sans évènement, la mission est libérée, sa panne notée sur le ticket et sa sous-tâche
+// redonnée, une fois. À la seconde panne (le compte est celui du ticket, loss-rule.ts), elle est
+// libérée et mise de côté (`mission-lost-twice`, par `holdLostTwice`), que seul « Retry what is
+// stuck » lève : jamais de relance sans fin, jamais une mission tenue sans fin.
 export const UNRETURNED_GRACE_MS = 2 * 60_000;
 export const UNRETURNED_AFTER_MS = 10 * 60_000;
 // Par sous-tâche : depuis quand la session est finie (null : elle ne l'est pas), si la ligne a été
-// tapée à la mission en cours (l'instant), et combien de fois la mission a été retirée à un
-// exécuteur silencieux. En mémoire, comme `restarts` : un redémarrage l'oublie.
-export type Unreturned = { since: number | null; nudgedAt: number | null; handovers: number; failures: number };
+// tapée à la mission en cours (l'instant), et les retraits ratés de suite ; `lastOn` et `lastKind` : l'exécuteur et
+// le genre du dernier retrait raté, si l'hôte l'a appliqué trop tard. En mémoire : un redémarrage l'oublie ;
+// le compte des pannes, lui, est celui du ticket.
+export type Unreturned = { since: number | null; nudgedAt: number | null; failures: number; lastOn: string | null; lastKind: LostKind };
 // Les retraits d'une mission silencieuse qui échouent de suite (refusés par l'hôte, ou sans réponse dans
 // son délai) avant que forge cesse de les retenter et le dise (T-55) : `release publish` copie les commits.
 export const MAX_RELEASE_FAILURES = 3;
@@ -70,9 +77,10 @@ export const MAX_RELEASE_FAILURES = 3;
 // développement ou de replacement est relancée sur le même exécuteur, par la reprise de `recover`, avec
 // une ligne qui dit la reprise après une erreur : au plus MAX_ERROR_RETRIES fois, la n-ième après
 // ERROR_RETRY_DELAYS_MS[n-1] d'erreur (espacées et croissantes : jamais une relance qui aggrave une
-// surcharge). Une erreur de plus, ou une QA (aucun travail à reprendre) après le premier délai, libère
-// la mission par le chemin de `agent-silent`. Jamais pour un exécuteur en pause (sa session est `paused`).
-// En mémoire, comme `restarts` : un redémarrage de l'orchestrateur l'oublie ; le compte vit tant que
+// surcharge) ; ces relances ne comptent pas comme des pannes. Une erreur de plus, ou une QA (aucun travail
+// à reprendre : `launch` ne lance que du développement et du replacement, la QA repart entière par l'étape
+// de son ticket) après le premier délai, libère la mission : c'est une panne (genre `error`). Jamais pour un exécuteur en pause (sa session est `paused`).
+// En mémoire : un redémarrage de l'orchestrateur l'oublie ; le compte vit tant que
 // l'exécuteur tient la mission.
 export const ERROR_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 10 * 60_000];
 export const MAX_ERROR_RETRIES = ERROR_RETRY_DELAYS_MS.length;
@@ -225,7 +233,7 @@ export async function retryErrored(
         `${run.retries} of ${MAX_ERROR_RETRIES} relaunches made, the next after ${wait / 60_000} minutes of error`));
       continue;
     }
-    if (await recover(tickets, host, ex, m, picture, unreadable, failed, report, store, new Map(), true)) {
+    if (await recover(tickets, host, ex, m, picture, unreadable, failed, report, store, true)) {
       run.retries += 1;
       run.since = null;
     }
@@ -236,11 +244,11 @@ const errorProblem = (ticket: string, subtask: string | null, text: string): Pro
 
 // Les missions dont le tour est fini sans qu'elles soient rendues (T-48), de développement, de
 // replacement ou de QA (T-55). Voir UNRETURNED_GRACE_MS. Une session qui a quitté (`exited`,
-// `lost`) n'est pas ici : `recover` la reprend, au plus MAX_RESTARTS fois, puis `agent-crashing`
-// la dit. Le compte d'une QA est celui de son ticket (`<ticket> qa`, la clé de `refusals`).
+// `lost`) n'est pas ici : `recover` la reprend une fois, la panne suivante est celle de `mission-lost-twice`.
+// Le compte d'une QA est celui de son ticket (`<ticket> qa`).
 export async function watchUnreturned(
   tickets: Connector, host: HostApi, executors: ExecutorStatus[], picture: Picture[], waiting: Set<string>,
-  unreturned: Map<string, Unreturned>, refusals: Map<string, number>, why: Map<string, Problem>, errors: Map<string, ErrorRun>, idle: Map<string, IdleRun>, t: number, report: TickReport,
+  unreturned: Map<string, Unreturned>, errors: Map<string, ErrorRun>, idle: Map<string, IdleRun>, t: number, report: TickReport,
 ): Promise<void> {
   const holding = new Set<string>();
   for (const ex of executors) {
@@ -258,7 +266,7 @@ export async function watchUnreturned(
     const key = qa ? `${m.ticket} qa` : m.subtask;
     const label = qa ? `the QA of ${m.ticket}` : m.subtask;
     holding.add(key);
-    const u = unreturned.get(key) ?? { since: null, nudgedAt: null, handovers: 0, failures: 0 };
+    const u = unreturned.get(key) ?? { since: null, nudgedAt: null, failures: 0, lastOn: null, lastKind: "unreturned" };
     unreturned.set(key, u);
     // Une session en erreur (T-78) : relancée par `retryErrored` ; ici seulement quand les relances sont
     // faites (ou, pour une QA, après le premier délai), par le même retrait que le tour fini sans rendre.
@@ -306,7 +314,10 @@ export async function watchUnreturned(
     }
     // Sans suite : la mission est retirée à cet exécuteur ; la sous-tâche est redonnée une fois.
     const since = new Date(sinceMs).toISOString();
-    const first = u.handovers === 0;
+    // La première panne de la mission : relancée seule ; la deuxième : mise de côté (holdLostTwice, plus bas dans le tour).
+    const prior = await priorLosses(tickets, report, m.ticket, qa ? "qa" : m.subtask);
+    if (prior === null) continue;
+    const first = prior < LOSSES_ALLOWED;
     const facts = stall
       ? `the agent's session on ${ex.name} consumed nothing since ${since} and the line forge typed to it got no answer`
       : errored
@@ -320,6 +331,8 @@ export async function watchUnreturned(
       if (!(e instanceof HostError)) throw e;
       // Un essai refusé ou resté sans réponse (l'hôte a pu l'appliquer) : compté, jamais sans fin.
       u.failures += 1;
+      u.lastOn = ex.name;
+      u.lastKind = stall ? "idle" : errored ? "error" : "unreturned";
       say(report, codeOf(e), `${where}: ${message(e)}`);
       report.problems.push(silentWaiting(m.ticket, qa ? null : m.subtask, where, ex.name));
       continue;
@@ -338,18 +351,14 @@ export async function watchUnreturned(
     await noteLost(tickets, report, m.ticket, qa ? "qa" : m.subtask, stall ? "idle" : errored ? "error" : "unreturned", ex.name);
     errors.delete(key);
     idle.delete(key);
-    u.handovers += 1;
     u.failures = 0;
     u.since = null;
     u.nudgedAt = null;
     holding.delete(key);
-    const p = stall
-      ? idleReleased(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since)
-      : setAside(first, m.ticket, qa ? null : m.subtask, label, ex.name, facts, since);
-    report.problems.push(p);
-    if (!first) {
-      refusals.set(key, Number.POSITIVE_INFINITY);
-      why.set(key, p);
+    if (first) {
+      report.problems.push(stall
+        ? idleReleased(m.ticket, qa ? null : m.subtask, label, ex.name, facts)
+        : setAside(m.ticket, qa ? null : m.subtask, label, ex.name, facts));
     }
   }
   // Un compte ne vit que tant que la sous-tâche (ou la QA) est à faire : fini ou libre sans avoir été retiré, il s'oublie.
@@ -369,24 +378,12 @@ export async function watchUnreturned(
       continue;
     }
     if (holding.has(id)) continue;
-    // Plus tenue après un retrait qui a échoué : l'hôte l'avait appliqué (un délai dépassé), le retrait compte.
-    if (u.failures > 0 && !running.has(id)) u.failures = 0;
-    if (u.failures > 0) {
-      u.handovers += 1;
-      u.failures = 0;
-      if (u.handovers > 1) {
-        const ticket = id.split(/[. ]/)[0];
-        const p = setAside(false, ticket, id.endsWith(" qa") ? null : id, id.endsWith(" qa") ? `the QA of ${ticket}` : id, "its executor", "the release answered too late or not at all, and the mission is gone", "a while ago");
-        report.problems.push(p);
-        refusals.set(id, Number.POSITIVE_INFINITY);
-        why.set(id, p);
-      }
-    } else if (u.handovers === 0) {
-      unreturned.delete(id);
-      continue;
+    // Plus tenue après un retrait qui a échoué : l'hôte l'avait appliqué (un délai dépassé), c'est une panne de la mission.
+    if (u.failures > 0 && running.has(id) && u.lastOn !== null) {
+      const ticket = id.split(/[. ]/)[0]!;
+      await noteLost(tickets, report, ticket, id.endsWith(" qa") ? "qa" : id, u.lastKind, u.lastOn);
     }
-    u.since = null;
-    u.nudgedAt = null;
+    unreturned.delete(id);
   }
 }
 
@@ -395,18 +392,14 @@ const silentWaiting = (ticket: string, subtask: string | null, where: string, ex
   text: `${where}: its turn ended without handing in the mission and forge's reminder got no answer yet; if nothing changes it is released (read the screen with hc read ${executor}/agent)`,
 });
 
-// La libération d'une session qui ne consommait rien (T-109) : la première fois la sous-tâche est redonnée,
-// la seconde elle est mise de côté (`agent-silent`, que « Retry what is stuck » lève).
-const idleReleased = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({
-  ticket, subtask, code: first ? "session-idle" : "agent-silent", retryAt: null,
-  text: first
-    ? `${ticket}: ${label} on ${executor}: ${facts}; the session was released and the mission is given again once`
-    : `${ticket}: ${label}: a second session consumed nothing and was released (last on ${executor}, since ${since}); forge no longer gives it out: read the screen with hc read ${executor}/agent, then open ${ticket} in forge and choose Retry what is stuck`,
+// La première libération d'une session qui ne consommait rien (T-109) : la sous-tâche est redonnée ; la seconde est
+// celle de `mission-lost-twice`.
+const idleReleased = (ticket: string, subtask: string | null, label: string, executor: string, facts: string): Problem => ({
+  ticket, subtask, code: "session-idle", retryAt: null,
+  text: `${ticket}: ${label} on ${executor}: ${facts}; the session was released and the mission is given again once`,
 });
 
-const setAside = (first: boolean, ticket: string, subtask: string | null, label: string, executor: string, facts: string, since: string): Problem => ({
+const setAside = (ticket: string, subtask: string | null, label: string, executor: string, facts: string): Problem => ({
   ticket, subtask, code: "agent-silent", retryAt: null,
-  text: first
-    ? `${ticket}: ${label} on ${executor}: ${facts}; the mission was released and it is given again once`
-    : `${ticket}: ${label}: a second mission ended without being handed in (last on ${executor}, since ${since}); forge no longer gives it out: read the screen with hc read ${executor}/agent, then open ${ticket} in forge and choose Retry what is stuck`,
+  text: `${ticket}: ${label} on ${executor}: ${facts}; the mission was released and it is given again once`,
 });

@@ -428,13 +428,17 @@ without an agent follows the same rule: a branch whose commits are all in its
 base is closed as without object, with no mission, unless it has a pull
 request, which then waits for `forge sync` to note the merge.
 
+### A lost mission
+
+One rule for every way a mission is lost: its session quit, its turn ended without handing in, its session consumed nothing, or an error that the relaunches did not clear stopped it (a QA included; a session that stays `working` for over 90 minutes is only reported for now). forge gives it again alone, once, from its last commit on the executor it finds free (a lost QA starts again whole). The second time the executor is released, nothing is given out, and the ticket is **yours**: the problem `mission-lost-twice` says what happened both times (kind, executor, time). The count is kept in the ticket (`[forge lost]` notes), so a restart of the orchestrator does not reset it; **Retry what is stuck** does. A refusal of the host is not a lost mission. Where a rule of failure is kept: `containers/control/src/orchestrator/loss-rule.ts` (`countsAsLoss` is the one place to say that an error does not count).
+
 ### A session stopped on an error
 
-A session that hc reports in `error` while it holds a development or rebase mission is relaunched by forge on the same executor and the same mission, with a line saying it resumes after an error: after 2, then 5, then 10 minutes of error, three times at most. The ticket shows `agent-silent` meanwhile (since when, relaunches made). An error after the third relaunch releases the mission like a turn ended without a hand-in (below). A QA is released after 2 minutes of error and started again by the ticket. A paused executor is never relaunched. No connector or protocol change.
+A session that hc reports in `error` while it holds a development or rebase mission is relaunched by forge on the same executor and the same mission, with a line saying it resumes after an error: after 2, then 5, then 10 minutes of error, three times at most. The ticket shows `agent-silent` meanwhile (since when, relaunches made). The relaunches are not counted as losses; an error after the third one is a lost mission (below). A QA is released after 2 minutes of error and started again by the ticket. A paused executor is never relaunched. No connector or protocol change.
 
 ### A session busy without producing anything
 
-A session that stays `working` while its token consumption does not move for 30 minutes (forge reads it at most every 5 minutes; a foreground command is capped at 10 minutes, so a legitimate one does not reach it) gets one fixed line from forge: look at your background commands, stop those that wait (one that reads input nobody gives it, such as `cat > file` without a heredoc), then finish the mission. The agent keeps its context. If the consumption has not moved 15 minutes after the line, forge releases the executor as for a session in error: the committed work is published and the sub-task is given again once, with the line that the mission resumes; the ticket shows `session-idle`. A second time, the sub-task is set aside (`agent-silent`) until **Retry what is stuck**. A consumption that moves at any point closes the episode with no release. A paused executor is never touched, and the "working for over 90 minutes" line (`session-stalled`) is unchanged.
+A session that stays `working` while its token consumption does not move for 30 minutes (forge reads it at most every 5 minutes; a foreground command is capped at 10 minutes, so a legitimate one does not reach it) gets one fixed line from forge: look at your background commands, stop those that wait (one that reads input nobody gives it, such as `cat > file` without a heredoc), then finish the mission. The agent keeps its context. If the consumption has not moved 15 minutes after the line, forge releases the executor as for a session in error: the committed work is published and the sub-task is given again once, with the line that the mission resumes; the ticket shows `session-idle`. A second time, the sub-task is set aside (`mission-lost-twice`) until **Retry what is stuck**. A consumption that moves at any point closes the episode with no release. A paused executor is never touched, and the "working for over 90 minutes" line (`session-stalled`) is unchanged.
 
 ### A turn ended without handing in
 
@@ -444,8 +448,8 @@ with no question or hand-in sent, gets one reminder line written by forge (after
 sub-task given again, once. A release that fails (the copy of the commits is
 refused, or the host does not answer within its delay) is counted: after three in
 a row forge keeps the mission, stops trying and says so. A second time, the executor is released, the sub-task
-is set aside and the ticket shows the problem `agent-silent` (which executor,
-which mission, since when) in `forge tickets`, `forge team status` and the console,
+is set aside and the ticket shows the problem `mission-lost-twice` (the kind, the executor
+and the time of both losses) in `forge tickets`, `forge team status` and the console,
 until you read its screen and **Retry what is stuck**. Nothing is reminded more than
 once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-problem)).
 
