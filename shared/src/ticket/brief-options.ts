@@ -70,7 +70,7 @@ export function entryHash(store: string, set: string, name: string): string | nu
       return true;
     };
     if (!walk(name) || lines.length === 0) return null;
-    return createHash("sha256").update(lines.join("")).digest("hex");
+    return createHash("sha256").update(`dir\0${lines.join("")}`).digest("hex");
   } catch {
     return null;
   }
