@@ -3,6 +3,7 @@
 // texte d'agent : cité ligne à ligne (`> `), jamais mêlé aux consignes, et borné ; ce n'est pas une preuve. Le titre de
 // chaque section vient de l'id de la sous-tâche (un id du ticket), jamais du texte cité.
 import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";
+import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
 import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import { ATTENTION, CHOICES, DONE, isNothing, NOT_DONE, reportsOf, sectionsOf, VERIFIED, type Section } from "../../../../shared/src/ticket/review.ts";
 
@@ -66,9 +67,11 @@ export function reportsFile(ticket: string, comments: Comment[], subtasks: Subta
 }
 
 // Les sous-tâches dont un développement ou un correctif reçoit le compte rendu : celles du ticket que l'on a finies, sauf la
-// sienne ; pour un correctif, celle qu'il corrige en dernier (la plus proche). Un replacement reçoit celle qu'il rejoue.
-export function earlierIds(subtasks: Subtask[], s: Subtask, kind: "dev" | "rebase"): string[] {
+// sienne, et celles finies sans commit (T-144 : `cancelled`, mais marquées `[forge no-commit]`, dont le compte rendu porte ce que
+// la recherche a trouvé) ; pour un correctif, celle qu'il corrige en dernier (la plus proche). Un replacement reçoit celle qu'il rejoue.
+export function earlierIds(subtasks: Subtask[], s: Subtask, kind: "dev" | "rebase", comments: Comment[] = []): string[] {
   if (kind === "rebase") return [s.id];
-  const done = subtasks.filter((x) => x.status === "done" && x.id !== s.id).map((x) => x.id);
+  const noCommit = new Set(noCommitsOf(comments).map((n) => n.subtask));
+  const done = subtasks.filter((x) => (x.status === "done" || (x.status === "cancelled" && noCommit.has(x.id))) && x.id !== s.id).map((x) => x.id);
   return s.kind === "fix" && s.fixes !== null && done.includes(s.fixes) ? [...done.filter((x) => x !== s.fixes), s.fixes] : done;
 }
