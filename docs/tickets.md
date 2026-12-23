@@ -469,7 +469,15 @@ stopped by a changed brief.
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as
 a comment whose first line, `[forge report] <sub-task>`, names its sub-task:
-its terminal does not.
+its terminal does not. The report is required (see `forge-team done` in
+[executors.md](executors.md)), and the next missions of the ticket read it: a
+development, a fix and a rebase get the earlier reports of the ticket, and the
+QA those of the stack, in `/etc/forge/mission/reports.md` ([the reports of the
+earlier missions](executors.md#the-reports-of-the-earlier-missions-t-141)),
+quoted as data, cut at a fixed bound. Five titles are read: `Needs your
+attention`, `What was done`, `What was verified`, `Choices made`, `Not done`;
+a section with nothing to say holds `Nothing.` and is not taken, here or in the
+review report.
 
 ## QA
 
@@ -1036,7 +1044,7 @@ When forge stops a mission (see "Stopping a mission" in [executors.md](executors
 
 When forge stops a mission, the agent may give an **interim report** (`forge-team interim --report-file`) within the 60 seconds; if it gives none, the host writes a minimal fixed one (the mission was interrupted, the work-in-progress commit if there was one, no report from the agent). Either way it becomes a comment on the sub-task whose first line is `[forge interim] <sub-task>`, with the agent's text quoted as data. It is kept like a mission report (bounded, never read as a gesture), but it is not the final report: it does not enter the review report, and a final report written after it replaces it for the next mission. The run ends `released`; no new outcome exists.
 
-What becomes of the sub-task is decided by whoever stops the mission, not by the operation: a cancelled sub-task stays cancelled (the cancellation is recorded at once), and a sub-task still `in-dev` becomes `ready` again. Its next mission starts from its branch (work-in-progress commit included) and receives the interim report in an "Earlier mission, stopped by forge" section of its instruction, cut at 8 KiB. A QA or recheck mission that is stopped has nothing to resume: it starts over whole.
+What becomes of the sub-task is decided by whoever stops the mission, not by the operation: a cancelled sub-task stays cancelled (the cancellation is recorded at once), and a sub-task still `in-dev` becomes `ready` again. Its next mission starts from its branch (work-in-progress commit included) and receives the interim report in an "Earlier mission, stopped by forge" section of its instruction, cut at 8 KiB. When the stop lost work (`lost`), that section says so in a fixed sentence with the closed code of the cause, never a text from the instance, even when the agent gave an interim report. A QA or recheck mission that is stopped has nothing to resume: it starts over whole.
 
 ### What a cancelled ticket keeps
 
