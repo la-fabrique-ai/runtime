@@ -90,6 +90,8 @@ export const VERBS = {
   "ticket.prepare": write(90_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.note": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
   "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  // Le commentaire de l'humain à toute étape (T-145, capacité `ticket.comment`) : il remplace note et tell, qui restent reçus.
+  "ticket.comment": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),

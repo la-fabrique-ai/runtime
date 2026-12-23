@@ -84,6 +84,7 @@ export function actionsOf(t: Reading): Action[] {
   // 6c. Un ticket relu se replace à la demande de l'humain (T-56) : replacement, puis QA.
   if (t.ticket.status === "human-review" || t.ticket.status === "pr-review") out.push({ verb: "ticket.replace", params: {} });
   // 7. Tout ticket ni fini ni annulé.
-  if (t.ticket.status !== "done" && t.ticket.status !== "cancelled") out.push({ verb: "ticket.cancel", params: {} });
+  // Le commentaire vaut à toute étape (T-145) : il remplace note et tell, que l'hôte offre encore à un poste ancien.
+  if (t.ticket.status !== "done" && t.ticket.status !== "cancelled") out.push({ verb: "ticket.comment", params: {} }, { verb: "ticket.cancel", params: {} });
   return out;
 }

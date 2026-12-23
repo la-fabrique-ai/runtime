@@ -20,7 +20,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
   "request-change": "ticket.request-change", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
-  retry: "ticket.retry", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
+  retry: "ticket.retry", "comment-ticket": "ticket.comment", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
 const QUESTIONS = [{ text: "How many rows?", context: "None in the brief.", recommended: "20" }];
@@ -74,6 +74,7 @@ test("every gesture's real answer from the channel, through the host's code, pas
   await play("spec-request", { id: "T-1" });
   await play("note", { id: "T-1", text: "A note.", gesture: "g-note" });
   await play("tell", { id: "T-1", text: "Hello.", gesture: "g-tell" });
+  await play("comment-ticket", { id: "T-1", text: "A comment.", gesture: "g-comment" });
   await pilot({ op: "propose-spec", id: "T-1", text: "# Spec\n\nv1\n", note: "n" });
   await play("request-change", { id: "T-1", file: "spec", revision: 1, text: "Say 25.", gesture: "g-change" });
   await pilot({ op: "propose-spec", id: "T-1", text: "# Spec\n\nv2\n", note: "n" });

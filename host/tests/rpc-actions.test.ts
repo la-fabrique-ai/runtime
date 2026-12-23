@@ -43,10 +43,10 @@ test("a split in review can be approved or sent back, and the spec still changed
   ]);
 });
 test("a todo ticket not prepared can be prepared or given a note", () => {
-  assert.deepEqual(verbs(reading({ status: "todo" })), ["ticket.prepare", "ticket.note", "ticket.cancel"]);
+  assert.deepEqual(verbs(reading({ status: "todo" })), ["ticket.prepare", "ticket.note", "ticket.comment", "ticket.cancel"]);
 });
 test("a ticket in preparation takes a message and a note, once each", () => {
-  assert.deepEqual(verbs(reading({ status: "spec", preparation: prep("spec-writing") })), ["ticket.tell", "ticket.note", "ticket.cancel"]);
+  assert.deepEqual(verbs(reading({ status: "spec", preparation: prep("spec-writing") })), ["ticket.tell", "ticket.note", "ticket.comment", "ticket.cancel"]);
 });
 test("a ticket with a problem can be retried", () => {
   assert.ok(verbs(reading({ status: "dev", problems: [{ code: "mission-refused", text: "x", retryAt: null }] })).includes("ticket.retry"));
