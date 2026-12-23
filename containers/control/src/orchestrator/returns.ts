@@ -80,6 +80,11 @@ import {
   type Outcome,
 } from "../../../../shared/src/ticket/verdicts.ts";
 import {
+  noCommitReasonOf,
+  noCommitsOf,
+  noCommitText,
+} from "../../../../shared/src/ticket/no-commit.ts";
+import {
   assembleReview,
   interimText,
   missingTexts,
@@ -177,7 +182,13 @@ export async function convertAllPending(tickets: Connector, notebook: Notebook):
 
 // Un `done` : la sous-tâche `in-dev` passe `done` avec sa branche, l'exécuteur
 // qui la tient encore est libéré, le ticket passe `qa` si tout est fini.
-export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
+export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport, refusals?: Map<string, number>, why?: Map<string, Problem>): Promise<void> {
+  // T-144 : une mission finie sans commit n'a pas de branche : elle suit le chemin d'une sous-tâche sans objet, marquée à part.
+  if (ev.noCommit === true && ev.mission === "dev") {
+    const reason = noCommitReasonOf(ev.report) ?? "The agent gave no reason.";
+    return onNoObject(tickets, host, { id: ev.id, kind: "no-object", executor: ev.executor, ticket: ev.ticket, subtask: ev.subtask, text: reason, mission: ev.mission },
+      report, refusals ?? new Map(), why ?? new Map(), { report: ev.report });
+  }
   // Le ticket annulé (ticket.cancel) : l'évènement est consommé, sans effet.
   if ((await tickets.getTicket({ id: ev.ticket })).status === "cancelled") return;
   const subtasks = await tickets.listSubtasks({ ticket: ev.ticket });
@@ -242,13 +253,16 @@ export async function onStopped(tickets: Connector, ev: StoppedEvent, report: Ti
 // rejoue : la raison écrite dans le ticket (`[forge no-object] <sous-tâche>`, que la QA et le compte rendu
 // de relecture lisent), le passage fermé, la sous-tâche `cancelled` (elle sort de sa pile : sans commit à
 // livrer, il n'y a pas de PR), l'exécuteur libéré. Le ticket continue : fini, il passe `qa`.
+// T-144 : `noCommit` finit de même une sous-tâche rendue par `done --no-commit` (une recherche) : même sortie de la pile,
+// une autre marque (`[forge no-commit]`), pour que la QA et l'humain lisent « finie sans commit » et non « sans objet ».
 export async function closeWithoutObject(
   tickets: Connector, host: HostApi, report: TickReport, ticket: string, s: Subtask, reason: string, author: string, executor: string | null,
+  noCommit = false,
 ): Promise<void> {
   const { comments } = await tickets.listComments({ ticket });
-  const last = noObjectsOf(comments).find((n) => n.subtask === s.id);
+  const last = (noCommit ? noCommitsOf : noObjectsOf)(comments).find((n) => n.subtask === s.id);
   if (last === undefined || last.reason !== reason.trim()) {
-    await tickets.addComment({ ticket, author, kind: "note", subtask: s.id, text: noObjectText(s.id, reason.trim()) });
+    await tickets.addComment({ ticket, author, kind: "note", subtask: s.id, text: (noCommit ? noCommitText : noObjectText)(s.id, reason.trim()) });
   }
   // Les questions d'un développeur sur elle (sans contexte ; ni un changement de brief ni `[forge wait]`, que
   // l'orchestrateur a ouverts et que seul l'humain tranche) sont répondues : sinon le ticket, compté en attente de
@@ -286,6 +300,8 @@ const askedNoObject = (r: Request, s: Subtask): boolean => r.subtask === s.id &&
 // sous-tâche `in-dev` ; un évènement qui ne correspond à rien est signalé et consommé.
 export async function onNoObject(
   tickets: Connector, host: HostApi, ev: NoObjectEvent, report: TickReport, refusals: Map<string, number>, why: Map<string, Problem>,
+  // T-144 : le `done --no-commit` d'un développement passe ici avec son compte rendu ; seul le passage fermé change de marque.
+  noCommit: { report: string | null } | null = null,
 ): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   // Consommé, mais dit (T-109) : un `ok` donné à l'agent ne se perd plus sans trace ; l'exécuteur d'un ticket annulé est libéré par la règle des sous-tâches annulées.
@@ -332,12 +348,24 @@ export async function onNoObject(
     if (s.status !== "ready") await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
     return;
   }
-  await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null);
+  if (noCommit?.report != null) {
+    // Le compte rendu entier reste dans le ticket, comme celui d'un `done`.
+    const { comments } = await tickets.listComments({ ticket: ev.ticket });
+    const text = reportText(s.id, noCommit.report);
+    if (!comments.some((c) => c.author === ev.executor && c.kind === "note" && c.text === text)) {
+      await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text });
+    }
+  }
+  await closeWithoutObject(tickets, host, report, ev.ticket, s, ev.text, ev.executor, holds ? ev.executor : null, noCommit !== null);
   if (finished(subtasks)) {
     const waits = askedByLive(subtasks, await tickets.listRequests({ ticket: ev.ticket, open: true })).some(fromDeveloper);
     if (ticket.status === "dev" && !waits) await tickets.setTicketStatus({ id: ev.ticket, status: "qa" });
   }
 }
+
+// T-144 : une sous-tâche finie sans commit ne disparaît jamais en silence du compte rendu de relecture : son id, sa raison.
+const noCommitNotes = (comments: Comment[]): string[] =>
+  noCommitsOf(comments).map((n) => `${n.subtask}: finished without a commit, nothing to ship for it. The agent's reason: ${n.reason.replace(/\s+/g, " ").slice(0, 600)}`);
 
 // Le `done` d'une QA, dans cet ordre, chaque étape sans effet si on la rejoue :
 // le compte rendu libre gardé en commentaire `qa-report` ; `ko` : un correctif
@@ -498,7 +526,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

@@ -257,15 +257,15 @@ function parseEvent(e: unknown): HostEvent {
     };
   }
   if (
-    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation"]) &&
-    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string)
+    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit"]) &&
+    isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string) && (e.noCommit === undefined || e.noCommit === true)
   ) {
     const mission = e.mission as MissionKind;
     // Le compte rendu structuré n'existe que pour une QA, et la QA l'a toujours.
     const qa = mission === "qa" ? parseQa(e.qa) : e.qa === null ? null : bad();
     // Le résultat d'une consolidation (T-128) : gardé tel que l'hôte l'a vérifié ; l'orchestrateur le relit et le borne avant d'écrire.
     if (mission !== "consolidate" && e.consolidation !== undefined && e.consolidation !== null) bad();
-    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}) };
+    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}) };
   }
   throw new Error("évènement invalide");
 }

@@ -53,6 +53,7 @@ import { queueNotice } from "../services/sessions/pilot-queue.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
+import { NO_COMMIT_TITLE, noCommitReasonOf } from "../../../shared/src/ticket/no-commit.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
@@ -142,7 +143,7 @@ export type MissionRequest =
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
-  | { op: "done"; report: string | null; qa: unknown; notebook?: unknown }
+  | { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean }
   // `type` (T-133, facultatif) : le type de la question, une valeur de la liste fermée ; absent, sans type.
   | { op: "ask"; text: string; recommended: string | null; type?: QuestionType }
   // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
@@ -213,7 +214,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -640,7 +641,9 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (raw !== null && typeof raw !== "string") throw new ForgeError("done: report must be a string or null");
       const report = raw === null || raw.trim() === "" ? null : raw;
       if (report !== null) checkText(report, INSTRUCTION_MAX, "report", secrets);
-      return { op: "done", report, qa: json.qa ?? null, ...(json.notebook === undefined ? {} : { notebook: json.notebook }) };
+      // T-144 : `--no-commit`, un booléen ; absent ou faux, le refus d'une mission sans commit reste.
+      if (json.noCommit !== undefined && typeof json.noCommit !== "boolean") throw new ForgeError("done: noCommit must be a boolean");
+      return { op: "done", report, qa: json.qa ?? null, ...(json.notebook === undefined ? {} : { notebook: json.notebook }), ...(json.noCommit === true ? { noCommit: true } : {}) };
     }
     case "ask": {
       const text = json.text;
@@ -1006,6 +1009,7 @@ function entryFields(
     ...(req?.op === "ask" && req.type !== undefined ? { type: req.type } : {}),
     ...(qa === undefined ? {} : { qa }),
     ...(consolidation === undefined ? {} : { consolidation }),
+    ...(req?.op === "done" && req.noCommit === true ? { noCommit: true as const } : {}),
   };
 }
 
@@ -2799,7 +2803,7 @@ function events(d: ApiDeps, after: number): Outcome {
       }
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, ...(e.type === undefined ? {} : { type: e.type }), mission };
-      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }) };
+      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }), ...(e.noCommit === true ? { noCommit: true } : {}) };
     });
   return { reply: () => ({ ok: true, events: list, last }), quiet: true };
 }
@@ -2816,7 +2820,7 @@ function events(d: ApiDeps, after: number): Outcome {
 // ensuite `unknown`, et qui ne recevrait plus de mission.
 async function handBack(
   d: ApiDeps, caller: ProjectMember,
-  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown } | { op: "ask"; text: string; recommended: string | null; type?: QuestionType } | { op: "no-object"; text: string },
+  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown; noCommit?: boolean } | { op: "ask"; text: string; recommended: string | null; type?: QuestionType } | { op: "no-object"; text: string },
 ): Promise<Outcome> {
   const { ctx } = d;
   const again = req.op === "done" ? "report done again" : req.op === "ask" ? "ask again" : "return it again";
@@ -2826,6 +2830,8 @@ async function handBack(
   }
   if (m === "unreadable") throw new ForgeError(`${caller.name}'s mission key is unreadable: ask for it to be released`);
   requireReport(m.kind, req);
+  const noCommit = req.op === "done" && req.noCommit === true;
+  if (noCommit) checkNoCommit(m, req.report);
   // Une QA n'a pas de sous-tâche à rendre sans objet : son doute passe par `ask`, son verdict par `done`.
   if (req.op === "no-object" && m.kind === "qa") throw new ForgeError("a QA mission is not returned as without object: end it with forge-team done --qa-report-file");
   // Un examen (T-56) rend un verdict, jamais une question ni un « sans objet » : un doute y est « à replacer ».
@@ -2899,6 +2905,13 @@ async function handBack(
   const from = stacked ? `team/${m.base}` : m.base;
   const count = await mustSucceed("git rev-list", git(GIT_MS, "rev-list", "--count", `${from}..${m.branch}`));
   let ahead = Number.parseInt(count.stdout.trim(), 10) > 0;
+  // T-144 : `--no-commit` finit sans commit ; une branche qui en porte est rendue comme toujours, jamais perdue en silence.
+  if (noCommit && ahead) throw new ForgeError(`done --no-commit: ${m.branch} carries commits beyond ${m.base}: run forge-team done without --no-commit, so they are published`);
+  if (!ahead && req.op === "done" && noCommit) {
+    // Rien n'est copié ni retiré : la sous-tâche est finie, sans branche à livrer. La raison est dans le compte rendu journalisé.
+    const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
+    return { entry, reply: (id) => ({ ok: true, id }) };
+  }
   if (!ahead && req.op === "done") throw new ForgeError(`nothing committed on ${m.branch} beyond ${m.base}: if the sub-task has nothing to change, return it with forge-team no-object (the reason on stdin)`);
   if (m.kind === "rebase" && req.op === "done") {
     // Un rebase garde au moins un commit au-delà de sa base (plus haut) ; il
@@ -2927,6 +2940,17 @@ async function handBack(
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+// T-144 : ce que `done --no-commit` exige de la mission, avant tout git. Un développement seulement (ni un correctif, qui
+// ajoute toujours un commit, ni un replacement, ni une QA, un examen ou une consolidation) ; le compte rendu porte la raison
+// sous `## No commit` : l'hôte ne la juge pas, il refuse le titre manquant ou la section vide.
+function checkNoCommit(m: HeldMission, report: string | null): void {
+  if (m.kind !== "dev") throw new ForgeError(`done --no-commit: only a development mission ends without a commit, not a ${m.kind} mission`);
+  if (m.branch !== `agent/${m.subtask}`) throw new ForgeError("done --no-commit: a fix adds its own commit on the branch it fixes; if there is nothing to fix, return it with forge-team no-object (the reason on stdin)");
+  if (noCommitReasonOf(report) === null) {
+    throw new ForgeError(`done --no-commit: the report gives the reason under the title "## ${NO_COMMIT_TITLE}", and that section is missing or empty: write why this sub-task ends without a commit, then run done again`);
+  }
 }
 
 // Le résultat d'une consolidation : sa forme, les textes (bornes et secrets, le contrôle des observations), puis le résultat

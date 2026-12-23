@@ -108,6 +108,9 @@ export type DoneEvent = {
   // Le résultat d'une consolidation (T-128), que l'hôte a vérifié contre ce qu'il avait donné ; null pour les autres genres.
   // Optionnel : un hôte d'avant ne l'envoie pas.
   consolidation?: ConsolidationResult | null;
+  // T-144, optionnel : la mission est finie sans commit (`done --no-commit`) ; `branch` est celle qu'elle n'a pas portée.
+  // Un hôte d'avant ne l'envoie pas : absent, un `done` est une branche à livrer.
+  noCommit?: true;
 };
 // Une question pour l'humain (décision 35) : le développeur a rendu son travail
 // en cours ; `recommended` est la réponse qu'il recommanderait, ou null ;
