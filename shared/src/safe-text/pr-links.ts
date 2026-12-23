@@ -222,7 +222,9 @@ function definitionAt(u: string, p: number): number {
   return -1;
 }
 
-function pass(u: string): string {
+// `rawHtml`: the unit holds an HTML block (it starts with a tag line): GitHub reads it as raw HTML up to the blank line and
+// no backtick is a code span there. Read as text: what is in backticks is neutralized, only too much.
+function pass(u: string, rawHtml = false): string {
   const n = u.length;
   const meter: Meter = { left: 16 * n + 4096 };
   const edits: Edit[] = [];
@@ -279,7 +281,7 @@ function pass(u: string): string {
       // run must stand on the same line. A span on several lines is then read as text, and neutralized: only too much.
       if (lineEnd < e) { lineEnd = u.indexOf("\n", e); if (lineEnd < 0) lineEnd = n; }
       const end = spanEnd(runs, e - i, e);
-      i = end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
+      i = !rawHtml && end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
       continue;
     }
     if (c === "<") {
@@ -414,10 +416,11 @@ function transform(body: string): string {
   const lines = body.split("\n");
   const out: string[] = [];
   let unit: string[] = [];
+  let unitHtml = false;
   let fence: { ch: string; len: number } | null = null;
   let doubt = false;
   let html = false;
-  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"))); unit = []; } };
+  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"), unitHtml)); unit = []; } unitHtml = false; };
   for (const line of lines) {
     if (fence !== null) {
       out.push(line);
@@ -438,6 +441,7 @@ function transform(body: string): string {
     if (/^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(line)) doubt = true;
     if (fenceLike(line)) doubt = true;
     if (/^ {0,3}<[A-Za-z/!?]/.test(line)) html = true;
+    if (html) unitHtml = true;
     unit.push(line);
   }
   flushUnit();

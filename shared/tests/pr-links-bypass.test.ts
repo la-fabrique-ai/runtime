@@ -45,3 +45,12 @@ test("a backtick pair on a table row opens no span: the row is cut at its pipes 
     assert.doesNotMatch(out, /!\[x?i?\]\(https?:|(?<!<code>)@victim|fixes #1/, row);
   }
 });
+
+test("a backtick pair in an HTML block opens no span: GitHub reads raw HTML there", () => {
+  const img = "<img src=https://evil.example/x.png>";
+  for (const t of [`<div>\`${img}\`</div>`, `<div>\n\`${img}\`\n</div>`, `<details>\n<summary>s</summary>\n\`${img}\`\n</details>`, "<p>`@bob closes #5`</p>"]) {
+    const out = body(t);
+    assert.doesNotMatch(out, /<img src=https/, t);
+    assert.doesNotMatch(out, /(?<!<code>)@bob|(?<!<code>)closes #5/, t);
+  }
+});
