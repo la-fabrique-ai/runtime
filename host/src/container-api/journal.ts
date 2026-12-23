@@ -42,6 +42,8 @@ export type Entry = {
   qa?: QaReport;
   // Le résultat vérifié du `done` d'une consolidation (T-128).
   consolidation?: ConsolidationResult;
+  // `done --no-commit` (T-144) : la sous-tâche est finie sans commit, sans branche à livrer.
+  noCommit?: true;
 };
 
 export type NewEntry = Omit<Entry, "id" | "time">;

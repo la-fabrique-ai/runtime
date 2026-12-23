@@ -209,7 +209,7 @@ export async function launch(
     const ticketSubtasks = await tickets.listSubtasks({ ticket: c.ticket.id });
     const files = missionFiles(
       await tickets.readMission({ ticket: c.ticket.id }),
-      reportsFile(c.ticket.id, comments, ticketSubtasks, earlierIds(ticketSubtasks, s, c.kind === "rebase" ? "rebase" : "dev")),
+      reportsFile(c.ticket.id, comments, ticketSubtasks, earlierIds(ticketSubtasks, s, c.kind === "rebase" ? "rebase" : "dev", comments)),
     );
     const briefs = briefsOf(store, c.ticket.id);
     const all = await tickets.listRequests({ ticket: c.ticket.id });

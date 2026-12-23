@@ -64,6 +64,7 @@ import {
   VERDICT_AUTHOR,
   VERDICT_LINE,
 } from "../../../../shared/src/ticket/verdicts.ts";
+import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
 import {
   noObjectsOf,
   reviewOf,
@@ -441,6 +442,7 @@ export async function launchQa(
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !(cancelled.has(r.subtask!) && answeredByForge(r)));
     // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
     const noObject = noObjectsOf(comments);
+    const noCommit = noCommitsOf(comments);
     const ships = toShip(subtasks, mergedOf(comments));
     // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.
     const finding = findingOf(comments);
@@ -461,7 +463,7 @@ export async function launchQa(
     } else {
       // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
       if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });
-      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci }), files, briefs, ships };
+      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci }), files, briefs, ships };
     }
   } catch (e) {
     if (!local(e)) throw e;

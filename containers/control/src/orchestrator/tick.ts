@@ -739,7 +739,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
         else if (ev.mission === "recheck") await onRecheckDone(tickets, host, ev, report);
-        else await onDone(tickets, host, ev, report);
+        else await onDone(tickets, host, ev, report, refusals, why);
       } catch (e) {
         if (!local(e)) throw e;
         // Une ConnectorError ne distingue pas « introuvable » d'une panne

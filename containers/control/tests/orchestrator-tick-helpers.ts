@@ -128,6 +128,16 @@ export class FakeHost implements HostApi {
     e.session = "idle";
     this.events_.push({ id: this.events_.length + 1, kind: "stopped", executor: name, ticket: m.ticket, subtask: m.subtask, report, agentReported, reason, mission: m.kind });
   }
+  // T-144 : `done --no-commit`, le compte rendu porte la raison sous `## No commit`.
+  finishNoCommit(name: string, report: string): void {
+    const e = this.executors.find((x) => x.name === name)!;
+    const m = e.mission!;
+    e.session = "done";
+    this.events_.push({
+      id: this.events_.length + 1, kind: "done", executor: name, ticket: m.ticket, subtask: m.subtask, branch: m.branch,
+      report, mission: m.kind, qa: null, noCommit: true,
+    });
+  }
   finish(name: string, o: { report?: string } = {}): void {
     const e = this.executors.find((x) => x.name === name)!;
     const m = e.mission!;
