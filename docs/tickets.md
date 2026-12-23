@@ -276,12 +276,14 @@ not run, and tells it you open `T-1`. The Pilot
 is a Claude Code session in the control container (its `agent` terminal: open
 it in Herdr App); `forge team up` starts it too. It
 reads the code in its own clones, asks you its questions in rounds, each with
-the answer it proposes, and writes three files in the ticket's folder:
-`spec.md` (the spec), `answers.md` (your answers) and `split.md` (the split it
-proposes). Once you agree with the spec and the split, it creates the
-sub-tasks, in order, and sets the ticket `dev`: the orchestrator takes it from
-there. Nothing goes to development before you agree, except what you left to
-the Pilot (below). Each mission gets a read-only copy of these files
+the answer it proposes. Since T-133 this is the same **preparation** as on a
+screen ([preparation](preparation.md)): `forge-team open` gives the ticket its
+preparation, the Pilot deposits its questions, the spec and the split on the
+ticket by the same verbs, and **you** answer, approve each version and launch
+by your own gestures (the console, or the loop of `forge`). The mission files
+(`spec.md`, `answers.md`, `split.md`) are written by forge from what you
+approved and answered, never by the Pilot. Nothing goes to development before
+your launch. Each mission gets a read-only copy of these files
 (`/etc/forge/mission/` in the executor), and the developer reads them before
 the code.
 
@@ -295,33 +297,32 @@ skipped, and asks what you want to do. `forge init` starts it on no ticket
 when you typed what you want to build, the Pilot reads that first brief and
 starts from it.
 
-**Leave it to the Pilot.** When a ticket opens, the Pilot asks one question:
-what do you leave it to decide? Its own questions (it takes the answer it
-would recommend), the spec's approval, the split's approval, everything, or
-nothing; once for a ticket, or for a group ("all the tickets of this brief").
-What you give, it does not ask: it writes the spec, the split and creates the
-stack as far as you let it. Each decision it took in your place is in the
-ticket's `answers.md`, under **Decided by the Pilot**, with its reason: the
-executors read it as they read your answers, and you find it at the review. A
-doubt neither the brief nor the code settles is still asked. "Just do it" on
-one small request is read as everything, for that ticket; a request with no
-brief gets one, a few lines the Pilot writes from your words. You can take a
-part back at any time. Your review and the shipping stay yours.
+**Leave it to the Pilot.** When a ticket opens, the Pilot asks whether you
+leave it to decide its own questions (it takes the answer it would
+recommend); once for a ticket, or for a group ("all the tickets of this
+brief"). Each decision it took in your place is in the spec's note, with its
+reason. A doubt neither the brief nor the code settles is still asked. The
+approval of a version, the launch, the answer to a request, your review and the
+shipping stay yours: the Pilot has no verb that does them. A request with no
+brief gets one, a few lines the Pilot writes from your words.
 
 Only you write into the Pilot's session (`forge pilot`, `forge init`'s line
 naming your first brief, and what you type):
 no developer and no orchestrator message reaches it. It reaches the tickets
-only through a few verbs of the orchestrator (read a ticket, write its mission
-files, create its stack, answer a request), never the files themselves.
+only through a few verbs of the orchestrator (read a ticket, open it, deposit
+its questions, spec and split, comment), never the files themselves; it writes
+a mission file only after the launch (a spec that the review changes), and it
+neither creates the stack, nor approves, nor launches, nor answers for you.
 
 ## Prepare a ticket on a screen
 
 A ticket can also be prepared from a screen (a console), without reading a
 terminal. You choose the way when you open it: `forge pilot T-1` opens it in
 the Pilot's terminal, as above; **Prepare the ticket**, in its menu in the
-loop of `forge` (or on a screen), opens it for the screen.
-Nothing below applies to a ticket opened in the terminal, and a ticket
-opened for the screen refuses `forge pilot` until it is launched.
+loop of `forge` (or on a screen), opens it for the screen. It is one
+preparation either way: what is below applies to a ticket opened in the
+terminal too, once the Pilot opened it (`forge-team open`), and `forge pilot`
+opens a ticket in preparation as it opens any other.
 
 A screen can create the ticket too, without a brief and without the Pilot
 (**New ticket**, in the loop of `forge`: a title and a text; `ticket.new` for
