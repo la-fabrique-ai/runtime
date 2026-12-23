@@ -1,4 +1,5 @@
 import { connect } from "node:net";
+import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
@@ -53,7 +54,7 @@ import type {
 // `exited` déclenchent une reprise ; un exécuteur `unknown` n'est pas libre
 // (aucune mission ne lui est donnée) et la reprise ne le libère jamais.
 
-const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck"];
+const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck", "consolidate"];
 
 export interface HostApi {
   status(): Promise<ExecutorStatus[]>;
@@ -230,13 +231,15 @@ function parseEvent(e: unknown): HostEvent {
     return { ...base, kind: "no-object", text: e.text, mission: e.mission as MissionKind };
   }
   if (
-    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"]) &&
+    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation"]) &&
     isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string)
   ) {
     const mission = e.mission as MissionKind;
     // Le compte rendu structuré n'existe que pour une QA, et la QA l'a toujours.
     const qa = mission === "qa" ? parseQa(e.qa) : e.qa === null ? null : bad();
-    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa };
+    // Le résultat d'une consolidation (T-128) : gardé tel que l'hôte l'a vérifié ; l'orchestrateur le relit et le borne avant d'écrire.
+    if (mission !== "consolidate" && e.consolidation !== undefined && e.consolidation !== null) bad();
+    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}) };
   }
   throw new Error("évènement invalide");
 }

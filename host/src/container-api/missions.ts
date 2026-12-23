@@ -37,7 +37,9 @@ import { ensureBareTeamMirror, HOST_GIT_CWD } from "../services/git/mirror.ts";
 import type {
   Arrived, ExecutorStatus, HeldMission, HostEvent, MissionFiles, MissionKind, MissionSpec, Overlap, PrText, QaFinding, QaReport, SessionState, StackBranch, StackState,
 } from "../../../shared/src/container-api/missions.ts";
-import { ARRIVED_SHARED_MAX, NOTEBOOK_KINDS, OBSERVATIONS_MAX, OBSERVATION_FILES_MAX, OVERLAP_OTHERS_MAX, readsOnly, type NotebookKind, type QaObservation } from "../../../shared/src/container-api/missions.ts";
+import { ARRIVED_SHARED_MAX, CONSOLIDATE_SUBTASK, NOTEBOOK_KINDS, OBSERVATIONS_MAX, OBSERVATION_FILES_MAX, OVERLAP_OTHERS_MAX, readsOnly, type NotebookKind, type QaObservation } from "../../../shared/src/container-api/missions.ts";
+import type { ConsolidationFrame } from "../../../shared/src/ticket/subjects.ts";
+import { ConsolidationRefusal, parseConsolidationFrame, parseConsolidationResult, verifyConsolidation, type ConsolidationResult } from "../../../shared/src/ticket/subjects.ts";
 import { allowlistPath, forgeCommand } from "../services/config/paths.ts";
 import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "../services/project/project.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
@@ -104,6 +106,9 @@ export const MISSION_KEY = "user.forge.mission";
 // texte de la pull request, en JSON ; posée à l'assign, retirée avec la mission. L'hôte ne
 // tient pas la pile des tickets : c'est l'orchestrateur qui la donne, et `done` la lit.
 export const QA_SHIPS_KEY = "user.forge.qa-ships";
+// Ce que l'orchestrateur a donné à une consolidation (T-128) : le cadre contre lequel `done` vérifie son résultat, en JSON ;
+// posé à l'assign d'une mission `consolidate`, retiré avec la mission.
+export const CONSOLIDATION_KEY = "user.forge.consolidation";
 
 export type MissionRequest =
   | { op: "status" }
@@ -113,7 +118,7 @@ export type MissionRequest =
   | { op: "events"; after: number }
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
-  | { op: "done"; report: string | null; qa: unknown }
+  | { op: "done"; report: string | null; qa: unknown; notebook?: unknown }
   | { op: "ask"; text: string; recommended: string | null }
   // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
   // rend que sa propre mission (celle que l'hôte lit sur lui).
@@ -177,12 +182,12 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa"], ask: ["text", "recommended"], "no-object": ["text"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
-const KINDS = ["dev", "rebase", "qa", "recheck"] as const;
+const KINDS = ["dev", "rebase", "qa", "recheck", "consolidate"] as const;
 const HELD_FIELDS = MISSION_FIELDS.filter((k) => k !== "instruction");
 
 const EXECUTOR = /^agent-executor-[1-9][0-9]*$/;
@@ -260,14 +265,16 @@ function parseSeenBranches(v: unknown): { repository: string; branch: string }[]
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
   // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships"]);
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships", "consolidation"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
   const m = v as Record<(typeof MISSION_FIELDS)[number], string>;
   // Un secret n'a rien à faire dans un nom de branche ni dans une consigne.
   if (HELD_FIELDS.some((k) => hasSecret(m[k], secrets))) throw new ForgeError("assign: the mission holds a secret forge handed out: remove it");
-  if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase", "qa" or "recheck"');
+  if (!(KINDS as readonly string[]).includes(m.kind)) throw new ForgeError('assign: mission.kind must be "dev", "rebase", "qa", "recheck" or "consolidate"');
+  if (m.kind === "consolidate") return parseConsolidate(v, m, secrets);
+  if (v.consolidation !== undefined) throw new ForgeError("assign: mission.consolidation goes with a consolidate mission only");
   if (!isTicketId(m.ticket)) throw new ForgeError("assign: mission.ticket is not a ticket id");
   if (!isSubtaskId(m.subtask)) throw new ForgeError("assign: mission.subtask is not a sub-task id");
   if (m.subtask.slice(0, m.subtask.indexOf(".")) !== m.ticket) {
@@ -289,6 +296,32 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
     files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs), ships: parseShips(v.ships, m.kind, m.ticket),
   };
 }
+
+// La consolidation du carnet (T-128), seule mission sans ticket : ni ticket, ni branche, ni base, ni fichiers de mission, ni
+// brief ; `subtask` est le jeton qui la nomme (une seule à la fois), `repository` le dépôt où la session s'ouvre, et le cadre
+// qu'elle doit tenir est celui contre lequel `done` vérifie son résultat.
+function parseConsolidate(v: Record<string, unknown>, m: Record<(typeof MISSION_FIELDS)[number], string>, secrets: readonly string[]): MissionSpec {
+  if (m.ticket !== "" || m.branch !== "" || m.base !== "" || m.subtask !== CONSOLIDATE_SUBTASK) {
+    throw new ForgeError(`assign: a consolidate mission has no ticket, branch or base, and its subtask is "${CONSOLIDATE_SUBTASK}"`);
+  }
+  if (!REPO_NAME.test(m.repository)) throw new ForgeError("assign: mission.repository is not a repository name");
+  if (v.ships !== undefined) throw new ForgeError("assign: mission.ships goes with a QA mission only");
+  const files = parseFiles(v.files, secrets);
+  if (files.spec !== null || files.answers !== null || files.split !== null || parseBriefs(v.briefs).length > 0) {
+    throw new ForgeError("assign: a consolidate mission has no ticket files or briefs");
+  }
+  checkText(m.instruction, INSTRUCTION_MAX, "instruction", secrets);
+  if (v.consolidation === undefined) throw new ForgeError("assign: a consolidate mission carries mission.consolidation");
+  return { kind: "consolidate", ticket: "", subtask: CONSOLIDATE_SUBTASK, repository: m.repository, branch: "", base: "", instruction: m.instruction, files, briefs: [], consolidation: frameOf(v.consolidation) };
+}
+
+const frameOf = (v: unknown): ConsolidationFrame => {
+  try {
+    return parseConsolidationFrame(v);
+  } catch (e) {
+    throw e instanceof ConsolidationRefusal ? new ForgeError(e.message) : e;
+  }
+};
 
 // La pile à livrer d'une QA : des sous-tâches du ticket, une fois chacune ; seule une QA en a.
 function parseShips(v: unknown, kind: string, ticket: string): string[] | undefined {
@@ -567,7 +600,7 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (raw !== null && typeof raw !== "string") throw new ForgeError("done: report must be a string or null");
       const report = raw === null || raw.trim() === "" ? null : raw;
       if (report !== null) checkText(report, INSTRUCTION_MAX, "report", secrets);
-      return { op: "done", report, qa: json.qa ?? null };
+      return { op: "done", report, qa: json.qa ?? null, ...(json.notebook === undefined ? {} : { notebook: json.notebook }) };
     }
     case "ask": {
       const text = json.text;
@@ -904,7 +937,7 @@ const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
   typeof r.ticket === "string" && Array.isArray(r.briefs) ? `${r.ticket.slice(0, 40)}: ${r.briefs.length} brief files` : null;
 
 function entryFields(
-  caller: ProjectMember, req: MissionRequest | null, outcome: Entry["outcome"], error: string | null, held?: HeldMission, qa?: QaReport,
+  caller: ProjectMember, req: MissionRequest | null, outcome: Entry["outcome"], error: string | null, held?: HeldMission, qa?: QaReport, consolidation?: ConsolidationResult,
 ): NewEntry {
   const mission = req?.op === "assign" ? heldOf(req.mission) : held;
   return {
@@ -922,6 +955,7 @@ function entryFields(
     ...(mission === undefined ? {} : { mission }),
     ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
     ...(qa === undefined ? {} : { qa }),
+    ...(consolidation === undefined ? {} : { consolidation }),
   };
 }
 
@@ -1340,7 +1374,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   // Avant toute chose : un brief absent ou trop lourd, des réglages d'agents
   // illisibles ou la connexion de l'outil choisi absente ne laissent rien de fait.
   const briefs = missionBriefs(p, m);
-  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket);
+  const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket === "" ? null : m.ticket);
   requireAgentCredential(profile.agent);
   if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
   if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
@@ -1360,7 +1394,10 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   let cleared: string[] = [];
   try {
     cleared = await clearStaleLocks(ctx, to, m.repository);
-    if (readsOnly(m.kind)) {
+    if (m.kind === "consolidate") {
+      // Une consolidation lit le code de chaque dépôt sur sa branche par défaut : aucun ticket, aucune branche.
+      await prepareConsolidate(ctx, p, to);
+    } else if (readsOnly(m.kind)) {
       // Une QA ou un examen ne commite rien : aucune fiche de branche.
       await prepareQa(ctx, to, m);
     } else {
@@ -1396,6 +1433,13 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
       await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
     }
+    // Le cadre d'une consolidation : ce que `done` vérifiera ; retiré des autres missions.
+    if (m.kind === "consolidate" && m.consolidation !== undefined) {
+      await mustSucceed("record the frame of the consolidation",
+        inTime(`recording the frame of ${to}`, INCUS_MS, configSet(ctx, to, CONSOLIDATION_KEY, JSON.stringify(m.consolidation), { timeoutMs: INCUS_MS })));
+    } else if ((await configRead(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS })) !== "") {
+      await configUnset(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS });
+    }
     // Les fichiers de la mission précédente partent, ceux de celle-ci arrivent.
     await pushMissionFiles(ctx, to, m.files);
     await pushBriefs(ctx, to, briefs);
@@ -1410,6 +1454,7 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     // ni des briefs copiés à moitié.
     await configUnset(ctx, to, MISSION_KEY, { timeoutMs: INCUS_MS });
     await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
+    await configUnset(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS }).catch(() => {});
     await resetMissionFiles(ctx, to).catch(() => {});
     await removeMissionTmp(ctx, to, INCUS_MS).catch(() => {});
     throw e;
@@ -1919,6 +1964,23 @@ async function prepareQa(ctx: Context, to: string, m: MissionSpec): Promise<void
   await mustGit(`detach on ${team}`, git(SWITCH_MS, "switch", "--detach", team));
 }
 
+// Une consolidation (T-128) : le clone de CHAQUE dépôt du projet est détaché sur la pointe de sa branche par défaut, telle que
+// le miroir d'origine l'a ; aucun n'est « sur » une branche, et rien n'y est commité. Un clone aux changements suivis, ou un
+// dépôt dont la branche par défaut est inconnue, fait refuser la mission (la panne du clone envoie la mission ailleurs).
+async function prepareConsolidate(ctx: Context, p: ProjectConfig, to: string): Promise<void> {
+  for (const repository of Object.keys(p.repositories)) {
+    const git = gitIn(ctx, to, repository);
+    const base = await knownBase(ctx, p, repository, repoOriginMirror(repository));
+    if (base === null) throw new ForgeError(`${repository} has no default branch known to the host: a consolidation reads the code of each repository on it`);
+    await mustGit("git fetch origin", git(FETCH_MS, "fetch", "origin"));
+    const dirty = changeCount((await mustGit("git status", git(GIT_MS, ...TRACKED_STATUS))).stdout);
+    if (dirty > 0) {
+      throw new ForgeError(`${to}: ${cloneDir(repository)} has ${dirty} uncommitted change${dirty === 1 ? "" : "s"}: commit or discard them before assigning a consolidation`);
+    }
+    await mustGit(`detach on origin/${base}`, git(SWITCH_MS, "switch", "--detach", `origin/${base}`));
+  }
+}
+
 // Les sessions lancées sur un exécuteur, les plus récentes au bout : l'id de la
 // conversation Claude Code (null pour un autre outil) et l'heure de l'hôte avant
 // son lancement. Le passage qu'une mission ouvre commence après : sa session est
@@ -1990,6 +2052,9 @@ async function release(ctx: Context, to: string): Promise<void> {
   }
   if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
+  }
+  if ((await configRead(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS });
   }
   // Un exécuteur en pause est arrêté : sa session n'est plus à reprendre (sa
   // mission vient de partir), et il n'y a rien à arrêter ni à vider dedans ;
@@ -2453,7 +2518,7 @@ function events(d: ApiDeps, after: number): Outcome {
       const mission: MissionKind = (e.mission!.kind as MissionKind | undefined) ?? "dev";
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, mission };
-      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null };
+      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }) };
     });
   return { reply: () => ({ ok: true, events: list, last }), quiet: true };
 }
@@ -2470,7 +2535,7 @@ function events(d: ApiDeps, after: number): Outcome {
 // ensuite `unknown`, et qui ne recevrait plus de mission.
 async function handBack(
   d: ApiDeps, caller: ProjectMember,
-  req: { op: "done"; report: string | null; qa: unknown } | { op: "ask"; text: string; recommended: string | null } | { op: "no-object"; text: string },
+  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown } | { op: "ask"; text: string; recommended: string | null } | { op: "no-object"; text: string },
 ): Promise<Outcome> {
   const { ctx } = d;
   const again = req.op === "done" ? "report done again" : req.op === "ask" ? "ask again" : "return it again";
@@ -2483,6 +2548,15 @@ async function handBack(
   if (req.op === "no-object" && m.kind === "qa") throw new ForgeError("a QA mission is not returned as without object: end it with forge-team done --qa-report-file");
   // Un examen (T-56) rend un verdict, jamais une question ni un « sans objet » : un doute y est « à replacer ».
   if (m.kind === "recheck" && req.op !== "done") throw new ForgeError("a recheck mission ends with forge-team done (a doubt is a verdict: replace), never ask or no-object");
+  // Une consolidation n'a que deux issues, son résultat (`done`) ou « je n'ai pas pu » (`no-object`) : jamais une question.
+  if (m.kind === "consolidate" && req.op === "ask") throw new ForgeError("a consolidate mission asks nothing: end it with forge-team done --notebook-file <file>, or forge-team no-object (the reason on stdin) when you could not");
+  // Le résultat d'une consolidation, vérifié contre ce que la mission a reçu avant tout git : refusé en entier au moindre écart.
+  let consolidation: ConsolidationResult | undefined;
+  if (req.op === "done" && m.kind === "consolidate") {
+    consolidation = await checkedConsolidation(d, caller.name, req.notebook);
+  } else if (req.op === "done" && req.notebook !== undefined && req.notebook !== null) {
+    throw new ForgeError("this is not a consolidate mission");
+  }
   // Le compte rendu d'une QA, validé contre la mission tenue avant tout git.
   let qa: QaReport | undefined;
   if (req.op === "done" && m.kind === "qa") {
@@ -2527,7 +2601,7 @@ async function handBack(
   }
   if (readsOnly(m.kind)) {
     // Une QA ou un examen ne commite rien : ni son done ni son ask ne copient quoi que ce soit.
-    const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa), d.now());
+    const entry = d.journal.append(entryFields(caller, req, "ok", null, m, qa, consolidation), d.now());
     return { entry, reply: (id) => ({ ok: true, id }) };
   }
   if (req.op === "no-object") {
@@ -2571,6 +2645,31 @@ async function handBack(
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+// Le résultat d'une consolidation : sa forme, les textes (bornes et secrets, le contrôle des observations), puis le résultat
+// contre le cadre que l'orchestrateur a donné à la mission (verifyConsolidation, une seule vérification pour l'hôte et l'orchestrateur).
+async function checkedConsolidation(d: ApiDeps, executor: string, raw: unknown): Promise<ConsolidationResult> {
+  if (raw === undefined || raw === null) throw new ForgeError("a consolidate mission ends with forge-team done --notebook-file <file> (forge-team no-object, the reason on stdin, when you could not)");
+  try {
+    return await checkedConsolidationInner(d, executor, raw);
+  } catch (e) {
+    throw e instanceof ConsolidationRefusal ? new ForgeError(e.message) : e;
+  }
+}
+
+async function checkedConsolidationInner(d: ApiDeps, executor: string, raw: unknown): Promise<ConsolidationResult> {
+  const result = parseConsolidationResult(raw);
+  result.subjects.forEach((s, i) => checkObservationTexts({ title: s.title, text: s.text, files: s.files }, `notebook result.subjects[${i}]`, d.secrets));
+  result.setAside.forEach((a, i) => { if (a.ref !== null) checkText(a.ref, 500, `notebook result.setAside[${i}].ref`, d.secrets); });
+  let frame;
+  try {
+    frame = frameOf(JSON.parse(await configRead(d.ctx, executor, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS }) || "null"));
+  } catch {
+    throw new ForgeError(`${executor} holds no readable frame for its consolidation: ask for it to be released`);
+  }
+  verifyConsolidation(frame, result);
+  return result;
 }
 
 // Après la copie : la pointe de la base dans les miroirs de l'hôte (d'origine,

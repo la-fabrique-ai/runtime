@@ -1,6 +1,7 @@
 // Le contrat des missions entre un container et l'hôte (design des sous-projets, §5) : les types que
 // l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
 // est dans host.ts ; le format sur le fil y est décrit.
+import type { ConsolidationFrame, ConsolidationResult } from "../ticket/subjects.ts";
 
 // `dev` : développer une sous-tâche (pour un correctif, `subtask` est l'id du
 // correctif et `branch` la branche de la sous-tâche qu'il corrige) ;
@@ -8,10 +9,17 @@
 // de la pile (`subtask` en est la sous-tâche du haut), sans rien commiter ;
 // `recheck` (T-56) : l'examen en lecture seule d'un ticket relu dont la base a avancé sur des fichiers
 // de sa pile, sans conflit de texte (`subtask` en est la sous-tâche du haut) : il rend un verdict dans
-// son compte rendu, ne commite rien et ne copie rien dans le miroir d'équipe.
-export type MissionKind = "dev" | "rebase" | "qa" | "recheck";
-// Une mission qui ne commite rien et ne copie rien : son clone est détaché sur le haut de la pile.
-export const readsOnly = (kind: MissionKind): boolean => kind === "qa" || kind === "recheck";
+// son compte rendu, ne commite rien et ne copie rien dans le miroir d'équipe ;
+// `consolidate` (T-128) : la consolidation du carnet, la seule mission SANS ticket (voir CONSOLIDATE_SUBTASK) : son clone
+// de chaque dépôt est détaché sur la branche par défaut, elle ne commite ni ne copie rien, ne pose aucune question, et n'a
+// que deux issues : rendre son résultat (`done`, forme dans ticket/subjects.ts) ou dire qu'elle n'a pas pu (`no-object`).
+export type MissionKind = "dev" | "rebase" | "qa" | "recheck" | "consolidate";
+// Une mission qui ne commite rien et ne copie rien : son clone est détaché (sur le haut de la pile, ou la branche par défaut).
+export const readsOnly = (kind: MissionKind): boolean => kind === "qa" || kind === "recheck" || kind === "consolidate";
+// Ce que porte une mission `consolidate` là où les autres portent un ticket, une sous-tâche, une branche et une base :
+// `ticket`, `branch` et `base` y sont vides (aucun ticket ne porte ce nom), `subtask` y est ce jeton, que l'hôte tient comme
+// une sous-tâche (donc une seule consolidation à la fois) sans que ce soit l'id d'une sous-tâche.
+export const CONSOLIDATE_SUBTASK = "notebook";
 
 export type MissionSpec = {
   kind: MissionKind;
@@ -28,12 +36,15 @@ export type MissionSpec = {
   // Une QA seulement (T-49) : les sous-tâches à livrer, dont elle dépose le texte de PR ; l'hôte
   // refuse au `done` un ok qui n'en nomme pas une. Absent : l'hôte ne vérifie pas la pile.
   ships?: string[];
+  // Une consolidation seulement (T-128) : ce que l'orchestrateur a donné à l'agent (les observations en attente, les sujets
+  // ouverts, retenus et écartés avec leur empreinte), que l'hôte garde pour vérifier le résultat au `done`. Absent des autres genres.
+  consolidation?: ConsolidationFrame;
 };
 
 // Les fichiers de mission du ticket, copiés tels quels (null : absent).
 export type MissionFiles = { spec: string | null; answers: string | null; split: string | null };
 
-export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships">;
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "consolidation">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
 // `error` : la session d'un agent qui tient une mission est arrêtée sur une erreur (statut `error` de hc) ;
@@ -93,6 +104,9 @@ export function allDefects(qa: QaReport): QaDefect[] {
 export type DoneEvent = {
   id: number; kind: "done"; executor: string; ticket: string; subtask: string; branch: string; report: string | null;
   mission: MissionKind; qa: QaReport | null;
+  // Le résultat d'une consolidation (T-128), que l'hôte a vérifié contre ce qu'il avait donné ; null pour les autres genres.
+  // Optionnel : un hôte d'avant ne l'envoie pas.
+  consolidation?: ConsolidationResult | null;
 };
 // Une question pour l'humain (décision 35) : le développeur a rendu son travail
 // en cours ; `recommended` est la réponse qu'il recommanderait, ou null ;

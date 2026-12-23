@@ -55,6 +55,8 @@ export class FakeHost implements HostApi {
   constructor(names: string[]) {
     this.executors = names.map((name) => ({ name, mission: null, session: "none" as SessionState }));
   }
+  // Le contrôle des secrets du carnet est celui de l'hôte : ce faux n'en refuse aucun.
+  async checkNotebookEntry(): Promise<void> {}
   async status(): Promise<ExecutorStatus[]> {
     this.calls.push("status");
     if (this.failStatus) throw this.failStatus;
@@ -145,7 +147,6 @@ export class FakeHost implements HostApi {
   // T-109 : le total de jetons que la session « a consommé » ; `null` : aucune session lue.
   consumed: number | null = null;
   usageReads = 0;
-  async checkNotebookEntry(): Promise<void> {}
 
   async usage(): Promise<SessionUsage | null> {
     this.usageReads++;

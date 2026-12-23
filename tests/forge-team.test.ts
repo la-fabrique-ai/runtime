@@ -242,6 +242,19 @@ test("done --qa-report-file sends the parsed report as qa; a file that is not JS
   assert.equal((await run(["status"], "")).stdout, "ok\nmission: qa T-1 (web) branch=agent/T-1.2 base=agent/T-1.1\n");
 });
 
+test("done --notebook-file sends the parsed result as notebook (T-128); not JSON, or with a QA report, exits 64 and sends nothing", async () => {
+  const nb = join(dir, "notebook.json");
+  writeFileSync(nb, '{"subjects":[],"setAside":[]}\n');
+  const r = await run(["done", "--notebook-file", nb], "");
+  assert.equal(r.code, 0);
+  assert.equal(received[0], JSON.stringify({ op: "done", report: null, notebook: { subjects: [], setAside: [] } }));
+  writeFileSync(nb, "not json");
+  assert.equal((await run(["done", "--notebook-file", nb], "")).code, 64);
+  writeFileSync(nb, "{}");
+  assert.equal((await run(["done", "--notebook-file", nb, "--qa-report-file", nb], "")).code, 64);
+  assert.equal(received.length, 1);
+});
+
 test("done --pr-texts-file puts the texts in the QA report as qa.prs; without a QA report, twice, or as non-JSON it exits 64 and sends nothing", async () => {
   const qa = join(dir, "qa2.json");
   const prs = join(dir, "prs.json");
