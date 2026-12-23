@@ -123,7 +123,7 @@ test("when it cannot start, the read says why with a closed code", async () => {
   consolidation.update((s) => { s.requested = "2026-12-22T10:00:00.000Z"; });
   await turn({ tickets, host, cursor: memCursor(), notebook, consolidation });
   assert.equal(host.assigned.filter((a) => a.mission.kind === "consolidate").length, 0);
-  const read = await handleChannel({ tickets, problems: () => [], log: () => {}, notebook, consolidation }, JSON.stringify({ op: "notebook" }), "human") as { consolidation: { blocked: string | null } };
+  const read = await handleChannel({ tickets, problems: () => [], log: () => {}, notebook, consolidation }, JSON.stringify({ op: "notebook" }), "human") as unknown as { consolidation: { blocked: string | null } };
   assert.equal(read.consolidation.blocked, "notebook-too-large");
   // Même réduite au plus court, une consigne qui ne tient pas : l'autre code.
   const tiny = planConsolidation(grown(4), index, ["web"], 400);

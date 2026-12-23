@@ -378,8 +378,9 @@ export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"],
   }
   if (reply.consolidation !== undefined) {
     const c = reply.consolidation;
-    const blocked = (CONSOLIDATION_BLOCKS as readonly unknown[]).includes(c.blocked) ? (c.blocked as NonNullable<NotebookConsolidationView["blocked"]>) : null;
-    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true, blocked } satisfies NotebookConsolidationView;
+    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true } satisfies NotebookConsolidationView;
+    // `blocked` (T-137) : un code que ce poste connaît ; un autre, ou l'absence d'un hôte plus ancien, ne dit rien.
+    if ((CONSOLIDATION_BLOCKS as readonly unknown[]).includes(c.blocked)) out.consolidation.blocked = c.blocked as NonNullable<NotebookConsolidationView["blocked"]>;
   }
   return out;
 }
