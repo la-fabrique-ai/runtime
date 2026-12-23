@@ -291,6 +291,17 @@ cannot declare itself green or the base red. While a check runs, the executor ca
 (the setting's time plus five minutes): `assign` and a second `ci-run` refuse it. One check per executor; the orchestrator
 decides how many run at once and in what order.
 
+
+### What the missions say of it (T-142)
+
+With a `ci` setting, the instructions of the executor agents change in two places, and only there. The prompt of the
+executor tells a developer of a mission that names the command to run it once on its last commit, before `done`, and to
+write the result under `## What was verified` with the commit; what cannot run in its executor (no Incus, a missing
+service) or exceeds a foreground command is said with the reason, and is neither a refusal of `done` nor a question;
+a failure that was already there on the base is said, one its work caused is fixed. The `qa` skill (step 2) has the QA
+trust the host's result for the tip it tests and run what the command does not cover. Without the setting, both keep
+their own judgment of what is worth running. The text of these instructions is not tested.
+
 ## The reports of the earlier missions (T-141)
 
 A mission receives, besides `spec.md`, `answers.md` and `split.md`, a fourth read-only file under `/etc/forge/mission/`: **`reports.md`**, the final report of the earlier missions of **its own ticket**. It is written by the host like the other mission files (a folder owned by root, the file in mode 444, in a container and in a VM alike; the orchestrator sends it in the same `assign` as `files.reports`, a field a mission without reports leaves out). Its bound is its own, 65,536 bytes, below the 262,144 of a mission file; the host also checks it for a secret and refuses the assign that holds one.
