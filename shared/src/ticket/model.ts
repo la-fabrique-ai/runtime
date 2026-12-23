@@ -101,6 +101,11 @@ export type Subtask = {
   text: string;
 };
 
+// Le type d'une question (T-133) : une valeur d'une liste fermée, jamais un texte libre.
+export const QUESTION_TYPES = ["functional", "technical", "security"] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+export const isQuestionType = (v: unknown): v is QuestionType => (QUESTION_TYPES as readonly unknown[]).includes(v);
+
 export type Request = {
   id: string;
   ticket: string;
@@ -117,6 +122,8 @@ export type Request = {
   revision: number;
   answeredAt: string | null;
   answeredBy: string | null;
+  // Facultatif (T-133) : le type que celui qui pose la question lui a donné ; absent ou null, la question est sans type.
+  type?: QuestionType | null;
 };
 
 // `subtask` : la sous-tâche dont il parle, ou null (#240, lot 3).
@@ -314,6 +321,8 @@ export function parseRequest(raw: unknown): Request {
     revision: field(raw, "request", "revision", isPosInt),
     answeredAt: field(raw, "request", "answeredAt", nullOr(isIsoDate)),
     answeredBy: field(raw, "request", "answeredBy", nullOr(isLabel)),
+    // Un adaptateur qui ne connaît pas le type ne le donne pas : la question est sans type. Une valeur hors liste est refusée.
+    ...((raw as { type?: unknown }).type != null && { type: field(raw, "request", "type", isQuestionType) }),
   };
 }
 

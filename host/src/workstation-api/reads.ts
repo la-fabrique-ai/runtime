@@ -355,7 +355,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
       // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
       runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
-    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, recommended: r.recommended, answer: r.answer })),
+    requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, type: r.type ?? null, recommended: r.recommended, answer: r.answer })),
     // La sous-tâche que la base garde (#240, lot 3) ; null pour un commentaire d'avant.
     // `gesture` et `by` : ceux d'un texte de l'humain sur un écran (lot 4), null sinon.
     comments: comments.map((c) => ({

@@ -3,7 +3,7 @@
 // `forge tickets`, `forge ticket` and `forge briefs show`. Each answer is checked field
 // by field before anything is shown.
 import type { HostAction } from "./action.ts";
-import { isCommentId, isExecutorName, isIsoDate, isSeq, isSubtaskId, isTicketId, isTitle, RUN_KINDS, RUN_OUTCOMES } from "../../../../shared/src/ticket/model.ts";
+import { isCommentId, isExecutorName, isIsoDate, isQuestionType, isSeq, isSubtaskId, isTicketId, isTitle, RUN_KINDS, RUN_OUTCOMES, type QuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
 import type { Params, VerbName } from "../../../../shared/src/workstation-api/verbs.ts";
 import { answerLine, failure, HostAnswered, onProtocol } from "./answered.ts";
@@ -71,7 +71,7 @@ export type VersionLine = { revision: number; writtenAt: string; note: string; a
 export type SplitItemLine = { repository: string; title: string; text: string; covers: string[] };
 export type PreparationLine = {
   phase: string; since: string; openedBy: string | null; interviewEnded: boolean; pilot: PilotLine;
-  questions: { id: string; text: string; context: string | null; recommended: string | null; answer: string | null; revision: number;
+  questions: { id: string; text: string; context: string | null; type?: QuestionType | null; recommended: string | null; answer: string | null; revision: number;
     at: string; answeredAt: string | null; answeredBy: string | null }[];
   spec: { revisions: VersionLine[]; text: string | null };
   split: { revisions: VersionLine[]; items: SplitItemLine[] | null };
@@ -116,7 +116,8 @@ export type TicketWhole = {
     // Its title and its runs, oldest first (#240, lot 3); absent from an older host.
     title?: string | null; runs?: RunLine[];
   }[];
-  requests: { id: string; subtask: string; text: string; recommended: string | null; answer: string | null }[];
+  // `type` (T-133): the question's type, null without one; absent from an older host.
+  requests: { id: string; subtask: string; text: string; type?: QuestionType | null; recommended: string | null; answer: string | null }[];
   // `subtask`: the sub-task a comment is about, or null (#240, lot 2); absent from an older host.
   // `gesture` and `by`: a human's text on a screen (lot 4); absent from an older host.
   comments: { id: string; author: string; kind: string; subtask?: string | null; at: string; text: string; gesture?: string | null; by?: string | null }[];
@@ -220,13 +221,15 @@ const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "workin
 const PHASE = /^[a-z][a-z-]{0,39}$/;
 const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
   (isObj(a) && (a.kind === "gesture" || a.kind === "automatic") && strOrNull(a.by) && isIsoDate(a.at) && (a.optionBy === undefined || strOrNull(a.optionBy)));
+// A question's type: absent (an older host), null or one of the closed list; anything else is a bad reading.
+const typeOk = (t: unknown): boolean => t === undefined || t === null || isQuestionType(t);
 const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
   (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval);
 const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str);
 const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
   isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&
   list(p.questions, (q): q is PreparationLine["questions"][number] => isObj(q) && str(q.id) && str(q.text) && strOrNull(q.context) &&
-    strOrNull(q.recommended) && strOrNull(q.answer) && int(q.revision) && isIsoDate(q.at) && (q.answeredAt === null || isIsoDate(q.answeredAt)) &&
+    typeOk(q.type) && strOrNull(q.recommended) && strOrNull(q.answer) && int(q.revision) && isIsoDate(q.at) && (q.answeredAt === null || isIsoDate(q.answeredAt)) &&
     strOrNull(q.answeredBy)) &&
   isObj(p.spec) && list(p.spec.revisions, versionLine) && strOrNull(p.spec.text) &&
   isObj(p.split) && list(p.split.revisions, versionLine) && (p.split.items === null || list(p.split.items, splitItem)));
@@ -282,7 +285,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
     str(s.status) && str(s.kind) && strOrNull(s.fixes) && strOrNull(s.reason) && strOrNull(s.branch) && strOrNull(s.pr) && str(s.text) &&
     (s.title === undefined || s.title === null || isTitle(s.title)) && (s.runs === undefined || list(s.runs, runLine)))) throw bad();
   if (!list(v.requests, (r): r is TicketWhole["requests"][number] => isObj(r) && str(r.id) && str(r.subtask) && str(r.text) &&
-    strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
+    typeOk(r.type) && strOrNull(r.recommended) && strOrNull(r.answer))) throw bad();
   if (!list(v.comments, (c): c is TicketWhole["comments"][number] => isObj(c) && str(c.id) && str(c.author) && str(c.kind) && str(c.at) && str(c.text) &&
     (c.subtask === undefined || c.subtask === null || isSubtaskId(c.subtask)) &&
     (c.gesture === undefined || strOrNull(c.gesture)) && (c.by === undefined || strOrNull(c.by)))) throw bad();

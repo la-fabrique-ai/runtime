@@ -19,6 +19,7 @@ import type {
   SubtaskKind,
   SplitItem,
   SubtaskStatus,
+  QuestionType,
   Ticket,
   TicketOptions,
   TicketStatus,
@@ -69,7 +70,9 @@ export interface Connector {
   setSubtaskStatus(a: { id: string; status: SubtaskStatus; reason?: "rebase" }): Promise<Subtask>;
   setSubtaskLinks(a: { id: string; branch?: string; pr?: string }): Promise<Subtask>;
   // Sans `subtask`, une question du Pilote sur le ticket ; `context`, une ligne (#240, lot 4).
-  openRequest(a: { ticket: string; subtask?: string | null; text: string; recommended?: string; context?: string | null }): Promise<Request>;
+  openRequest(a: { ticket: string; subtask?: string | null; text: string; recommended?: string; context?: string | null;
+    // Facultatif (T-133) : le type de la question ; un adaptateur qui ne le garde pas la rend sans type.
+    type?: QuestionType }): Promise<Request>;
   // La demande d'un développeur se répond une fois ; une question du Pilote (sans
   // sous-tâche) prend une nouvelle réponse qui remplace l'ancienne. `by` : une étiquette.
   answerRequest(a: { ticket: string; id: string; text: string; by?: string | null }): Promise<Request>;

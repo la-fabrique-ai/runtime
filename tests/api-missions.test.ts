@@ -974,6 +974,18 @@ test("ask with nothing committed is accepted and copies nothing; its event carri
   assert.deepEqual(JSON.parse(keys(E1)[MISSION_KEY]), held());
 });
 
+test("ask with a type: the event carries it; a type outside the list is refused and journaled as refused (T-133)", async () => {
+  hold(E1, held());
+  setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "0\n" }]);
+  const bad = await call(E1, { op: "ask", text: "Which limit?", type: "legal" });
+  assert.equal(bad.ok, false);
+  assert.match((bad as { error: string }).error, /type must be one of/);
+  const r = await call(E1, { op: "ask", text: "Which limit?", type: "security" }) as unknown as { ok: boolean; id: number };
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { type?: string }[] };
+  assert.deepEqual(ev.events.map((e) => e.type), ["security"]);
+});
+
 test("ask with commits copies the branch to the team mirror; recommended is optional (null)", async () => {
   hold(E1, held());
   setup([{ match: "rev-list --count origin/main..agent/T-1.1", stdout: "2\n" }]);

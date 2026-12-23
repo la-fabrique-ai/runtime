@@ -387,6 +387,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // ouverture et jamais réécrit (la réponse en est un autre), en a l'heure.
       at: newer(fields.at) ?? mtimeOf(path),
       context: newer(fields.context),
+      ...(newer(fields.type) !== null && { type: newer(fields.type) }),
       revision: answer === null ? 0 : meta === null ? 1 : num(meta.revision),
       answeredAt: meta === null ? null : newer(meta.at),
       answeredBy: meta === null ? null : newer(meta.by),
@@ -995,7 +996,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       if (pr !== undefined) change.pr = pr;
       return rewriteSubtask(id, change);
     },
-    async openRequest({ ticket: ticketId, subtask, text, recommended, context }) {
+    async openRequest({ ticket: ticketId, subtask, text, recommended, context, type }) {
       loadTicket(ticketId);
       const on = subtask ?? null;
       if (on !== null && (!isSubtaskId(on) || !loadSubtasks(ticketId).some((s) => s.id === on))) {
@@ -1004,7 +1005,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       const at = now().toISOString();
       parseRequest({
         id: "1", ticket: ticketId, subtask: on, text, recommended: recommended ?? null, answer: null, at,
-        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null,
+        context: context ?? null, revision: 0, answeredAt: null, answeredBy: null, ...(type !== undefined && { type }),
       });
       const folder = join(ticketDir(ticketId), "requests");
       mkdirSync(folder, { recursive: true });
@@ -1013,7 +1014,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
         (k) =>
           claimFile(
             join(folder, `${k}.md`),
-            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}) }, text),
+            formatDocument({ id: String(k), subtask: on ?? "", recommended: recommended ?? "", at, ...(context ? { context } : {}), ...(type !== undefined ? { type } : {}) }, text),
           ),
       );
       return loadRequest(ticketId, String(n));

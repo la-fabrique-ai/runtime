@@ -23,6 +23,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isQuestionType, QUESTION_TYPES, type QuestionType } from "../../../shared/src/ticket/model.ts";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
 import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
@@ -125,7 +126,8 @@ export type MissionRequest =
   // `qa` : le compte rendu structuré d'une QA, lu ici tel quel ; il se valide
   // contre la mission tenue (parseQaReport), que la requête ne connaît pas.
   | { op: "done"; report: string | null; qa: unknown; notebook?: unknown }
-  | { op: "ask"; text: string; recommended: string | null }
+  // `type` (T-133, facultatif) : le type de la question, une valeur de la liste fermée ; absent, sans type.
+  | { op: "ask"; text: string; recommended: string | null; type?: QuestionType }
   // T-48 : la mission tenue n'a rien à changer ; `text` en dit la raison. Un exécuteur ne
   // rend que sa propre mission (celle que l'hôte lit sur lui).
   | { op: "no-object"; text: string }
@@ -190,7 +192,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
-  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended"], "no-object": ["text"], interim: ["report"],
+  status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
@@ -621,7 +623,10 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (raw !== null && typeof raw !== "string") throw new ForgeError("ask: recommended must be a string or null");
       const recommended = raw === null || raw.trim() === "" ? null : raw;
       if (recommended !== null) checkText(recommended, INSTRUCTION_MAX, "recommended answer", secrets);
-      return { op: "ask", text, recommended };
+      // Le type est une valeur de la liste fermée, jamais un texte : une autre est refusée.
+      const type = json.type ?? null;
+      if (type !== null && !isQuestionType(type)) throw new ForgeError(`ask: type must be one of ${QUESTION_TYPES.join(", ")}`);
+      return { op: "ask", text, recommended, ...(type === null ? {} : { type }) };
     }
     case "no-object": {
       const text = json.text;
@@ -971,6 +976,7 @@ function entryFields(
           : req.op === "ask" || req.op === "no-object" ? req.text : null,
     ...(mission === undefined ? {} : { mission }),
     ...(req?.op === "ask" && req.recommended !== null ? { recommended: req.recommended } : {}),
+    ...(req?.op === "ask" && req.type !== undefined ? { type: req.type } : {}),
     ...(qa === undefined ? {} : { qa }),
     ...(consolidation === undefined ? {} : { consolidation }),
   };
@@ -2700,7 +2706,7 @@ function events(d: ApiDeps, after: number): Outcome {
         return { ...base, kind: "stopped", report: e.text ?? "", agentReported: e.interim === true, reason, mission };
       }
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
-      if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, mission };
+      if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, ...(e.type === undefined ? {} : { type: e.type }), mission };
       return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }) };
     });
   return { reply: () => ({ ok: true, events: list, last }), quiet: true };
@@ -2718,7 +2724,7 @@ function events(d: ApiDeps, after: number): Outcome {
 // ensuite `unknown`, et qui ne recevrait plus de mission.
 async function handBack(
   d: ApiDeps, caller: ProjectMember,
-  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown } | { op: "ask"; text: string; recommended: string | null } | { op: "no-object"; text: string },
+  req: { op: "done"; report: string | null; qa: unknown; notebook?: unknown } | { op: "ask"; text: string; recommended: string | null; type?: QuestionType } | { op: "no-object"; text: string },
 ): Promise<Outcome> {
   const { ctx } = d;
   const again = req.op === "done" ? "report done again" : req.op === "ask" ? "ask again" : "return it again";

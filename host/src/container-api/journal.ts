@@ -34,6 +34,8 @@ export type Entry = {
   recommended?: string;
   // `stopped` : le texte est le compte rendu d'étape de l'agent (sinon, celui, fixe, de l'hôte).
   interim?: true;
+  // Le type de la question d'un ask (T-133), quand le développeur en donne un.
+  type?: "functional" | "technical" | "security";
   // Le compte rendu structuré du `done` d'une QA.
   qa?: QaReport;
   // Le résultat vérifié du `done` d'une consolidation (T-128).

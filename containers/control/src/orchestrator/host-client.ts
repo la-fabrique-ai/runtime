@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
+import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, NOTEBOOK_KINDS, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
@@ -227,10 +228,11 @@ function parseEvent(e: unknown): HostEvent {
   }
   const base = { id: e.id, executor: e.executor, ticket: e.ticket, subtask: e.subtask };
   if (
-    e.kind === "ask" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "recommended", "mission"]) &&
-    isStr(e.text) && (e.recommended === null || isStr(e.recommended)) && KINDS.includes(e.mission as string)
+    e.kind === "ask" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "recommended", "mission"], ["type"]) &&
+    isStr(e.text) && (e.recommended === null || isStr(e.recommended)) && KINDS.includes(e.mission as string) &&
+    (e.type === undefined || isQuestionType(e.type))
   ) {
-    return { ...base, kind: "ask", text: e.text, recommended: e.recommended as string | null, mission: e.mission as MissionKind };
+    return { ...base, kind: "ask", text: e.text, recommended: e.recommended as string | null, ...(e.type === undefined ? {} : { type: e.type }), mission: e.mission as MissionKind };
   }
   if (e.kind === "no-object" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "text", "mission"]) && isStr(e.text) && KINDS.includes(e.mission as string)) {
     return { ...base, kind: "no-object", text: e.text, mission: e.mission as MissionKind };
