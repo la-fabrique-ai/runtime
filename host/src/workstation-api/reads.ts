@@ -319,7 +319,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const mine = members.flatMap((e) => e.mission?.ticket === id ? [e.mission.subtask] : []);
   const working = mine.length + reply.subtasks.filter((x) => x.status === "in-dev" && !mine.includes(x.id)).length;
   const stageState = stageAndState({
-    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments,
+    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null,
     refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
     problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
@@ -340,7 +340,10 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // Les revues refusées que l'humain n'a ni redéposées ni écartées (T-45), avec la raison du refus.
     refusedFixes: pendingWait === "closed" ? [] : refusedReviews(comments).map((r) => ({ review: r.id, reason: r.refused ?? "", fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
-    awaits, waitingSince,
+    // Un ticket retenu par l'humain (en pause, à lancer) ne compte pas dans le temps où un ticket l'attend (T-145).
+    awaits, waitingSince: tk.parked !== undefined || awaits === "launch" ? null : waitingSince,
+    // La pause du ticket (T-145) : qui l'a posée et quand, ou null ; absent d'un contrôle d'avant. Pas la pause d'un exécuteur (`paused`).
+    parked: tk.parked ?? null,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
     dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     // Le ticket dont il part (T-23), ou null.

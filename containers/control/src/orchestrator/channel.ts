@@ -144,6 +144,10 @@ const HUMAN_VERBS: VerbSet = {
   // qui dit quelle mission le geste interromprait, de quel ticket, ou qu'il attendra. Réservé à l'humain, avec son auteur :
   // ni le Pilote ni un exécuteur n'ont ce verbe (le verbe `priority` du Pilote n'interrompt rien).
   "pass-ticket": { need: ["id", "pass"], may: ["confirm", "by"] },
+  // T-145 : mettre un ticket en pause et le reprendre. Réservés à l'humain, avec leur auteur : ni le Pilote ni un exécuteur
+  // n'ont ces verbes (le jeu `VERBS` du Pilote ne les porte pas, l'API de l'hôte pour un exécuteur non plus).
+  "pause-ticket": { need: ["id"], may: ["by"] },
+  "resume-ticket": { need: ["id"], may: ["by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -842,12 +846,14 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           // Les demandes d'une sous-tâche annulée n'attendent plus (T-55) : la lecture du ticket préparé les écarte aussi.
           if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, askedByLive(subsOf.get(t.id) ?? [], p.requests), p.revisions, comments));
           const dependsOn = waitLines(t, byId);
+          // Un ticket retenu par l'humain (en pause, à lancer) ne compte pas dans le temps où un ticket l'attend (T-145).
+          if (t.parked !== undefined || awaits === "launch") since = null;
           // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
           const retained = !placedOf.get(t.id) && (isRetained(t, dependsOn, beganOf(t, i)) || mirrorWaitOf(t, i) !== null);
           const subs = subsOf.get(t.id) ?? [];
           // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur, que le contrôle ne voit pas, s'y ajoute côté hôte.
           const stageState = stageAndState({
-            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
+            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
             comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused: [],
             ready: more[i]!.subtasks.ready, working: working[i]!.length,
           });
@@ -871,6 +877,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             chain: t.chain ?? null,
             // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission interrompue pour lui ; null sans marque.
             pass: t.pass ?? null,
+            // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause, et d'un adaptateur qui ne la garde pas.
+            parked: t.parked ?? null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -1173,6 +1181,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return chainTicket(d, req);
     case "pass-ticket":
       return passTicket(d, req);
+    case "pause-ticket":
+    case "resume-ticket":
+      return pauseGesture(d, op === "pause-ticket", ticketId(req.id), label(req.by, op));
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
@@ -1552,6 +1563,28 @@ async function passTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
     d.log(`pass-ticket ${id}: stopped ${mission.mission} of ${mission.ticket} on ${executor}`);
   }
   return { ...said, confirmed: true };
+}
+
+// `pause-ticket` et `resume-ticket` (T-145), les gestes de l'humain : poser sur un ticket qui n'est ni terminé ni annulé la
+// marque de pause (qui, quand), ou la retirer. Rejoué, le geste ne change ni l'auteur ni l'heure (`already`). Ce que la
+// pause arrête et ce qui la lève viennent avec la suite : ici la marque, que le tour et les lectures lisent. Un adaptateur
+// qui ne garde pas la marque le refuse, jamais en silence.
+async function pauseGesture(d: ChannelDeps, pause: boolean, id: string, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const verb = pause ? "pause-ticket" : "resume-ticket";
+  const t = await tickets.getTicket({ id });
+  if (pause && (t.status === "done" || t.status === "cancelled")) throw new ChannelError(`${id} is ${t.status}: it is not paused`, "phase");
+  const phase = await phaseOf(tickets, id);
+  const already = (t.parked !== undefined) === pause;
+  if (already) return { ok: true, already: true, parked: t.parked ?? null, phase, wake: false };
+  if (tickets.setTicketParked === undefined) {
+    throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
+  }
+  // Un adaptateur qui répond `unknown op` rend `undefined` (client de adapter-protocol).
+  const after: Ticket | undefined = await tickets.setTicketParked({ id, parked: pause ? { by: by ?? HUMAN_AUTHOR, at: new Date().toISOString() } : null });
+  if (after === undefined) throw new ChannelError(`${verb}: the ticket base does not keep the pause of a ticket (its adapter does not know setTicketParked): nothing is paused`, "refused");
+  d.log(`${verb} ${id}: ${pause ? `paused by ${after.parked?.by ?? "human"}` : "resumed"}`);
+  return { ok: true, already: false, parked: after.parked ?? null, phase, wake: false };
 }
 
 // Ce que le geste ferait de `t` marqué par `stamp` : ce qu'il a à distribuer, les exécuteurs, et l'ordre de la file.
@@ -2372,7 +2405,10 @@ async function launch(d: ChannelDeps, id: string, by: string | null): Promise<Ch
 async function autoApprove(d: ChannelDeps, id: string, v: Revision): Promise<Record<string, unknown>> {
   const { tickets } = d;
   const name = approvalOption(v.file);
-  const stamp = (await tickets.getTicket({ id })).options?.[name];
+  const ticket = await tickets.getTicket({ id });
+  // Rien d'automatique ne joue sur un ticket en pause (T-145) : la version est gardée, l'option reste cochée.
+  if (ticket.parked !== undefined) return {};
+  const stamp = ticket.options?.[name];
   if (stamp === undefined) return {};
   await writeOptions(d, id, name, null);
   const approved = await tickets.approveRevision({ ticket: id, file: v.file, revision: v.revision, by: AUTO_APPROVER, optionBy: stamp.by });
@@ -2386,7 +2422,10 @@ async function autoApprove(d: ChannelDeps, id: string, v: Revision): Promise<Rec
 // l'humain lance par son geste ; la raison est dite dans la réponse et dans le journal.
 async function autoLaunch(d: ChannelDeps, id: string): Promise<Record<string, unknown>> {
   const { tickets } = d;
-  const stamp = (await tickets.getTicket({ id })).options?.launch;
+  const ticket = await tickets.getTicket({ id });
+  // Rien d'automatique ne joue sur un ticket en pause (T-145) : l'option reste cochée, le lancement attend la reprise.
+  if (ticket.parked !== undefined) return {};
+  const stamp = ticket.options?.launch;
   if (stamp === undefined) return {};
   const [prep, revisions] = await Promise.all([tickets.getPreparation({ ticket: id }), tickets.listRevisions({ ticket: id })]);
   if (!isReady(prep, revisions)) return {};

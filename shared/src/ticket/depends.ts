@@ -37,12 +37,14 @@ export function checkDependsOn(id: string, next: string[], tickets: Ticket[]): v
 // Ce qu'un ticket attend, tel que les lectures le disent (`forge tickets`, `forge ticket`, l'état de
 // l'hôte, la console) : chaque ticket attendu, son état, et s'il est satisfait (`done`, rien d'autre).
 // Un ticket attendu qui n'existe plus n'est jamais satisfait (état `unknown`).
-export type WaitLine = { id: string; status: string; satisfied: boolean };
+// `parked` (T-145) : le ticket attendu est en pause ; présent seulement quand il l'est, il dit pourquoi l'attente dure.
+export type WaitLine = { id: string; status: string; satisfied: boolean; parked?: true };
 
 export function waitLines(ticket: Ticket, byId: Map<string, Ticket>): WaitLine[] {
   return (ticket.dependsOn ?? []).map((id) => {
     const status = byId.get(id)?.status ?? "unknown";
-    return { id, status, satisfied: status === "done" };
+    const parked = status !== "done" && byId.get(id)?.parked !== undefined;
+    return { id, status, satisfied: status === "done", ...(parked ? { parked: true as const } : {}) };
   });
 }
 

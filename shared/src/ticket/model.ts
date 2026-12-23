@@ -61,6 +61,10 @@ export type Ticket = {
   // geste a interrompue pour lui. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, et forge fait sans
   // (aucun ticket n'y est marqué, et le geste y est refusé).
   pass?: PassStamp;
+  // La pause du ticket (T-145) : la marque posée par l'humain, avec son auteur et son heure. Facultatif : un gestionnaire qui
+  // ne la connaît pas ne la donne pas, aucun ticket n'y est en pause, et le geste y est refusé (jamais ignoré en silence).
+  // Le champ ne porte pas le nom de la pause d'un exécuteur (`paused`) : ce sont deux gestes.
+  parked?: ChainStamp;
   // Les options cochées par l'humain (T-133) : facultatif, un gestionnaire qui ne les connaît pas ne les donne pas,
   // et aucune option n'y est cochée. Une option absente est décochée.
   options?: TicketOptions;
@@ -270,7 +274,7 @@ const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !
 
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; options?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -286,6 +290,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.dependsOn !== undefined && { dependsOn: field(raw, "ticket", "dependsOn", isDependsOn) }),
     ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
     ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
+    ...(planning.parked !== undefined && { parked: field(raw, "ticket", "parked", isChainStamp) }),
     ...(planning.options !== undefined && { options: parseOptions(planning.options) }),
   };
 }

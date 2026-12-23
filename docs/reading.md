@@ -244,7 +244,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `awaits` | `"answer"`, `"review"`, `"merge"`, `"question"`, `"spec-request"`, `"spec-approval"`, `"split-approval"`, `"launch"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, the four of a ticket prepared on a screen, `answer` for a developer's request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human. The list may grow: show a value you do not know as it is, never refuse the ticket for it |
 | `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits` ([since when](#since-when)); `null` when it waits for nothing, or when forge wrote no such time |
 | `stage` | string | where the ticket stands, one word of the host: `request`, `need`, `spec`, `plan`, `ready`, `development`, `qa`, `review`, `pull-request`, `done`, `cancelled` ([the stages](stage-and-state.md#the-stages)). `ready`: the spec and the split in progress are approved and nothing is launched (T-133). Absent from an older host, and for a status this host's forge does not know. The list may grow: show a word you do not know as it is |
-| `state` | string or `null` | who must act, one word: `paused`, `you`, `replacement`, `waiting`, `running` ([the states](stage-and-state.md#the-states)); `paused` is not given yet. `null` for a ticket that is done, cancelled, or still only a request; absent from an older host. Show a word you do not know as it is |
+| `state` | string or `null` | who must act, one word: `you`, `replacement`, `waiting`, `running` ([the states](stage-and-state.md#the-states)); the pause of a ticket is the reason `paused` of `you`, not a state. `null` for a ticket that is done, cancelled, or still only a request; absent from an older host. Show a word you do not know as it is |
 | `stateReason` | `{code, id?}` or `null` | why it is in that state: a `code` of a closed list ([the reasons](stage-and-state.md#the-reasons)) and at most one `id`, of a ticket (`ticket`) or of an executor (`executor-paused`), never a text an agent wrote; `null` when `state` is `running` or `null`; absent from an older host. A station checks the form (a lowercase word, an `id` of a ticket or an executor) before showing it and refuses the answer otherwise; a code it does not know is shown as it is |
 | `stateSince` | string or `null` | since when, as `waitingSince` says it, when `state` is `you`; `null` otherwise and when nothing says it; absent from an older host |
 | `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket never opened, and once launched |
@@ -260,6 +260,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `startsFrom` | `{ticket, branch}` or `null` | the ticket whose branch it starts from, and that branch (`agent/<last sub-task>`): a ticket that waits for one ticket of its repository, once that ticket has passed its QA ([starting from its branch](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)). It is not `retained` then. It is read at each answer from the sub-tasks of the waited ticket that are not merged: it is the branch the ticket is placed on, not a candidate, and it turns `null` once every pull request of the waited ticket is merged, when the ticket is placed on the default branch (a ticket already started stays built on those commits: `forge ship` signs only its own, whatever the way the other was merged). `null` otherwise, and for a ticket that waits for several tickets or for a ticket of another repository; absent from an older host, which keeps `retained` |
 | `briefs` | strings | the brief files the ticket comes from, as `<folder>/<file>` paths, as `forge ticket --json` gives them (without their hashes); `[]` for a ticket without any, or whose links file is damaged (`forge ticket` says so); absent from an older host: a client keeps it absent, never reading it as no brief |
 | `working` | list of `{subtask, executor, kind}` | who works on it: each mission an executor holds on it (`kind` `dev`, `rebase`, `qa` or `recheck`; a QA names the sub-task at the top of the stack it tests), then each `in-dev` sub-task no executor holds (`executor` `null`, as when the host could not say) |
+| `parked` | `{by, at}` or `null` | the **pause of the ticket** (T-145): who paused it and when (ISO 8601); `null` without a pause, and from a ticket base whose adapter does not keep the mark; absent from an older host. It is a gesture of the human on the whole ticket, and not the pause of an executor, which is the field `paused` below. A ticket in that state reads `state: "you"`, `stateReason: {"code": "paused"}`, `stateSince` the time of the pause, and `waitingSince: null` (a ticket held back does not count in the time a ticket waits for you). In the `dependsOn` lines of a ticket that waits for it, the line of the paused ticket carries `parked: true` (absent otherwise) |
 | `paused` | list of `{executor, subtask, by, since}` | the missions of the ticket that wait behind an executor's pause (T-30): who holds it, the sub-task, who paused it (`human` or `preview`) and since when (ISO 8601); absent when no executor of the ticket is paused, and from an older host |
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
@@ -398,6 +399,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 - `ticket.options` (T-133): what the human ticked in advance, and by whom; each version of `preparation.spec` and `preparation.split` carries `approval` (T-133): `null` when not approved, `{kind: "gesture", by, at}` for a gesture, `{kind: "automatic", by: "forge-auto", at, optionBy}` for an option, with a `notice` that says nobody read the text; an older host leaves them out.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
+- `parked` (T-145): as in `forge tickets --json`; `ticket.read` gives it too, and `waitingSince` is `null` for a paused ticket.
 - `stage`, `state`, `stateReason` and `stateSince` (T-131): as in `forge tickets --json`, the same calculation for the same ticket
   ([stages and states](stage-and-state.md)); absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
@@ -1000,6 +1002,8 @@ precedence, the first that holds:
 5. `status` is `pr-review`: its pull requests wait to be merged (`awaits`:
    `merge`).
 
+A ticket you paused ([pause a ticket](tickets.md#pause-a-ticket)) is `you` with the reason `paused`, whatever else it waits for (a question included, since answering does not make it start again); the list above is what a ticket *not* paused waits for. `launch` and `paused` are what you hold back, the other reasons what forge asks of you ([the reasons](stage-and-state.md#the-reasons)).
+
 ### Since when
 
 `waitingSince` gives, for the same `awaits`, a time forge wrote, never one a
@@ -1014,6 +1018,8 @@ developer wrote:
   (`[forge qa] … to human review`, or `held for the human`);
 - `merge`: the time of its shipping, the orchestrator's `[forge ship]` note
   written when `forge ship` moved it to `pr-review`.
+
+A ticket that you hold back (paused, or `launch`) has no `waitingSince`: it is `null`, and the time of a pause is `stateSince`.
 
 The verdict or the note counts only when it is forge's last step on the
 ticket (a verdict or a shipping): one from an earlier cycle is not what put

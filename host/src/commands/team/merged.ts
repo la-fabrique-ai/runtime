@@ -7,6 +7,15 @@ export async function mergedCommand(ctx: Context, a: string | undefined): Promis
   return humanGesture(ctx, a, async (id) => ({ op: "merged", id }));
 }
 
+// forge team pause-ticket <ticket> | resume-ticket <ticket> (hôte, T-145) : mettre un ticket en pause, ou le reprendre, au canal réservé de
+// l'humain. Pas la pause d'un exécuteur (`forge team pause <exécuteur>`). La réponse est une ligne JSON.
+export async function pauseTicketCommand(ctx: Context, a: string | undefined, pause: boolean): Promise<number> {
+  const id = requireTicketId(a);
+  const r = await humanClient(ctx, { op: pause ? "pause-ticket" : "resume-ticket", id });
+  if (r.code === 0) ctx.out(r.reply);
+  return r.code;
+}
+
 // forge team chain-ticket <ticket> on|off [confirm] (hôte, T-134) : l'option « enchaîner » du ticket, au canal réservé
 // de l'humain. Sans `confirm`, une lecture : la réponse (une ligne JSON) dit l'effet et le prix du geste ; avec, il le fait.
 export async function chainTicketCommand(ctx: Context, a: string | undefined, setting: string | undefined, word: string | undefined): Promise<number> {
