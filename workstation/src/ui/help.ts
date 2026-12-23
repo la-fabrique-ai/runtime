@@ -116,6 +116,9 @@ Work
                                     Pass a ticket now: it goes before every rank of the queue until it ends; if
                                     no executor is free it stops the worst placed mission of an unmarked ticket
                                     (commits kept); says which first, asks first
+  ticket <id> pause | resume [--host <name>]
+                                    Pause a ticket ("not now"): nothing is handed out for it and its running
+                                    missions are stopped (nothing lost); resume it, or launch it, to go on
   ticket <id> merged [--host <name>]
                                     Say a ticket is merged, in any state: the host checks each branch is in its
                                     base, says what it undoes, and asks before it does

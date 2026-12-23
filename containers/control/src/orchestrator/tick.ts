@@ -396,9 +396,10 @@ export async function releaseRun(tickets: Connector, host: HostApi, report: Tick
 // `stopped` : `onStopped` garde le compte rendu d'étape et ferme le passage. Redemandé à chaque tour tant que
 // l'exécuteur tient la mission : l'hôte n'en fait qu'un. Un hôte d'avant le verbe a retiré la mission d'un coup :
 // le passage se ferme ici, comme avant.
-export async function stopRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string): Promise<void> {
-  const { released } = await host.stop(executor, "cancelled");
+export async function stopRun(tickets: Connector, host: HostApi, report: TickReport, executor: string, ticket: string, reason: "cancelled" | "paused" = "cancelled"): Promise<boolean> {
+  const { released } = await host.stop(executor, reason);
   if (released) await closeRuns(tickets, report, ticket, { executor }, "released");
+  return released;
 }
 
 // « Retry what is stuck » (ticket.retry, dans la boucle de forge) : oublie les attentes du ticket (ses sous-tâches et sa
@@ -907,9 +908,23 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     say(report, "notice", `${m.ticket}: cancelled, ${ex.name} is stopped`);
     ex.mission = null;
   }
+  // Un ticket en pause (T-145) ne tient plus de mission : celles que le geste a arrêtées sont rendues par l'hôte (`stopped`) ; une
+  // mission que le geste n'a pas vue (arrêt refusé, assignée entre-temps) est arrêtée ici, par la même opération, à chaque
+  // tour tant que l'exécuteur la tient (l'hôte n'en fait qu'un). Un compte rendu rendu pendant le délai est gardé. L'exécuteur
+  // garde sa mission le temps du délai : il n'est pas libre, et la boucle qui suit n'y touche pas.
   for (const ex of executors) {
     const m = ex.mission;
-    if (!m) continue;
+    if (!m || !parkedIds.has(m.ticket)) continue;
+    try {
+      if (await stopRun(tickets, host, report, ex.name, m.ticket, "paused")) ex.mission = null;
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      say(report, "host-error", `${m.ticket}: paused, ${ex.name} not stopped: ${message(e)}`);
+    }
+  }
+  for (const ex of executors) {
+    const m = ex.mission;
+    if (!m || parkedIds.has(m.ticket)) continue;
     // Un examen n'est libéré que par `settleRechecks`, plus bas (son ticket n'est pas dans la photographie).
     if (m.kind === "recheck") continue;
     if (m.kind === "qa") {
