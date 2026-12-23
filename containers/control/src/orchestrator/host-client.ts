@@ -27,6 +27,7 @@ import type {
 //                                                    -> {"ok":true,"kind":"current"|"replaced"|"needs-agent",…} (ReplaceOutcome)
 //   {"op":"compare","repository":…,"branch":…,"oldBase":<sha>,"oldTip":<sha>}   (T-118, lecture seule : ce qu'un replacement a changé de la branche, commit par commit)
 //                                                    -> {"ok":true,"comparison":{StackComparison}}
+//   {"op":"ci-setting","repository":…}   (T-142, lecture seule : le réglage `ci` du dépôt) -> {"ok":true,"setting":{"command":…,"timeoutSeconds":<n>}|null}
 //   {"op":"align","repository":…,"branches":[{"branch":…,"pairs":[[<équipe>,<signé>]…]}…]}
 //                                                    -> {"ok":true,"kind":"aligned"|"current"|"refused",…} (AlignOutcome)
 //   {"op":"usage","executor":…,"since":<ISO>}       -> {"ok":true,"usage":{SessionUsage}|null}
@@ -88,6 +89,9 @@ export interface HostApi {
   // T-127 : lance la commande sur la branche, dans l'exécuteur libre `to`, sans attendre (l'hôte la lance sans agent) ;
   // rend l'état (`running`, ou `done` quand le résultat est déjà gardé). Une HostError : l'exécuteur n'est pas libre, le suivant.
   ciRun(to: string, repository: string, branch: string): Promise<CiState>;
+  // T-142 : le réglage `ci` du dépôt (la commande et son temps), que la mission d'un développeur nomme ; null : sans réglage,
+  // ou un hôte qui ne connaît pas le verbe (rien ne change).
+  ciSetting(repository: string): Promise<{ command: string; timeoutSeconds: number } | null>;
   // T-74 : aligne les branches de l'équipe d'un dépôt sur les commits signés que `forge ship` a livrés, d'après
   // la correspondance du poste, que l'hôte vérifie entière ; tout ou rien. Un hôte sans la capacité `git.align`
   // répond par une erreur (HostError) : rien n'a bougé.
@@ -539,6 +543,18 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
       }
     },
     ciRun: (to, repository, branch) => run({ op: "ci-run", to, repository, branch }, parseCiReply),
+    ciSetting: async (repository) => {
+      try {
+        return await run({ op: "ci-setting", repository }, (r) => {
+          const v = r.setting as Obj | null;
+          if (!exact(r, ["ok", "setting"]) || (v !== null && !(exact(v, ["command", "timeoutSeconds"]) && isStr(v.command) && isId(v.timeoutSeconds)))) throw new Error("réponse ci-setting invalide");
+          return v === null ? null : { command: v.command as string, timeoutSeconds: v.timeoutSeconds as number };
+        });
+      } catch (e) {
+        if (e instanceof HostError && !(e instanceof HostLost) && /is not a verb of the control container/.test(e.message)) return null;
+        throw e;
+      }
+    },
     align: (repository, branches) => run({ op: "align", repository, branches }, parseAligned),
     inBase: (b) => run({ op: "replace", repository: b.repository, branch: b.branch, base: b.base, check: true }, parseReplaced),
     refresh: () => run({ op: "refresh" }, parseRefreshed),

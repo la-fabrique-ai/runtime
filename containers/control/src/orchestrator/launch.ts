@@ -1,6 +1,7 @@
 import type {
   Connector,
 } from "../tickets/connector.ts";
+import { ciSettingOf } from "./ci-mission.ts";
 import {
   isPrepareFailure,
   isReadRefusal,
@@ -235,12 +236,12 @@ export async function launch(
         say(report, "host-error", `${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs, files);
+      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs, files, await ciSettingOf(host, s.repository));
     } else {
       // Le compte rendu d'étape d'une mission que forge a arrêtée (T-132) : la branche porte déjà son travail.
       const stop = interimStopOf(comments, s.id);
       if (stop !== null) resumed = resumed || true;
-      instruction = devInstruction(c, resumed, { answered, files, briefs, interim: stop?.text ?? null, lost: stop?.lost ?? null });
+      instruction = devInstruction(c, resumed, { answered, files, briefs, interim: stop?.text ?? null, lost: stop?.lost ?? null, ci: await ciSettingOf(host, s.repository) });
     }
     mission = {
       kind: c.kind,

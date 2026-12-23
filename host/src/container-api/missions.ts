@@ -62,7 +62,7 @@ import { isGitRef, isSubtaskId, isTicketId } from "../../../shared/src/ticket/mo
 import { validateGitRef } from "../../../shared/src/safe-text/validate.ts";
 import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
-import { ciBusy, CI_KEY, ciResult, ciRun } from "./ci-run.ts";
+import { ciBusy, CI_KEY, ciResult, ciRun, ciSetting } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
@@ -175,6 +175,8 @@ export type MissionRequest =
   // Des verbes du contrôle seul.
   | { op: "ci-run"; to: string; repository: string; branch: string }
   | { op: "ci-result"; repository: string; branch: string }
+  // T-142 : le réglage `ci` du dépôt (commande et temps), que la mission d'un développeur nomme ; lecture seule, verbe du contrôle seul.
+  | { op: "ci-setting"; repository: string }
   // Décision 51 : les miroirs d'origine des dépôts qui ont une clé de déploiement.
   | { op: "refresh" }
   // La base d'un dépôt (sa branche par défaut, ou la déclarée) et si le miroir
@@ -206,13 +208,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "ci-setting", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -559,6 +561,11 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
         throw new ForgeError(`${verb}: branch must be agent/<sub-task> or origin/<branch>`);
       }
       return verb === "ci-run" ? { op: "ci-run", to: to(), repository, branch } : { op: "ci-result", repository, branch };
+    }
+    case "ci-setting": {
+      const { repository } = json;
+      if (typeof repository !== "string" || !REPO_NAME.test(repository)) throw new ForgeError("ci-setting: repository must be a repository name");
+      return { op: "ci-setting", repository };
     }
     case "align": {
       const { repository, branches } = json;
@@ -1237,6 +1244,9 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "ci-result": {
       const ci = await ciResult(d, p, req);
       return { reply: () => ({ ok: true, ci }), quiet: true };
+    }
+    case "ci-setting": {
+      return { reply: () => ({ ok: true, setting: ciSetting(p, req) }), quiet: true };
     }
     case "align": {
       if (!Object.hasOwn(p.repositories, req.repository)) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
