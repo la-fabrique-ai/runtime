@@ -44,8 +44,12 @@ import {
   answeredByForge,
 } from "../../../../shared/src/ticket/waiting.ts";
 import {
-  interimOf,
+  interimStopOf,
 } from "../../../../shared/src/ticket/review.ts";
+import {
+  earlierIds,
+  reportsFile,
+} from "./reports-file.ts";
 import {
   briefsOf,
   noteResult,
@@ -199,7 +203,13 @@ export async function launch(
   let mission: MissionSpec;
   try {
     // Les fichiers de mission et les réponses déjà données, lus à chaque lancement.
-    const files = missionFiles(await tickets.readMission({ ticket: c.ticket.id }));
+    // Les comptes rendus d'avant du ticket (T-141) : ceux de CE ticket seulement, lus avec ses commentaires.
+    const { comments } = await tickets.listComments({ ticket: c.ticket.id });
+    const ticketSubtasks = await tickets.listSubtasks({ ticket: c.ticket.id });
+    const files = missionFiles(
+      await tickets.readMission({ ticket: c.ticket.id }),
+      reportsFile(c.ticket.id, comments, ticketSubtasks, earlierIds(ticketSubtasks, s, c.kind === "rebase" ? "rebase" : "dev")),
+    );
     const briefs = briefsOf(store, c.ticket.id);
     const all = await tickets.listRequests({ ticket: c.ticket.id });
     const requests = all.filter((r) => r.subtask === s.id);
@@ -225,12 +235,12 @@ export async function launch(
         say(report, "host-error", `${c.ticket.id}: ${s.id}: stack: ${e.message}`);
         return false;
       }
-      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs);
+      instruction = rebaseInstruction(c, builtOn, resumed, answered, briefs, files);
     } else {
       // Le compte rendu d'étape d'une mission que forge a arrêtée (T-132) : la branche porte déjà son travail.
-      const interim = interimOf((await tickets.listComments({ ticket: c.ticket.id })).comments, s.id);
-      if (interim !== null) resumed = resumed || true;
-      instruction = devInstruction(c, resumed, { answered, files, briefs, interim });
+      const stop = interimStopOf(comments, s.id);
+      if (stop !== null) resumed = resumed || true;
+      instruction = devInstruction(c, resumed, { answered, files, briefs, interim: stop?.text ?? null, lost: stop?.lost ?? null });
     }
     mission = {
       kind: c.kind,

@@ -421,7 +421,7 @@ async function pushBriefs(ctx: Context, to: string, briefs: { path: string; file
 
 // Les fichiers de mission : exactement `spec`, `answers` et `split`, chacun
 // null ou un texte d'au plus MISSION_FILE_MAX octets, sans secret.
-const FILE_NAMES = ["spec", "answers", "split"] as const;
+const FILE_NAMES = ["spec", "answers", "split", "reports"] as const;
 export const MISSION_FILE_MAX = 262_144;
 
 function parseFiles(v: unknown, secrets: readonly string[]): MissionFiles {
@@ -430,7 +430,8 @@ function parseFiles(v: unknown, secrets: readonly string[]): MissionFiles {
   const out: MissionFiles = { spec: null, answers: null, split: null };
   for (const k of FILE_NAMES) {
     const f = v[k];
-    if (f === null) continue;
+    // `reports` est optionnel (T-141) : l'orchestrateur ne l'envoie que s'il y a des comptes rendus.
+    if (f === null || (k === "reports" && f === undefined)) continue;
     if (typeof f !== "string") throw new ForgeError(`assign: mission.files.${k} must be a string or null`);
     if (Buffer.byteLength(f, "utf8") > MISSION_FILE_MAX) {
       throw new ForgeError(`assign: mission.files.${k} is longer than ${MISSION_FILE_MAX} bytes`);
@@ -464,7 +465,7 @@ async function pushMissionFiles(ctx: Context, to: string, files: MissionFiles): 
   await resetMissionFiles(ctx, to);
   for (const k of FILE_NAMES) {
     const text = files[k];
-    if (text === null) continue;
+    if (text === null || text === undefined) continue;
     await mustSucceed(`push ${k}.md`, inTime(`push ${k}.md to ${to}`, INCUS_MS,
       writeForgeFile(ctx, to, `${MISSION_FILES_DIR}/${k}.md`, text, { mode: "444", timeoutMs: INCUS_MS })));
   }
