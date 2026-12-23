@@ -50,6 +50,9 @@ import { isAddedNote } from "../../../../shared/src/ticket/follow-up.ts";
 import { entryFrom } from "../../../../shared/src/ticket/notebook.ts";
 import { NOTEBOOK_KINDS, OBSERVATION_FILES_MAX, OBSERVATION_FILE_MAX, OBSERVATION_TEXT_MAX, OBSERVATION_TITLE_MAX, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import type { Notebook } from "./notebook.ts";
+import type { ConsolidationControl } from "./consolidation-start.ts";
+import { CONSOLIDATE_FAILURES_MAX } from "./consolidation-start.ts";
+import { pendingOf } from "./consolidation.ts";
 import { COMMIT, previewedText } from "../../../../shared/src/ticket/previewed.ts";
 import { emptyRepo, noBranch } from "../../../../shared/src/ticket/base-messages.ts";
 import { problemText, type Problem } from "./problems.ts";
@@ -73,6 +76,8 @@ export type ChannelDeps = {
   retry?: (ticket: string) => number;
   // Le carnet (T-113) : le canal de l'humain le lit ; les deux y déposent (le Pilote, une entrée de la revue de l'humain).
   notebook?: Notebook;
+  // T-128.3 : la demande « Consolider maintenant », les échecs de suite (le canal de l'humain seulement).
+  consolidation?: ConsolidationControl;
   studioSync?: () => Promise<{ done: boolean; problems: string[] }>;
 };
 // Un refus dit son code (#240, lot 4 ; le protocole d'un écran) : `phase`, hors de
@@ -142,6 +147,8 @@ const HUMAN_VERBS: VerbSet = {
   approve: { need: ["id", "file", "revision"], may: ["by"] },
   // Le carnet (T-113) : l'humain le lit, seul ; le Pilote n'a aucun verbe de lecture (voir `notebook-add` plus bas).
   notebook: { need: [] },
+  // T-128.3 : « Consolider maintenant » : la consolidation du carnet prend le premier exécuteur libre (au moins une observation en attente).
+  consolidate: { need: [] },
   // Créer un ticket depuis un écran (décisions 96 et 97) : aucun id, le geste le reconnaît.
   new: { need: ["title", "text", "gesture", "repository"], may: ["base", "by"] },
 };
@@ -953,6 +960,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     }
     case "notebook":
       return readNotebook(d);
+    case "consolidate":
+      return consolidateNow(d);
     case "notebook-add":
       return addToNotebook(d, ticketId(req.id), req);
     case "comment": {
@@ -1855,13 +1864,46 @@ async function newTicket(d: ChannelDeps, req: Obj): Promise<ChannelReply> {
 // (toutes les urgentes sont rendues, même au-delà de la borne ; `notReturned` dit combien d'autres ne le sont pas) ;
 // chaque entrée a été bornée à l'écriture et l'est encore à la lecture (`parseEntry`). Rien ne sort par un autre verbe.
 export const NOTEBOOK_READ_MAX = 100;
+// Les sujets et ce qui est mis de côté rendus : bornés ; le reste est compté (`subjectsNotReturned`, `setAsideNotReturned`).
+export const NOTEBOOK_SUBJECTS_MAX = 200;
+export const NOTEBOOK_ASIDE_MAX = 500;
+const IMPORTANCE_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 function readNotebook(d: ChannelDeps): ChannelReply {
   if (d.notebook === undefined) throw new ChannelError("the notebook is not kept here", "refused");
   const all = d.notebook.list();
   // `list` met les urgentes en tête : la borne ne les coupe jamais.
   const urgent = all.filter((e) => e.urgent).length;
   const entries = all.slice(0, Math.max(NOTEBOOK_READ_MAX, urgent));
-  return { ok: true, entries, truncated: entries.length < all.length, notReturned: all.length - entries.length };
+  // Le deuxième étage (T-128) : les sujets (urgents d'abord, puis l'importance, le nombre de fois vu, le plus récent), les
+  // observations en attente (leur nombre, et les identifiants : leur texte est dans `entries`), ce qui est mis de côté avec sa raison.
+  const subjects = d.notebook.subjects().sort((a, b) =>
+    Number(b.urgent) - Number(a.urgent) || (IMPORTANCE_RANK[a.importance] ?? 3) - (IMPORTANCE_RANK[b.importance] ?? 3) ||
+    b.observations.length - a.observations.length || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const asides = d.notebook.asides().sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const pending = pendingOf(all, d.notebook.subjects(), d.notebook.asides());
+  const state = d.consolidation?.read();
+  return {
+    ok: true, entries, truncated: entries.length < all.length, notReturned: all.length - entries.length,
+    subjects: subjects.slice(0, NOTEBOOK_SUBJECTS_MAX), subjectsNotReturned: Math.max(0, subjects.length - NOTEBOOK_SUBJECTS_MAX),
+    pending: pending.map((e) => e.id), setAside: asides.slice(0, NOTEBOOK_ASIDE_MAX), setAsideNotReturned: Math.max(0, asides.length - NOTEBOOK_ASIDE_MAX),
+    // `stopped` : deux échecs de suite, elle ne repart plus seule ; `requested` sans `running` : elle attend un exécuteur libre.
+    consolidation: {
+      requested: state?.requested != null, running: state?.running === true, failures: state?.failures ?? 0,
+      stopped: (state?.failures ?? 0) >= CONSOLIDATE_FAILURES_MAX,
+    },
+  };
+}
+
+// `consolidate` (canal de l'humain seulement) : « Consolider maintenant ». Rien ne part ici : la demande est gardée, et le tour
+// suivant donne la mission au premier exécuteur libre, devant tous les rangs. Au moins une observation en attente.
+function consolidateNow(d: ChannelDeps): ChannelReply {
+  if (d.notebook === undefined || d.consolidation === undefined) throw new ChannelError("the notebook is not kept here", "refused");
+  const pending = pendingOf(d.notebook.list(), d.notebook.subjects(), d.notebook.asides()).length;
+  if (pending === 0) throw new ChannelError("consolidate: no observation is waiting", "refused");
+  const before = d.consolidation.read();
+  if (before.requested === null) d.consolidation.update((s) => { s.requested = new Date().toISOString(); });
+  d.log(`consolidate: requested, ${pending} pending`);
+  return { ok: true, pending, running: before.running, already: before.requested !== null };
 }
 
 // Ce que le Pilote dépose par ticket : au-delà, le verbe refuse. Le Pilote ne dépose que des points non bloquants de

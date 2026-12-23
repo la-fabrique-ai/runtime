@@ -13,6 +13,8 @@ import { HostError } from "./host-client.ts";
 import type { HostApi } from "./host-client.ts";
 import type { Notebook } from "./notebook.ts";
 import { onConsolidated } from "./consolidation-return.ts";
+import { startConsolidation, startOf, watchConsolidation, type ConsolidationControl } from "./consolidation-start.ts";
+import { pendingOf } from "./consolidation.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import { askedByLive, byPriority, candidates, qaCandidates, RuleError, finished } from "./rule.ts";
@@ -52,6 +54,7 @@ import {
   type IdleRun,
   retryErrored,
   type Unreturned,
+  UNRETURNED_GRACE_MS,
   watchIdle,
   watchSessions,
   watchUnreturned,
@@ -449,6 +452,8 @@ type TickDeps = {
   mergeChecked?: Map<string, number>;
   // T-127.3 : les exécuteurs que la vérification de CI tient (en mémoire) : ils ne reçoivent rien d'autre.
   ciBusy?: CiBusy;
+  // T-128.3 : la demande « Consolider maintenant », les échecs de suite et ce que la dernière consolidation a reçu.
+  consolidation?: ConsolidationControl;
 };
 
 // Un ticket commencé : une sous-tâche confiée ou finie à la photographie (avant que la
@@ -702,7 +707,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     let ok = true;
     if (!seen.has(ev.id)) {
       try {
-        if (ev.mission === "consolidate") await onConsolidated(host, ev, report, d.notebook);
+        if (ev.mission === "consolidate") await onConsolidated(host, ev, report, d.notebook, d.consolidation);
         else if (ev.kind === "ask") await onAsk(tickets, host, ev, report);
         else if (ev.kind === "no-object") await onNoObject(tickets, host, ev, report, refusals, why);
         else if (ev.mission === "qa") await onQaDone(tickets, host, ev, report, refusals, why, d.notebook);
@@ -737,7 +742,11 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const begun = d.begun ?? new Set<string>();
   // Une consolidation du carnet (T-128) n'a pas de ticket : aucune règle de ce tour (reprise, libération, ticket annulé) ne la
   // concerne, et son exécuteur n'est pas libre : il n'est pas dans la liste.
-  const executors = (await host.status()).filter((e) => e.mission?.kind !== "consolidate");
+  const raw = await host.status();
+  const executors = raw.filter((e) => e.mission?.kind !== "consolidate");
+  const consolidations = raw.filter((e) => e.mission?.kind === "consolidate");
+  // Sa session perdue ou muette est un échec compté, pas une prise qui dure (T-128.3).
+  if (d.consolidation !== undefined) await watchConsolidation({ host, held: consolidations, control: d.consolidation, report, now: now(), graceMs: UNRETURNED_GRACE_MS });
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
   for (const p of listed.problems) say(report, "base-error", `${p.id}: ${p.message}`);
@@ -972,6 +981,19 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   }
   const ciHeld = ciHeldExecutors(ciBusy, t);
   const free = executors.filter((e) => e.mission === null && !ciHeld.has(e.name) && e.session !== "unknown" && e.session !== "paused" && !failed.has(unansweredBy(e.name)) && !aside(e.name) && !skipped.has(e.name)).map((e) => e.name).sort();
+  // La consolidation du carnet (T-128.3), à la demande de l'humain : le premier exécuteur libre, devant tous les rangs.
+  const consolidate = (): Promise<boolean> =>
+    startConsolidation({ tickets, host, notebook: d.notebook!, control: d.consolidation!, store: d.briefs ?? null, free, failed, report, now: t, retryMs: RETRY_AFTER_REFUSAL_MS });
+  const pendingIds = (): string[] => (d.notebook === undefined ? [] : pendingOf(d.notebook.list(), d.notebook.subjects(), d.notebook.asides()).map((e) => e.id));
+  if (d.notebook !== undefined && d.consolidation !== undefined) {
+    const state = d.consolidation.read();
+    if (state.requested !== null && pendingIds().length === 0) d.consolidation.update((s) => { s.requested = null; });
+    else if (state.requested !== null && state.running) say(report, "notice", "notebook consolidation: requested, it waits for the one that runs");
+    else if (startOf({ pending: pendingIds(), state, othersWaiting: false, now: t }) === "request") {
+      if (free.length === 0) say(report, "notice", "notebook consolidation: requested, it waits for a free executor");
+      else await consolidate();
+    }
+  }
   for (const [id, until] of refusals) {
     if (until <= t) {
       refusals.delete(id);
@@ -1145,6 +1167,18 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       }
       break;
     }
+  }
+
+  // La consolidation du carnet, seule (T-128.3) : le dernier rang. Rien d'autre n'attend un exécuteur : aucune QA, aucun examen,
+  // aucun développement candidat qui ne soit parti ce tour-ci.
+  if (d.notebook !== undefined && d.consolidation !== undefined && free.length > 0) {
+    const startedQa = new Set(report.qa.filter((r) => r.verdict === "started").map((r) => r.ticket));
+    const launched = new Set(report.assigned.map((a) => a.subtask));
+    const waiting =
+      qa.candidates.some((q) => !qaHeld.has(q.ticket.id) && !startedQa.has(q.ticket.id)) ||
+      exams.some((e) => !examHeld.has(e.q.ticket.id)) ||
+      found.candidates.some((c) => !launched.has(c.subtask.id));
+    if (startOf({ pending: pendingIds(), state: d.consolidation.read(), othersWaiting: waiting, now: t }) === "auto") await consolidate();
   }
 
   // Un exécuteur dont le clone ne se prépare pas : une ligne, la sienne, pas une par ticket.

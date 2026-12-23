@@ -94,7 +94,19 @@ export const briefReadResult = z.union([
 export const notebookEntry = z.looseObject({
   id: str, ticket: str, event: strOrNull, at: str, kind: str, files: z.array(str), title: str, text: str, urgent: z.boolean(), author: str,
 });
-export const notebookReadResult = z.looseObject({ entries: z.array(notebookEntry), truncated: z.boolean(), notReturned: z.number().int().min(0).optional() });
+// T-128.3 : le deuxième étage, tous optionnels (un orchestrateur d'avant ne les rend pas).
+export const notebookSubject = z.looseObject({
+  id: str, title: str, kind: str, files: z.array(str), text: str, importance: z.enum(["low", "medium", "high"]), urgent: z.boolean(),
+  state: z.enum(["open", "retained", "dismissed"]), observations: z.array(str), at: str, event: strOrNull,
+});
+export const notebookSetAside = z.looseObject({ observation: str, reason: z.enum(["fixed", "covered", "vague"]), ref: strOrNull, at: str, event: strOrNull });
+export const notebookReadResult = z.looseObject({
+  entries: z.array(notebookEntry), truncated: z.boolean(), notReturned: z.number().int().min(0).optional(),
+  subjects: z.array(notebookSubject).optional(), subjectsNotReturned: z.number().int().min(0).optional(),
+  pending: z.array(str).optional(), setAside: z.array(notebookSetAside).optional(), setAsideNotReturned: z.number().int().min(0).optional(),
+  consolidation: z.looseObject({ requested: z.boolean(), running: z.boolean(), failures: z.number().int().min(0), stopped: z.boolean() }).optional(),
+});
+export const notebookConsolidateResult = z.looseObject({ pending: z.number().int().min(0), running: z.boolean(), already: z.boolean() });
 
 export const gestureResult = z.looseObject({
   ticket: str,
