@@ -253,6 +253,7 @@ function pass(u: string, rawHtml = false): string {
   // we just wrapped: the closing `</code>` is then what precedes it.
   let wrappedAt = -1;
   const afterWord = (k: number) => WORD.test(u[k - 1] ?? "") && k !== wrappedAt;
+  let spansOff = rawHtml;
   let lineEnd = -1;
   // A table row is cut at its `|` before its inline content is read, even inside backticks: on a line with one, a
   // backtick run opens no span (what is in it is read as text and neutralized: only too much).
@@ -281,7 +282,7 @@ function pass(u: string, rawHtml = false): string {
       // run must stand on the same line. A span on several lines is then read as text, and neutralized: only too much.
       if (lineEnd < e) { lineEnd = u.indexOf("\n", e); if (lineEnd < 0) lineEnd = n; }
       const end = spanEnd(runs, e - i, e);
-      i = !rawHtml && end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
+      i = !spansOff && end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
       continue;
     }
     if (c === "<") {
@@ -298,7 +299,13 @@ function pass(u: string, rawHtml = false): string {
       if (t === null) continue;
       const name = t[2]!.toLowerCase();
       const closing = t[1] === "/";
-      if (name !== "a" && !(MEDIA.has(name) && !closing)) continue;
+      if (name !== "a" && !(MEDIA.has(name) && !closing)) {
+        // Any other tag is raw HTML to GitHub, attributes included: a backtick inside a quoted attribute opens no code
+        // span. It is read to its end and skipped; one that cannot be read turns the code spans off for the rest of the unit.
+        const other = readTag(u, i - 1, meter);
+        if (other !== null) i = other.end; else spansOff = true;
+        continue;
+      }
       const tag = readTag(u, i - 1, meter);
       if (tag === null) { if (u.length - (i - 1) > LOOK) throw new TooLong(); continue; }
       const start = i - 1;

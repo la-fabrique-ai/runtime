@@ -64,3 +64,10 @@ test("an HTML block after a quote sign or a list marker, or after a <pre> that r
     assert.doesNotMatch(out, /(?<!<code>)@bob|(?<!<code>)fixes #3/, t);
   }
 });
+
+test("a backtick in a quoted attribute of any inline tag opens no span", () => {
+  for (const t of ['a <b a="x`" >![x](https://e.example/a.png)`', 'x <b a="`">@octocat', 'x <i t="`">closes #12', 'x <i t="`">[c](https://e.example/)', '- x <i t="`">@octocat', 'x <i t="`">@octocat']) {
+    const out = body(t);
+    assert.doesNotMatch(out, /!\[x\]\(https|\]\(https:\/\/e\.example|(?<!<code>)@octocat|(?<!<code>)closes #12/, t);
+  }
+});
