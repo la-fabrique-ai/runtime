@@ -1,4 +1,5 @@
 import { connect } from "node:net";
+import { parseResearchQuestions, type ResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
 import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects.ts";
 import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
@@ -257,7 +258,7 @@ function parseEvent(e: unknown): HostEvent {
     };
   }
   if (
-    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit"]) &&
+    e.kind === "done" && exact(e, ["id", "kind", "executor", "ticket", "subtask", "branch", "report", "mission", "qa"], ["consolidation", "noCommit", "questions"]) &&
     isStr(e.branch) && (e.report === null || isStr(e.report)) && KINDS.includes(e.mission as string) && (e.noCommit === undefined || e.noCommit === true)
   ) {
     const mission = e.mission as MissionKind;
@@ -265,7 +266,17 @@ function parseEvent(e: unknown): HostEvent {
     const qa = mission === "qa" ? parseQa(e.qa) : e.qa === null ? null : bad();
     // Le résultat d'une consolidation (T-128) : gardé tel que l'hôte l'a vérifié ; l'orchestrateur le relit et le borne avant d'écrire.
     if (mission !== "consolidate" && e.consolidation !== undefined && e.consolidation !== null) bad();
-    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}) };
+    // T-144 : les questions d'une recherche, d'une mission de développement seulement ; la forme est celle que l'hôte a vérifiée, relue ici.
+    if (e.questions !== undefined && mission !== "dev") bad();
+    let questions: ResearchQuestion[] | undefined;
+    if (e.questions !== undefined) {
+      try {
+        questions = parseResearchQuestions(e.questions);
+      } catch {
+        bad();
+      }
+    }
+    return { ...base, kind: "done", branch: e.branch, report: e.report as string | null, mission, qa, ...(questions === undefined ? {} : { questions }), ...(mission === "consolidate" ? { consolidation: (e.consolidation ?? null) as ConsolidationResult | null } : {}), ...(e.noCommit === true && mission === "dev" ? { noCommit: true as const } : {}) };
   }
   throw new Error("évènement invalide");
 }

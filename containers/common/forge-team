@@ -12,10 +12,11 @@
 // et ses tickets non bloquants (voir CONTROL_USAGE). Ailleurs,
 // celles d'un exécuteur, vers l'API de l'hôte :
 //
-//   forge-team done [--report-file <fichier>] [--no-commit] [--qa-report-file <fichier> [--pr-texts-file <fichier>]] [--notebook-file <fichier>]
+//   forge-team done [--report-file <fichier>] [--no-commit] [--questions-file <fichier>] [--qa-report-file <fichier> [--pr-texts-file <fichier>]] [--notebook-file <fichier>]
 //                                       ta mission est faite et commitée ; le compte rendu est gardé, et
 //                                       requis pour un développement, un correctif et un replacement ;
 //                                       une QA rend son compte rendu structuré (JSON) par le second
+//                                       --questions-file : les questions d'une recherche (JSON), qui retiennent la suite du ticket
 //                                       --no-commit : un développement sans commit (une recherche), la raison sous
 //                                       « ## No commit » dans le compte rendu ; la sous-tâche est finie, sans branche
 //   forge-team ask [--recommended-file <fichier>] [--type <functional|technical|security>]
@@ -64,9 +65,10 @@ function readApiConfig() {
   process.stderr.write(`forge-team: cannot read ${API_CONFIG}: run forge team converge on the host\n`);
   process.exit(2);
 }
-const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--no-commit] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
+const EXECUTOR_USAGE = `usage: forge-team done [--report-file <file>] [--no-commit] [--questions-file <file>] [--qa-report-file <file> [--pr-texts-file <file>]] [--notebook-file <file>]
        (--report-file is required for a development, a fix and a rebase mission)
        (--no-commit: a development mission that ends with no commit, its report giving the reason under "## No commit")
+       (--questions-file: a JSON list of at most 5 questions for the human, each {type, question, decides, choices?, recommended?}; they hold back the rest of the ticket until answered)
        forge-team ask [--recommended-file <file>] [--type <functional|technical|security>]   (the question for the human on stdin)
        forge-team no-object   (the reason, why the sub-task has nothing to change, on stdin)
        forge-team interim --report-file <file>   (only when forge stops your mission: your interim report, within the time it gives)
@@ -332,9 +334,20 @@ function request() {
       let prs;
       let notebook;
       let noCommit = false;
+      let questions;
       for (let i = 0; i < args.length; i++) {
         if (args[i] === "--no-commit" && !noCommit) {
           noCommit = true;
+        } else if (args[i] === "--questions-file" && questions === undefined && args[i + 1] !== undefined) {
+          // Les questions d'une recherche (T-144) : un tableau JSON que l'hôte vérifie champ par champ.
+          const file = args[++i];
+          freshForMission(file);
+          try {
+            questions = JSON.parse(readFile(file, "questions file"));
+          } catch (e) {
+            if (e instanceof SyntaxError) usage(`done: the --questions-file ${file} is not JSON`);
+            throw e;
+          }
         } else if (args[i] === "--report-file" && report === null && args[i + 1] !== undefined) {
           freshForMission(args[i + 1]);
           report = readFile(args[++i], "report file");
@@ -379,10 +392,12 @@ function request() {
       }
       if (notebook !== undefined && qa !== undefined) usage("done: --notebook-file and --qa-report-file are for different missions");
       if (noCommit && (qa !== undefined || notebook !== undefined)) usage("done: --no-commit is for a development mission: it goes with --report-file only");
+      if (questions !== undefined && (qa !== undefined || notebook !== undefined)) usage("done: --questions-file is for a development mission: it goes with --report-file only");
       // Sans compte rendu de QA, la requête de la partie 2, telle quelle.
       if (notebook !== undefined) return { op: "done", report, notebook };
-      if (noCommit) return { op: "done", report, noCommit: true };
-      return qa === undefined ? { op: "done", report } : { op: "done", report, qa };
+      const asked = questions === undefined ? {} : { questions };
+      if (noCommit) return { op: "done", report, noCommit: true, ...asked };
+      return qa === undefined ? { op: "done", report, ...asked } : { op: "done", report, qa };
     }
     default:
       usage(command === undefined ? "a command is required" : `unknown command ${command}`);

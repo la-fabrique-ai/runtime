@@ -45,7 +45,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 
 | State | Code | Meaning |
 |---|---|---|
-| `you` | `question` | a question of the Pilot waits for your answer |
+| `you` | `question` | a question of the Pilot waits for your answer, or a question that a research sub-task handed in with `done` ([T-144](tickets.md#the-questions-of-a-research-hold-the-rest-of-the-ticket-t-144)): the ticket is in `development`, and neither its next sub-task nor its QA starts until you answer |
 | `you` | `spec-request` | the interview is over: ask for the spec |
 | `you` | `spec-approval` | a version of the spec waits for approval |
 | `you` | `split-approval` | a version of the split waits for approval |

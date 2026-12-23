@@ -424,6 +424,37 @@ writing that answer file yourself. At its next turn the orchestrator hands the
 sub-task out again, as a mission that resumes, with every answer given so far.
 Nothing a developer writes reaches the control container.
 
+### The questions of a research hold the rest of the ticket (T-144)
+
+A sub-task of the plan may be a research (reading an API, a documentation or
+the code of another repository): its result is what it found, and often
+questions only you can settle. Its developer hands them in with
+`forge-team done --no-commit --report-file <file> --questions-file <file>`
+(see [the executors](executors.md#the-questions-file-of-a-research)). Each one
+becomes a **request** of the ticket, on the research sub-task, with the context
+`research question`, like the request of `ask`, but from a mission that is
+finished, not blocked.
+
+While one of these questions is open:
+
+- no later sub-task of the ticket starts, and its QA does not start (the
+  research may be the last sub-task: the ticket then stays in development, and
+  goes to `qa` when the last question is answered);
+- the missions already running finish; the other tickets go on;
+- the ticket is yours: its state is `you`, its reason `question`
+  ([stage and state](stage-and-state.md)).
+
+Only a gesture of yours answers (the console, `forge`, or your words to the
+Pilot, which writes them under your name): no executor and no program of forge
+does, and a sub-task returned as without object, or merged, never answers it.
+Once answered, the hold lifts at the next turn. Your answer reaches **every
+mission that follows on the ticket** (development, fix, rebase and QA), in its
+"Questions already answered" section, not only the sub-task that asked; what the
+research found reaches them by its report. The plan does not change after an
+answer: to change it, comment on the ticket or cancel it. A question is text an
+agent wrote: it is shown as data, bounded in number and size, and approves and
+launches nothing.
+
 A sub-task that carries pending fixes or a pull request is never cancelled by
 `no-object` alone: forge opens a request that names what it carries and the
 agent's reason, sets the sub-task `ready` and frees the executor. You then

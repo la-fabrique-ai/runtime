@@ -4,6 +4,7 @@
 // puis appellent `retireMerged` : la sous-tâche fusionnée est marquée `done` (elle sort de la pile par la
 // note), son passage ouvert est clos, et l'exécuteur qui la tient (un replacement en cours sur du code déjà
 // fusionné) est libéré. Chaque étape est sans effet quand on la rejoue : un envoi répété finit le travail.
+import { isResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
 import type { Connector } from "../tickets/connector.ts";
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { live } from "../../../../shared/src/ticket/model.ts";
@@ -34,7 +35,7 @@ export async function retireMerged(
     }
     // Une demande ouverte d'une sous-tâche fusionnée n'a plus d'objet (T-126) : elle est close, avec une note qui dit
     // pourquoi, sinon le ticket fini garderait une question en attente. Rejoué, plus rien d'ouvert.
-    for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => mine.has(r.subtask ?? ""))) {
+    for (const q of (await tickets.listRequests({ ticket, open: true })).filter((r) => mine.has(r.subtask ?? "") && !isResearchQuestion(r))) {
       await tickets.answerRequest({ ticket, id: q.id, text: `${s.id} is merged into its base: nothing is left to answer.\n`, by: FORGE_ANSWERER });
     }
     // Déjà `done` (une pull request livrée, que `pr-states` note le plus souvent) : la sous-tâche reste telle
