@@ -404,6 +404,12 @@ review (`À relire`, `PR à fusionner`), asks first (`Replacer T-7 ? …`) and, 
 a reviewed ticket where it is when what arrived on its base does not touch its files (or an agent found nothing to
 do); this is the human's way to ask for the replacement anyway, and Pilot has no such gesture.
 
+**Pass a ticket now.** The console has no screen for this gesture yet: it is `forge ticket <id> pass on|off`
+([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), capability `ticket.pass`. When
+`ticket.read` or the list carries `pass` (`{by, at, interrupted?}`), the ticket is marked: it goes before every
+rank until it ends, and `interrupted` names the mission that was stopped for it. A host that does not announce the
+capability carries no `pass`, and the console shows nothing.
+
 **Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
 `–` (none) and `P1` to `P4` (1 the most urgent), the current one lit; pressing another sends
 `ticket.priority` to the host, with no confirmation (press another to undo). It counts at the next
