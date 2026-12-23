@@ -97,6 +97,50 @@ function readMention(u: string, from: number, at: number): { end: number; name: 
   return { end: j, name };
 }
 
+// The end of the raw HTML tag at `from` (a `<`) as CommonMark reads it, the grammar GitHub's parser follows: -1 when it
+// is no tag (the text is then read as Markdown: a link or an image after it is live), -2 when the look-ahead ran out
+// before its end. Strict on purpose: a tag that a browser would read but CommonMark does not is text here.
+const WS = /[ \t\n]/;
+function strictTagEnd(u: string, from: number): number {
+  const limit = Math.min(u.length, from + LOOK);
+  let j = from + 1;
+  const ws = () => { const s = j; while (j < limit && WS.test(u[j]!)) j++; return j > s; };
+  if (u[j] === "/") {
+    j++;
+    if (!/[A-Za-z]/.test(u[j] ?? "")) return -1;
+    while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
+    ws();
+    if (j >= limit) return u.length > limit ? -2 : -1;
+    return u[j] === ">" ? j + 1 : -1;
+  }
+  if (!/[A-Za-z]/.test(u[j] ?? "")) return -1;
+  while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
+  for (;;) {
+    const spaced = ws();
+    if (j >= limit) return u.length > limit ? -2 : -1;
+    const c = u[j]!;
+    if (c === ">") return j + 1;
+    if (c === "/") return u[j + 1] === ">" ? j + 2 : (j + 1 >= limit && u.length > limit ? -2 : -1);
+    if (!spaced || !/[A-Za-z_:]/.test(c)) return -1;
+    while (j < limit && /[A-Za-z0-9_.:-]/.test(u[j]!)) j++;
+    const before = j;
+    ws();
+    if (u[j] !== "=") { j = before; continue; }
+    j++;
+    ws();
+    const q = u[j];
+    if (q === '"' || q === "'") {
+      const close = u.indexOf(q, j + 1);
+      if (close < 0 || close >= limit) return u.length > limit ? -2 : -1;
+      j = close + 1;
+    } else {
+      const s0 = j;
+      while (j < limit && !/[ \t\n"'=<>`]/.test(u[j]!)) j++;
+      if (j === s0) return -1;
+    }
+  }
+}
+
 type Attr = { name: string; value: string };
 // An opening tag read as the HTML parser reads it: attributes, quotes only after `=`. Null when
 // no `>` ends it within the look-ahead (then it is no tag, or the text is refused: see the caller).
@@ -299,11 +343,13 @@ function pass(u: string, rawHtml = false): string {
       if (t === null) continue;
       const name = t[2]!.toLowerCase();
       const closing = t[1] === "/";
-      if (name !== "a" && !(MEDIA.has(name) && !closing)) {
-        // Any other tag is raw HTML to GitHub, attributes included: a backtick inside a quoted attribute opens no code
-        // span. It is read to its end and skipped; one that cannot be read turns the code spans off for the rest of the unit.
-        const other = readTag(u, i - 1, meter);
-        if (other !== null) i = other.end; else spansOff = true;
+      // An `<a>` or a media tag is read as a browser reads it, and rewritten: what GitHub reads as a tag goes with its
+      // attributes, and what only a browser would read goes too. Any other tag is skipped only where CommonMark reads it
+      // as a tag (its attributes are then inert); where it reads text, the text is read as Markdown here too.
+      const keep = name === "a" || (MEDIA.has(name) && !closing);
+      const se = keep ? 0 : strictTagEnd(u, i - 1);
+      if (!keep) {
+        if (se === -2) spansOff = true; else if (se > 0) i = se;
         continue;
       }
       const tag = readTag(u, i - 1, meter);

@@ -71,3 +71,16 @@ test("a backtick in a quoted attribute of any inline tag opens no span", () => {
     assert.doesNotMatch(out, /!\[x\]\(https|\]\(https:\/\/e\.example|(?<!<code>)@octocat|(?<!<code>)closes #12/, t);
   }
 });
+
+test("a tag that CommonMark does not read is text: what follows it is live Markdown and is neutralized", () => {
+  const link = "[x](https://evil.example/p)", img = "![i](https://evil.example/i.png)";
+  for (const t of [`x <b x=a" y="${link}"> y`, `x <b x="1"y="${link}"> y`, `x <b "q="${link}"> y`, "x <span `a=\"" + link + "\"> y",
+    `x <span 1a="${link}"> y`, `x <span a=1 ="${link}"> y`, `x <b x=a\`b y="${img}"> y`, `<b \`a=">q\` ${link} ">`]) {
+    assert.doesNotMatch(body(t), /\]\(https:\/\/evil\.example/, t);
+  }
+});
+
+test("a well-formed tag keeps its attributes inert, and a plain `<` in prose is no tag", () => {
+  assert.equal(body('x <b title="[a](https://e.example/)"> y'), 'x <b title="[a](https://e.example/)"> y');
+  assert.equal(body("if a <b then c"), "if a <b then c");
+});
