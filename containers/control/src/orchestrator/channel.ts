@@ -69,15 +69,14 @@ import {
 } from "../../../../shared/src/ticket/brief-links.ts";
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
-// les verbes des briefs répondent `no brief store`.
-// `host` : l'API de l'hôte, pour `cancel-subtask` (quelles branches il a vues,
+// `host` : l'API de l'hôte (qui tient quoi, la pile) ; absente ou null, les verbes qui la lisent répondent
+// `the host does not answer`.
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
 // `retry` : oublie les attentes d'un ticket (ticket.retry), rend leur nombre ;
 // seul le canal réservé le sert.
 // `studioSync` : une passe du pont du Studio tout de suite, attendue un temps
 // borné (forge start) ; absente, aucun pont n'est configuré.
 // Un fichier de texte finit par un saut de ligne (#197).
-
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; mirrorWaits?: () => Map<string, string>; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
   retry?: (ticket: string) => number | Promise<number>;
