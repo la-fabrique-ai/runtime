@@ -44,13 +44,14 @@ import {
 // d'un tour à l'autre, depuis quand chaque mission est muette.
 export const SILENT_SESSION_MS = 2 * 60_000;
 
-// Une session `working` sur la même sous-tâche depuis ce délai est signalée
-// (`session-stalled`) : l'état de l'hôte ne donne aucun signe d'avancement
-// (ni écran, ni commit), donc seule la durée compte. Plus long que la
-// vérification la plus longue connue (`vm-test.sh`, ~45 min en VM). L'orchestrateur
-// ne tue ni ne relance rien. `working` garde, d'un tour à l'autre, depuis quand
-// chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur
-// repart de zéro.
+// Une session `working` sur la même sous-tâche depuis ce délai est figée (T-138) : l'état de l'hôte ne donne
+// aucun signe d'avancement (ni écran, ni commit), donc seule la durée compte, et rien n'est lu de l'écran. Plus
+// long que la vérification la plus longue connue (`vm-test.sh`, ~45 min en VM), et le double de ce qui fait
+// d'une session qui ne consomme rien une panne (IDLE_SESSION_MS + IDLE_RELEASE_AFTER_MS) : l'arrêt garde le
+// travail commité, mais ce seuil reste celui d'une session qu'aucune commande légitime n'explique. Elle est
+// arrêtée par l'opération d'arrêt puis relancée, une fois (stalled.ts). `working` garde, d'un tour à l'autre,
+// depuis quand chaque mission travaille ; en mémoire : un redémarrage de l'orchestrateur repart de zéro (l'arrêt
+// vient alors plus tard, jamais plus tôt).
 export const STALLED_SESSION_MS = 90 * 60_000;
 
 
@@ -127,12 +128,6 @@ export function watchSessions(
       busy.add(key);
       const from = working.get(key) ?? t;
       working.set(key, from);
-      // Le texte ne change pas d'un tour à l'autre (l'instant de départ, pas une durée) :
-      // la console ne le journalise qu'une fois.
-      if (t - from >= STALLED_SESSION_MS) {
-        say(report, "session-stalled", `${where}: the agent's session has been working without finishing since ${new Date(from).toISOString()} ` +
-          `(over ${STALLED_SESSION_MS / 60_000} minutes), forge does not stop it: read its screen with hc read ${ex.name}/agent`);
-      }
     }
     if (ex.session !== "unknown") continue;
     seen.add(key);
