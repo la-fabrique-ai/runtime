@@ -7,7 +7,7 @@ import type { ErrorCode } from "./envelope.ts";
 import * as r from "./results.ts";
 import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
-import { TICKET_TITLE_MAX } from "../ticket/model.ts";
+import { OPTION_NAMES, TICKET_TITLE_MAX } from "../ticket/model.ts";
 import * as c from "./contributor.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
@@ -95,6 +95,8 @@ export const VERBS = {
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
   // Lancer : crée les sous-tâches du plan approuvé et fait partir le ticket (T-133). Approuver le plan ne le fait pas.
   "ticket.launch": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Cocher ou décocher une option du ticket (T-133) : approuver la spec, approuver le plan, lancer. Seul l'humain le fait.
+  "ticket.option": write(30_000, z.strictObject({ id: ticketId, option: z.enum(OPTION_NAMES), on: z.boolean() }), r.gestureResult, GESTURE),
   "ticket.cancel": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Une sous-tâche annulée avec sa raison (T-48) ; `confirm` : l'écran a montré celles qui sont posées dessus.
   "ticket.cancel-subtask": write(30_000, z.strictObject({

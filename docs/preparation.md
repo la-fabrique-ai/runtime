@@ -35,3 +35,24 @@ If the orchestrator stopped while a launch was under way (the stack created, the
 - the console: `plan.launch` approves the split, `plan.start` launches ([console](console.md)).
 
 The Pilot has none of these gestures: its channel cannot approve a version, create the stack or launch.
+
+## Three options, ticked in advance
+
+You can tick in advance what you let through without you. Three options, unticked by default, on a ticket or on the briefs you send:
+
+- **Approve the spec** and **approve the split**: the version the Pilot deposits next is approved by forge. The option holds for **one version**: it approves it, then unticks itself; the next version (after a change you ask for, say) comes back to you unless you tick again. An option does not approve a version that is already waiting: that one is yours.
+- **Launch**: the ticket is launched as soon as the spec and the split in progress are both approved, whether by your gesture or by an option. Ticked on a ticket that is already `ready`, it launches at once. If the launch is refused (a base the mirror does not have, say), the approval stays and the ticket stays `ready`: launch it by the gesture.
+
+With the three ticked, a ticket goes from its request to the development with no approval and no launch gesture (you still ask for the spec once the interview is over: `ticket.spec-request`).
+
+**What an option lets through is a text an agent wrote and no person read.** The Pilot deposits the version, forge approves it. So a version tells how it was approved, in every reading (`forge ticket <id>`, `ticket.read`, the Pilot's `inbox`):
+
+- by a gesture: who gave it and when (`approval.kind: "gesture"`);
+- by an option: the name reserved to forge (`forge-auto`), who had ticked the option, and a `notice` that says in plain words that nobody read the text first (`approval.kind: "automatic"`).
+
+The review report says it too, in **Needs your attention**, for each version an option approved.
+
+**Who ticks.** Only your channel: `ticket.option` (`forge ticket <id> option <approve-spec|approve-plan|launch> <on|off>`), or `forge briefs push --approve-spec --approve-plan --launch` for the tickets that come from the briefs sent ([briefs](briefs.md)). The Pilot and the executors have no verb that ticks an option, approves a version or launches. The name `forge-auto` is refused to you by the channel and by the protocol, and a gesture is never recorded under it: an automatic approval and a gesture cannot be mistaken for each other. Each option keeps who ticked it and when (`ticket.read`, `ticket.options`). The text of a brief ticks nothing: the options of a brief are a parameter of its sending, kept by the host outside the brief files.
+
+**A tool that does not keep options.** The options are optional fields of the connector ([connector](connector.md)). With a ticket base that does not keep them, nothing is ticked, nothing is approved or launched alone, and ticking an option is refused with a message that says so; the options a brief was sent with are not applied to its tickets, and the orchestrator's log says it.
+

@@ -972,7 +972,7 @@ test("ticket.read gives a prepared ticket's preparation: phase, questions, versi
     phase: "spec-review", since: PREP.at, openedBy: "Ada", interviewEnded: true,
     pilot: { state: "waiting", on: null, since: PREP.pilotWroteAt },
     questions: [{ id: "1", text: "How many rows?", context: "None in the brief.", recommended: "20", answer: "20", revision: 1, at: QUESTION.at, answeredAt: QUESTION.answeredAt, answeredBy: "Ada" }],
-    spec: { revisions: [{ revision: 1, writtenAt: SPEC_V1.at, note: "From the answers.", approvedAt: null, approvedBy: null }], text: "# Spec\n" },
+    spec: { revisions: [{ revision: 1, writtenAt: SPEC_V1.at, note: "From the answers.", approvedAt: null, approvedBy: null, approval: null }], text: "# Spec\n" },
     split: { revisions: [], items: null },
   });
   const v = project(inControl(), [{ match: "forge-team ticket T-1 --json", stdout: JSON.stringify(reply) }]).ctx;

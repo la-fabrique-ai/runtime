@@ -305,6 +305,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `briefWritten` | `{set, path, text}` | anything (ignored) |
 | `setTicketChain` | `{id, chain: {by, at} \| null}` | the Ticket, with its new `chain` (left out when `chain` is `null`) |
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
+| `setTicketOptions` | `{id, options: {<option>: {by, at}}}` | the Ticket, whose `options` is now exactly that object (left out when it is empty) |
 | `setTicketPass` | `{id, pass: {by, at, interrupted?} \| null}` | the Ticket, with its new `pass` (left out when `pass` is `null`) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
@@ -316,6 +317,12 @@ file. An adapter that does not know the operation answers
 `{"ok": false, "error": "unknown op \"briefWritten\""}`, and forge carries on:
 a brief is never lost because a connector ignores it. Any other failure is
 logged by the orchestrator, and the brief stays in the store.
+
+### Options and how a version was approved (optional, T-133)
+
+Three options may be ticked on a ticket ([preparation](preparation.md)): `approve-spec`, `approve-plan`, `launch`. A Ticket may carry `options`, an object whose keys are the options that are ticked, each `{by, at}` (who, when, an ISO date); an option left out is unticked, and an unknown key is an invalid Ticket. `setTicketOptions` replaces the object as a whole. Approving a version (`approveRevision`) takes an optional `optionBy`: who had ticked the option, given when `by` is the reserved name `forge-auto`; a Revision may then carry `optionBy` (a name or `null`).
+
+All of it is **optional for an adapter**. An adapter that does not know it leaves `options` out of every Ticket and answers `{"ok": false, "error": "unknown op \"setTicketOptions\""}` to the write; it may ignore `optionBy`, and the reading then says that a version was approved by forge without saying who ticked. For such an adapter nothing is ticked, forge behaves as it did before (nothing is approved or launched alone), ticking an option is **refused** with a message that says the ticket base does not keep options, and the options of a brief are not applied to the tickets created from it (the orchestrator's log says it).
 
 ### What a ticket waits for (optional)
 

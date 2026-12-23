@@ -109,7 +109,7 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
     case "studio-sync": return studioSyncCommand(ctx, p);
     case "peer-comments": return peerCommentsCommand(ctx, a, opts.stdin ?? readStdin);
     case "briefs-receive": return briefsReceiveRefused();
-    case "briefs-push": return briefsPush(ctx, p, a, b, args[3], opts.stdinBytes ?? stdinBytes);
+    case "briefs-push": return briefsPush(ctx, p, a, b, args.slice(3), opts.stdinBytes ?? stdinBytes);
     case "briefs-versions": return briefsVersions(ctx, p, a);
     case "briefs-send": return briefsSend(p, a, b, opts.stdoutBytes ?? ((b) => process.stdout.write(b)));
     case "briefs-sent": return briefsSent(p, a, opts.stdin ?? readStdin);

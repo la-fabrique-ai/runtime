@@ -11,6 +11,7 @@ import { noticeProblem } from "../../../../shared/src/workstation-api/pilot-diag
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExecFiles } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
+import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
 import { isBriefPath } from "../../../../shared/src/ticket/brief-links.ts";
 import { readTickets, Unreachable } from "../../services/host/reading.ts";
 import { citingTickets } from "./entries.ts";
@@ -80,7 +81,12 @@ export async function push(ctx: Context, dir: string, set: string, opts: BriefsO
     }
     ctx.out(`Sending ${pushed.length} brief${pushed.length === 1 ? "" : "s"} (${paths.length} file${paths.length === 1 ? "" : "s"}) to ${host.name} as ${set}: ${pushed.map(printable).join(", ")}…`);
     attempted = true;
-    const send = () => remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : [])], { inputFile: archive });
+    // Les options de l'envoi (T-133) : un paramètre de la commande, jamais une ligne d'un brief ; un hôte qui ne les garde pas
+    // refuse l'envoi plutôt que de les perdre en silence.
+    const chosen = [...(opts.approveSpec ? ["approve-spec"] : []), ...(opts.approvePlan ? ["approve-plan"] : []), ...(opts.launch ? ["launch"] : [])];
+    if (chosen.length > 0) requireCapability(await readCapabilities(ctx, host), "briefs.options", "options on the briefs you send");
+    const optionsArg = chosen.length === 0 ? [] : [`options=${JSON.stringify({ by: "human", options: chosen })}`];
+    const send = () => remoteExecFiles(ctx, host, ["forge-host", "team", "briefs-push", set, JSON.stringify(seen), ...(forced ? ["force"] : []), ...optionsArg], { inputFile: archive });
     let r = await send();
     // The way out of a deadlock: the host holds a file the Pilot wrote and nobody pulled, in a brief at the version this
     // machine saw (so the versions above gave nothing to replace) and changed here, where a pull leaves it as it is.

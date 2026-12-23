@@ -65,6 +65,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   const where = stageNote(reply);
   if (where !== null) ctx.out(where);
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
+  // The options the human ticked (T-133): what is let through without them.
+  for (const o of t.options ?? []) ctx.out(`option ${p(o.option)}: ticked by ${p(o.by)} at ${p(o.at)}${o.option === "launch" ? "" : " (it approves the next version without a person reading it)"}`);
   const dep = dependsNote(reply, true);
   if (dep !== null) ctx.out(`${dep}  (forge ticket ${t.id} undepend <ticket> removes one)`);
   if (reply.chain) ctx.out(`chained by ${p(reply.chain.by)}: it starts from the ticket it waits for as soon as that one passes its QA (forge ticket ${t.id} chain off removes it)`);
@@ -109,6 +111,10 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
       for (const v of prep[file].revisions) {
         const unapproved = v.approvedAt === null ? `, not approved${file === "spec" ? `: forge ticket ${t.id} --spec shows it` : ""}` : "";
         ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}${unapproved ? `  (${unapproved.slice(2)})` : ""}`);
+        // How it was approved (T-133): a gesture, who and when; an option, the reserved name and who ticked it: a text no person read.
+        const a = v.approval;
+        if (a?.kind === "gesture") ctx.out(`    approved by ${p(a.by ?? "the human")} at ${p(a.at)}`);
+        if (a?.kind === "automatic") ctx.out(`    approved automatically (${p(a.by)}) by an option ticked by ${p(a.optionBy ?? "the human")} at ${p(a.at)}: an agent's text that no person read`);
       }
     }
   }

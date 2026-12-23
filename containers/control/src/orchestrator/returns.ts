@@ -56,6 +56,7 @@ import {
 import {
   inTurn,
 } from "./channel.ts";
+import { approvalLine, approvalOf } from "../../../../shared/src/ticket/approval.ts";
 import {
   askedByLive,
   finished,
@@ -495,7 +496,9 @@ export async function enterHumanReview(
   const { comments } = await tickets.listComments({ ticket });
   // Les autres tickets ouverts qui changent les mêmes fichiers (T-56) : une information, jamais une attente.
   const shared = await sharedLine(tickets, host, ticket);
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments) });
+  // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
+  const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

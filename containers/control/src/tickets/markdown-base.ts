@@ -24,6 +24,7 @@ import {
   isTitle,
   parseComment,
   parseMission,
+  parseOptions,
   parsePreparation,
   parseRequest,
   parseRevision,
@@ -265,6 +266,15 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     }
   }
 
+  // Les options d'un en-tête : du JSON d'une ligne ; illisible, une erreur du ticket (jamais une option cochée par défaut).
+  function optionsOf(value: string, path: string): unknown {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw new ConnectorError(`${path}: the options line is not valid JSON`);
+    }
+  }
+
   function loadTicket(id: string): Ticket {
     const path = join(ticketDir(id), "ticket.md");
     requireTicket(id);
@@ -287,6 +297,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       ...(fields.chain ? { chain: chainOf(fields.chain, path) } : {}),
       // « Faire passer maintenant » (T-134) : `pass: {"by":"…","at":"…","interrupted":{…}}` ; absent, pas de marque.
       ...(fields.pass ? { pass: chainOf(fields.pass, path, "pass") } : {}),
+      // Les options cochées (T-133) : `options: {"launch":{"by":"…","at":"…"}}` ; absent, aucune.
+      ...(fields.options ? { options: optionsOf(fields.options, path) } : {}),
     }), id, path);
   }
 
@@ -459,7 +471,7 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     const note = cut === -1 ? body.replace(/\n$/, "") : body.slice(0, cut);
     const rest = cut === -1 ? "" : body.slice(cut + 2);
     return parseRevision({
-      ticket, file, revision: n, note, at: fields.at, approvedAt: newer(fields.approved), approvedBy: newer(fields.by),
+      ticket, file, revision: n, note, at: fields.at, approvedAt: newer(fields.approved), approvedBy: newer(fields.by), optionBy: newer(fields["option-by"]),
       text: file === "spec" ? rest : null, items: file === "split" ? parseItems(rest, path) : null,
     });
   }
@@ -913,6 +925,15 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { pass: JSON.stringify(stamp) }) }, current.body));
       return loadTicket(id);
     },
+    async setTicketOptions({ id, options }) {
+      loadTicket(id);
+      const clean = parseOptions(options);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { options: _old, ...keep } = current.fields;
+      replaceFile(path, formatDocument({ ...keep, ...(Object.keys(clean).length > 0 ? { options: JSON.stringify(clean) } : {}) }, current.body));
+      return loadTicket(id);
+    },
     async setTicketPriority({ id, priority }) {
       const t = parseTicket({ ...loadTicket(id), priority });
       const path = join(ticketDir(id), "ticket.md");
@@ -1139,18 +1160,19 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       requireTicket(ticket);
       return loadRevisions(ticket);
     },
-    async approveRevision({ ticket: ticketId, file, revision, by }) {
+    async approveRevision({ ticket: ticketId, file, revision, by, optionBy }) {
       requireTicket(ticketId);
       if (!(REVISION_FILES as readonly string[]).includes(file)) throw new ConnectorError(`invalid version file: ${JSON.stringify(file)}`);
       if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
         throw new ConnectorNotFound(`${file} version not found: ${JSON.stringify(revision)}`);
       }
       if (by !== undefined && by !== null && !isLabel(by)) throw new ConnectorError("by must be one line of at most 64 bytes");
+      if (optionBy !== undefined && optionBy !== null && !isLabel(optionBy)) throw new ConnectorError("optionBy must be one line of at most 64 bytes");
       const v = loadRevision(ticketId, file, revision);
       if (v.approvedAt !== null) throw new ConnectorError(`${file} version ${revision} is already approved`);
       const path = join(ticketDir(ticketId), "revisions", `${file}-${revision}.md`);
       const current = readDocument(path);
-      replaceFile(path, formatDocument({ ...current.fields, approved: now().toISOString(), by: by ?? "" }, current.body));
+      replaceFile(path, formatDocument({ ...current.fields, approved: now().toISOString(), by: by ?? "", ...(optionBy ? { "option-by": optionBy } : {}) }, current.body));
       return loadRevision(ticketId, file, revision);
     },
     async writeMission({ ticket: ticketId, file, text }) {

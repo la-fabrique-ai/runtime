@@ -19,7 +19,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
-  "request-change": "ticket.request-change", approve: "ticket.approve", launch: "ticket.launch", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
+  "request-change": "ticket.request-change", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
   retry: "ticket.retry", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
@@ -66,6 +66,8 @@ test("every gesture's real answer from the channel, through the host's code, pas
   assert.equal(((await play("depends-remove", { id: "T-2", on: "T-1" })) as { already: boolean }).already, true);
   await play("retry", { id: "T-1" });
   await play("prepare", { id: "T-1" });
+  await play("option", { id: "T-1", option: "approve-plan", on: true });
+  await play("option", { id: "T-1", option: "approve-plan", on: false });
   await pilot({ op: "ask", id: "T-1", questions: QUESTIONS });
   await play("answer", { id: "T-1", request: 1, accept: true, revision: 0 } as never);
   await pilot({ op: "end-interview", id: "T-1" });

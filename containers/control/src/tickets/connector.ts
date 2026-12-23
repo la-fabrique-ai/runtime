@@ -20,6 +20,7 @@ import type {
   SplitItem,
   SubtaskStatus,
   Ticket,
+  TicketOptions,
   TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
 
@@ -93,7 +94,9 @@ export interface Connector {
   // fichier par le gestionnaire ; une version s'approuve une fois.
   addRevision(a: { ticket: string; file: RevisionFile; text?: string; items?: SplitItem[]; note: string }): Promise<Revision>;
   listRevisions(a: { ticket: string }): Promise<Revision[]>;
-  approveRevision(a: { ticket: string; file: RevisionFile; revision: number; by?: string | null }): Promise<Revision>;
+  // `optionBy` (facultatif, T-133) : qui avait coché l'option, quand `by` est le nom réservé d'une approbation
+  // automatique ; un adaptateur qui ne le garde pas ne perd que cette ligne de la lecture.
+  approveRevision(a: { ticket: string; file: RevisionFile; revision: number; by?: string | null; optionBy?: string | null }): Promise<Revision>;
   // Facultative (spec des briefs, §6.4) : le Pilote a écrit un brief, son texte
   // est donné au connecteur, qui en fait ce qu'il veut. La base Markdown ne la
   // définit pas : le dossier des briefs tient déjà le fichier.
@@ -110,4 +113,8 @@ export interface Connector {
   // geste a interrompue pour lui) ou retirée (`null`). Un adaptateur qui ne la connaît pas ne donne pas `pass` : aucun ticket
   // n'y est marqué, la file suit son ordre par rang, et le geste y est refusé (jamais ignoré en silence).
   setTicketPass?(a: { id: string; pass: PassStamp | null }): Promise<Ticket>;
+  // Facultative (T-133) : les options cochées d'un ticket (approuver la spec, approuver le plan, lancer), la liste
+  // complète qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne pas `options` : aucune option n'y
+  // est cochée, forge fait comme avant (rien ne s'approuve ni ne se lance seul), et cocher une option y est refusé.
+  setTicketOptions?(a: { id: string; options: TicketOptions }): Promise<Ticket>;
 }

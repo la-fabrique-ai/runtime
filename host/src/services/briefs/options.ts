@@ -1,0 +1,51 @@
+// Les options des briefs d'un envoi (T-133) : approuver la spec, approuver le plan, lancer, pour les tickets qui viennent
+// de ces briefs. Un paramètre de l'envoi (`forge briefs push --approve-spec`), jamais une ligne d'un fichier : l'hôte les garde
+// sous `.forge/options/<jeu>.json`, que le Pilote n'écrit pas (`write-brief` refuse tout chemin sous `.forge`), avec celui
+// qui a envoyé et l'heure. Un envoi donne exactement les options des briefs qu'il porte : sans option, il les décoche.
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { AUTO_APPROVER } from "../../../../shared/src/ticket/approval.ts";
+import { briefOptionsPath, readSetOptions } from "../../../../shared/src/ticket/brief-options.ts";
+import { isLabel, OPTION_NAMES, type OptionName, type TicketOptions } from "../../../../shared/src/ticket/model.ts";
+import { withBriefsLock } from "./versions.ts";
+
+export type PushOptions = { by: string; options: OptionName[] };
+
+// `options=<json>` : `{"by": "<qui envoie>", "options": ["approve-spec", "launch"]}`.
+export function parsePushOptions(arg: string): PushOptions {
+  const bad = () => new ForgeError("briefs-push takes options as options=<JSON>: update forge on your machine");
+  let v: unknown;
+  try {
+    v = JSON.parse(arg);
+  } catch {
+    throw bad();
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v) || Object.keys(v).some((k) => k !== "by" && k !== "options")) throw bad();
+  const { by, options } = v as { by?: unknown; options?: unknown };
+  if (!isLabel(by)) throw bad();
+  if (by === AUTO_APPROVER) throw new ForgeError(`${AUTO_APPROVER} is the name forge approves under: it is not a name for a push`);
+  if (!Array.isArray(options) || options.some((o) => !(OPTION_NAMES as readonly unknown[]).includes(o)) || new Set(options).size !== options.length) {
+    throw new ForgeError(`briefs-push options are some of ${OPTION_NAMES.join(", ")}, each once`);
+  }
+  return { by, options: options as OptionName[] };
+}
+
+// Remplace les options des briefs `names` du jeu ; les autres briefs du jeu gardent les leurs.
+export function writeBriefOptions(store: string, set: string, names: readonly string[], given: PushOptions | null, now: () => string = () => new Date().toISOString()): void {
+  withBriefsLock(store, () => {
+    const path = briefOptionsPath(store, set);
+    const all = readSetOptions(store, set);
+    if (given === null || given.options.length === 0) {
+      if (!existsSync(path) && Object.keys(all).length === 0) return;
+      for (const n of names) delete all[n];
+    } else {
+      const stamp: TicketOptions = Object.fromEntries(given.options.map((o) => [o, { by: given.by, at: now() }]));
+      for (const n of names) all[n] = stamp;
+    }
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    renameSync(tmp, path);
+  });
+}
