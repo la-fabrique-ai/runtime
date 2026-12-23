@@ -91,3 +91,7 @@ test("a tag that crosses a line is text: a block that starts on the next line is
     assert.doesNotMatch(body(t), /\]\(http:\/\/evil\.test/, t);
   }
 });
+
+test("a control character in the text is refused by the function itself, not read", () => {
+  for (const c of ["\u0001", "\u0000", "\u007f", "\u000b"]) assert.equal(neutralizePrBody(`![a](http://evil/x.png${c})`).ok, false);
+});

@@ -525,6 +525,9 @@ function transform(body: string): string {
 }
 
 export function neutralizePrBody(body: string): Neutralized {
+  // The text is cleaned of control characters before it comes here (cleanPrText); a reader that is not sure how GitHub
+  // reads one in an address does not guess: the text is refused.
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(body)) return { ok: false, problem: "it holds a control character: remove it" };
   try {
     let text = body;
     for (let round = 0; round < FIXED_POINT_ROUNDS; round++) {
