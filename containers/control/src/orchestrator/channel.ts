@@ -148,6 +148,8 @@ const HUMAN_VERBS: VerbSet = {
   // n'ont ces verbes (le jeu `VERBS` du Pilote ne les porte pas, l'API de l'hôte pour un exécuteur non plus).
   "pause-ticket": { need: ["id"], may: ["by"] },
   "resume-ticket": { need: ["id"], may: ["by"] },
+  // T-146 : l'humain retire sa demande de changement d'un ticket parti (les transitions reprennent). Réservé à l'humain, avec son auteur.
+  "withdraw-change": { need: ["id"], may: ["by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -850,13 +852,13 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           if (p !== null) ({ awaits, waitingSince: since } = awaitsAndSince(t.status, more[i]!.held, p.prep, askedByLive(subsOf.get(t.id) ?? [], p.requests), p.revisions, comments));
           const dependsOn = waitLines(t, byId);
           // Un ticket retenu par l'humain (en pause, à lancer) ne compte pas dans le temps où un ticket l'attend (T-145).
-          if (t.parked !== undefined || awaits === "launch") since = null;
+          if (t.parked !== undefined || t.changing !== undefined || awaits === "launch") since = null;
           // Un ticket posé sur la pile de celui qu'il attend (T-23) n'est plus retenu : `startsFrom` dit d'où il part.
           const retained = !placedOf.get(t.id) && (isRetained(t, dependsOn, beganOf(t, i)) || mirrorWaitOf(t, i) !== null);
           const subs = subsOf.get(t.id) ?? [];
           // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur, que le contrôle ne voit pas, s'y ajoute côté hôte.
           const stageState = stageAndState({
-            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
+            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, changing: t.changing ?? null, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
             comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused: [],
             ready: more[i]!.subtasks.ready, working: working[i]!.length,
           });
@@ -882,6 +884,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             pass: t.pass ?? null,
             // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause, et d'un adaptateur qui ne la garde pas.
             parked: t.parked ?? null,
+            // Le changement ouvert (T-146) : qui l'a demandé, quand, le fichier et sa version ; null sans changement, et d'un adaptateur qui ne le garde pas.
+            changing: t.changing ?? null,
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -1082,6 +1086,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return specRequest(d, ticketId(req.id), label(req.by, "spec-request"));
     case "request-change":
       return requestChange(d, ticketId(req.id), req);
+    case "withdraw-change":
+      return withdrawChange(d, ticketId(req.id), label(req.by, "withdraw-change"));
     case "approve":
       return approve(d, ticketId(req.id), req);
     case "launch": {
@@ -1112,15 +1118,20 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       const body = text(req.text, "propose-spec: text", CHANNEL_FILE_MAX);
       const note = line(req.note, "propose-spec: note");
-      await prepared(tickets, id, "propose-spec", ["spec-writing"]);
+      const { changing } = await preparedToDeposit(tickets, id, "propose-spec", ["spec-writing"], ["spec"]);
       const v = await tickets.addRevision({ ticket: id, file: "spec", text: body, note });
+      // Un changement ouvert (T-146) : la version est déposée, la préparation ne bouge pas et rien ne s'approuve seul.
+      if (changing) {
+        d.log(`propose-spec ${id}: revision ${v.revision} for the open change, ${Buffer.byteLength(body, "utf8")} bytes`);
+        return { ok: true, revision: v.revision };
+      }
       await tickets.setPreparation({ ticket: id, phase: "spec-review", pilotWrote: true });
       d.log(`propose-spec ${id}: revision ${v.revision}, ${Buffer.byteLength(body, "utf8")} bytes`);
       return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };
     }
     case "ack": {
       const id = ticketId(req.id);
-      await prepared(tickets, id, "ack", BEFORE_LAUNCH);
+      await preparedToDeposit(tickets, id, "ack", BEFORE_LAUNCH, ["spec", "split"]);
       await tickets.setPreparation({ ticket: id, pilotWrote: true });
       d.log(`ack ${id}`);
       return { ok: true };
@@ -1898,6 +1909,8 @@ async function shipped(d: ChannelDeps, id: string, raw: unknown, rawAlignments?:
     throw new ChannelError("shipped: prs must be a list of 1 to 100 {subtask, url}");
   }
   const t = await tickets.getTicket({ id });
+  // Rien n'est livré tant qu'un changement est ouvert (T-146) : ce que la revue a vu va peut-être changer.
+  if (t.changing !== undefined) throw new ChannelError(`${id} has a change open (${t.changing.file}, version ${t.changing.revision}): nothing is shipped until the human has decided it`, "refused");
   const subtasks = await tickets.listSubtasks({ ticket: id });
   if (t.status !== "human-review" && t.status !== "pr-review") {
     // Un ticket à moitié livré que le replacement a renvoyé en `dev` ou en `qa` reste livrable (T-72) tant que ce que la
@@ -2140,6 +2153,20 @@ async function prepared(tickets: Connector, id: string, verb: string, phases: Pr
   return { ticket, prep };
 }
 
+// Le Pilote dépose sur un ticket préparé, ou, depuis T-146, sur un ticket parti dont un changement est ouvert sur l'un des fichiers
+// `files` : la version est ajoutée, la préparation reste `launched`, et rien ne l'approuve (l'approbation d'une version après le
+// départ est un geste de l'humain). `changing` dit que c'est ce second cas.
+async function preparedToDeposit(
+  tickets: Connector, id: string, verb: string, phases: PreparationPhase[], files: RevisionFile[],
+): Promise<{ ticket: Ticket; prep: Preparation; changing: boolean }> {
+  const ticket = await tickets.getTicket({ id });
+  const prep = await tickets.getPreparation({ ticket: id });
+  if (prep?.phase === "launched" && ticket.changing !== undefined && files.includes(ticket.changing.file)) {
+    return { ticket, prep, changing: true };
+  }
+  return { ...(await prepared(tickets, id, verb, phases)), changing: false };
+}
+
 // La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
 // l'étape suivante (décision 92), ce qui fait écrire la ligne qui le réveille
 // (décision 90, la commande de l'hôte).
@@ -2150,7 +2177,8 @@ async function gestureReply(tickets: Connector, id: string, extra: Record<string
     const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
     wake = pilotState(prep, questionsOf(requests), comments).state === "working";
   }
-  return { ok: true, ...extra, phase: prep?.phase ?? null, wake };
+  // `extra.wake` : un geste qui doit le Pilote même quand la préparation ne le dit pas (un changement après le départ, T-146).
+  return { ok: true, ...extra, phase: prep?.phase ?? null, wake: extra.wake === true || wake };
 }
 
 // La phase de la préparation d'un ticket, ou null.
@@ -2353,6 +2381,8 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
   const body = text(req.text, "request-change: text");
   const gesture = gestureId(req.gesture, "request-change");
   const by = label(req.by, "request-change");
+  // Un ticket parti (T-146) : le changement s'ouvre, rien n'arrête de mission.
+  if (await phaseOf(tickets, id) === "launched") return changeAfterLaunch(d, id, { file, revision, body, gesture, by });
   const last = lastRevision(await tickets.listRevisions({ ticket: id }), file);
   const mine = (await tickets.listComments({ ticket: id })).comments.find((c) => c.gesture === gesture);
   if (mine !== undefined) {
@@ -2374,6 +2404,65 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
   await tickets.setPreparation({ ticket: id, phase: CHANGE_BACK[file] });
   d.log(`request-change ${id}: ${file} ${revision}, ${CHANGE_BACK[file]}`);
   return gestureReply(tickets, id, { already: false, comment: c.id });
+}
+
+// La première ligne de la note qui dit qu'un changement est retiré (forge l'écrit, jamais un agent) : un geste rejoué après le retrait
+// ne rouvre pas le changement.
+const CHANGE_WITHDRAWN = "[forge change] withdrawn";
+const NO_CHANGING = "the ticket base does not keep the open change of a ticket (its adapter does not know setTicketChanging): no change is opened";
+
+// `request-change` sur un ticket parti (T-146) : à toute étape de `dev` à `pr-review`, l'humain demande un changement de la spec
+// ou du plan, sur la dernière version, avec son texte. Le changement est ouvert : le commentaire `change-request` (le texte, que
+// le Pilote lit dans sa boîte de réception), puis la marque du ticket. Rien n'arrête de mission, rien n'est écrit dans un fichier de
+// mission : les transitions du ticket sont retenues (le tour, `retainsTransitions`) et le Pilote est réveillé pour déposer la
+// nouvelle version (`propose-spec`, `propose-split`). Un seul changement est ouvert à la fois. Le même geste renvoyé : rejoué, et
+// fini s'il s'était arrêté entre le commentaire et la marque.
+async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: RevisionFile; revision: number; body: string; gesture: string; by: string | null }): Promise<ChannelReply> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  const { comments } = await tickets.listComments({ ticket: id });
+  const first = comments.findIndex((x) => x.gesture === c.gesture);
+  if (first >= 0) {
+    const mine = comments[first]!;
+    const withdrawn = comments.slice(first + 1).some((x) => x.text.startsWith(CHANGE_WITHDRAWN));
+    if (t.changing === undefined && !withdrawn && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
+      await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: mine.at, file: c.file, revision: c.revision } });
+    }
+    return gestureReply(tickets, id, { already: true, comment: mine.id, changing: (await tickets.getTicket({ id })).changing ?? null });
+  }
+  if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}: no change is asked on it`, "phase");
+  if (t.status === "todo" || t.status === "spec") throw new ChannelError(`${id} is ${t.status}: its preparation is launched, but it has not started`, "phase");
+  if (t.changing !== undefined) {
+    throw new ChannelError(`${id} already has a change open (${t.changing.file}, version ${t.changing.revision}): withdraw it first, or wait for its new version`, "refused");
+  }
+  if (tickets.setTicketChanging === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
+  const last = lastRevision(await tickets.listRevisions({ ticket: id }), c.file);
+  if (last === null || last.revision !== c.revision) {
+    throw new ChannelError(`${id}: the last ${c.file} is revision ${last?.revision ?? 0}, not ${c.revision}: read it again`, "stale", last?.revision ?? 0);
+  }
+  const written = await tickets.addComment({
+    ticket: id, author: HUMAN_AUTHOR, kind: "change-request", text: `${changeLine(c.file, c.revision)}\n${c.body}`, gesture: c.gesture, ...given(c.by),
+  });
+  const after: Ticket | undefined = await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: written.at, file: c.file, revision: c.revision } });
+  if (after === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
+  d.log(`request-change ${id}: ${c.file} ${c.revision} after the launch, the transitions are held`);
+  // Le Pilote dépose la nouvelle version : il est réveillé (la ligne fixe de l'hôte, le ticket seul).
+  return gestureReply(tickets, id, { already: false, comment: written.id, changing: after.changing ?? null, wake: true });
+}
+
+// `withdraw-change` (T-146), le geste de l'humain : il retire sa demande, les transitions reprennent, rien d'autre ne change (aucune
+// mission n'a été arrêtée, aucune version n'est défaite : celles que le Pilote a déposées restent dans le ticket). Sans changement
+// ouvert : rejoué (`already`). Un adaptateur qui ne garde pas la marque n'a rien d'ouvert, et le geste y est sans objet.
+async function withdrawChange(d: ChannelDeps, id: string, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  if (t.changing === undefined) return { ok: true, already: true, changing: null, phase: await phaseOf(tickets, id), wake: false };
+  if (tickets.setTicketChanging === undefined || await tickets.setTicketChanging({ id, changing: null }) === undefined) {
+    throw new ChannelError(`withdraw-change: ${NO_CHANGING}`, "refused");
+  }
+  await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${CHANGE_WITHDRAWN} by ${by ?? HUMAN_AUTHOR}: the ${t.changing.file} of version ${t.changing.revision} goes on` });
+  d.log(`withdraw-change ${id}: the transitions resume`);
+  return { ok: true, already: false, changing: null, phase: await phaseOf(tickets, id), wake: false };
 }
 
 const REVIEW: Record<RevisionFile, PreparationPhase> = { spec: "spec-review", split: "split-review" };
@@ -2564,7 +2653,9 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
     ok: true,
     ticket: { id: ticket.id, title: ticket.title, description: ticket.description, status: ticket.status, repositories: ticket.repositories, options: optionsList(ticket.options),
       // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause.
-      parked: ticket.parked ?? null },
+      parked: ticket.parked ?? null,
+      // Le changement ouvert (T-146) : qui, quand, le fichier et la version ; le texte de la demande est dans `news.texts` (sa première ligne est celle de forge).
+      changing: ticket.changing ?? null },
     preparation: now,
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
@@ -2631,7 +2722,7 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
     };
   });
   const note = line(rawNote, "propose-split: note");
-  const { ticket } = await prepared(tickets, id, "propose-split", ["splitting"]);
+  const { ticket, changing } = await preparedToDeposit(tickets, id, "propose-split", ["splitting"], ["spec", "split"]);
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`propose-split: ${id} does not declare the repository ${unknown.repository}`);
@@ -2639,6 +2730,11 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
     throw new ChannelError(`propose-split: the split would be longer than its mission file allows (${CHANNEL_FILE_MAX} bytes)`);
   }
   const v = await tickets.addRevision({ ticket: id, file: "split", items, note });
+  // Un changement ouvert (T-146) : la version est déposée, la préparation ne bouge pas et rien ne s'approuve seul.
+  if (changing) {
+    d.log(`propose-split ${id}: revision ${v.revision} for the open change, ${items.length} sub-tasks`);
+    return { ok: true, revision: v.revision };
+  }
   await tickets.setPreparation({ ticket: id, phase: "split-review", pilotWrote: true });
   d.log(`propose-split ${id}: revision ${v.revision}, ${items.length} sub-tasks`);
   return { ok: true, revision: v.revision, ...(await autoApprove(d, id, v)) };

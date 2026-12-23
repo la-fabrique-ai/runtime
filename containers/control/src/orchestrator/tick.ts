@@ -820,6 +820,13 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // et sa mission perdue n'est pas relancée. Ce que son tour a de commun avec une question est qu'aucun agent n'y travaille.
   const parkedIds = new Set(picture.filter((p) => p.ticket.parked !== undefined).map((p) => p.ticket.id));
   for (const id of parkedIds) waiting.add(id);
+  // Un changement ouvert (T-146) retient les transitions du ticket sans arrêter aucune mission : `onHold` est l'unique liste de ce
+  // que le tour ne fait pas avancer (une question, la pause, un changement) : ni nouvelle sous-tâche, ni passage en QA, ni QA, ni
+  // passage en revue. Elle n'est lue qu'aux endroits qui distribuent ou qui font avancer ; ce qui surveille une mission en cours
+  // (session perdue, silencieuse, inactive, non rendue) reste sur `waiting`, que le changement ne touche pas : les missions en
+  // cours finissent normalement, et l'exécuteur qu'une mission rend part sur un autre ticket (aucun n'est gardé en réserve).
+  const changedIds = new Set(picture.filter((p) => p.ticket.changing !== undefined).map((p) => p.ticket.id));
+  const onHold = new Set([...waiting, ...changedIds]);
 
   // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
   // ses correctifs est arrêté. L'agent de QA tenu est prévenu une fois et garde QA_STOP_GRACE_MS
@@ -828,7 +835,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // et la mission de QA est libérée. La QA de la pile corrigée repasse sur tout.
   for (const entry of picture) {
     const { ticket } = entry;
-    if (ticket.status !== "qa" || entry.pending.length === 0 || parkedIds.has(ticket.id)) continue;
+    if (ticket.status !== "qa" || entry.pending.length === 0 || parkedIds.has(ticket.id) || changedIds.has(ticket.id)) continue;
     try {
       const holder = executors.find((e) => e.mission?.kind === "qa" && e.mission.ticket === ticket.id);
       if (holder !== undefined && holder.session !== "done") {
@@ -971,7 +978,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const entry of picture) {
     const { ticket, subtasks } = entry;
     if (ticket.status !== "dev") continue;
-    if (!finished(subtasks) || waiting.has(ticket.id)) continue;
+    if (!finished(subtasks) || onHold.has(ticket.id)) continue;
     try {
       // Des correctifs déposés pendant le développement ou le replacement sont créés avant la QA
       // (T-26) : elle ne tourne qu'une fois, sur la pile corrigée.
@@ -1089,7 +1096,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // retient plus rien (`fromDeveloper`), et le ticket dont la dernière QA est `ok` (ou un `ko` retenu
   // pour l'humain) et dont le code n'a pas bougé depuis passe en `human-review`, sans réponse à donner.
   for (const { ticket, subtasks } of picture) {
-    if (ticket.status !== "qa" || waiting.has(ticket.id) || !finished(subtasks)) continue;
+    if (ticket.status !== "qa" || onHold.has(ticket.id) || !finished(subtasks)) continue;
     try {
       if (!(await tickets.listRequests({ ticket: ticket.id })).some(isLegacyChecksRequest)) continue;
       const { comments } = await tickets.listComments({ ticket: ticket.id });
@@ -1115,14 +1122,14 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Les tickets que « faire passer maintenant » met devant tous les rangs (T-134) : marqués, ou attendus par un marqué.
   const passed = await passedOf(d, report);
   const order = { effective, remaining, passed };
-  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
+  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !onHold.has(p.ticket.id)));
   qa.candidates = queueOrder(qa.candidates, () => RANK.qa, order);
   say(report, "ticket-invalid", ...qa.problems);
   // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
   // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
   // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
   const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
-  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, waiting);
+  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, onHold);
   say(report, "ticket-invalid", ...found.problems);
   // Le rang de chaque candidat : un replacement confié à un agent, un ticket commencé, un développement neuf.
   const rankOfCandidate = new Map<Candidate, Rank>();

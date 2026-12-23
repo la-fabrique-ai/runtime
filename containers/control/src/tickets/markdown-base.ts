@@ -299,6 +299,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       ...(fields.pass ? { pass: chainOf(fields.pass, path, "pass") } : {}),
       // La pause du ticket (T-145) : `parked: {"by":"…","at":"…"}` ; absent, le ticket n'est pas en pause.
       ...(fields.parked ? { parked: chainOf(fields.parked, path, "parked") } : {}),
+      // Le changement ouvert (T-146) : `changing: {"by":"…","at":"…","file":"spec","revision":2}` ; absent, aucun.
+      ...(fields.changing ? { changing: chainOf(fields.changing, path, "changing") } : {}),
       // Les options cochées (T-133) : `options: {"launch":{"by":"…","at":"…"}}` ; absent, aucune.
       ...(fields.options ? { options: optionsOf(fields.options, path) } : {}),
     }), id, path);
@@ -926,6 +928,16 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // Validé comme à la lecture : un auteur d'une ligne et une date ISO.
       const stamp = parked === null ? null : parseTicket({ ...loadTicket(id), parked }).parked!;
       replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { parked: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketChanging({ id, changing }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { changing: _old, ...keep } = current.fields;
+      // Validé comme à la lecture.
+      const stamp = changing === null ? null : parseTicket({ ...loadTicket(id), changing }).changing!;
+      replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { changing: JSON.stringify(stamp) }) }, current.body));
       return loadTicket(id);
     },
     async setTicketPass({ id, pass }) {

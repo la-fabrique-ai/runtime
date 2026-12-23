@@ -1,5 +1,6 @@
 import type {
   ChainStamp,
+  ChangeStamp,
   Comment,
   CommentKind,
   Mission,
@@ -119,6 +120,10 @@ export interface Connector {
   // Facultative (T-145) : la pause d'un ticket, posée (`parked` : qui, quand) ou retirée (`null`). Un adaptateur qui ne la
   // connaît pas ne donne pas `parked` : aucun ticket n'y est en pause, et le geste y est refusé (jamais ignoré en silence).
   setTicketParked?(a: { id: string; parked: ChainStamp | null }): Promise<Ticket>;
+  // Facultative (T-146) : le changement ouvert d'un ticket parti, posé (`changing` : qui, quand, le fichier et sa version) ou
+  // retiré (`null`). Un adaptateur qui ne la connaît pas ne donne pas `changing` : aucun ticket n'y a de changement ouvert, et
+  // la demande de changement après le départ y est refusée (jamais ignorée en silence).
+  setTicketChanging?(a: { id: string; changing: ChangeStamp | null }): Promise<Ticket>;
   // Facultative (T-133) : les options cochées d'un ticket (approuver la spec, approuver le plan, lancer), la liste
   // complète qui remplace l'ancienne. Un adaptateur qui ne la connaît pas ne donne pas `options` : aucune option n'y
   // est cochée, forge fait comme avant (rien ne s'approuve ni ne se lance seul), et cocher une option y est refusé.

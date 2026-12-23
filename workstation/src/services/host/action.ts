@@ -25,6 +25,7 @@ const LABELS: Record<string, string> = {
   "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
+  "ticket.withdraw-change": "Withdraw the change you asked: the ticket's transitions go on",
   "ticket.cancel": "Cancel the ticket",
   "ticket.launch": "Launch the ticket: create its sub-tasks and start the development",
   "ticket.replace": "Replace the stack on its base, then run the QA again",

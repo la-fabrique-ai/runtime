@@ -401,6 +401,19 @@ export async function onQaDone(
 ): Promise<void> {
   const ticket = await tickets.getTicket({ id: ev.ticket });
   if (ticket.status !== "qa" || ev.qa === null) return;
+  // Un changement ouvert (T-146) : la QA a fini, son verdict ne fait rien avancer (ni correctif, ni revue) tant que l'humain n'a pas
+  // décidé. L'exécuteur est libéré et le passage fermé ; le ticket reste en `qa` et la QA repart quand les transitions reprennent
+  // (toujours entière si le plan a changé). Une note le dit dans le ticket.
+  if (ticket.changing !== undefined) {
+    const note = `[forge qa] event ${ev.id}: finished while a change is open on the ${ticket.changing.file}: its verdict advances nothing, the QA runs again once the change is settled`;
+    if (!(await tickets.listComments({ ticket: ev.ticket })).comments.some((c) => c.text === note)) {
+      await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: note });
+    }
+    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+    const holder = (await host.status()).find((e) => e.name === ev.executor);
+    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+    return;
+  }
   const qa = ev.qa;
   const text = ev.report ?? `QA verdict: ${qa.verdict} (no report).`;
   // T-118 : une QA de replacement rend son verdict en première ligne, que le programme lit. « QA entière », une ligne

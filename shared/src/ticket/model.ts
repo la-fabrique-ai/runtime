@@ -65,6 +65,11 @@ export type Ticket = {
   // ne la connaît pas ne la donne pas, aucun ticket n'y est en pause, et le geste y est refusé (jamais ignoré en silence).
   // Le champ ne porte pas le nom de la pause d'un exécuteur (`paused`) : ce sont deux gestes.
   parked?: ChainStamp;
+  // Le changement ouvert du ticket (T-146) : la demande de l'humain de changer la spec ou le plan d'un ticket parti, avec son
+  // auteur, son heure, le fichier et la version qu'il avait sous les yeux. Tant qu'elle est là, les transitions du ticket sont
+  // retenues ; aucune mission n'est arrêtée. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, aucun ticket n'y
+  // a de changement ouvert, et la demande y est refusée (jamais ignorée en silence).
+  changing?: ChangeStamp;
   // Les options cochées par l'humain (T-133) : facultatif, un gestionnaire qui ne les connaît pas ne les donne pas,
   // et aucune option n'y est cochée. Une option absente est décochée.
   options?: TicketOptions;
@@ -72,6 +77,7 @@ export type Ticket = {
 
 // Qui a posé l'option « enchaîner », et quand.
 export type ChainStamp = { by: string; at: string };
+export type ChangeStamp = { by: string; at: string; file: RevisionFile; revision: number };
 
 // Qui a fait passer le ticket maintenant, quand, et la mission que le geste a interrompue pour lui (`interrupted`,
 // facultatif : absent quand un exécuteur était libre, ou que le ticket attend). `subtask` est null pour une QA ou un examen.
@@ -272,9 +278,14 @@ const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !
   Object.keys(v).every((k) => k === "by" || k === "at" || k === "interrupted") && isLabel((v as PassStamp).by) && isIsoDate((v as PassStamp).at) &&
   ((v as PassStamp).interrupted === undefined || isInterrupted((v as PassStamp).interrupted));
 
+export const isChangeStamp = (v: unknown): v is ChangeStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+  Object.keys(v).length === 4 && isLabel((v as ChangeStamp).by) && isIsoDate((v as ChangeStamp).at) &&
+  ((v as ChangeStamp).file === "spec" || (v as ChangeStamp).file === "split") &&
+  Number.isSafeInteger((v as ChangeStamp).revision) && (v as ChangeStamp).revision >= 1;
+
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; options?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -291,6 +302,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.chain !== undefined && { chain: field(raw, "ticket", "chain", isChainStamp) }),
     ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
     ...(planning.parked !== undefined && { parked: field(raw, "ticket", "parked", isChainStamp) }),
+    ...(planning.changing !== undefined && { changing: field(raw, "ticket", "changing", isChangeStamp) }),
     ...(planning.options !== undefined && { options: parseOptions(planning.options) }),
   };
 }
