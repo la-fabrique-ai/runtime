@@ -15,7 +15,7 @@ export const PROBLEM_CODES = [
   "executor-down", // un exécuteur libre dont l'état est inconnu : forge team up
   "session-blocked", // l'agent attend une réponse à son écran : hc read
   "session-silent", // une session muette depuis des minutes : lire son écran
-  "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : lire son écran
+  "session-stalled", // une session working depuis plus de 90 minutes sur la même sous-tâche : arrêtée puis relancée une fois (T-138), la seconde est `mission-lost-twice` ; n'est plus « à vous » à elle seule
   "session-idle", // une session working qui ne consomme rien depuis 30 minutes, avertie sans effet 15 minutes : libérée, la sous-tâche est redonnée une fois ; lire son écran
   "agent-silent", // un tour fini sans rendre la mission, relancé une fois : lire son écran, puis Retry what is stuck dans la boucle de forge
   "agent-crashing", // n'est plus écrit depuis T-138 (gardé : un poste ancien le lit) ; sa place est `mission-lost-twice`

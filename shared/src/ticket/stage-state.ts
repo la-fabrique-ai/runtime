@@ -31,7 +31,7 @@ export type StateReason = { code: Reason; id?: string };
 // `session-silent`, `host-error`) ou ne disent rien à faire (`notice`, `other`). `executor-down` y est : un
 // exécuteur libre dont l'état est inconnu, que `forge team up` lève ; ce n'est pas « attend un exécuteur libre ».
 export const HUMAN_PROBLEMS: ReadonlySet<string> = new Set([
-  "branch-missing", "repository-refresh", "executor-down", "session-blocked", "session-stalled", "agent-silent", "agent-crashing",
+  "branch-missing", "repository-refresh", "executor-down", "session-blocked", "agent-silent", "agent-crashing",
   "mission-lost-twice",
   "no-object-repeated", "ticket-invalid", "base-error", "studio-import", "qa-refused", "internal",
 ]);

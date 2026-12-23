@@ -63,6 +63,9 @@ import {
   watchUnreturned,
 } from "./sessions.ts";
 import {
+  stopStalled,
+} from "./stalled.ts";
+import {
   holdLostTwice,
 } from "./loss-rule.ts";
 import {
@@ -873,6 +876,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   for (const key of [...errors.keys()]) if (!executors.some((e) => e.mission && (e.mission.kind === "qa" ? `${e.mission.ticket} qa` : e.mission.subtask) === key)) errors.delete(key);
   await retryErrored(tickets, host, executors, picture, waiting, unreadable, failed, report, d.briefs ?? null, errors, now());
   watchSessions(executors, silent, working, now(), report);
+  await stopStalled(tickets, host, executors, picture, waiting, working, now(), report);
   await watchIdle(host, executors, waiting, idle, now(), report);
   await watchUnreturned(tickets, host, executors, picture, waiting, unreturned, errors, idle, now(), report);
   // Une mission perdue deux fois (le compte est celui du ticket) est mise de côté avant la distribution : « à vous ».
