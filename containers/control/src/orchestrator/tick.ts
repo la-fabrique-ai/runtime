@@ -17,8 +17,7 @@ import { startConsolidation, startOf, watchConsolidation, type ConsolidationCont
 import { pendingOf } from "./consolidation.ts";
 import { effectivePriorities, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
-import { askedByLive, byPriority, candidates, qaCandidates, RuleError, finished } from "./rule.ts";
-import type { Candidate } from "./rule.ts";
+import { askedByLive, candidates, qaCandidates, queueOrder, RANK, RuleError, finished, type Candidate, type Rank } from "./rule.ts";
 import { verdictsOf, wasReviewed } from "../../../../shared/src/ticket/verdicts.ts";
 import { applyReview } from "./fixes.ts";
 import { pendingReviews, type Review } from "../../../../shared/src/ticket/deposit.ts";
@@ -1077,11 +1076,62 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
 
-  // L'ordre : priorité, puis un ticket déjà revu, puis le numéro (`byPriority`).
-  const reviewed = new Set(picture.filter((p) => p.reviewed).map((p) => p.ticket.id));
+  // L'ordre (T-134.1) : une seule fonction, `queueOrder` (rang, priorité effective, moins de sous-tâches
+  // restantes pour un ticket commencé, ticket le plus ancien) ; chaque liste de candidats s'y range.
   const effective = await effectiveOf(d, report);
-  const qa = qaCandidates(byPriority(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)), reviewed, effective));
+  const remaining = new Map(picture.map((p) => [p.ticket.id, live(p.subtasks).filter((x) => x.status !== "done").length]));
+  const order = { effective, remaining };
+  const qa = qaCandidates(picture.filter((p) => p.ticket.status === "qa" && !waiting.has(p.ticket.id)));
+  qa.candidates = queueOrder(qa.candidates, () => RANK.qa, order);
   say(report, "ticket-invalid", ...qa.problems);
+  // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
+  // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
+  // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
+  const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
+  const found = candidates(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), held, waiting);
+  say(report, "ticket-invalid", ...found.problems);
+  // Le rang de chaque candidat : un replacement confié à un agent, un ticket commencé, un développement neuf.
+  const rankOfCandidate = new Map<Candidate, Rank>();
+  for (const c of found.candidates) {
+    rankOfCandidate.set(c, c.kind === "rebase" ? RANK.rebase : (await started(tickets, c, begun)) ? RANK.begun : RANK.fresh);
+  }
+  found.candidates = queueOrder(found.candidates, (c) => rankOfCandidate.get(c)!, order);
+  const paused = d.paused?.() ?? false;
+  const assignedNow = new Set<string>();
+  const dispatchDev = async (list: Candidate[]): Promise<void> => {
+    for (const c of list) {
+      const id = c.subtask.id;
+      if (touched.has(c.ticket.id) || assignedNow.has(id)) continue;
+      if (failed.has(id) || refusals.has(id)) continue;
+      if (paused && free.length > 0 && !(await started(tickets, c, begun))) {
+        say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
+        continue;
+      }
+      if (free.length === 0) return;
+      for (;;) {
+        const to = free.shift();
+        if (to === undefined) break;
+        if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
+          report.assigned.push({ subtask: id, executor: to });
+          assignedNow.add(id);
+          break;
+        }
+        // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
+        if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
+        // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
+        if (failed.has(id)) {
+          refused(id, to, !failed.has(unansweredBy(to)));
+        } else {
+          free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
+        }
+        break;
+      }
+    }
+  };
+
+  // Rang 1 : les replacements confiés à un agent, avant tout le reste.
+  await dispatchDev(found.candidates.filter((c) => rankOfCandidate.get(c) === RANK.rebase));
+
   const qaHeld = new Set(executors.flatMap((e) => (e.mission?.kind === "qa" ? [e.mission.ticket] : [])));
   for (const q of qa.candidates) {
     const key = `${q.ticket.id} qa`;
@@ -1136,9 +1186,9 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
 
-  // Les examens dus (T-56) : la priorité de leur ticket, après les QA, avant le développement ; un seul par ticket.
+  // Les examens dus (T-56) : au rang des QA, après elles, avant le développement neuf ; un seul par ticket.
   const examKey = (id: string) => `${id}.recheck`;
-  for (const e of byPriority(exams.map((x) => ({ ...x, ticket: x.q.ticket })), reviewed)) {
+  for (const e of queueOrder(exams.map((x) => ({ ...x, ticket: x.q.ticket })), () => RANK.qa, order)) {
     const id = e.q.ticket.id;
     if (examHeld.has(id) || refusals.has(examKey(id))) continue;
     for (;;) {
@@ -1155,39 +1205,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
     }
   }
 
-  // Un ticket préparé qui attend d'autres tickets (T-12) reste retenu : aucun candidat tant qu'une
-  // attente n'est pas `done`, ni avant que le miroir ait été rafraîchi depuis. Un ticket commencé
-  // (une sous-tâche confiée ou finie, un passage ouvert) n'est jamais retenu.
-  const retained = await retainedByWaits(d, picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id)), begun, report);
-  const found = candidates(byPriority(picture.filter((p) => p.ticket.status === "dev" && !touched.has(p.ticket.id) && !retained.has(p.ticket.id)), reviewed, effective), held, waiting);
-  say(report, "ticket-invalid", ...found.problems);
-  const paused = d.paused?.() ?? false;
-  for (const c of found.candidates) {
-    const id = c.subtask.id;
-    if (failed.has(id) || refusals.has(id)) continue;
-    if (paused && free.length > 0 && !(await started(tickets, c, begun))) {
-      say(report, "notice", `${c.ticket.id}: waits: the squad is paused in Le Studio`);
-      continue;
-    }
-    if (free.length === 0) break;
-    for (;;) {
-      const to = free.shift();
-      if (to === undefined) break;
-      if (await launch(tickets, host, to, c, false, failed, report, d.briefs ?? null)) {
-        report.assigned.push({ subtask: id, executor: to });
-        break;
-      }
-      // Le clone de cet exécuteur n'a pas pu être préparé : la mission va au suivant, et lui reste de côté ce tour-ci.
-      if (failed.prepared.has(to) || failed.readRefused.has(to)) continue;
-      // Refusée par l'hôte : la sous-tâche attend son délai (voir `refused`).
-      if (failed.has(id)) {
-        refused(id, to, !failed.has(unansweredBy(to)));
-      } else {
-        free.unshift(to); // la base n'a pas pu passer la sous-tâche in-dev : l'hôte n'y est pour rien
-      }
-      break;
-    }
-  }
+  // Rangs 3 et 4 : les tickets commencés, puis les développements neufs.
+  await dispatchDev(found.candidates);
 
   // La consolidation du carnet, seule (T-128.3) : le dernier rang. Rien d'autre n'attend un exécuteur : aucune QA, aucun examen,
   // aucun développement candidat qui ne soit parti ce tour-ci.
