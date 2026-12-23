@@ -11,17 +11,22 @@ export const briefOptionsPath = (store: string, set: string): string => join(sto
 
 export type SetOptions = Record<string, TicketOptions>;
 
-// Illisible ou absent : aucune option. Une option qu'on ne sait pas lire n'est jamais cochée par défaut.
-export function readSetOptions(store: string, set: string): SetOptions {
+// Illisible ou absent : aucune option. Une option qu'on ne sait pas lire n'est jamais cochée par défaut ; un fichier qui
+// existe sans pouvoir être lu (droits, JSON cassé) est dit à `onError`, jamais avalé.
+export function readSetOptions(store: string, set: string, onError?: (message: string) => void): SetOptions {
   const path = briefOptionsPath(store, set);
   if (!existsSync(path)) return {};
   try {
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      onError?.(`the options file ${path} is not an object: no option is applied`);
+      return {};
+    }
     const out: SetOptions = {};
     for (const [entry, v] of Object.entries(raw)) out[entry] = parseOptions(v);
     return out;
-  } catch {
+  } catch (e) {
+    onError?.(`the options file ${path} cannot be read (${e instanceof Error ? e.message : String(e)}): no option is applied`);
     return {};
   }
 }
@@ -29,10 +34,10 @@ export function readSetOptions(store: string, set: string): SetOptions {
 // Les options d'un ticket créé depuis ces briefs (`<jeu>/<chemin>`) : une option vaut pour le ticket quand chaque brief
 // qu'il cite l'a ; un ticket qui en cite deux dont un seul laisse passer ne laisse rien passer. Celui qui l'a posée est
 // celui du premier brief.
-export function optionsOfBriefs(store: string, paths: readonly string[]): TicketOptions {
+export function optionsOfBriefs(store: string, paths: readonly string[], onError?: (message: string) => void): TicketOptions {
   const mine = paths.map((p) => {
     const cut = p.indexOf("/");
-    return cut === -1 ? {} : (readSetOptions(store, p.slice(0, cut))[entryName(p.slice(cut + 1))] ?? {});
+    return cut === -1 ? {} : (readSetOptions(store, p.slice(0, cut), onError)[entryName(p.slice(cut + 1))] ?? {});
   });
   const out: TicketOptions = {};
   if (mine.length === 0) return out;
