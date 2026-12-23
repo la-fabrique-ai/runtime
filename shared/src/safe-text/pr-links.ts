@@ -252,6 +252,14 @@ function pass(u: string): string {
   let wrappedAt = -1;
   const afterWord = (k: number) => WORD.test(u[k - 1] ?? "") && k !== wrappedAt;
   let lineEnd = -1;
+  // A table row is cut at its `|` before its inline content is read, even inside backticks: on a line with one, a
+  // backtick run opens no span (what is in it is read as text and neutralized: only too much).
+  const pipeLines = new Set<number>();
+  for (let ls = 0, k = 0; k <= n; k++) {
+    if (k < n && u[k] !== "\n") continue;
+    if (u.slice(ls, k).includes("|")) pipeLines.add(k);
+    ls = k + 1;
+  }
   let i = 0;
   while (i < n) {
     const c = u[i]!;
@@ -271,7 +279,7 @@ function pass(u: string): string {
       // run must stand on the same line. A span on several lines is then read as text, and neutralized: only too much.
       if (lineEnd < e) { lineEnd = u.indexOf("\n", e); if (lineEnd < 0) lineEnd = n; }
       const end = spanEnd(runs, e - i, e);
-      i = end >= 0 && end <= lineEnd ? end : e;
+      i = end >= 0 && end <= lineEnd && !pipeLines.has(lineEnd) ? end : e;
       continue;
     }
     if (c === "<") {

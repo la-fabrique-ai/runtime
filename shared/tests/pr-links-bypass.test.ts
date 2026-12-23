@@ -38,3 +38,10 @@ test("an image of the repository keeps its alt, unless the alt reads as a closin
     assert.doesNotMatch(body(`<img src="docs/a.png" alt="${alt}">`), /<img/, alt);
   }
 });
+
+test("a backtick pair on a table row opens no span: the row is cut at its pipes first", () => {
+  for (const row of ["| `x | @victim` | y |", `| \`x | ${IMG} \` | y |`, "| `x | fixes #1` | y |"]) {
+    const out = body(`| a | b |\n|---|---|\n${row}`);
+    assert.doesNotMatch(out, /!\[x?i?\]\(https?:|(?<!<code>)@victim|fixes #1/, row);
+  }
+});
