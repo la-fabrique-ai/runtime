@@ -37,7 +37,7 @@ import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
-import { optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
+import { chainOfBriefs, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
@@ -449,7 +449,18 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
 // auteur et leur heure : c'est l'humain qui les a cochées à l'envoi, le Pilote ne fait que créer. Un adaptateur qui ne
 // garde pas les options les perd, et le journal le dit : le ticket se prépare alors par les gestes.
 async function applyBriefOptions(d: ChannelDeps, id: string, links: BriefLink[]): Promise<void> {
-  const options = optionsOfBriefs(store(d), links.map((l) => l.path), (m) => d.log(`create-tickets ${id}: ${m}`));
+  const said = (m: string) => d.log(`create-tickets ${id}: ${m}`);
+  const paths = links.map((l) => l.path);
+  // « Enchaîner » (T-136) : même source, même règle (chaque brief cité l'a) ; un adaptateur qui ne la garde pas la perd, dit.
+  const chain = chainOfBriefs(store(d), paths, said);
+  if (chain !== undefined) {
+    if (d.tickets.setTicketChain === undefined) said("the ticket base does not keep the chain option: the chain option of its briefs is not applied");
+    else {
+      await d.tickets.setTicketChain({ id, chain });
+      said("chain option of its briefs applied");
+    }
+  }
+  const options = optionsOfBriefs(store(d), paths, said);
   if (Object.keys(options).length === 0) return;
   const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
   d.log(r === undefined ? `create-tickets ${id}: the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`

@@ -62,7 +62,7 @@ export const MIB = 1024 * 1024;
 
 // `approveSpec`, `approvePlan`, `launch` (T-133) : les options des tickets qui viennent des briefs envoyés, un paramètre de l'envoi.
 export type BriefsOptions = {
-  host?: string; name?: string; json?: boolean; brief?: string; force?: boolean; approveSpec?: boolean; approvePlan?: boolean; launch?: boolean;
+  host?: string; name?: string; json?: boolean; brief?: string; force?: boolean; approveSpec?: boolean; approvePlan?: boolean; launch?: boolean; chain?: boolean;
 };
 
 export function setName(dir: string, wanted: string | undefined): string {

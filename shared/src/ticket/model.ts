@@ -257,7 +257,7 @@ export function parseOptions(raw: unknown): TicketOptions {
 
 const isDependsOn = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTicketId) && new Set(v).size === v.length;
 
-const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
+export const isChainStamp = (v: unknown): v is ChainStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
   Object.keys(v).length === 2 && isLabel((v as ChainStamp).by) && isIsoDate((v as ChainStamp).at);
 
 const MISSIONS: readonly unknown[] = ["dev", "rebase", "qa", "recheck"];
