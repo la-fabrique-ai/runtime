@@ -3,6 +3,7 @@
 // texte d'agent : cité ligne à ligne (`> `), jamais mêlé aux consignes, et borné ; ce n'est pas une preuve. Le titre de
 // chaque section vient de l'id de la sous-tâche (un id du ticket), jamais du texte cité.
 import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";
+import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import { ATTENTION, CHOICES, DONE, isNothing, NOT_DONE, reportsOf, sectionsOf, VERIFIED, type Section } from "../../../../shared/src/ticket/review.ts";
 
 // La borne du fichier, en octets, et la marque d'une sous-tâche coupée.
@@ -19,7 +20,8 @@ const HEADINGS: [string, string][] = [
 // Une entrée réduite ne garde que ce qui a été fait et ce qui reste.
 const REDUCED = [DONE, NOT_DONE];
 
-const quote = (t: string): string => t.split("\n").map((l) => (l === "" ? ">" : `> ${l}`)).join("\n");
+// Toute fin de ligne (\r, U+2028, U+2029, U+0085 comprises) coupe la citation, et les caractères cachés sont ôtés : rien ne sort de `> `.
+const quote = (t: string): string => t.split(/\r\n|[\n\r\u2028\u2029\u0085]/).map(stripHidden).map((l) => (l === "" ? ">" : `> ${l}`)).join("\n");
 
 // Le texte d'un compte rendu, sans les sections qui ne portent que le mot convenu ; sans aucun des cinq titres, entier.
 // Réduit, un compte rendu sans titre connu n'a rien à garder : null (la sous-tâche est coupée).
