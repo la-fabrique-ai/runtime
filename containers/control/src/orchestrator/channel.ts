@@ -28,7 +28,7 @@ import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
-  Comment, MissionFile, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
+  Comment, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
 import {
   answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, isReady, lastRevision, pilotState, questionsOf, splitText,
@@ -70,14 +70,13 @@ import {
 
 // `briefs` : le dossier des briefs (spec des briefs, §6.1) ; absent ou null,
 // les verbes des briefs répondent `no brief store`.
-// `host` : l'API de l'hôte, pour `cancel-subtasks` (quelles branches il a vues,
+// `host` : l'API de l'hôte, pour `cancel-subtask` (quelles branches il a vues,
 // qui tient quoi) ; absente ou null, ce verbe répond `the host does not answer`.
 // `retry` : oublie les attentes d'un ticket (ticket.retry), rend leur nombre ;
 // seul le canal réservé le sert.
 // `studioSync` : une passe du pont du Studio tout de suite, attendue un temps
 // borné (forge start) ; absente, aucun pont n'est configuré.
 // Un fichier de texte finit par un saut de ligne (#197).
-const endLine = (t: string): string => (t === "" || t.endsWith("\n") ? t : `${t}\n`);
 
 export type ChannelDeps = {
   tickets: Connector; problems: () => Problem[]; mirrorWaits?: () => Map<string, string>; log: (line: string) => void; briefs?: string | null; host?: HostApi | null;
@@ -199,7 +198,6 @@ const VERBS: VerbSet = {
   mission: { need: ["id"] },
   problems: { need: [] },
   open: { need: ["id"] },
-  "write-mission": { need: ["id", "file", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
   // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain ; T-63 : `reason` dit pourquoi,
@@ -214,7 +212,6 @@ const VERBS: VerbSet = {
   "set-depends-on": { need: ["id", "on"] },
   "link-briefs": { need: ["id", "briefs"] },
   "write-brief": { need: ["set", "path", "text"] },
-  "cancel-subtasks": { need: ["id", "subtasks"] },
   // Sur un ticket préparé sur un écran (spec du lot 4, §5).
   inbox: { need: ["id"] },
   ask: { need: ["id", "questions"] },
@@ -943,24 +940,6 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       }
       return { ok: true };
     }
-    case "write-mission": {
-      const id = ticketId(req.id);
-      const file = req.file;
-      if (file !== "spec" && file !== "answers" && file !== "split") throw new ChannelError("write-mission: file must be spec, answers or split");
-      const body = endLine(text(req.text, "write-mission: text", CHANNEL_FILE_MAX));
-      // Avant le lancement, un fichier de mission ne vient que d'une version approuvée par l'humain (`approve`, `launch`)
-      // et de ses réponses (`spec-request`) : jamais du Pilote (T-133). Après, en revue (un correctif qui change la spec
-      // la met d'abord à jour, skill review, pour que la QA d'après teste contre la bonne) ou sur un ticket qu'un brief
-      // changé arrête, il peut le mettre à jour.
-      const t = await tickets.getTicket({ id });
-      if (t.status !== "human-review" && t.status !== "pr-review" && !await stoppedByBrief(tickets, t)) {
-        throw new ChannelError(`${id} is ${t.status}: write-mission only once the ticket is launched, in human-review or pr-review, ` +
-          "or stopped by a changed brief; before that the spec and the split come from the versions the human approves (propose-spec, propose-split)");
-      }
-      await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
-      d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
-      return { ok: true };
-    }
     case "create-fixes":
       return createFixes(d, ticketId(req.id), req.fixes);
     case "discard-fixes": {
@@ -1019,8 +998,6 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return changeDepends(d, ticketId(req.id), req.on, op === "depends-add");
     case "write-brief":
       return writeBrief(d, req);
-    case "cancel-subtasks":
-      return cancelSubtasks(d, ticketId(req.id), req.subtasks);
     case "link-briefs": {
       const id = ticketId(req.id);
       const dir = store(d);
@@ -1247,61 +1224,9 @@ const PEER_TEXT_MAX = 16_384;
 const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-// `cancel-subtasks` (décision 46) : seulement sur un ticket arrêté par un brief
-// changé, et seulement des sous-tâches jamais lancées : `ready` (une déjà
-// annulée est acceptée), tenues par aucun exécuteur, dont l'hôte n'a jamais vu
-// la branche (une sous-tâche rendue avec une question a du travail sur sa
-// branche). Tout est vérifié avant le moindre changement.
-const CANCEL_MAX = 50;
-async function cancelSubtasks(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
-  const { tickets } = d;
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > CANCEL_MAX || !raw.every((x) => typeof x === "string")) {
-    throw new ChannelError(`cancel-subtasks: subtasks must be a list of 1 to ${CANCEL_MAX} sub-task ids`);
-  }
-  const ticket = await tickets.getTicket({ id });
-  if (!await stoppedByBrief(tickets, ticket)) {
-    throw new ChannelError(`${id} is ${ticket.status}: sub-tasks are cancelled only while the ticket is stopped by a changed brief`);
-  }
-  if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer");
-  const subtasks = await tickets.listSubtasks({ ticket: id });
-  const named = (s: unknown) => (typeof s === "string" && /^[A-Za-z0-9.-]{1,40}$/.test(s) ? s : "something");
-  const list = (raw as string[]).map((sid) => {
-    const s = subtasks.find((x) => x.id === sid);
-    if (!s) throw new ChannelError(`cancel-subtasks: ${named(sid)} is not a sub-task of ${id}`);
-    if (s.status !== "ready" && s.status !== "cancelled") throw new ChannelError(`cancel-subtasks: ${s.id} is ${s.status}: what is built or under way is never cancelled`);
-    return s;
-  });
-  let held: Set<string>;
-  let seen: Map<string, boolean>;
-  try {
-    held = new Set((await d.host.status()).map((e) => e.mission?.subtask).filter((x): x is string => x !== undefined));
-    // Un correctif n'a pas de branche à lui : il n'est pas demandé.
-    const own = list.filter((s) => s.kind === "implementation" && s.status === "ready");
-    seen = new Map((await d.host.seen(own.map((s) => ({ repository: s.repository, branch: `agent/${s.id}` })))).map((b) => [b.branch, b.seen]));
-  } catch (e) {
-    throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  // Une sous-tâche rendue avec une question (une demande d'un développeur) a du
-  // travail sur sa branche, un correctif compris : elle n'est jamais annulée.
-  const requests = await tickets.listRequests({ ticket: id });
-  for (const s of list) {
-    if (s.status === "cancelled") continue;
-    if (held.has(s.id)) throw new ChannelError(`cancel-subtasks: ${s.id} is held by an executor`);
-    if (requests.some((r) => r.subtask === s.id && !isBriefChange(r))) {
-      throw new ChannelError(`cancel-subtasks: ${s.id} was handed back with a question (its work is on its branch): fix it instead`);
-    }
-    if (s.kind === "implementation" && seen.get(`agent/${s.id}`) === true) {
-      throw new ChannelError(`cancel-subtasks: ${s.id} was handed out before (its branch exists): fix it instead`);
-    }
-  }
-  for (const s of list) if (s.status !== "cancelled") await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
-  d.log(`cancel-subtasks ${id}: ${list.filter((s) => s.status !== "cancelled").length} cancelled`);
-  return { ok: true, cancelled: list.map((s) => s.id) };
-}
-
 // `cancel-subtask` (T-48), le geste de l'humain (ticket.cancel-subtask) : une sous-tâche d'un ticket en
-// développement, en cours ou non, close avec sa raison. Seul ce canal réservé le porte : le Pilote n'a que
-// `cancel-subtasks`, borné aux sous-tâches jamais lancées. Les sous-tâches posées dessus (celles qui la
+// développement, en cours ou non, close avec sa raison. Seul ce canal réservé le porte : le Pilote n'a aucun verbe qui
+// annule une sous-tâche (T-146.4). Les sous-tâches posées dessus (celles qui la
 // suivent dans la pile du dépôt, ses correctifs) ne sont jamais annulées sans `confirm` : l'écran qui l'envoie
 // les a montrées. Tout est vérifié avant d'écrire ; dans cet ordre, chaque étape sans effet si on la rejoue :
 // la raison écrite, les passages fermés, la sous-tâche `cancelled`, l'exécuteur qui la tient libéré, le ticket

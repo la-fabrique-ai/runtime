@@ -550,9 +550,11 @@ once, and nothing stays held without end ([reading](reading.md#the-codes-of-a-pr
 You can cancel a sub-task of a ticket in development, under way or not, with a reason,
 from the ticket's menu in `forge` or from its page in the console, after a yes
 (the sub-tasks stacked on it are named first). The reason is written on the ticket,
-its executor's mission is stopped (see [a stopped mission](#a-stopped-mission): 60 seconds to commit, nothing is pulled at once), and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is not the Pilot's
-`cancel-subtasks`, which stays limited to sub-tasks never handed out, on a ticket
-stopped by a changed brief.
+its executor's mission is stopped (see [a stopped mission](#a-stopped-mission): 60 seconds to commit, nothing is pulled at once), and the ticket goes on. The last live sub-task is refused: cancel the ticket instead. This is a gesture of
+yours only: the Pilot has no verb that cancels a sub-task, and none that writes
+a mission file (`cancel-subtasks` and `write-mission` are removed). What they
+did goes through a version of the spec or the plan that you approve, with the
+fate of each sub-task.
 
 A developer ends its mission with a report (what it did, what it checked, what
 stays doubtful, the questions settled without you), which the ticket keeps as

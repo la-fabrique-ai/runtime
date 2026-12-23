@@ -117,34 +117,8 @@ test("open moves a todo ticket to spec with a preparation and refuses a dev one;
   assert.deepEqual(await ask(d, { op: "open", id }), { ok: true });
   refusal(await ask(d, { op: "open", id: "T-1" }), "refused", /only a todo ticket/);
   await tickets.setTicketStatus({ id, status: "human-review" });
-  await ask(d, { op: "write-mission", id, file: "spec", text: "SECRET-LOOKING TEXT" });
+  await ask(d, { op: "comment", id, text: "SECRET-LOOKING TEXT" });
   assert.ok(logs.length >= 2 && logs.every((l) => !l.includes("SECRET-LOOKING")), logs.join("\n"));
-});
-
-test("Review Focus 3: write-mission is refused on a spec ticket and on a dev one; in review it is read back by mission", async () => {
-  const { d, tickets } = await setup();
-  const id = await fresh(tickets);
-  await ask(d, { op: "open", id });
-  refusal(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec\n" }), "refused", /only once the ticket is launched/);
-  refusal(await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" }), "refused", /only once the ticket is launched/);
-  assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: null, answers: null, split: null } });
-  // En revue : le Pilote met la spec à jour avant les correctifs qui la changent.
-  await tickets.setTicketStatus({ id, status: "human-review" });
-  assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec, exit code 3\n" }), { ok: true });
-  assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec: "# Spec, exit code 3\n", answers: null, split: null } });
-});
-
-// T-115 : la section « Vérifications exigées » n'est plus lue ; une spec qui l'a, lisible ou non, s'écrit sans refus ni note.
-test("write-mission no longer reads a required-checks section: it writes the spec, whatever the section says", async () => {
-  const { d, tickets } = await setup();
-  const id = await fresh(tickets);
-  await tickets.setTicketStatus({ id, status: "human-review" });
-  const w = (text: string) => ask(d, { op: "write-mission", id, file: "spec", text });
-  for (const spec of ["## Vérifications à faire\n- V1 [équipe] a\n", "## Vérifications exigées\n- V1 [dev] a\n", "## Autre\n- V1 [équipe] a\n", "## Vérifications exigées\n- V1 [QA] a\n- V2 [QA] b\n", "## Vérifications exigées\n- V1 [humain] a\n"]) {
-    assert.deepEqual(await w(spec), { ok: true });
-    assert.deepEqual(await ask(d, { op: "mission", id }), { ok: true, mission: { spec, answers: null, split: null } });
-  }
-  assert.equal((await tickets.listComments({ ticket: id })).comments.filter((c) => c.text.startsWith("[forge checks]")).length, 0);
 });
 
 const STACK = [{ repository: "web", title: "T one", text: "one" }, { repository: "api", title: "T two", text: "two" }, { repository: "web", title: "T three", text: "three" }];
@@ -773,49 +747,17 @@ async function stopped(): Promise<{ d: ChannelDeps; tickets: Connector }> {
   return { d, tickets };
 }
 
-test("on a ticket in dev stopped by a changed brief, write-mission and create-fixes succeed and the ticket stays dev", async () => {
+test("on a ticket in dev stopped by a changed brief, create-fixes succeeds and the ticket stays dev", async () => {
   const { d, tickets } = await stopped();
-  assert.deepEqual(await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "# New spec\n" }), { ok: true });
   const r = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T the new part", text: "the new part" }] });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "dev");
 });
 
-test("on a ticket in dev with no brief-change request, write-mission is refused as today and create-fixes deposits", async () => {
+test("on a ticket in dev with no brief-change request, create-fixes deposits", async () => {
   const { d } = await setup();
-  const w = await ask(d, { op: "write-mission", id: "T-1", file: "spec", text: "x" });
-  refusal(w, "refused", /only once the ticket is launched/);
   const f = await ask(d, { op: "create-fixes", id: "T-1", fixes: [{ fixes: null, title: "T x", text: "x" }] });
   assert.deepEqual(f, { ok: true, subtasks: [], pending: true });
-});
-
-test("cancel-subtasks cancels ready sub-tasks never handed out; one in-dev, held, or whose branch the host saw refuses the whole list", async () => {
-  const { d, tickets } = await stopped();
-  assert.deepEqual(await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }), { ok: true, cancelled: ["T-1.2", "T-1.3"] });
-  assert.deepEqual((await tickets.listSubtasks({ ticket: "T-1" })).map((s) => s.status), ["ready", "cancelled", "cancelled"]);
-  // Already cancelled: accepted, unchanged.
-  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] })).ok, true);
-  for (const n of [4, 5]) await tickets.createSubtask({ ticket: "T-1", repository: "web", position: n, rank: n, kind: "implementation", title: "A sub-task", text: `s${n}` });
-  await tickets.setSubtaskStatus({ id: "T-1.4", status: "in-dev" });
-  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5", "T-1.4"] })).ok, false);
-  d.host = hostSeeing(["agent/T-1.5"]);
-  const seen = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] });
-  assert.equal(seen.ok, false);
-  d.host = hostSeeing([], [{ name: "agent-executor-1", subtask: "T-1.5" }]);
-  assert.equal((await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.5"] })).ok, false);
-  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === "T-1.5")!.status, "ready");
-});
-
-test("cancel-subtasks on a ticket that is not stopped by a changed brief is refused", async () => {
-  const { d } = await setup();
-  d.host = hostSeeing([]);
-  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.1"] });
-  assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /stopped by a changed brief/);
-  d.host = null;
-  const { d: s } = await stopped();
-  s.host = null;
-  assert.deepEqual(await ask(s, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2"] }), { ok: false, error: "the host does not answer", code: "refused" });
 });
 
 // Plan c des briefs, tâche 5 : l'humain annule un ticket (canal réservé).
@@ -871,17 +813,6 @@ test("priority is refused, saying where to change it, when the adapter does not 
   const unknown = { ...d, tickets: Object.assign(Object.create(tickets), { setTicketPriority: async () => undefined }) as Connector };
   refusal(await human(unknown, { op: "priority", id: "T-1", priority: 1 }), "refused", /change the priority in the ticket manager/);
   assert.equal((await tickets.getTicket({ id: "T-1" })).priority, 0);
-});
-
-// Relecture finale de la PR 215 : un correctif rendu avec une question a du travail sur sa branche.
-test("cancel-subtasks refuses a fix handed back with a question", async () => {
-  const { d, tickets } = await stopped();
-  const fix = await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 9, kind: "fix", fixes: "T-1.1", title: "A sub-task", text: "a fix" });
-  await tickets.openRequest({ ticket: "T-1", subtask: fix.id, text: "Which limit?" });
-  const r = await ask(d, { op: "cancel-subtasks", id: "T-1", subtasks: [fix.id] });
-  assert.equal(r.ok, false, JSON.stringify(r));
-  assert.match((r as { error: string }).error, /handed back with a question/);
-  assert.equal((await tickets.listSubtasks({ ticket: "T-1" })).find((s) => s.id === fix.id)!.status, "ready");
 });
 
 // Relecture de la PR 215, point 1 : sans l'hôte, rien n'est écrit dans le dossier des briefs.
@@ -1183,14 +1114,6 @@ test("shipped sent again after its status write failed: still one [forge ship] n
   assert.deepEqual(await human(d, { op: "shipped", id: "T-1", prs: PRS }), { ok: true });
   assert.equal((await tickets.getTicket({ id: "T-1" })).status, "pr-review");
   assert.equal((await tickets.listComments({ ticket: "T-1" })).comments.filter((c) => c.text.startsWith("[forge ship] ")).length, 1);
-});
-
-test("a mission file written without a final newline ends with one (#197)", async () => {
-  const { d, tickets } = await setup();
-  const id = await fresh(tickets);
-  await tickets.setTicketStatus({ id, status: "human-review" });
-  assert.deepEqual(await ask(d, { op: "write-mission", id, file: "spec", text: "# Spec" }), { ok: true });
-  assert.equal((await tickets.readMission({ ticket: id })).spec, "# Spec\n");
 });
 
 // Le protocole d'un écran (host RPC, partie 1) : chaque refus du canal dit son code.

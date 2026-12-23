@@ -329,13 +329,12 @@ test("control: create-tickets sends the stdin array, link-briefs the stdin paths
   assert.equal(received.length, 2);
 });
 
-// Plan c des briefs, tâche 4.
-test("control: cancel-subtasks sends the ticket and the sub-tasks; without a sub-task it exits 64", async () => {
-  answer = '{"ok":true,"cancelled":["T-1.2","T-1.3"]}';
-  const r = await control(["cancel-subtasks", "T-1", "T-1.2", "T-1.3"]);
-  assert.deepEqual([r.code, r.stdout], [0, "ok T-1.2 T-1.3\n"]);
-  assert.equal(received[0], JSON.stringify({ op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.2", "T-1.3"] }));
-  assert.equal((await control(["cancel-subtasks", "T-1"])).code, 64);
+// T-146.4 : le Pilote n'a plus ces deux verbes.
+test("control: write-mission and cancel-subtasks are no verbs of forge-team any more (exit 64, nothing sent)", async () => {
+  const before = received.length;
+  assert.equal((await control(["cancel-subtasks", "T-1", "T-1.2"])).code, 64);
+  assert.equal((await control(["write-mission", "T-1", "spec"], "x")).code, 64);
+  assert.equal(received.length, before);
 });
 
 // T-15 : la priorité d'un ticket, de 0 à 4.

@@ -78,7 +78,6 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team mission <id> <spec|answers|split> | --json
        forge-team problems [--json]
        forge-team open <id>
-       forge-team write-mission <id> <spec|answers|split>   (the text on stdin; only after the launch, for a spec that the review changes)
        forge-team comment <id>                              (the text on stdin)
        forge-team create-fixes <id>                         (a JSON array of {fixes, title, text} on stdin)
        forge-team discard-fixes <id> <review>               (discard a review that forge refused, the reason on stdin: the human reads it with what was removed)
@@ -89,7 +88,6 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team set-depends-on <id> [<ticket>…]           (the tickets <id> waits for, all of them; none clears it; before <id> is launched)
        forge-team link-briefs <id>                          (a JSON array of brief paths <set>/<path> on stdin)
        forge-team write-brief <set> <path>                  (the Markdown text on stdin)
-       forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
   the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
        forge-team ask <id>                                  (a JSON array of {text, context, recommended, type?} on stdin; [] for none)
@@ -138,10 +136,6 @@ function controlRequest(command, args) {
     case "open":
       exactly(1, "a ticket id");
       return { op: "open", id: args[0] };
-    case "write-mission":
-      exactly(2, "a ticket id and spec, answers or split");
-      if (!FILES.includes(args[1])) usage("the file is spec, answers or split");
-      return { op: "write-mission", id: args[0], file: args[1], text: readStdin("text") };
     case "comment":
       exactly(1, "a ticket id");
       return { op: "comment", id: args[0], text: readStdin("text") };
@@ -225,9 +219,6 @@ function controlRequest(command, args) {
       if (!/^[0-4]$/.test(args[1])) usage("priority takes a ticket id and a priority from 0 to 4");
       return { op: "priority", id: args[0], priority: Number(args[1]) };
     }
-    case "cancel-subtasks":
-      if (args.length < 2) usage("cancel-subtasks takes a ticket id and the sub-tasks to cancel");
-      return { op: "cancel-subtasks", id: args[0], subtasks: args.slice(1) };
     case "write-brief":
       exactly(2, "a brief set and a path ending in .md");
       return { op: "write-brief", set: args[0], path: args[1], text: readStdin("brief", true) };
@@ -540,9 +531,6 @@ function printControl(req, reply) {
       return;
     case "priority":
       w(reply.already ? "ok (already)" : "ok");
-      return;
-    case "cancel-subtasks":
-      w(`ok ${reply.cancelled.join(" ")}`);
       return;
     case "inbox": {
       const { ok: _ok, ...read } = reply;
