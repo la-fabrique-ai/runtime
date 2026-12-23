@@ -212,8 +212,9 @@ the Pilot's, about the whole ticket while it prepares it on a screen
 | `endedAt` | string, an ISO 8601 date, or `null` while the run is open |
 | `outcome` | `done` (handed in), `released` (the orchestrator took the mission back), `asked` (handed back with a question for the human), or `null` while the run is open |
 
-**Preparation** (a ticket prepared on a screen; a ticket prepared in the Pilot's
-terminal has none)
+**Preparation** (every ticket that was opened: by the Pilot's `open`, or by the
+human's gesture on a screen; a ticket never opened has none, and a `spec` ticket
+that has none, opened before T-133, gets one at its next `open`)
 
 | Field | Type |
 |---|---|
@@ -482,9 +483,9 @@ The conformance suite checks each of them:
 ## Who writes what, and whom to trust
 
 **Who writes** (spec §6.3). The human creates the tickets, in your ticket
-manager. The Pilot (forge's session with the human) writes the mission files
-and, after the human's approval, the sub-tasks; it creates a ticket only for a
-non-blocking point of a review. The orchestrator writes statuses, requests and
+manager. The Pilot (forge's session with the human) deposits the questions, the spec and the split as
+versions, and writes a mission file only after the launch (a spec that a review changes); it creates a ticket only for a
+non-blocking point of a review. The sub-tasks are created by forge, from the split the human approved, at the human's launch. The orchestrator writes statuses, requests and
 comments, and opens and closes runs. For a ticket prepared on a screen, the
 orchestrator also writes, on the Pilot's behalf, its questions and the versions
 of the spec and the split, and, on the human's, the answers, the approvals and

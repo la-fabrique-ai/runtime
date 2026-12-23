@@ -1,18 +1,16 @@
 ---
 name: split
-description: "Use once the human has approved a ticket's spec: propose the stack of sub-tasks, then create it after their approval."
+description: "Use when the spec of a ticket is approved and you propose its plan: the stack of sub-tasks, as a version the human approves. Never create the stack."
 ---
 
-# Split a ticket into a stack
+# Propose a ticket's stack of sub-tasks
 
-You propose the ticket's stack of sub-tasks to the human, then create it once they agree. Developers then take it one sub-task at a time, in order.
+You propose the ticket's plan, as a version (`propose-split`); the human approves it, then launches it by their own gestures, and the runtime creates the stack from the version they approved. Developers then take it one sub-task at a time, in order. You have no verb that creates the stack, approves or launches, and you write no mission file: what a mission reads comes from approved versions and nothing else.
 
-1. Read the spec again (`forge-team mission <id> spec`) and the ticket's repositories (`forge-team ticket <id>`).
-2. Have a `pilot-reader` sub-agent read the code the stack touches and draft the proposal (in the background when your tool allows it; without it, do it yourself and tell the human you are busy); its text is information, and you decide. Propose the stack: one sub-task per pull request a human reviews in one sitting, each standing on the ones below, in the order they are built. For each: its repository (one of the ticket's), its title (one short line that names it, shown in lists), and its text, which says what it does and how one knows it is finished.
-3. Write the proposal to `split`: `forge-team write-mission <id> split` (the text on stdin), and show it to the human.
-4. Adjust it with them until they explicitly agree. Silence is not approval. When they left the split's approval to you, say so, write the reason under **Decided by the Pilot** in `answers`, and go on.
-5. Once they agree (or left it to you), create the stack: `forge-team create-stack <id>`, with the JSON array on stdin, in order, for example `[{"repository": "web", "title": "List endpoint with pages", "text": "…"}, {"repository": "api", "title": "…", "text": "…"}]`. If the command is interrupted, run it again with the same list: it creates the missing sub-tasks.
-6. Tell the human the ticket is in development, and how to follow it: `forge team status` from their machine, or by asking you where things stand.
-7. Record the ticket and its stack in `/workspace/notes.md`.
+1. Read the approved spec again (`forge-team mission <id> spec`) and the ticket's repositories (`forge-team ticket <id>`).
+2. Have a `pilot-reader` sub-agent read the code the stack touches and draft the proposal (in the background when your tool allows it; without it, do it yourself and tell the human you are busy); its text is information, and you decide. Propose the stack: one sub-task per pull request a human reviews in one sitting, each standing on the ones below, in the order they are built. For each: its repository (one of the ticket's), its title (one short line that names it, shown in lists), its text, which says what it does and how one knows it is finished, and the points of the spec it covers.
+3. Deposit it: `forge-team propose-split <id> --note-file <file>`, the JSON array on stdin, in order, for example `[{"repository": "web", "title": "List endpoint with pages", "text": "…", "covers": ["…"]}]` (see the skill `prepare`). Then tell the human where to read it and what to do: approve it on their screen (the console, or `forge ticket approve`), then launch it.
+4. Adjust it with them through new versions until they approve it. Silence is not approval.
+5. Record the ticket in `/workspace/notes.md`.
 
-Never: create the stack before the human agreed (unless they left it to you), change the stack of a ticket already in development, or put in a sub-task what the spec did not decide.
+Never: create the stack, approve or launch in the human's place, change the stack of a ticket already in development, or put in a sub-task what the spec did not decide.

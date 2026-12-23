@@ -46,7 +46,6 @@ import { effectivePriorities } from "../../../../shared/src/ticket/effective-pri
 import type { ExecutorStatus } from "../../../../shared/src/container-api/missions.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
-import { isNoObjectAsk } from "./no-object-ask.ts";
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -183,8 +182,6 @@ const VERBS: VerbSet = {
   problems: { need: [] },
   open: { need: ["id"] },
   "write-mission": { need: ["id", "file", "text"] },
-  "create-stack": { need: ["id", "subtasks"] },
-  "answer-request": { need: ["id", "request", "text"] },
   comment: { need: ["id", "text"] },
   "create-fixes": { need: ["id", "fixes"] },
   // Écarter une revue refusée (T-45) : elle disparaît des lectures de l'humain ; T-63 : `reason` dit pourquoi,
@@ -263,21 +260,6 @@ function title(v: unknown, what: string): string {
     throw new ChannelError(`${what} must be one line of 1 to ${TITLE_MAX} bytes`);
   }
   return v;
-}
-
-function stackItems(v: unknown): StackItem[] {
-  if (!Array.isArray(v) || v.length < 1 || v.length > STACK_MAX) {
-    throw new ChannelError(`create-stack: subtasks must be a list of 1 to ${STACK_MAX} sub-tasks`);
-  }
-  return v.map((x, i) => {
-    if (!isObj(x) || Object.keys(x).length !== 3 || !isRepoName(x.repository) || !("title" in x)) {
-      throw new ChannelError(`create-stack: sub-task ${i + 1} must be {"repository", "title", "text"}`);
-    }
-    return {
-      repository: x.repository, title: title(x.title, `create-stack: the title of sub-task ${i + 1}`),
-      text: text(x.text, `create-stack: the text of sub-task ${i + 1}`),
-    };
-  });
 }
 
 // L'hôte, seul à écrire dans le dossier des briefs ; sans lui, rien n'y est écrit.
@@ -874,14 +856,17 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "mission":
       return { ok: true, mission: await tickets.readMission({ ticket: ticketId(req.id) }) };
     case "open": {
+      // Tout ticket a une préparation (T-133) : le premier `open` la crée, d'où que vienne le ticket. Rejoué, il ne change rien.
       const id = ticketId(req.id);
-      await notOnScreen(tickets, id, "open");
       const t = await tickets.getTicket({ id });
+      if (t.status !== "todo" && t.status !== "spec") throw new ChannelError(`${id} is ${t.status}: only a todo ticket is opened`);
+      if (await tickets.getPreparation({ ticket: id }) === null) {
+        await tickets.setPreparation({ ticket: id, phase: "interview" });
+        d.log(`open ${id}: preparation opened, interview`);
+      }
       if (t.status === "todo") {
         await tickets.setTicketStatus({ id, status: "spec" });
         d.log(`open ${id}: todo to spec`);
-      } else if (t.status !== "spec") {
-        throw new ChannelError(`${id} is ${t.status}: only a todo ticket is opened`);
       }
       return { ok: true };
     }
@@ -890,34 +875,17 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const file = req.file;
       if (file !== "spec" && file !== "answers" && file !== "split") throw new ChannelError("write-mission: file must be spec, answers or split");
       const body = endLine(text(req.text, "write-mission: text", CHANNEL_FILE_MAX));
-      await notOnScreen(tickets, id, "write-mission");
-      // En revue aussi : un correctif qui change la spec la met d'abord à jour
-      // (skill review), pour que la QA d'après teste contre la bonne.
-      await inSpec(tickets, id, "the mission files are written", ["human-review", "pr-review"], true);
+      // Avant le lancement, un fichier de mission ne vient que d'une version approuvée par l'humain (`approve`, `launch`)
+      // et de ses réponses (`spec-request`) : jamais du Pilote (T-133). Après, en revue (un correctif qui change la spec
+      // la met d'abord à jour, skill review, pour que la QA d'après teste contre la bonne) ou sur un ticket qu'un brief
+      // changé arrête, il peut le mettre à jour.
+      const t = await tickets.getTicket({ id });
+      if (t.status !== "human-review" && t.status !== "pr-review" && !await stoppedByBrief(tickets, t)) {
+        throw new ChannelError(`${id} is ${t.status}: write-mission only once the ticket is launched, in human-review or pr-review, ` +
+          "or stopped by a changed brief; before that the spec and the split come from the versions the human approves (propose-spec, propose-split)");
+      }
       await tickets.writeMission({ ticket: id, file: file as MissionFile, text: body });
       d.log(`write-mission ${id}: ${file}, ${Buffer.byteLength(body, "utf8")} bytes`);
-      return { ok: true };
-    }
-    case "create-stack": {
-      const id = ticketId(req.id);
-      const items = stackItems(req.subtasks);
-      await notOnScreen(tickets, id, "create-stack");
-      return createStack(d, id, items);
-    }
-    case "answer-request": {
-      const id = ticketId(req.id);
-      if (!isSeq(req.request)) throw new ChannelError("answer-request: request must be a request number");
-      await notOnScreen(tickets, id, "answer-request");
-      // Une question du Pilote se répond sur un écran, jamais par le Pilote.
-      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && r.subtask === null)) {
-        throw new ChannelError(`answer-request: request ${req.request} is a question of the Pilot: the human answers it on a screen`);
-      }
-      // La question de forge sur une sous-tâche sans objet : la réponse de l'humain compte vers la borne de deux, pas celle du Pilote.
-      if ((await tickets.listRequests({ ticket: id })).some((r) => r.id === req.request && isNoObjectAsk(r))) {
-        throw new ChannelError(`answer-request: request ${req.request} is forge's question about a sub-task returned as having no object: only the human answers it`);
-      }
-      await tickets.answerRequest({ ticket: id, id: req.request, text: endLine(text(req.text, "answer-request: text")) });
-      d.log(`answer-request ${id}: request ${req.request}`);
       return { ok: true };
     }
     case "create-fixes":
@@ -2012,7 +1980,7 @@ async function prepared(tickets: Connector, id: string, verb: string, phases: Pr
   const ticket = await tickets.getTicket({ id });
   const prep = await tickets.getPreparation({ ticket: id });
   if (prep === null) {
-    throw new ChannelError(`${id} is not prepared on a screen: ${verb} goes only with a ticket prepared on a screen (open it in forge: Prepare the ticket)`, "phase");
+    throw new ChannelError(`${id} has no preparation: ${verb} goes only with an opened ticket (forge-team open, or Prepare the ticket in forge)`, "phase");
   }
   if (prep.phase !== "launched" && ticket.status !== "spec") {
     throw new ChannelError(`${id} is ${ticket.status}, its preparation stopped in ${prep.phase}: ${verb} is refused`, "phase");
@@ -2021,16 +1989,6 @@ async function prepared(tickets: Connector, id: string, verb: string, phases: Pr
     throw new ChannelError(`${id} is in ${prep.phase}: ${verb} goes only in ${phaseList(phases)}`, "phase");
   }
   return { ticket, prep };
-}
-
-// Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, refuse
-// les verbes du Pilote qui le prépareraient dans le terminal.
-async function notOnScreen(tickets: Connector, id: string, verb: string): Promise<void> {
-  const prep = await tickets.getPreparation({ ticket: id });
-  if (prep !== null && prep.phase !== "launched") {
-    throw new ChannelError(`${id} is prepared on a screen (phase ${prep.phase}): ${verb} is refused; ` +
-      "reach it by inbox, ask, end-interview, propose-spec, ack and propose-split");
-  }
 }
 
 // La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
@@ -2312,7 +2270,7 @@ async function launch(d: ChannelDeps, id: string, by: string | null): Promise<Ch
   const { tickets } = d;
   const prep = await tickets.getPreparation({ ticket: id });
   if (prep === null) {
-    throw new ChannelError(`${id} is not prepared on a screen: launch goes only with a ticket prepared on a screen (open it in forge: Prepare the ticket)`, "phase");
+    throw new ChannelError(`${id} has no preparation: launch goes only with an opened ticket (forge-team open, or Prepare the ticket in forge)`, "phase");
   }
   if (prep.phase === "launched") return gestureReply(tickets, id, { already: true, ...(await stackIds(tickets, id)) });
   // Le ticket peut avoir avancé depuis un lancement interrompu (dev, qa…) : seule la pile, vérifiée plus bas, le dit ;
@@ -2409,7 +2367,7 @@ async function askQuestions(d: ChannelDeps, id: string, raw: unknown): Promise<C
   return { ok: true, opened };
 }
 
-// `propose-split` : chaque sous-tâche vérifiée comme celles de `create-stack`,
+// `propose-split` : chaque sous-tâche vérifiée (un titre d'une ligne, un dépôt déclaré),
 // avec les points de la spec qu'elle couvre ; la phase passe `split-review`.
 async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: unknown): Promise<ChannelReply> {
   const { tickets } = d;

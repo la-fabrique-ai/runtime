@@ -1,6 +1,14 @@
 # Preparing a ticket: approve, then launch
 
-A ticket prepared on a screen (the console, or the loop of `forge`) goes through a preparation that keeps everything on the ticket: the Pilot's questions and your answers, the versions of the spec and of the split, and who approved what. Nothing leaves for development until you make the last gesture.
+Every ticket goes through one preparation, wherever you open it: in the Pilot's terminal (`forge pilot`), in the console or in the loop of `forge`. It that keeps everything on the ticket: the Pilot's questions and your answers, the versions of the spec and of the split, and who approved what. Nothing leaves for development until you make the last gesture.
+
+## One preparation for every ticket
+
+The preparation opens at the first `open` of the Pilot (`forge-team open <id>`: a `todo` ticket becomes `spec` with its preparation in the phase `interview`), or at your own gesture (**Prepare the ticket**, `ticket.prepare`); replayed, either changes nothing. The Pilot then deposits its questions, the spec and the plan by the same verbs (`ask`, `propose-spec`, `propose-split`) whether you talk to it in its terminal or on a screen, and all of it is kept on the ticket. What you say only in the terminal is not recorded: what counts goes through a verb of the Pilot or a gesture of yours.
+
+The Pilot's channel has **no verb that creates the stack, approves a version, launches, or answers a request in your place** (`create-stack` and `answer-request` are removed), and **no mission file is written by the Pilot before the launch**: `write-mission` is refused until the ticket is launched (then it stays for a spec that a review changes, for the answers file that the review completes, and for a ticket that a changed brief stops). Before the launch, `spec.md` comes from the version you approved, `answers.md` from your answers (written when you ask for the spec), and `split.md` from the launch. An answer counts only when you give it by a gesture: if you answer in the Pilot's terminal, it tells you to answer with the gesture.
+
+A ticket that was in `spec` without a preparation when the update came (opened by the Pilot before T-133, its files written by hand) gets a preparation in `interview` at its next `open`; the mission files it already holds stay as they are, and the preparation starts over from the questions.
 
 ## The three gestures
 

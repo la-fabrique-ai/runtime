@@ -68,18 +68,8 @@ async function refreshForTicket(ctx: Context, id: string, project: ProjectConfig
     }
     throw new RpcError(code, `ticket ${id}: ${printableText(why)}`);
   }
-  // Décision 84 : un ticket préparé sur un écran, jusqu'à son lancement, ne s'ouvre
-  // pas dans le terminal. Un contrôle d'avant le lot 4 ne dit aucune préparation.
-  let phase: unknown = null;
-  try {
-    phase = (JSON.parse(r.stdout) as { preparation?: { phase?: unknown } | null }).preparation?.phase ?? null;
-  } catch {
-    throw new RpcError("control-unreachable", `ticket ${id}: the control container answered something that is not JSON`);
-  }
-  if (phase !== null && phase !== "launched") {
-    throw new RpcError("refused", `${id} is prepared on a screen (phase ${typeof phase === "string" ? phase : "unknown"}): the ticket goes on there; ` +
-      "the Pilot's terminal stays open in Herdr App to talk it over");
-  }
+  // Tout ticket a une préparation (T-133) : un ticket préparé s'ouvre dans le terminal comme un autre ; le Pilote y parle avec
+  // l'humain, et ce qui compte passe par ses verbes (`ask`, `propose-spec`, `propose-split`), les gestes restant à l'humain.
   for (const repo of Object.keys(project.repositories)) {
     const mirror = repoOriginMirror(repo);
     // Niveau 2 : la machine de l'humain pousse ce miroir avant l'ouverture ; l'hôte n'en lit rien. Sans
