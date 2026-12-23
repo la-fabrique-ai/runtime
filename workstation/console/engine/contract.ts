@@ -359,7 +359,16 @@ export interface MissionDetail extends Mission {
    * approve or ask a change of the spec or the split.
    */
   offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true };
+  /** The host announces `ticket.launch`: approving the plan only makes the ticket ready, and launching it is a gesture of its own. Absent from an older host, where the approval launches. */
+  launchable?: true;
+  /** The options ticked on the ticket (T-133), each with who ticked it and when; absent from a host that does not know them. */
+  options?: { option: TicketOption; by: string; at: string }[];
+  /** The "chain" option (T-134): who set it and when. Shown only: no verb of the protocol sets it from a screen. */
+  chain?: { by: string; at: string };
 }
+
+/** The three options a ticket takes (OPTION_NAMES of shared/src/ticket/model.ts). */
+export type TicketOption = "approve-spec" | "approve-plan" | "launch";
 
 export type PreparedFile = "spec" | "split";
 
@@ -559,6 +568,8 @@ export interface Payloads {
   "plan.launch": OfMission & { revision: number };
   /** Launch a ticket whose spec and plan are approved (ticket.launch, T-133): its sub-tasks are created and the development starts. Approving the plan (plan.launch above) creates nothing. */
   "plan.start": OfMission;
+  /** Tick (`on`) or untick an option of a ticket still in preparation (ticket.option, T-133): the human's gesture, never Pilot's. */
+  "plan.option": OfMission & { option: TicketOption; on: boolean };
   "plan.change": OfMission & { text: string; revision: number };
 
   /** These gestures are handled in Pilot's terminal. The engine returns an explanatory error. */
@@ -649,6 +660,7 @@ export interface Results {
   "plan.team": MissionDetail;
   "plan.launch": MissionDetail;
   "plan.start": MissionDetail;
+  "plan.option": MissionDetail;
   "plan.change": MissionDetail;
   "develop.start": MissionDetail;
   "requests.answer": MissionDetail;
