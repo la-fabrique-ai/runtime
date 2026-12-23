@@ -17,6 +17,7 @@
 // containers/common/agent-instructions.md.
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { discardedLine, discardedReviews, itemsOf, reviewsOf } from "./deposit.ts";
+import { STOP_LOSSES, type StopLoss } from "../container-api/missions.ts";
 import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
@@ -30,19 +31,28 @@ export const noObjectText = (subtask: string, reason: string): string => `[forge
 
 // T-132 : le compte rendu d'étape d'une mission que forge a arrêtée (« interrompue »). Une marque à part de
 // `[forge report]` : il n'entre pas dans le compte rendu de relecture, qui est celui de la fin.
+// T-141 : quand l'arrêt a perdu du travail, la deuxième ligne de la note est `[forge lost] <code>`, un code de la liste
+// fermée STOP_LOSSES (jamais un texte de l'instance) ; la mission suivante le dit en une phrase fixe.
 const INTERIM_MARK = /^\[forge interim\] (\S+)$/;
-export const interimText = (subtask: string, text: string): string => `[forge interim] ${subtask}\n\n${text}`;
-// Le dernier compte rendu d'étape de la sous-tâche, sauf si un compte rendu final est venu après. Un texte d'agent : une donnée.
-export function interimOf(comments: Comment[], subtask: string): string | null {
-  let last: string | null = null;
+const LOST_MARK = /^\[forge lost\] (\S+)$/;
+export const interimText = (subtask: string, text: string, lost?: StopLoss): string =>
+  `[forge interim] ${subtask}\n${lost === undefined ? "" : `[forge lost] ${lost}\n`}\n${text}`;
+// Le dernier compte rendu d'étape de la sous-tâche, sauf si un compte rendu final est venu après, et la perte de l'arrêt
+// (un code fermé, sinon null). Un texte d'agent : une donnée.
+export function interimStopOf(comments: Comment[], subtask: string): { text: string; lost: StopLoss | null } | null {
+  let last: { text: string; lost: StopLoss | null } | null = null;
   for (const c of comments) {
     if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
     const lines = c.text.split("\n");
-    if (INTERIM_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = lines.slice(1).join("\n").trim();
-    else if (REPORT_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = null;
+    if (INTERIM_MARK.exec(lines[0] ?? "")?.[1] === subtask) {
+      const code = LOST_MARK.exec(lines[1] ?? "")?.[1];
+      const lost = (STOP_LOSSES as readonly string[]).includes(code ?? "") ? (code as StopLoss) : null;
+      last = { text: lines.slice(lost === null ? 1 : 2).join("\n").trim(), lost };
+    } else if (REPORT_MARK.exec(lines[0] ?? "")?.[1] === subtask) last = null;
   }
   return last;
 }
+export const interimOf = (comments: Comment[], subtask: string): string | null => interimStopOf(comments, subtask)?.text ?? null;
 
 // T-48 : une sous-tâche annulée par l'humain (ticket.cancel-subtask), avec sa raison. Même forme.
 const CANCELLED_MARK = /^\[forge cancelled\] (\S+)$/;
@@ -100,8 +110,17 @@ export function sectionsOf(report: string): Section[] {
 export const ATTENTION = "needs your attention";
 export const DONE = "what was done";
 export const VERIFIED = "what was verified";
+export const CHOICES = "choices made";
+export const NOT_DONE = "not done";
+// T-141 : le mot d'une section qui n'a rien à dire. Une section qui ne porte que lui n'est reprise ni dans le fichier
+// des comptes rendus d'avant ni dans le compte rendu de relecture.
+export const NOTHING = "Nothing.";
+export const isNothing = (text: string): boolean => /^nothing\.?$/i.test(text.trim());
 
-const find = (s: Section[], title: string) => s.find((x) => x.title === title && x.text !== "")?.text ?? null;
+const find = (s: Section[], title: string) => {
+  const t = s.find((x) => x.title === title && x.text !== "")?.text ?? null;
+  return t !== null && isNothing(t) ? null : t;
+};
 
 // Une proposition : la première ligne non vide est le titre, le reste le corps.
 export type PrProposal = { title: string; body: string };
@@ -173,10 +192,11 @@ export function qaTextsToWrite(pile: string[], comments: Comment[], texts: { sub
 }
 
 // Les comptes rendus des exécuteurs, du plus ancien au plus récent.
-function reportsOf(comments: Comment[]): { id: string; subtask: string; text: string }[] {
+export function reportsOf(comments: Comment[]): { id: string; subtask: string; text: string }[] {
   const out: { id: string; subtask: string; text: string }[] = [];
   for (const c of comments) {
-    if (c.kind !== "note") continue;
+    // Ni le Pilote (son `comment` écrit une note libre), ni un pair, ni l'humain ne parlent pour un exécuteur (T-141).
+    if (c.kind !== "note" || c.author === "pilot" || c.author === "peer" || c.author === "human") continue;
     const lines = c.text.split("\n");
     const m = REPORT_MARK.exec(lines[0] ?? "");
     if (!m) continue;
@@ -269,7 +289,9 @@ export function assembleReview(a: {
     const did = find(sections, DONE);
     const ver = find(sections, VERIFIED);
     if (att !== null) attention.push(`- ${e.label}: ${indent(att)}`);
-    if (did === null && ver === null && att === null) {
+    // Une section « Nothing. » est reconnue, pas reprise : seul un compte rendu sans aucun des trois titres est repris entier.
+    const known = sections.some((x) => [ATTENTION, DONE, VERIFIED].includes(x.title) && x.text !== "");
+    if (!known) {
       attention.push(`- ${e.label}: its report has none of the sections of the review report: read it whole below.`);
       done.push(`### ${e.label}\n\n${e.text}`);
       continue;

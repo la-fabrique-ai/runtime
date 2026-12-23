@@ -42,7 +42,8 @@ export type MissionSpec = {
 };
 
 // Les fichiers de mission du ticket, copiés tels quels (null : absent).
-export type MissionFiles = { spec: string | null; answers: string | null; split: string | null };
+// `reports` (T-141, optionnel) : les comptes rendus d'avant du ticket, que l'hôte copie comme les trois autres ; absent : aucun.
+export type MissionFiles = { spec: string | null; answers: string | null; split: string | null; reports?: string | null };
 
 export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "consolidation">;
 

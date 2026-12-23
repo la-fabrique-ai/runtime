@@ -49,6 +49,9 @@ import {
   replacementQaInstruction,
 } from "./instruction.ts";
 import {
+  reportsFile,
+} from "./reports-file.ts";
+import {
   changedSubtasks,
   fullQaText,
   handed,
@@ -416,7 +419,12 @@ export async function launchQa(
 ): Promise<boolean> {
   let mission: MissionSpec;
   try {
-    const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
+    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
+    // Le dernier compte rendu de chaque sous-tâche de la pile, correctifs compris (T-141).
+    const files = missionFiles(
+      await tickets.readMission({ ticket: q.ticket.id }),
+      reportsFile(q.ticket.id, comments, await tickets.listSubtasks({ ticket: q.ticket.id }), [...q.subtasks, ...q.fixes].map((x) => x.id)),
+    );
     const briefs = briefsOf(store, q.ticket.id);
     // Les questions du Pilote sont dans le fichier `answers` : seules celles des développeurs ici.
     // Sauf la réponse de forge à la question d'une sous-tâche annulée (sans objet) : pas une décision de l'humain ;
@@ -425,7 +433,6 @@ export async function launchQa(
     const cancelled = new Set(subtasks.filter((x) => x.status === "cancelled").map((x) => x.id));
     const answered = (await tickets.listRequests({ ticket: q.ticket.id })).filter((r) => r.answer !== null && fromDeveloper(r) && !(cancelled.has(r.subtask!) && answeredByForge(r)));
     // Les sous-tâches rendues sans objet, avec leur raison : la QA vérifie que le code tient ce qu'elles demandaient.
-    const comments = (await tickets.listComments({ ticket: q.ticket.id })).comments;
     const noObject = noObjectsOf(comments);
     const ships = toShip(subtasks, mergedOf(comments));
     // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.

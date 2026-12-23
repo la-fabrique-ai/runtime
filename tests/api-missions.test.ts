@@ -930,6 +930,16 @@ test("assign with files.spec: the folder is reset as root, spec.md pushed by roo
   assert.ok(!readFileSync(join(home, "api", "journal.jsonl"), "utf8").includes("# The spec"));
 });
 
+test("T-141: files.reports is pushed as reports.md in mode 444 and holds a secret nowhere; an assign without it pushes none", async () => {
+  setup(FRESH);
+  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ files: files({ spec: "# The spec", reports: "## T-1.1\n> done" }) }) }), { ok: true });
+  const push = joined().find((c) => c.includes("file push") && c.includes(`${E1}${MISSION_FILES_DIR}/reports.md`));
+  assert.ok(push?.includes("--uid 0 --gid 0 --mode 444"), push);
+  const secret = await call(CONTROL, { op: "assign", to: E1, mission: spec({ files: files({ reports: "tok-123" }) }) });
+  refused(secret, /mission\.files\.reports holds a secret/);
+  assert.ok(!joined().some((c) => c.includes("reports.md") && c.includes("tok-123")));
+});
+
 test("Review Focus 4: an assign with no file, and a release, empty the folder and push nothing", async () => {
   setup(FRESH);
   await call(CONTROL, { op: "assign", to: E1, mission: spec() });

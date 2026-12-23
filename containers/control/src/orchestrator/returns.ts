@@ -225,7 +225,7 @@ export async function onStopped(tickets: Connector, ev: StoppedEvent, report: Ti
   if (!s) return void say(report, "notice", `${ev.ticket}: event ${ev.id}: sub-task not found: ${ev.subtask}`);
   const text = interimText(s.id, ev.agentReported
     ? `This mission was interrupted by forge${ev.reason === null ? "" : ` (${ev.reason})`}. The agent's interim report:\n\n${ev.report}`
-    : ev.report);
+    : ev.report, ev.lost);
   const { comments } = await tickets.listComments({ ticket: ev.ticket });
   if (!comments.some((c) => c.author === ev.executor && c.kind === "note" && c.text === text)) {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text });
