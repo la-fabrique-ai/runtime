@@ -740,18 +740,23 @@ is signed: its stack still moves. It fetches again, then, bottom first:
   so it is cleaned of control and invisible characters and checked, **also
   after your edit**: a title over 200 characters (or on several lines, or
   empty) or a body over 65 500 characters (GitHub's 65 536, less the author line), and what looks like a secret, are refused, and
-  the question then offers no way to publish it as it is. Nothing else is
-  refused or changed: forge **does not neutralize** the text (T-85). A mention,
-  a reference to another repository, HTML, a link, a backslash or a character
-  reference is published as written, because you read the text and everyone
-  knows agents wrote it. The text shown to you is the one that goes out, whole,
+  the question then offers no way to publish it as it is. The four checks of
+  the pull request text (T-140, the same function the host applied when the QA
+  handed the text in) also apply to the team's text: a link shows its address
+  in clear, a mention and a closing word are made inert (written in a `<code>`
+  element: readable, no longer acting), an image that is not a path of the
+  repository becomes its address in clear, and a secret refuses the text, naming
+  the kind and never the value. This reverses T-85 (nothing neutralized in this
+  mode): one rule for both modes, and a remote image acts when the page opens,
+  which the source does not always show. What you edit yourself is your text:
+  only the size and the secrets apply, and it is published as written. The text shown to you is the one that goes out, whole,
   never cut, **with the line `Written by the Runtime agent team.` that forge
   adds at the end of every pull request** (once: a text that already ends with
   that line does not get it twice; the line is not part of the 65 500
   characters); you publish it by the usual choice (open with this text,
   replace), and there is no "publish as it is" question. The mechanical text
   follows the same rule. A closed issue is
-  announced before the question, as written. Edit it says why when it gives nothing (no editor: `$VISUAL` and
+  announced before the question when the text you wrote holds one (the team's closing words are inert). Edit it says why when it gives nothing (no editor: `$VISUAL` and
   `$EDITOR` empty; an editor that returns at once, `code` without `-w`: the file is pre-filled and read back: the text
   comes back unchanged, never empty, and says so) and, when your edited text is refused again, says why. A text that closes an
   issue of the repository (`Fixes #12`, `Closes #12`, `Resolves owner/repo#12`,
