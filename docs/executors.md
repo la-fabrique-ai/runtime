@@ -364,3 +364,10 @@ Known limits:
   same limit as above. A VM that stops answering holds `forge team up` for
   10 minutes ([troubleshooting](troubleshooting.md#a-vm-executor-stops-answering)).
   Strict mode is refused for VMs in this version.
+
+## Pausing an executor is not pausing a ticket
+
+Two gestures carry the word "pause", and they do two different things.
+
+- **`forge team pause <executor>`** stops one executor to give its memory back to the host. Nothing of the ticket changes: its sub-task waits behind that executor (the field `paused` of the reads), and `forge team resume <executor>` starts the executor again.
+- **`forge team pause-ticket <ticket>`** (the human's pause of a whole ticket, T-145) says "this ticket, not now": the ticket carries a mark (who, when; the field `parked`), nothing is handed out for it any more, and it is `you` with the reason `paused`. `forge team resume-ticket <ticket>` lifts it. It frees no memory by itself and touches no executor in this change. The two names are never the same in a field: `paused` is always an executor's, `parked` always a ticket's.

@@ -26,12 +26,11 @@ A ticket at the status `spec` **with no preparation** (prepared by talking to th
 
 ## The states
 
-One at a time. When several apply, the first in this list wins.
+One at a time. When several apply, the first in this list wins. There are four: the pause of a ticket is not a state of its own, it is the reason `paused` of `you` (the value `paused` that this list once held was never given by any read, so removing it changes nothing a station read).
 
 | State | Meaning |
 |---|---|
-| `paused` | The ticket carries a pause mark. **Not given yet**: a later change sets the mark |
-| `you` | You have to act: a question, a request to complete, a spec or a split to approve, a prepared ticket to launch, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
+| `you` | You have to act, or you hold the ticket back (it is paused, or waits for your launch): a question, a request to complete, a spec or a split to approve, a prepared ticket to launch, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
 | `replacement` | Its stack is put back on its base, by an agent (a replacement by the program is done within one turn of the host and is not seen) |
 | `waiting` | Nothing for you to do: it waits for another ticket, for its repository mirror, for a free executor, or for an executor that is paused |
 | `running` | The team works on it |
@@ -56,6 +55,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `you` | `merge` | its pull requests wait to be merged |
 | `you` | `held` | held after two QAs, or a QA that named no defect |
 | `you` | `refused-review` | a review you deposited was refused: redeposit or discard it |
+| `you` | `paused` | you paused the ticket ([pause a ticket](tickets.md#pause-a-ticket)); this reason comes before every other, an open question included: answering does not make it start again. Its `stateSince` is the time of the pause |
 | `you` | `problem` | a problem that only a gesture of yours lifts ([the codes of a problem](reading.md#the-codes-of-a-problem)) |
 | `replacement` | `by-agent` | an agent replays the stack (`by-program` is in the vocabulary, not given) |
 | `waiting` | `ticket` + `id` | it waits for that ticket |
@@ -63,7 +63,9 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `waiting` | `executor-free` | a sub-task is ready, no executor is free |
 | `waiting` | `executor-paused` + `id` | the executor `id` is paused |
 
-For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first). A station shows a code it does not know as it is: a newer host may add some.
+For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first); `paused` is not (see `parked` in [reading](reading.md#forge-tickets---json-ticketslist)).
+
+Two reasons are what **you hold back**: `paused` and `launch`. The others are what forge asks of you (a question, an approval, the review, a problem). A reader tells the two groups by the code of the reason, with no field of its own, to put what is held back apart from what is asked. A ticket that is held back does not count in the time a ticket waits for you: its `waitingSince` is `null`, and the time of the pause is `stateSince`. A station shows a code it does not know as it is: a newer host may add some.
 
 ## Since when
 

@@ -141,6 +141,18 @@ forge ticket T-3 --spec        # one of its mission files (--answers, --split); 
 forge briefs show shop         # a brief set's files; shop/<path> prints a text file
 ```
 
+### Pause a ticket
+
+"This ticket, not now": the human pauses a ticket at any stage (not one that is done or cancelled), by a gesture of the reserved channel (`pause-ticket`, with its author; the host command is `forge team pause-ticket <ticket>`), and lifts the pause by another (`resume-ticket`). It is not the pause of an executor ([the difference](executors.md#pausing-an-executor-is-not-pausing-a-ticket)) and it is not a cancellation: the ticket keeps everything.
+
+- The ticket carries a mark with its author and its time (a `parked` line of `ticket.md`; an optional operation of the connector, `setTicketParked`, see [the connector](connector.md)). An adapter that does not keep it refuses the gesture: no ticket is paused there.
+- Nothing is handed out for it any more, at any place of the turn: no development, no fix, no QA, no replacement (by an agent, or by the program, which rewrites a branch with no agent), no examination of what arrived on its base, no check of the CI command, no alignment of delivered branches. Nothing automatic plays either: neither an approval option nor the launch option. A ticket whose sub-tasks are all done does not go to QA by itself.
+- Its state is `you`, with the reason `paused`, before every other reason ([the states](stage-and-state.md)).
+- The tickets that wait for a paused ticket go on waiting; their line says which ticket is paused (`parked: true` in `dependsOn`).
+- What continues: your gestures are received, and a pull request merged outside is noted.
+
+The pause as this ticket ships it so far is the mark, the gestures, the distribution and the reads. The stop of the missions already running, the lift of the pause by `launch`, and the verbs' announcement in `hello` come with the next change: until then a mission running when you pause is left alone, and nothing new is handed out.
+
 ### A ticket waits for other tickets
 
 A ticket can wait for others: `forge ticket T-5 depend T-3` (and `undepend`),
