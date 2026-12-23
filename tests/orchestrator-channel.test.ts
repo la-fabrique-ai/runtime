@@ -1480,6 +1480,7 @@ test("notebook: the read verb is the human's alone; the Pilot's channel refuses 
   const refused = await ask(d, { op: "notebook" }) as { ok: boolean; entries?: unknown };
   assert.equal(refused.ok, false);
   assert.equal(refused.entries, undefined);
+  assert.equal(((await ask(d, { op: "consolidate" })) as { ok: boolean }).ok, false); // « Consolider maintenant » is the human's alone
   const read = await human(d, { op: "notebook" }) as unknown as { ok: boolean; entries: { id: string }[]; truncated: boolean };
   assert.equal(read.ok, true);
   assert.deepEqual(read.entries.map((e) => e.id), ["qa-1-0"]);

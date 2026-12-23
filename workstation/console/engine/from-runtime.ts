@@ -10,7 +10,7 @@ import type { NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import type { Development, IssueSummary, NotebookEntryView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, TicketRun, TicketStep } from "./contract.ts";
+import type { Development, IssueSummary, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -326,7 +326,7 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
 // the control and invisible characters go here (a terminal escape, a hidden mention), the title is one line, and the files and
 // the texts keep the bounds the host wrote them with. Urgent entries first, then the most recent, whatever order the host used.
 const ENTRY_TITLE = 300, ENTRY_TEXT = 8_192, ENTRY_FILES = 10, ENTRY_FILE = 500;
-export function notebookOf(reply: NotebookReply): { entries: NotebookEntryView[]; truncated: boolean } {
+export function notebookOf(reply: NotebookReply): Omit<Results["notebook.read"], "host"> {
   const line = (t: string, max: number) => stripHidden(t.replace(/\s+/g, " ")).trim().slice(0, max);
   const entries = reply.entries.map((e): NotebookEntryView => ({
     id: line(e.id, 80), ticket: line(e.ticket, 40), event: e.event === null ? null : line(e.event, 80), at: line(e.at, 40), kind: line(e.kind, 40),
@@ -334,5 +334,30 @@ export function notebookOf(reply: NotebookReply): { entries: NotebookEntryView[]
     title: line(e.title, ENTRY_TITLE), text: printableText(e.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT), urgent: e.urgent, author: line(e.author, 40),
   }));
   entries.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { entries, truncated: reply.truncated };
+  const out: Omit<Results["notebook.read"], "host"> = { entries, truncated: reply.truncated };
+  if (reply.notReturned !== undefined) out.notReturned = reply.notReturned;
+  // The second floor (T-128): the subjects are agents' texts as well, cleaned here with the same bounds; the order is the screen's.
+  if (reply.subjects !== undefined) {
+    out.subjects = reply.subjects.map((x): NotebookSubjectView => ({
+      id: line(x.id, 80), title: line(x.title, ENTRY_TITLE), kind: line(x.kind, 40),
+      files: x.files.slice(0, ENTRY_FILES).map((f) => line(f, ENTRY_FILE)).filter((f) => f !== ""),
+      text: printableText(x.text.replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, ENTRY_TEXT),
+      importance: x.importance === "high" || x.importance === "medium" ? x.importance : "low", urgent: x.urgent,
+      state: x.state === "retained" || x.state === "dismissed" ? x.state : "open",
+      observations: x.observations.map((o) => line(o, 80)), at: line(x.at, 40),
+    }));
+    if (reply.subjectsNotReturned !== undefined) out.subjectsNotReturned = reply.subjectsNotReturned;
+  }
+  if (reply.pending !== undefined) out.pending = reply.pending.map((o) => line(o, 80));
+  if (reply.setAside !== undefined) {
+    out.setAside = reply.setAside.map((x): NotebookSetAsideView => ({
+      observation: line(x.observation, 80), reason: x.reason === "fixed" || x.reason === "covered" ? x.reason : "vague", ref: x.ref === null ? null : line(x.ref, 200), at: line(x.at, 40),
+    }));
+    if (reply.setAsideNotReturned !== undefined) out.setAsideNotReturned = reply.setAsideNotReturned;
+  }
+  if (reply.consolidation !== undefined) {
+    const c = reply.consolidation;
+    out.consolidation = { requested: c.requested === true, running: c.running === true, failures: Number.isInteger(c.failures) ? c.failures : 0, stopped: c.stopped === true } satisfies NotebookConsolidationView;
+  }
+  return out;
 }

@@ -266,7 +266,17 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
 export type NotebookEntryLine = {
   id: string; ticket: string; event: string | null; at: string; kind: string; files: string[]; title: string; text: string; urgent: boolean; author: string;
 };
-export type NotebookReply = { entries: NotebookEntryLine[]; truncated: boolean };
+// The second floor (T-128), optional: an older host does not give it. Its shape is the verb's schema (`notebookReadResult`).
+export type NotebookSubjectLine = {
+  id: string; title: string; kind: string; files: string[]; text: string; importance: string; urgent: boolean; state: string; observations: string[]; at: string; event: string | null;
+};
+export type NotebookSetAsideLine = { observation: string; reason: string; ref: string | null; at: string; event: string | null };
+export type NotebookReply = {
+  entries: NotebookEntryLine[]; truncated: boolean; notReturned?: number;
+  subjects?: NotebookSubjectLine[]; subjectsNotReturned?: number; pending?: string[];
+  setAside?: NotebookSetAsideLine[]; setAsideNotReturned?: number;
+  consolidation?: { requested: boolean; running: boolean; failures: number; stopped: boolean };
+};
 
 // The notebook, urgent entries first and then the most recent. A host without the capability does not know the notebook: the
 // answer says to run forge update --host, and nothing is sent. An older console never asks: it does not know the verb.
