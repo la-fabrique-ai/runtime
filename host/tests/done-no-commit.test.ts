@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeContext, type ExecRule } from "../../tests/lib/fake-context.ts";
+import { fakeContext, type ExecRule, type FakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { parseConfig } from "../src/services/config/config.ts";
 import { Journal } from "../src/container-api/journal.ts";
@@ -28,13 +28,14 @@ const GIT = "git -C /workspace/web";
 let home: string;
 let fake: FakeIncus;
 let d: ApiDeps;
+let ctx: FakeContext;
 
 function setup(rules: ExecRule[] = []): void {
   forgetCloneStates(E1);
-  const ctx = fakeContext({ incus: fake, rules });
+  ctx = fakeContext({ incus: fake, rules });
   d = { ctx, cfg, journal: Journal.open(join(home, "api", "journal.jsonl")), secrets: ["tok-123"], now: () => new Date("2026-12-23T10:00:00Z"), hostMemory: 2 ** 40 };
 }
-const joined = () => d.ctx.calls.map((c) => c.join(" "));
+const joined = () => ctx.calls.map((c) => c.join(" "));
 const hold = (m: HeldMission) => { fake.instances.get("agent-forge")!.get(E1)!.config[MISSION_KEY] = JSON.stringify(m); };
 const call = (req: Record<string, unknown>) => handleMission(d, member(E1), JSON.stringify(req));
 const refused = (r: unknown, fragment: RegExp) => {
@@ -81,7 +82,7 @@ test("--no-commit with no commit and a reason is accepted: nothing is copied, th
   const e = d.journal.entries().find((x) => x.op === "done");
   assert.equal(e?.outcome, "ok");
   assert.equal(e?.noCommit, true);
-  const events = await handleMission(d, member(CONTROL), JSON.stringify({ op: "events", after: 0 })) as { events: { kind: string; noCommit?: boolean; mission: string }[] };
+  const events = await handleMission(d, member(CONTROL), JSON.stringify({ op: "events", after: 0 })) as unknown as { events: { kind: string; noCommit?: boolean; mission: string }[] };
   assert.deepEqual(events.events.map((x) => [x.kind, x.noCommit, x.mission]), [["done", true, "dev"]]);
 });
 
