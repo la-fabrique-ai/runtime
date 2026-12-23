@@ -205,7 +205,10 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
     return { ...line, ...placed, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
-  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(seen), ...problems] };
+  // T-134 : combien de tickets attendent la revue de l'humain (`awaits: "review"`, retenus après deux QA compris) : c'est ce nombre qui
+  // règle le débit, le travail en cours n'a pas de limite. Sur les tickets lus : une lecture filtrée par statut ne compte que les siens.
+  const awaitingReview = lines.filter((l) => (l as { awaits?: unknown }).awaits === "review").length;
+  return { tickets: lines as unknown as Result<"tickets.list">["tickets"], awaitingReview, problems: [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(seen), ...problems] };
 }
 
 // L'état de la base d'un ticket (conflits, §5.5) : `rebasing` pendant un rebase ;

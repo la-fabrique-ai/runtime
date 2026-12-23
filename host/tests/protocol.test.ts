@@ -145,8 +145,13 @@ const readsOf = (ticket: object = TICKET) => [
 test("tickets.list: the tickets and the problems; a stopped control is control-unreachable", async () => {
   const ok = await rpc(project(inControl(), [{ match: "forge-team tickets", stdout: '{"tickets":[],"problems":[]}' }]), { v: 1, verb: "tickets.list" });
   assert.equal(ok.ok, true);
-  assert.deepEqual(Object.keys(ok.data).sort(), ["problems", "tickets"]);
+  assert.deepEqual(Object.keys(ok.data).sort(), ["awaitingReview", "problems", "tickets"]);
   assert.equal((await rpc(project(stoppedControl()), { v: 1, verb: "tickets.list" })).error.code, "control-unreachable");
+});
+test("tickets.list: the count of tickets that await the human's review (T-134), the held ones included", async () => {
+  const lines = [{ id: "T-1", awaits: "review" }, { id: "T-2", awaits: "merge" }, { id: "T-3", awaits: "review" }, { id: "T-4", awaits: null }, { id: "T-5" }];
+  const ok = await rpc(project(inControl(), [{ match: "forge-team tickets", stdout: JSON.stringify({ tickets: lines, problems: [] }) }]), { v: 1, verb: "tickets.list" });
+  assert.equal(ok.data.awaitingReview, 2);
 });
 test("ticket.read: today's fields and the actions; an unknown ticket is not-found; a stopped control is control-unreachable", async () => {
   const ok = await rpc(project(inControl(), readsOf()), { v: 1, verb: "ticket.read", params: { id: "T-1" } });

@@ -227,7 +227,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | Field | Type | Meaning |
 |---|---|---|
 | `id`, `title`, `status` | string | the ticket |
-| `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none |
+| `priority` | integer 0 to 4 | 1 the most urgent, 4 the least, 0 none; the number is the datum, the words of the readings (`urgent`, `high`, `normal`, `low`, `none`; the console says `urgente`, `haute`, `normale`, `basse`) only name it |
 | `waiting` | integer | its requests (questions) without an answer |
 | `held` | boolean | in `human-review` after a QA loop the orchestrator stopped: its defects wait for the human |
 | `heldReason` | `"two-kos"`, `"no-defect"` or `null` | why it is held: `two-kos`, a second QA in a row found defects; `no-defect`, the QA said ko without naming a defect; `null` when it is not held |
@@ -263,7 +263,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `problems` | list of `{code, text, retryAt}` | what keeps it from moving at the orchestrator's last turn: what the human must do ([the codes](#the-codes-of-a-problem)), the orchestrator's line, and the time of its next try (ISO 8601) when a refused mission waits, else `null`; **Retry what is stuck** (`ticket.retry`) tries at once |
 | `problems` | strings | one line each: the tickets the base could not read, a line per VM that holds a mission and stays stopped because it does not fit (named, with the figures; the host starts it once it fits), and the host's `memory:` line when the limits in place of the running instances plus the host's reserve pass the host's RAM and at least one VM runs in that sum (the figures, one limit per running instance as Incus gives it (the instance's own key, else its profile's), and what to do; a host of containers only never gets it) |
 
-The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
+The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number. `awaitingReview` (integer, optional, next to `tickets` and `problems`) is how many of the listed tickets await the human's review (`awaits` `review`, a ticket held after two failed QAs included), counted by the host on the tickets it lists (a list filtered by status counts only those); absent from an older host, which a client reads as unknown, never as zero.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
 `waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `paused`, `stage`, `state`, `stateReason` and `stateSince` are absent from an older host's answer. A station that finds no `stage` keeps its own reading of `awaits`, `held`, `waiting` and the status: nothing here replaces them.
 `proofsLeft` (the proofs left to the human) and, in the answer of `forge-team ticket`, `dispensed` (the checks the human waived) left the answers with T-115: read neither. An older host still sends them, and a station ignores them.

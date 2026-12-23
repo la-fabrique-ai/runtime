@@ -37,6 +37,8 @@ export const statusResult = z.looseObject({
 export const ticketsListResult = z.looseObject({
   // `briefs` : les chemins `<dossier>/<fichier>` des briefs du ticket ; absent d'un hôte plus ancien.
   tickets: z.array(z.looseObject({ id: str, title: str, status: str, briefs: z.array(str).optional() })),
+  // T-134 : le nombre de tickets de la liste qui attendent la revue de l'humain ; absent d'un hôte plus ancien.
+  awaitingReview: z.number().int().nonnegative().optional(),
   problems: z.array(str),
 });
 

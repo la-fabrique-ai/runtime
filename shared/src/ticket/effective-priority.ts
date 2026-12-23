@@ -4,6 +4,8 @@
 // d'autre ne compte. Rien n'est écrit : le calcul se refait à chaque tour, sur ce que les lectures
 // portent déjà (`priority`, `dependsOn`, `status`).
 
+import { priorityWord } from "./priority-words.ts";
+
 export type PriorityInput = { id: string; status: string; priority: number; dependsOn?: string[] };
 
 // `priority` : la priorité effective ; `for` : le ticket qui la donne, null quand c'est la propre
@@ -88,8 +90,8 @@ export function shownEffective(
   return new Map([...byId].filter(([id, e]) => e.for !== null && e.priority !== own.get(id)));
 }
 
-// « P1 for T-70 » : ce qui s'ajoute à la priorité propre quand la priorité effective diffère ; `word` : « for » ou « pour ».
-export const effectiveNote = (e: EffectivePriority, word = "for"): string => `P${e.priority} ${word} ${e.for}`;
+// « urgent for T-70 » (le mot de la priorité, T-134) : ce qui s'ajoute à la priorité propre quand la priorité effective diffère ; `word` : « for » ou « pour ».
+export const effectiveNote = (e: EffectivePriority, word = "for"): string => `${priorityWord(e.priority)} ${word} ${e.for}`;
 
 // L'ordre de passage de la distribution, pour l'affichage : la priorité effective, puis le numéro (l'ordre du connecteur).
 export function handOutOrder<T extends { id: string; priority: number }>(lines: T[], effective: Map<string, EffectivePriority>): T[] {

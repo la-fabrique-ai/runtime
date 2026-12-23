@@ -106,9 +106,9 @@ Work
                                     One ticket whole: briefs, sub-tasks, requests, comments
   ticket <id> depend|undepend <ticket> [--json] [--host <name>]
                                     Make <id> wait for another ticket, or stop (until <id> is launched)
-  ticket <id> priority <0-4> [--json] [--host <name>]
-                                    Change a ticket's priority (1 the most urgent, 4 the least, 0 none): it
-                                    counts at the next hand-out
+  ticket <id> priority <urgent|high|normal|low|none | 0-4> [--json] [--host <name>]
+                                    Change a ticket's priority, by word or by number (1 urgent, 4 low, 0 none):
+                                    it counts at the next hand-out
   ticket <id> chain on|off [--host <name>]
                                     Let a ticket start from the work of the one it waits for as soon as that
                                     one passes its QA, not once it is delivered; says its price, asks first

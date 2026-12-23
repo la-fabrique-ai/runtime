@@ -160,7 +160,7 @@ async function dispatch(
         return cmdTicketReplace(ctx, a, { host: laptop.host, json: args.json });
       }
       if (b === "priority") {
-        if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <0-4> [--json] [--host <name>]");
+        if (positionals.length !== 4) throw new UsageError("forge ticket <id> priority <urgent|high|normal|low|none | 0-4> [--json] [--host <name>]");
         return cmdTicketPriority(ctx, a, positionals[3], { host: laptop.host, json: args.json });
       }
       if (b === "chain") {
