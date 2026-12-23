@@ -26,6 +26,7 @@ import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
+import { stageAndState, stageFields, withPauses, type Stage, type State, type StateReason } from "../../../shared/src/ticket/stage-state.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL, ORCHESTRATOR, projectMembers, repoOriginMirror, type ProjectMember } from "../services/project/project.ts";
 import type { ProjectConfig } from "../../../shared/src/config/project-config.ts";
@@ -192,7 +193,10 @@ export async function readTickets(ctx: Context, p: ProjectConfig, params: Params
   const lines = tickets.map(({ stack: _stack, rebasing: _rebasing, ...line }, i) => {
     const w = wanted[i]!;
     const paused = pauses.get(String(line.id));
-    return { ...line, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
+    // La pause d'un exécuteur (T-131) : le contrôle ne la voit pas, l'hôte la pose sur l'état que le canal a calculé.
+    const placed = paused === undefined || line.state === undefined ? {} : stageFields(withPauses(
+      { stage: (line.stage ?? null) as Stage | null, state: line.state as State | null, reason: (line.stateReason ?? null) as StateReason | null, since: (line.stateSince ?? null) as string | null }, paused));
+    return { ...line, ...placed, ...(w.tip ? w.settle(tips.get(w.tip.mirror)!.get(w.tip.ref) ?? null) : w.state), ...(paused === undefined ? {} : { paused }) };
   });
   // Le dépassement de la mémoire de l'hôte (T-18.2) : le contrôle ne le voit pas, l'hôte le dit ici.
   return { tickets: lines as unknown as Result<"tickets.list">["tickets"], problems: [...await currentMemoryProblems(ctx), ...await currentDiskProblems(ctx), ...pauseProblems(seen), ...problems] };
@@ -269,7 +273,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   ]);
   const reply = t as {
     ticket: Ticket; subtasks: Subtask[]; requests: Request[]; runs?: Run[]; briefs?: { path: string; hash: string | null; version?: number }[];
-    problems?: { text: string; retryAt: string | null }[];
+    problems?: { code?: string; text: string; retryAt: string | null }[];
     // Un ticket préparé sur un écran (lot 4) ; absents d'un contrôle d'avant.
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
     // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
@@ -300,7 +304,18 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   // Une proposition de suite d'avant le carnet (T-113) : seule la section d'un compte rendu déjà écrit en montre l'état courant ;
   // `ticket.read` ne la rend plus (un poste d'avant ne la trouve pas : le champ est facultatif).
   const proposal = followUpOf(comments);
+  // L'étape et l'état (T-131), par le calcul que la liste appelle : ce que font les exécuteurs s'annote, une lecture qui échoue ne coûte que la pause.
+  const members = await memberStatuses(ctx, p, null, undefined, { marks: true }).then((r) => r.members, () => []);
+  const mine = members.flatMap((e) => e.mission?.ticket === id ? [e.mission.subtask] : []);
+  const working = mine.length + reply.subtasks.filter((x) => x.status === "in-dev" && !mine.includes(x.id)).length;
+  const stageState = stageAndState({
+    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments,
+    refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
+    problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
+    subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
+  });
   return {
+    ...stageFields(stageState),
     ticket: { id: tk.id, title: tk.title, description: tk.description, status: tk.status, priority: tk.priority,
       repositories: tk.repositories.map((r) => ({ name: r.name, base: r.base })), updatedAt: tk.updatedAt ?? null,
       // Le nom donné par l'écran qui l'a créé (décision 96) ; null d'un contrôle d'avant.

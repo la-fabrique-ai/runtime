@@ -100,9 +100,19 @@ export function stageAndState(t: StateInput): StageState {
     const on = t.dependsOn.find((w) => !w.satisfied);
     return on !== undefined ? waiting("ticket", on.id) : waiting("mirror");
   }
-  if (t.paused.length > 0) return waiting("executor-paused", t.paused[0]!.executor);
-  if (t.ready > 0 && t.working === 0) return waiting("executor-free");
-  return { stage, state: "running", reason: null, since: null };
+  return withPauses(t.ready > 0 && t.working === 0 ? waiting("executor-free") : { stage, state: "running", reason: null, since: null }, t.paused);
+}
+
+// La pause d'un exécuteur passe devant « attend un exécuteur libre » et devant le travail en cours, derrière tout le reste.
+// La liste du canal ne la connaît pas (l'hôte la lit sur les exécuteurs) : l'hôte la pose avec cette fonction, la même.
+export function withPauses(r: StageState, paused: readonly { executor: string }[]): StageState {
+  const open = r.state === "running" || (r.state === "waiting" && r.reason?.code === "executor-free");
+  return open && paused.length > 0 ? { ...r, state: "waiting", reason: { code: "executor-paused", id: paused[0]!.executor }, since: null } : r;
+}
+
+// Les champs que les deux lectures rendent, par un seul geste : `stage` est absent d'un statut que cette version ne connaît pas.
+export function stageFields(r: StageState): { stage?: Stage; state: State | null; stateReason: StateReason | null; stateSince: string | null } {
+  return { ...(r.stage === null ? {} : { stage: r.stage }), state: r.state, stateReason: r.reason, stateSince: r.since };
 }
 
 // La forme d'une raison, que le poste vérifie avant de la montrer : un code de la liste, et un identifiant
