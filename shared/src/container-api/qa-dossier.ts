@@ -1,7 +1,7 @@
 // Le dossier de la QA (T-147) : quatre pièces de texte que le rapport d'une QA qui dit ok porte en plus de ses
 // textes de pull request. Des textes d'agent : bornés, montrés comme des données, refusés s'ils portent un secret ;
 // ils n'approuvent rien et ne lancent rien. L'hôte en contrôle la forme au `done` (host/src/container-api/qa-dossier.ts),
-// l'orchestrateur la revérifie, les lectures les rendent dans l'ordre de `DOSSIER_ORDER`.
+// l'orchestrateur n'en relit que la forme (les bornes sont celles de l'hôte), les lectures les rendent dans l'ordre de `DOSSIER_ORDER`.
 
 // Le genre d'une note de livraison, une liste fermée.
 export const DELIVERY_KINDS = ["migration", "variable", "deploy-order", "breaking-contract", "rollback"] as const;
