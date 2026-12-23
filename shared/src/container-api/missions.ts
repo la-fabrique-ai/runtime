@@ -1,6 +1,7 @@
 // Le contrat des missions entre un container et l'hôte (design des sous-projets, §5) : les types que
 // l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
 // est dans host.ts ; le format sur le fil y est décrit.
+import type { QaDossier } from "./qa-dossier.ts";
 import type { ResearchQuestion } from "../ticket/research-questions.ts";
 import type { ConsolidationFrame, ConsolidationResult } from "../ticket/subjects.ts";
 
@@ -94,10 +95,11 @@ export const OBSERVATION_TITLE_MAX = 300;
 export const OBSERVATION_TEXT_MAX = 8_192;
 export const OBSERVATION_FILES_MAX = 10;
 export const OBSERVATION_FILE_MAX = 500;
+// T-147 : sur un ok, le dossier (qa-dossier.ts), quatre pièces optionnelles pour qui les lit.
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
   review?: QaReview; required?: QaRequired[]; attention?: string[]; observations?: QaObservation[];
-};
+} & QaDossier;
 
 // Les défauts d'un rapport : ceux qu'elle a trouvés en lançant, puis les constats prouvés
 // de la relecture de la pile et des relectures exigées. Un constat est un défaut, au même

@@ -18,6 +18,8 @@
 import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { discardedLine, discardedReviews, itemsOf, reviewsOf } from "./deposit.ts";
 import { STOP_LOSSES, type StopLoss } from "../container-api/missions.ts";
+import { dossierSections } from "./dossier-text.ts";
+import type { QaDossier } from "../container-api/qa-dossier.ts";
 import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
 export const REPORT_AUTHOR = "orchestrator";
@@ -251,6 +253,8 @@ export function assembleReview(a: {
   // Les versions de la spec et du plan qu'une option a approuvées (T-133, `approvalLine`) : l'humain lit en clair qu'un
   // texte d'agent est passé sans que personne le lise.
   approvals?: string[];
+  // T-147 : le dossier de la dernière QA qui a dit ok, ou rien (un ticket d'avant, un ko) : ses sections suivent l'attention, dans l'ordre fixe des lectures.
+  dossier?: QaDossier | null;
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -306,6 +310,7 @@ export function assembleReview(a: {
     "",
     block("Needs your attention", attention, "Nothing was reported."),
     "",
+    ...(a.dossier == null ? [] : dossierSections(a.dossier).flatMap((x) => [x, ""])),
     block("What was done", done, "Nothing was reported."),
     "",
     block("What was verified", verified, "Nothing was reported."),

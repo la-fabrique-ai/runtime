@@ -98,6 +98,12 @@ import {
   toShip,
 } from "../../../../shared/src/ticket/review.ts";
 import {
+  dossierNote,
+  dossierOf,
+  hasDossier,
+} from "../../../../shared/src/ticket/dossier.ts";
+import type { QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
+import {
   addFix,
 } from "./fixes.ts";
 import {
@@ -128,6 +134,15 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
   for (const w of qaTextsToWrite(pile, comments, texts)) {
     await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", subtask: w.subtask, text: w.text });
   }
+}
+
+// Le dossier de la QA (T-147), une note `[forge dossier]` de l'orchestrateur ; déjà écrit pour cet évènement (rejoué), rien de plus.
+async function writeDossier(tickets: Connector, ticket: string, event: number | string, qa: QaDossier): Promise<void> {
+  if (!hasDossier(qa)) return;
+  const text = dossierNote(event, qa);
+  const { comments } = await tickets.listComments({ ticket });
+  if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) return;
+  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
 }
 
 // Le carnet (T-113) : ce que la QA a vu et qui ne retient pas le ticket, écrit à l'acceptation de son rapport quel que
@@ -480,6 +495,8 @@ export async function onQaDone(
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
+  // T-147 : le dossier d'un ok, gardé après le verdict (un ko postérieur l'écarte) ; un ok sans pièce (un rapport d'avant) n'en écrit pas.
+  if (qa.verdict === "ok") await writeDossier(tickets, ev.ticket, ev.id, qa);
   let entered = false;
   if (outcome === "fixes") {
     await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });
@@ -530,7 +547,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

@@ -1,0 +1,65 @@
+// Le dossier de la QA (T-147) gardé dans le ticket : une note `[forge dossier] <évènement>` de l'orchestrateur, écrite à
+// l'acceptation d'un ok, dont le corps est le JSON des pièces. Rien de neuf dans le connecteur : un adaptateur qui ne sait
+// rien de cela la garde comme une note. Le dernier dossier vaut, sauf si un ko l'a suivi (il parlerait d'un autre état).
+import { DELIVERY_KINDS, type DeliveryNote, type HumanTest, type QaDossier } from "../container-api/qa-dossier.ts";
+import type { Comment } from "./model.ts";
+import { REPORT_AUTHOR } from "./review.ts";
+import { VERDICT_AUTHOR } from "./verdicts.ts";
+
+const DOSSIER_MARK = /^\[forge dossier\] (\d+)$/;
+const KO_LINE = /^\[forge qa\] ko event /;
+
+export const hasDossier = (d: QaDossier): boolean =>
+  d.summary !== undefined || d.deliveryNotes !== undefined || d.humanTests !== undefined || d.frameGap !== undefined;
+
+export const dossierNote = (event: number | string, d: QaDossier): string =>
+  `[forge dossier] ${event}\n\n${JSON.stringify({ summary: d.summary, deliveryNotes: d.deliveryNotes, humanTests: d.humanTests, frameGap: d.frameGap }, null, 2)}`;
+
+// Une note abîmée (éditée à la main) n'est pas un dossier : rien, jamais une pièce devinée.
+function parse(json: string): QaDossier | null {
+  let v: unknown;
+  try { v = JSON.parse(json); } catch { return null; }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const out: QaDossier = {};
+  if (o.summary !== undefined) { if (typeof o.summary !== "string") return null; out.summary = o.summary; }
+  if (o.frameGap !== undefined) { if (typeof o.frameGap !== "string") return null; out.frameGap = o.frameGap; }
+  if (o.deliveryNotes !== undefined) {
+    if (!Array.isArray(o.deliveryNotes)) return null;
+    const notes: DeliveryNote[] = [];
+    for (const n of o.deliveryNotes as Record<string, unknown>[]) {
+      if (typeof n !== "object" || n === null || typeof n.text !== "string" || !(DELIVERY_KINDS as readonly unknown[]).includes(n.kind)) return null;
+      notes.push({ kind: n.kind as DeliveryNote["kind"], text: n.text });
+    }
+    out.deliveryNotes = notes;
+  }
+  if (o.humanTests !== undefined) {
+    if (!Array.isArray(o.humanTests)) return null;
+    const tests: HumanTest[] = [];
+    for (const t of o.humanTests as Record<string, unknown>[]) {
+      if (typeof t !== "object" || t === null || typeof t.run !== "string" || typeof t.expect !== "string") return null;
+      tests.push({ run: t.run, expect: t.expect });
+    }
+    out.humanTests = tests;
+  }
+  return out;
+}
+
+// Le dossier du dernier ok du ticket, ou null (aucun, abîmé, ou suivi d'un ko).
+export function dossierOf(comments: Comment[]): QaDossier | null {
+  let found: QaDossier | null = null;
+  for (const c of comments) {
+    if (c.author === VERDICT_AUTHOR && c.kind === "note" && KO_LINE.test(c.text.split("\n", 1)[0] ?? "")) { found = null; continue; }
+    if (c.author !== REPORT_AUTHOR || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    if (!DOSSIER_MARK.test(lines[0] ?? "")) continue;
+    found = parse(lines.slice(1).join("\n"));
+  }
+  return found;
+}
+
+// La lecture du dossier (`ticket.read`, `forge ticket --json`) : chaque pièce, dans l'ordre fixe, `null` quand la QA ne l'a pas
+// donnée (un rapport d'avant) ; une pièce « rien » reste une liste vide ou le mot, jamais `null`. Le tout est null sans dossier.
+export type DossierReading = { deliveryNotes: DeliveryNote[] | null; humanTests: HumanTest[] | null; frameGap: string | null; summary: string | null };
+export const dossierReading = (d: QaDossier | null): DossierReading | null =>
+  d === null ? null : { deliveryNotes: d.deliveryNotes ?? null, humanTests: d.humanTests ?? null, frameGap: d.frameGap ?? null, summary: d.summary ?? null };

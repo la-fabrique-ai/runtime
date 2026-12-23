@@ -73,6 +73,8 @@ export const ticketReadResult = z.looseObject({
   preparation: loose.nullable().optional(),
   // T-131, absents d'un hôte d'avant : l'étape et l'état du ticket, le même calcul que la ligne de `tickets.list` ; le poste valide leur forme.
   stage: str.optional(), state: strOrNull.optional(), stateReason: loose.nullable().optional(), stateSince: strOrNull.optional(),
+  // T-147, absent d'un hôte d'avant : le dossier de la QA (les pièces dans l'ordre des lectures), ou null.
+  dossier: loose.nullable().optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
