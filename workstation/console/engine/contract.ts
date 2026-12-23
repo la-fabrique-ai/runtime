@@ -550,7 +550,7 @@ export interface Payloads {
   /**
    * A ticket prepared on a screen: approve the spec or the split, or ask a change of it, at the `revision` the screen
    * showed (`Spec.version`, `Plan.version`). The host refuses a version that is no longer the last one (`stale`).
-   * Approving the split launches the ticket.
+   * Approving the split creates nothing: the ticket is then ready, and launching it is a gesture of its own (`plan.start`).
    */
   "spec.validate": OfMission & { revision: number };
   "spec.change": OfMission & { text: string; revision: number };
