@@ -466,7 +466,9 @@ async function applyBriefOptions(d: ChannelDeps, tickets: { id: string; links: B
     const entries = found.flatMap((f) => f.entries).filter((e, i, all) => all.findIndex((x) => x.set === e.set && x.name === e.name) === i);
     if (entries.length > 0) {
       try {
-        await hostOf(d).spendOptions(entries);
+        const spent = await hostOf(d).spendOptions(entries);
+        // Moins que demandé : un appel en même temps a déjà passé ces options, qui ne valent qu'une fois.
+        if (spent < entries.length) throw new Error("spent by another call");
       } catch (e) {
         d.log(`create-tickets: the options of ${entries.map((x) => `${x.set}/${x.name}`).join(", ")} could not be retired (${(e as Error).message}): none is applied`);
         return;

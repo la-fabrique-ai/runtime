@@ -26,7 +26,7 @@ async function setup(spend?: (store: string, e: unknown) => unknown): Promise<{ 
   const host = {
     base: async () => ({ base: "main", present: true }),
     setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b),
-    spendOptions: async (e: unknown) => void (spend ?? spendBriefOptions)(store, e),
+    spendOptions: async (e: unknown) => (spend ?? spendBriefOptions)(store, e) as number,
   } as unknown as HostApi;
   return { d: { tickets, problems: () => [], log: (l) => void logs.push(l), host, briefs: store }, tickets, store, logs };
 }
@@ -94,4 +94,12 @@ test("the Pilot's channel has no verb that sets or gives back an option, and wri
   }
   assert.equal((await pilot(d, { op: "write-brief", set: "shop", path: ".forge/options/shop.json", text: '{"mock.md":{}}' })).ok, false);
   assert.deepEqual(JSON.parse(readFileSync(briefOptionsPath(store, "shop"), "utf8")), {});
+});
+
+test("two calls that cite the brief at the same time: the one the host retires the options for gives them, the other none", async () => {
+  const { d, tickets, store } = await setup();
+  writeBriefOptions(store, "shop", ["mock.md"], { by: "alice", options: ["launch"] });
+  const [a, b] = await Promise.all([create(d, [item("A", ["shop/mock.md"])]), create(d, [item("B", ["shop/mock.md"])])]);
+  const got = [...(await optionsOf(tickets, a)), ...(await optionsOf(tickets, b))];
+  assert.equal(got.filter((o) => o !== undefined).length, 1);
 });

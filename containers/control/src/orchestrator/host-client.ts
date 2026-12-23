@@ -119,8 +119,9 @@ export interface HostApi {
   // tickets qui pointent vers lui), et les liens d'un ticket.
   writeBrief(set: string, path: string, text: string): Promise<{ tickets: string[] }>;
   setLinks(ticket: string, briefs: string[]): Promise<BriefLink[]>;
-  // T-139 : les options d'un brief passent une fois aux tickets créés ; l'hôte retire ces entrées (l'empreinte dit laquelle).
-  spendOptions(entries: { set: string; name: string; hash: string }[]): Promise<void>;
+  // T-139 : les options d'un brief passent une fois aux tickets créés ; l'hôte retire ces entrées (l'empreinte dit laquelle) et
+  // rend combien il en a retiré : moins que demandé, c'est qu'un autre appel les a déjà passées.
+  spendOptions(entries: { set: string; name: string; hash: string }[]): Promise<number>;
   // Le contrôle des secrets et des bornes de texte d'une entrée que le Pilote dépose au carnet : la liste des secrets
   // est à l'hôte. Refuse (HostError) ; ne rend rien d'autre que « ok ».
   checkNotebookEntry(entry: { title: string; text: string; files: string[] }): Promise<void>;
@@ -580,7 +581,7 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     seen: (branches) => run({ op: "seen", branches }, (r) => parseSeen(r, branches.length)),
     writeBrief: (set, path, text) => run({ op: "brief-write", set, path, text }, parseWritten),
     setLinks: (ticket, briefs) => run({ op: "brief-links", ticket, briefs }, parseLinksReply),
-    spendOptions: (entries) => run({ op: "brief-options-spent", entries }, () => undefined),
+    spendOptions: (entries) => run({ op: "brief-options-spent", entries }, (r) => (typeof r.spent === "number" ? r.spent : 0)),
     checkNotebookEntry: (e) => run({ op: "notebook-check", title: e.title, text: e.text, files: e.files }, () => undefined),
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),

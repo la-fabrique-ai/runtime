@@ -199,7 +199,7 @@ function briefStore(): string {
 }
 const withStore = (d: ChannelDeps, store: string) => {
   d.briefs = store;
-  d.host = { base: async () => ({ base: "main", present: true }), setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => void spendBriefOptions(store, e) } as unknown as HostApi;
+  d.host = { base: async () => ({ base: "main", present: true }), setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => spendBriefOptions(store, e) } as unknown as HostApi;
 };
 const NEW = (briefs: string[]) => [{ title: "Cart", text: "The cart.", repository: "web", briefs }];
 

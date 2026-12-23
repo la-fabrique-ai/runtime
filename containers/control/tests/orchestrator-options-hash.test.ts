@@ -27,7 +27,7 @@ async function setup(): Promise<{ d: ChannelDeps; tickets: Connector; store: str
   const logs: string[] = [];
   const host = {
     base: async () => ({ base: "main", present: true }),
-    setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => void spendBriefOptions(store, e),
+    setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => spendBriefOptions(store, e),
     // Ce que l'hôte fait d'un `write-brief` : le texte prend la place du fichier.
     writeBrief: async (set: string, path: string, text: string) => (writeFileSync(join(store, set, path), text), { tickets: [] }),
   } as unknown as HostApi;
