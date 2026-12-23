@@ -8,8 +8,10 @@ import { prTextProblems } from "../workstation/src/services/git/pr-text.ts";
 // T-140, rule 2 (a contract between two sides): the host, at `done` of a QA, and the workstation read one
 // text the same way: same secrets, same bound, and the host keeps the text the shared function made inert.
 const REVIEW = { commit: "a".repeat(40), findings: [], notRead: [], deduced: [] };
+// T-147 : le dossier qu'un ok porte (qa-dossier.test.ts le contrôle) ; les autres tests du rapport le prennent tel quel.
+const PIECES = { summary: "It does the thing.", deliveryNotes: [], humanTests: [], frameGap: "Nothing." };
 const done = (body: string, secrets: string[] = []) => () =>
-  parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, prs: [{ subtask: "T-1.1", title: "feat: x", body }] }, "T-1", secrets);
+  parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], review: REVIEW, ...PIECES, prs: [{ subtask: "T-1.1", title: "feat: x", body }] }, "T-1", secrets);
 
 test("the host and the workstation refuse and accept the same texts for their secrets", () => {
   const ghp = "ghp_" + "a1B2c3D4e5".repeat(4);

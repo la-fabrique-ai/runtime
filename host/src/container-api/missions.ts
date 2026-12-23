@@ -748,9 +748,10 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   }
   // `prs` vide est omis : un orchestrateur plus ancien, qui ne connaît pas ce champ, lit un ko (ou une pile vide) sans refuser le done.
   const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets);
-  // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun.
-  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}), ...parseDossier(v, v.verdict, secrets) };
+  const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
   parseStackReview(v, out, ticket, secrets);
+  // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun.
+  Object.assign(out, parseDossier(v, v.verdict, secrets));
   // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
   const found = allDefects(out).length;
   if (v.verdict === "ko" && (found === 0 || found > QA_DEFECTS_MAX)) {
