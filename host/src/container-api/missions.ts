@@ -67,12 +67,13 @@ import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
 import { STOP_LOSSES, type StopLoss } from "../../../shared/src/container-api/missions.ts";
-const isStopLoss = (v: unknown): v is StopLoss => typeof v === "string" && (STOP_LOSSES as readonly string[]).includes(v);
 import { isTracked, isStopReason, INTERRUPTIBLE, readStop, STOP_FINISH_MS, STOP_KEY, STOP_POLL_MS, STOP_REASONS, STOP_SALVAGE_MS, STOP_WAIT_MS, minimalReport, stopLine, stopValue, trackStop, type StopReason, type Stopping } from "./stop.ts";
 import { FROM_HOST_ENV, ownerText, PAUSED_KEY, pausedFor, pauseMarked, readPaused } from "./pause-marks.ts";
 import { restartAfterRelease, restartBeforeAssign, RESTART_WAIT_MS, type VmRestarter } from "./restarts.ts";
 import { restartFreeVm } from "../services/project/provision.ts";
 import { knownModels, parseSessionUsage, type SessionUsage } from "../services/sessions/agent-usage.ts";
+
+const isStopLoss = (v: unknown): v is StopLoss => typeof v === "string" && (STOP_LOSSES as readonly string[]).includes(v);
 
 // `vmStartMs` : l'attente de l'agent d'une VM dans `assign` (VM_START_MS), que les tests raccourcissent.
 export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secrets: readonly string[]; now: () => Date; vmStartMs?: number;
@@ -2228,7 +2229,7 @@ function beginStop(d: ApiDeps, to: string, mark: Stopping, fresh: boolean): void
         committed = await keepStoppedWork(d, k, to);
       } catch (e) {
         lost = hit.expired || clock() >= until ? "deadline" : e instanceof StopFault ? e.cause : "git-failed";
-        ctx.err(`WARNING: stopping ${to}'s mission could not keep its uncommitted work (${lost}): ${to} is released, and that work will be redone.`);
+        ctx.err(`WARNING: stopping ${to}'s mission could not keep its uncommitted work (${lost}${e instanceof ForgeError ? `; ${e.message}` : ""}): ${to} is released, and that work will be redone.`);
         const salvage = deadlined(c, clock, clock() + (d.stopSalvageMs ?? STOP_SALVAGE_MS), { expired: false });
         await salvageStoppedClone(d, salvage, to, lost).catch(() => {});
       }
@@ -2273,7 +2274,7 @@ async function keepStoppedWork(d: ApiDeps, ctx: Context, to: string): Promise<bo
   }
   const wip = await commitWorkInProgress(git, (argv, timeoutMs) => execAsAgentArgv(ctx, to, argv, { timeoutMs }), cloneDir(m.repository), m.branch)
     .catch((e: unknown) => { throw e instanceof WipError ? new StopFault(e.cause, `${to}: ${e.message}`) : e instanceof CloneFault ? new StopFault("silent", e.message) : e; });
-  if (wip.skipped > 0) ctx.err(`WARNING: ${to}'s stop left ${wip.skipped} changed file(s) out of the work-in-progress commit (too large, too many, or a nested repository): they stay in the clone.`);
+  if (wip.skipped > 0) ctx.err(`WARNING: ${to}'s stop left ${wip.skipped} changed file(s) out of the work-in-progress commit (too large, too many, or a nested repository): they are not kept.`);
   await publishHeldWork(ctx, to).catch((e: unknown) => { throw e instanceof ForgeError ? new StopFault(e instanceof CloneFault ? "silent" : "copy-failed", e.message) : e; });
   forgetCloneStates(to);
   for (const c of await cloneStates(ctx, to, requireProject(d), STATUS_MS, { fresh: true })) {
