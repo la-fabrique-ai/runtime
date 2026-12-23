@@ -101,6 +101,9 @@ import {
   addFix,
 } from "./fixes.ts";
 import {
+  fixesOf,
+} from "./fix-groups.ts";
+import {
   sharedLine,
 } from "./overlap.ts";
 import {
@@ -469,7 +472,8 @@ export async function onQaDone(
     outcome = decide(qa, known);
     const fixes: string[] = [];
     if (outcome === "fixes") {
-      for (const d of allDefects(qa)) fixes.push((await addFix(tickets, ticket, { fixes: d.subtask, title: null, text: d.text })).id);
+      // T-149 : un correctif par sous-tâche résolue, un pour les défauts transverses (fix-groups.ts) ; la décision, le verdict et le compte restent ceux de allDefects.
+      for (const f of fixesOf(ticket, await tickets.listSubtasks({ ticket: ev.ticket }), allDefects(qa))) fixes.push((await addFix(tickets, ticket, f)).id);
     }
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.

@@ -6,6 +6,7 @@ import type { MissionFiles, StopLoss } from "../../../../shared/src/container-ap
 import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import type { NotebookEntry } from "../../../../shared/src/ticket/notebook.ts";
 import { ciCommandSection, type CiCommand } from "./ci-mission.ts";
+import { DEFECT_LIST_MARK } from "./fix-groups.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 
 const MAX_BYTES = 65_536;
@@ -154,6 +155,10 @@ export function devInstruction(
       text,
       ...(subtask.kind === "fix"
         ? ["", `You fix sub-task ${subtask.fixes} on its branch: add commits on top, never rewrite the ones that are there.`]
+        : []),
+      // T-149 : un texte groupé de défauts numérotés se rend par numéro.
+      ...(subtask.text.startsWith(DEFECT_LIST_MARK)
+        ? ["", "The sub-task lists numbered defects. In your report, say for each number what was done, or why nothing was (not applicable, already fixed by another number, …)."]
         : []),
       "",
       ...filesSection(extra.files),
