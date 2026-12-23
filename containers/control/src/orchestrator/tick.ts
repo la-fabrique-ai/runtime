@@ -815,6 +815,10 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // mission perdue n'est pas relancée : la sous-tâche attend la réponse.
   await askAboutCancelledBases(d, picture, report);
   const waiting = new Set(picture.filter((p) => askedByLive(p.subtasks, p.requests).some((r) => r.answer === null && fromDeveloper(r))).map((p) => p.ticket.id));
+  // Un ticket en pause (T-145) est écarté de la même façon, par la même liste : ni mission, ni QA, ni passage en QA, ni relance,
+  // et sa mission perdue n'est pas relancée. Ce que son tour a de commun avec une question est qu'aucun agent n'y travaille.
+  const parkedIds = new Set(picture.filter((p) => p.ticket.parked !== undefined).map((p) => p.ticket.id));
+  for (const id of parkedIds) waiting.add(id);
 
   // Une QA sans objet ne tourne pas (T-26) : un ticket en `qa` dont une revue de l'humain attend
   // ses correctifs est arrêté. L'agent de QA tenu est prévenu une fois et garde QA_STOP_GRACE_MS
@@ -823,7 +827,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // et la mission de QA est libérée. La QA de la pile corrigée repasse sur tout.
   for (const entry of picture) {
     const { ticket } = entry;
-    if (ticket.status !== "qa" || entry.pending.length === 0) continue;
+    if (ticket.status !== "qa" || entry.pending.length === 0 || parkedIds.has(ticket.id)) continue;
     try {
       const holder = executors.find((e) => e.mission?.kind === "qa" && e.mission.ticket === ticket.id);
       if (holder !== undefined && holder.session !== "done") {
@@ -867,7 +871,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
       // Libérée seulement : la branche « in-dev tenue par personne » plus bas
       // remet sa sous-tâche `ready`, pour quand l'humain aura répondu.
       await releaseRun(tickets, host, report, ex.name, ex.mission.ticket);
-      say(report, "notice", `${ex.mission.ticket}: ${ex.mission.subtask} on ${ex.name}: session ${ex.session} while a question waits for the human; released`);
+      say(report, "notice", `${ex.mission.ticket}: ${ex.mission.subtask} on ${ex.name}: session ${ex.session} while ${parkedIds.has(ex.mission.ticket) ? "the ticket is paused" : "a question waits for the human"}; released`);
       ex.mission = null;
       continue;
     }

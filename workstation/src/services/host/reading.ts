@@ -52,6 +52,8 @@ export type TicketLine = {
   chain?: ChainLine | null;
   // The "pass now" mark (T-134): who set it, when, and the mission it stopped for the ticket; null without it; absent from an older host.
   pass?: PassLine | null;
+  // The pause of the ticket (T-145): who paused it and when; null without one; absent from an older host. Not the pause of an executor (`paused`).
+  parked?: ChainLine | null;
   // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
   paused?: PausedLine[];
   // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
@@ -63,7 +65,8 @@ export type PausedLine = { executor: string; subtask: string; by: "human" | "pre
 export type StartsFrom = { ticket: string; branch: string };
 export type ChainLine = { by: string; at: string };
 export type PassLine = { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: string } };
-export type WaitLine = { id: string; status: string; satisfied: boolean };
+// `parked`: the ticket it waits for is paused (T-145); present only then.
+export type WaitLine = { id: string; status: string; satisfied: boolean; parked?: true };
 export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
 // `approval` (T-133, absent from an older host): by a gesture (who, when) or by an option (the reserved name, who ticked it).
 export type ApprovalLine = { kind: "gesture"; by: string | null; at: string } | { kind: "automatic"; by: string; at: string; optionBy: string | null };
@@ -101,6 +104,8 @@ export type TicketWhole = {
   chain?: ChainLine | null;
   // The "pass now" mark (T-134); absent from an older host.
   pass?: PassLine | null;
+  // The pause of the ticket (T-145); absent from an older host.
+  parked?: ChainLine | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
@@ -243,12 +248,12 @@ const stuck = (p: unknown): p is Stuck => isObj(p) && str(p.text) && strOrNull(p
   (p.code === undefined || (str(p.code) && PROBLEM_CODE.test(p.code)));
 
 const STATUS_WORD = /^[a-z][a-z-]{0,39}$/;
-const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean";
+const waitLine = (x: unknown): x is WaitLine => isObj(x) && str(x.id) && str(x.status) && STATUS_WORD.test(x.status) && typeof x.satisfied === "boolean" && (x.parked === undefined || x.parked === true);
 const pausedLine = (x: unknown): x is PausedLine => isObj(x) && str(x.executor) && str(x.subtask) && (x.by === "human" || x.by === "preview") && str(x.since);
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
 const chainOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at));
 const passOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at) && (x.interrupted === undefined || (isObj(x.interrupted) && str(x.interrupted.ticket) && str(x.interrupted.mission))));
-const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom) && chainOk(t.chain) && passOk(t.pass);
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom) && chainOk(t.chain) && passOk(t.pass) && chainOk(t.parked);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&
@@ -387,7 +392,7 @@ export function dependsNote(
   const gone = on.find((x) => x.status === "cancelled");
   if (gone) return `${p(gone.id)} was cancelled: waits for your answer`;
   if (t.startsFrom && t.retained !== true && on.some((x) => !x.satisfied)) return `starts from ${p(t.startsFrom.ticket)}'s branch`;
-  const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}`).join(", ");
+  const list = on.map((x) => `${p(x.id)} ${x.satisfied ? "done" : p(x.status)}${x.parked === true ? " (paused)" : ""}`).join(", ");
   if (on.every((x) => x.satisfied)) {
     if (t.retained === true) return `held back, not launched: ${t.mirrorWait ? p(t.mirrorWait) : "its repository mirror is not up to date yet"}`;
     return detail ? `waited for ${list}` : null;

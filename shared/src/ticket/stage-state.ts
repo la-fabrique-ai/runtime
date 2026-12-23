@@ -2,7 +2,7 @@
 // canal et le ticket entier de l'hôte appellent avec ce que le ticket porte déjà ; rien n'est enregistré.
 // Il réutilise `awaitsAndSince` et `replacementOf` sans les refaire ; `retained` (`isRetained`, miroir compris) et `held` (`heldForHuman`) sont calculés par l'appelant.
 import { isReady } from "./preparation.ts";
-import { isExecutorName, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
+import { isExecutorName, isIsoDate, isTicketId, type Comment, type Preparation, type Request, type Revision } from "./model.ts";
 import { awaitsAndSince } from "./waiting.ts";
 import type { WaitLine } from "./depends.ts";
 import { replacementOf, type ReplaceSubtask } from "./replacement.ts";
@@ -11,20 +11,27 @@ import { replacementOf, type ReplaceSubtask } from "./replacement.ts";
 export const STAGES = ["request", "need", "spec", "plan", "ready", "development", "qa", "review", "pull-request", "done", "cancelled"] as const;
 export type Stage = (typeof STAGES)[number];
 
-// Les états, dans l'ordre où l'un l'emporte sur l'autre quand plusieurs s'appliquent. `paused` (en pause) est
-// dans le vocabulaire : un brief suivant pose la marque, ce calcul ne le rend jamais.
-export const STATES = ["paused", "you", "replacement", "waiting", "running"] as const;
+// Les états, dans l'ordre où l'un l'emporte sur l'autre quand plusieurs s'appliquent. La pause d'un ticket n'est pas un
+// état à part (T-145) : c'est la raison `paused` de « à vous ». Aucune lecture n'a jamais rendu la valeur « en pause » que
+// cette liste portait avant : la retirer ne change rien de ce qu'un poste a lu.
+export const STATES = ["you", "replacement", "waiting", "running"] as const;
 export type State = (typeof STATES)[number];
 
 // Les raisons : une liste fermée, jamais un texte d'agent. Celles qui portent un identifiant le disent.
 export const REASONS = [
-  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", // you
+  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", "paused", // you
   "by-program", "by-agent", // replacement
   "ticket", "mirror", "executor-free", "executor-paused", // waiting
 ] as const;
 export type Reason = (typeof REASONS)[number];
 // `id` : un ticket (`ticket`) ou un exécuteur (`executor-paused`), rien d'autre.
 export type StateReason = { code: Reason; id?: string };
+
+// Les deux raisons de ce que l'humain retient : « en pause » (`paused`, la pause du ticket, T-145) et « à lancer »
+// (`launch`). Les autres raisons de « à vous » sont ce que la forge demande (une question, une validation, la revue) :
+// une lecture range les deux groupes par le code de la raison, sans champ de plus. Rien à ne pas compter dans l'attente.
+export const HELD_BY_HUMAN: ReadonlySet<string> = new Set<Reason>(["paused", "launch"]);
+export const heldByHuman = (reason: { code: string } | null | undefined): boolean => reason != null && HELD_BY_HUMAN.has(reason.code);
 
 // Les codes de problème que seul un geste de l'humain lève (docs/reading.md, « The codes of a problem ») :
 // eux seuls font « à vous ». Les autres se lèvent seuls (`executor-failing`, `mission-refused`, `session-idle`,
@@ -67,6 +74,8 @@ export function stageOfTicket({ status, prep, revisions }: StageInput): Stage | 
 export type StateInput = StageInput & {
   held: boolean;
   requests: Request[]; revisions: Revision[]; comments: Comment[];
+  // La pause du ticket (`parked` de la lecture, T-145) : facultative, absente ou null quand il n'est pas en pause.
+  parked?: { at: string } | null;
   refusedFixes: number;
   problems: { code: string }[];
   // Ce qu'il attend : les lignes de `waitLines`, et `retained` tel que la lecture le dit (miroir compris).
@@ -85,6 +94,9 @@ export function stageAndState(t: StateInput): StageState {
   const stage = stageOfTicket(t);
   const noState = { stage, state: null, reason: null, since: null };
   if (stage === null || stage === "done" || stage === "cancelled") return noState;
+  // Un ticket en pause (T-145) est « à vous », en pause, à toute étape de la demande à la livraison : cette raison passe
+  // avant toute autre (une question ouverte aussi : y répondre ne le fait pas repartir). Depuis quand : l'heure de la pause.
+  if (t.parked != null) return { stage, state: "you", reason: { code: "paused" }, since: isIsoDate(t.parked.at) ? t.parked.at : null };
   // Un ticket de la demande, sans préparation : personne ne l'a encore ouvert, rien ne se passe.
   if (stage === "request") return noState;
 

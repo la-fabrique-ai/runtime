@@ -196,7 +196,7 @@ export type StatusTicketLine = {
   // Conflits, §5.5 : absents quand le contrôle ne dit pas la pile du ticket.
   base?: "current" | "behind" | "rebasing" | null; baseBranch?: string | null;
   // Les tickets qu'il attend et s'ils sont satisfaits (T-12) ; `retained` : prêt mais retenu par eux. Absents d'un contrôle d'avant.
-  dependsOn?: { id: string; status: string; satisfied: boolean }[]; retained?: boolean;
+  dependsOn?: { id: string; status: string; satisfied: boolean; parked?: true }[]; retained?: boolean;
   // T-28.2 : pourquoi il est retenu alors que tout ce qu'il attend est fini (son miroir, que l'hôte rafraîchit seul) ; absent sinon.
   mirrorWait?: string | null;
   // Les correctifs d'une revue déposés, pas encore créés (T-26) ; absent d'un contrôle d'avant.
@@ -207,6 +207,8 @@ export type StatusTicketLine = {
   chain?: { by: string; at: string } | null;
   // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission que le geste a interrompue pour lui ; null sans marque ; absent d'un contrôle d'avant.
   pass?: { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: "dev" | "rebase" | "qa" | "recheck" } } | null;
+  // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause ; absent d'un contrôle d'avant. Pas la pause d'un exécuteur (`paused`).
+  parked?: { by: string; at: string } | null;
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.

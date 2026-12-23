@@ -146,6 +146,9 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
     return;
   }
   for (const ticket of listed.tickets) {
+    // Ni replacement (par le programme ou par un agent), ni examen, ni correctif créé pour un ticket en pause (T-145) :
+    // sa pile ne bouge pas avant la reprise. La fusion de ses pull requests reste notée (`closeMergedTickets`).
+    if (ticket.parked !== undefined) continue;
     let subtasks: Subtask[];
     let merged: Set<string>;
     let lastMerge = Number.NEGATIVE_INFINITY;
@@ -366,13 +369,16 @@ export async function settleRechecks(tickets: Connector, host: HostApi, executor
     const m = ex.mission;
     if (!m || m.kind !== "recheck") continue;
     try {
-      const status = (await tickets.getTicket({ id: m.ticket })).status;
+      const read = await tickets.getTicket({ id: m.ticket });
+      const status = read.status;
       if (status !== "human-review" && status !== "pr-review") {
         await releaseRun(tickets, host, report, ex.name, m.ticket);
         ex.mission = null;
         held.delete(m.subtask);
         continue;
       }
+      // Un ticket en pause (T-145) : son examen n'expire pas en « à replacer », rien n'en découle avant la reprise.
+      if (read.parked !== undefined) continue;
       // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
       // examen en retard, donc pas de « à replacer » par expiration. Le ticket attend sa reprise ; l'humain
       // peut aussi demander le replacement (`forge ticket <id> replace`).
