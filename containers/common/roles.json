@@ -1,4 +1,4 @@
 {
   "control":  { "skills": ["design", "split", "checkpoint", "review", "import", "brief-change", "prepare"], "agents": ["scout", "pilot-reader"], "memory": true },
-  "executor": { "skills": ["tdd", "diagnose", "verify-before-report", "qa", "notebook"], "agents": ["scout", "branch-reviewer", "stack-reviewer", "conformity-reader", "security-reader", "runner", "spec-reader"], "memory": false }
+  "executor": { "skills": ["tdd", "diagnose", "verify-before-report", "qa", "notebook"], "agents": ["scout", "branch-reviewer", "stack-reviewer", "conformity-reader", "security-reader", "runner", "spec-reader", "delivery-reader", "human-tests-writer", "frame-reader", "summary-writer"], "memory": false }
 }
