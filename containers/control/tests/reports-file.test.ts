@@ -42,7 +42,7 @@ test("at the bound the oldest reports are reduced to what was done and not done,
   const ids = ["T-9.1", "T-9.2", "T-9.3"];
   const out = reportsFile("T-9", comments, SUBS, ids)!;
   assert.ok(Buffer.byteLength(out) <= REPORTS_BYTES_MAX);
-  assert.ok(out.includes("c-done") && out.includes("c".repeat(0) + "vc") && out.includes("b-done"), "the nearest stay whole");
+  assert.ok(out.includes("c-done") && out.includes("vc") && out.includes("b-done"), "the nearest stay whole");
   assert.ok(out.includes("## T-9.1 (reduced to what was done and what is not)") && out.includes("a-left") && !out.includes("vvva"), "the oldest is reduced");
   // Plus de place pour personne : les plus anciennes sont coupées, avec la marque qui dit de lire le ticket.
   const huge = ids.map((id) => note(id, `## What was done\n${"d".repeat(30_000)}\n\n## Not done\n${"n".repeat(30_000)}\n`));
