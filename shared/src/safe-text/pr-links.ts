@@ -55,6 +55,8 @@ const CLOSING = new RegExp(
   "iy",
 );
 
+// The alt text of a kept image is not read for closing words: it holds no reference (`#`, `/`, `:`) and no `GH-N`.
+const SAFE_ALT = /^(?!.*gh-[0-9])[A-Za-z0-9 ._,-]*$/is;
 const MEDIA = new Set(["img", "image", "source", "video", "audio", "track", "embed", "iframe", "object", "input"]);
 const URL_ATTRS = new Set(["src", "srcset", "poster", "data", "href", "xlink:href", "formaction", "action", "background", "longdesc", "data-canonical-src", "data-src"]);
 const KEPT_ATTRS = new Set(["src", "srcset", "alt", "width", "height", "sizes", "media", "type", "loading"]);
@@ -160,7 +162,8 @@ function readDestAt(u: string, from: number, reach: (j: number) => void): Dest |
   } else {
     const s = j;
     let depth = 0;
-    while (j < limit && !/[\s\x00-\x1f]/.test(u[j]!)) {
+    // A bare address ends at an ASCII space or control only (as GitHub reads it): a no-break space is part of it.
+    while (j < limit && !/[ \x00-\x1f\x7f]/.test(u[j]!)) {
       const c = u[j]!;
       if (c === "\\" && PUNCT.test(u[j + 1] ?? "")) { j += 2; continue; }
       if (c === "(") depth++;
@@ -248,6 +251,7 @@ function pass(u: string): string {
   // we just wrapped: the closing `</code>` is then what precedes it.
   let wrappedAt = -1;
   const afterWord = (k: number) => WORD.test(u[k - 1] ?? "") && k !== wrappedAt;
+  let lineEnd = -1;
   let i = 0;
   while (i < n) {
     const c = u[i]!;
@@ -263,8 +267,11 @@ function pass(u: string): string {
     if (c === "`") {
       let e = i;
       while (u[e] === "`") e++;
+      // A code span never crosses a block, and a unit may hold several (list items, quote lines, rows): the closing
+      // run must stand on the same line. A span on several lines is then read as text, and neutralized: only too much.
+      if (lineEnd < e) { lineEnd = u.indexOf("\n", e); if (lineEnd < 0) lineEnd = n; }
       const end = spanEnd(runs, e - i, e);
-      i = end >= 0 ? end : e;
+      i = end >= 0 && end <= lineEnd ? end : e;
       continue;
     }
     if (c === "<") {
@@ -309,7 +316,7 @@ function pass(u: string): string {
         else { const v = decodeAddress(a2.value); if (v !== "") urls.push(v); }
       }
       const keepable = (name === "img" || name === "source") &&
-        tag.attrs.every((a2) => KEPT_ATTRS.has(a2.name) && /^[A-Za-z0-9 ._:/%#+,-]*$/.test(a2.value)) && urls.every(isRepoPath);
+        tag.attrs.every((a2) => KEPT_ATTRS.has(a2.name) && /^[A-Za-z0-9 ._:/%#+,-]*$/.test(a2.value) && (a2.name !== "alt" || SAFE_ALT.test(a2.value))) && urls.every(isRepoPath);
       if (keepable) continue;
       if (urls.length === 0 && name !== "img" && name !== "image") continue;
       const alt = tag.attrs.find((a2) => a2.name === "alt")?.value.trim() ?? "";
@@ -364,7 +371,8 @@ function pass(u: string): string {
   let out = "";
   let at = 0;
   for (const e of edits) {
-    if (e.s < at) throw new Error("overlapping edits");
+    // A break of a definition that stands inside a text another edit replaces goes with it; any other overlap is not read with certainty.
+    if (e.s < at) { if (e.s === e.e && e.r === "\\") continue; throw new TooLong(); }
     out += u.slice(at, e.s) + e.r;
     at = e.e;
   }
@@ -417,6 +425,9 @@ function transform(body: string): string {
       out.push(line);
       continue;
     }
+    // An HTML block of the first kind (pre, script, style, textarea) runs to its closing tag, blank lines included:
+    // GitHub reads no fence in it, and we cannot tell where it ends cheaply: the trust ends here.
+    if (/^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(line)) doubt = true;
     if (fenceLike(line)) doubt = true;
     if (/^ {0,3}<[A-Za-z/!?]/.test(line)) html = true;
     unit.push(line);

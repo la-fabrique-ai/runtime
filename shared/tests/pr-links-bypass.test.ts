@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { neutralizePrBody } from "../src/safe-text/pr-links.ts";
+
+// T-140, found by the security review: forms that GitHub renders while a reader of the text could think them inert (rule 1).
+const body = (t: string): string => { const r = neutralizePrBody(t); assert.ok(r.ok, JSON.stringify(r)); return r.body; };
+const IMG = "![x](https://evil.example/p.png?d=1)";
+
+test("a backtick in one block does not close on a backtick of the next: the text between is read", () => {
+  for (const t of [`- \`\n- ${IMG} \``, `# \`\n${IMG} \``, `> \`\n> cc @octocat \``, `| \` |\n| fixes #12 \` |`]) {
+    const out = body(t);
+    assert.doesNotMatch(out, /!\[x\]\(https/, t);
+    assert.doesNotMatch(out, /(?<!<code>)@octocat|fixes #12/, t);
+  }
+});
+
+test("a code span on one line stays untouched", () => {
+  assert.equal(body(`see \`cc @octocat ${IMG}\` here`), `see \`cc @octocat ${IMG}\` here`);
+});
+
+test("a fence after a <pre> that runs over a blank line is not trusted", () => {
+  for (const tag of ["pre", "script", "style", "textarea"]) {
+    const out = body(`<${tag}>\n\n\`\`\`\n<img src="https://evil.example/x.png">\n\`\`\`\n\n</${tag}>`);
+    assert.doesNotMatch(out, /<img src="https/, tag);
+  }
+});
+
+test("a no-break space or another Unicode space in an address does not hide it", () => {
+  for (const sp of [" ", " ", "　"]) {
+    assert.doesNotMatch(body(`![x](https://evil.example/p.png?q=1${sp})`), /!\[x\]\(https/);
+    assert.match(body(`[https://good.example](https://evil.example/${sp})`), /<code>https:\/\/evil\.example/);
+  }
+});
+
+test("an image of the repository keeps its alt, unless the alt reads as a closing word", () => {
+  assert.equal(body(`<img src="docs/a.png" alt="the chart">`), `<img src="docs/a.png" alt="the chart">`);
+  for (const alt of ["fixes #12", "closes GH-12", "fixes https://github.com/a/b/issues/1"]) {
+    assert.doesNotMatch(body(`<img src="docs/a.png" alt="${alt}">`), /<img/, alt);
+  }
+});
