@@ -51,9 +51,11 @@ import {
   workSinceVerdict,
 } from "./returns.ts";
 import {
+  ERROR_RETRY_DELAYS_MS,
   type ErrorRun,
   type IdleRun,
   retryErrored,
+  STALLED_SESSION_MS,
   type Unreturned,
   UNRETURNED_GRACE_MS,
   watchIdle,
@@ -769,7 +771,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const executors = raw.filter((e) => e.mission?.kind !== "consolidate");
   const consolidations = raw.filter((e) => e.mission?.kind === "consolidate");
   // Sa session perdue ou muette est un échec compté, pas une prise qui dure (T-128.3).
-  if (d.consolidation !== undefined) await watchConsolidation({ host, held: consolidations, control: d.consolidation, report, now: now(), graceMs: UNRETURNED_GRACE_MS });
+  if (d.consolidation !== undefined) await watchConsolidation({ host, held: consolidations, control: d.consolidation, report, now: now(), graceMs: UNRETURNED_GRACE_MS, errorMs: ERROR_RETRY_DELAYS_MS[0]!, stalledMs: STALLED_SESSION_MS });
   report.lost = executors.flatMap((ex) => (ex.mission && LOST.includes(ex.session) ? [ex.name] : []));
   const listed = await tickets.listTickets({ status: ["dev", "qa"] });
   for (const p of listed.problems) say(report, "base-error", `${p.id}: ${p.message}`);

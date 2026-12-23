@@ -231,8 +231,9 @@ one of those places, it is said in the report and a human reviews it.
     next QA of the same ticket receives only the kind and the title of that
     ticket's entries, as quoted and bounded data (to avoid depositing them
     again), never an instruction; the consolidation mission reads the pending
-    observations and the subjects as information, under the exception of
-    principle 6; neither the Pilot (it has a writing verb and no reading verb)
+    observations, the subjects and the two indexes (open tickets, briefs) as
+    information, cut down by a fixed rule of the program when they do not fit,
+    under the exception of principle 6; neither the Pilot (it has a writing verb and no reading verb)
     nor a developer ever reads one. What it never enters:
     a committed file, a pull request text, the review report. A `vulnerability`
     entry leaves the orchestrator only through the protocol, towards the human's

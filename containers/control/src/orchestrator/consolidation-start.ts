@@ -23,6 +23,8 @@ import { describe, say, unansweredBy, type Failed, type TickReport } from "./tic
 export const CONSOLIDATE_THRESHOLD = 5;
 export const CONSOLIDATE_FAILURES_MAX = 2;
 
+export type StuckKind = "quiet" | "error" | "blocked" | "working";
+
 export type ConsolidationState = {
   // Le moment du geste « Consolider maintenant », tant que la mission n'est pas partie ; null sinon.
   requested: string | null;
@@ -34,8 +36,9 @@ export type ConsolidationState = {
   running: boolean;
   // Un assign refusé n'est pas retenté avant cet instant (ms).
   retryAt: number;
-  // Depuis quand la session de la consolidation est finie ou inactive sans avoir rendu (ms) ; null sinon. En mémoire seulement.
+  // Depuis quand la session de la consolidation est dans le même état sans avancer (ms), et lequel ; null sinon. En mémoire seulement.
   silentSince: number | null;
+  silentKind: StuckKind | null;
   // Pourquoi une consolidation due n'a pas pu partir au dernier essai (code fermé), ou null. En mémoire seulement.
   blocked: ConsolidationBlock | null;
 };
@@ -45,7 +48,7 @@ export type ConsolidationControl = {
   update(change: (s: ConsolidationState) => void): void;
 };
 
-const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0, silentSince: null, blocked: null });
+const fresh = (): ConsolidationState => ({ requested: null, failures: 0, given: [], running: false, retryAt: 0, silentSince: null, silentKind: null, blocked: null });
 
 export function memoryControl(): ConsolidationControl {
   let s = fresh();
@@ -62,7 +65,7 @@ export function fileControl(file: string): ConsolidationControl {
         requested: typeof v.requested === "string" ? v.requested : null,
         failures: Number.isInteger(v.failures) && v.failures! >= 0 ? v.failures! : 0,
         given: Array.isArray(v.given) ? v.given.filter((x): x is string => typeof x === "string") : [],
-        running: false, retryAt: 0, silentSince: null, blocked: null,
+        running: false, retryAt: 0, silentSince: null, silentKind: null, blocked: null,
       };
     } catch {
       return fresh();
@@ -98,38 +101,42 @@ export function startOf(i: { pending: string[]; state: ConsolidationState; other
 export const noteFailure = (c: ConsolidationControl | undefined): void => c?.update((s) => { s.failures += 1; });
 export const noteSuccess = (c: ConsolidationControl | undefined): void => c?.update((s) => { s.failures = 0; });
 
-// Le suivi de l'exécuteur qui tient la consolidation (hors de la liste des règles du tour : elle n'a pas de ticket). Une session
-// partie (`exited`, `lost`) est un échec tout de suite ; une session finie ou inactive sans `done` ni `no-object` en est un après
-// `graceMs`. Dans les deux cas le carnet ne change pas, l'échec est compté (deux de suite l'arrêtent) et l'exécuteur est libéré.
-// Rend vrai quand une consolidation tourne encore après ce suivi.
+// Le suivi de l'exécuteur qui tient la consolidation (hors de la liste des règles du tour : elle n'a pas de ticket). Elle est coupée
+// comme une mission ordinaire dont la session n'avance plus, avec les délais des missions ordinaires (ceux d'une QA : rien à
+// reprendre, personne à qui répondre) : une session partie (`exited`, `lost`) tout de suite ; finie ou inactive sans `done` ni
+// `no-object` après `graceMs` ; en erreur ou bloquée sur son écran après `errorMs` ; `working` sans finir après `stalledMs`.
+// Dans tous les cas le carnet ne change pas, l'échec est compté une fois (après la libération : une libération manquée n'en compte
+// aucun, le tour suivant la retente) et l'exécuteur revient à la file. Les clones de la mission sont détachés et ne portent aucun
+// commit : la couper ne perd rien. Rend vrai quand une consolidation tourne encore après ce suivi.
 export async function watchConsolidation(a: {
-  host: HostApi; held: { name: string; session: string }[]; control: ConsolidationControl; report: TickReport; now: number; graceMs: number;
+  host: HostApi; held: { name: string; session: string }[]; control: ConsolidationControl; report: TickReport; now: number;
+  graceMs: number; errorMs: number; stalledMs: number;
 }): Promise<boolean> {
   const { host, control, report } = a;
   const ex = a.held[0];
   if (ex === undefined) {
-    control.update((s) => { s.running = false; s.silentSince = null; });
+    control.update((s) => { s.running = false; s.silentSince = null; s.silentKind = null; });
     return false;
   }
   const gone = ex.session === "exited" || ex.session === "lost";
-  const quiet = ex.session === "idle" || ex.session === "done";
-  let silent = control.read().silentSince;
-  if (!gone && !quiet) {
-    if (silent !== null) control.update((s) => { s.silentSince = null; });
-    control.update((s) => { s.running = true; });
+  const kind: StuckKind | null = ex.session === "idle" || ex.session === "done" ? "quiet"
+    : ex.session === "error" ? "error" : ex.session === "blocked" ? "blocked" : ex.session === "working" ? "working" : null;
+  if (!gone && kind === null) {
+    // En pause, inconnue : rien à couper.
+    control.update((s) => { s.running = true; s.silentSince = null; s.silentKind = null; });
     return true;
   }
-  if (!gone) {
-    if (silent === null) {
-      silent = a.now;
-      control.update((s) => { s.silentSince = silent; });
-    }
-    if (a.now - silent < a.graceMs) {
+  if (!gone && kind !== null) {
+    const was = control.read();
+    const since = was.silentKind === kind && was.silentSince !== null ? was.silentSince : a.now;
+    control.update((s) => { s.silentSince = since; s.silentKind = kind; });
+    const delay = kind === "quiet" ? a.graceMs : kind === "working" ? a.stalledMs : a.errorMs;
+    if (a.now - since < delay) {
       control.update((s) => { s.running = true; });
       return true;
     }
   }
-  say(report, "notice", `notebook consolidation: its session on ${ex.name} ${gone ? `is ${ex.session}` : "ended without a result"}: counted as a failure, the notebook is unchanged`);
+  say(report, "notice", `notebook consolidation: its session on ${ex.name} ${gone ? `is ${ex.session}` : ex.session === "working" ? "has been working without finishing for too long" : ex.session === "idle" || ex.session === "done" ? "ended without a result" : `is ${ex.session} and nobody can answer it`}: counted as a failure, the notebook is unchanged`);
   try {
     await host.release(ex.name);
   } catch (e) {
@@ -140,7 +147,7 @@ export async function watchConsolidation(a: {
     return true;
   }
   noteFailure(control);
-  control.update((s) => { s.running = false; s.silentSince = null; });
+  control.update((s) => { s.running = false; s.silentSince = null; s.silentKind = null; });
   return false;
 }
 
