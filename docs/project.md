@@ -843,6 +843,14 @@ executor; `timeoutSeconds` is a whole number from 1 to 7200 and defaults to 1800
 spec or repository text gives or changes it. The host refuses anything outside this form, naming the key, before
 writing. On its own the setting runs nothing: it is what forge will run on each branch of a stack before the QA.
 
+The setting also reaches the missions (T-142). The mission of a development, a fix and a rebase gets a section that
+names the command and its time, quoted as data (the developer runs it, it is not an instruction), and the developer runs
+it once on the last commit before finishing and reports the result with that commit; a command that cannot run in the
+executor, or takes longer than a command may, is said in the report, and neither refuses the end of the mission nor
+asks a question. The mission of the QA gets what forge established per branch (green, red or not verified, and on which
+commit), and the QA does not run again what forge established green on the tip it tests. Without the setting, the
+missions are as before and the agents judge what to run.
+
 This repository's own CI is the `cli` job of `.github/workflows/ci.yml`: `pnpm test` (then `pnpm run check`). A
 maintainer who wants forge to run it on the stacks of this repository answers `pnpm test` at "the CI command" (the
 setting lives in the host's configuration, never in the repository). See [Tickets](tickets.md#the-ci-command-branch-by-branch-before-the-qa-t-127)
