@@ -1,8 +1,7 @@
-// La demande d'un brief qui change (spec des briefs, §6.3) : une demande
-// ordinaire du connecteur, reconnue par sa première ligne, que l'orchestrateur
-// écrit. Elle arrête le ticket comme la question d'un développeur, sans faire
-// de la mission suivante une reprise ; sa réponse, la décision de l'humain, va
-// au développeur avec les autres questions répondues.
+// Le brief qui change (spec des briefs, §6.3). Depuis T-146 un brief changé ouvre un changement du ticket (la marque `changing`, fichier
+// `brief`) et laisse une note de l'orchestrateur, dont la première ligne est celle de `briefChangeText` ; il n'ouvre plus de demande. Ce
+// qui reste ici sert à lire une demande `[forge brief] change <n>` ouverte avant : une ancienne demande arrête encore sa sous-tâche, sa
+// réponse (la décision de l'humain) va au développeur avec les autres questions répondues.
 import type { Request } from "../../../../shared/src/ticket/model.ts";
 
 const MARK = "[forge brief] change ";

@@ -212,7 +212,7 @@ export type StatusTicketLine = {
   // La pause du ticket (T-145) : qui l'a posée et quand ; null sans pause ; absent d'un contrôle d'avant. Pas la pause d'un exécuteur (`paused`).
   parked?: { by: string; at: string } | null;
   // Le changement ouvert (T-146) : qui l'a demandé, quand, le fichier et la version ; null sans changement ; absent d'un contrôle d'avant (capacité `ticket.change`).
-  changing?: { by: string; at: string; file: "spec" | "split"; revision: number } | null;
+  changing?: { by: string; at: string; file: "spec" | "split" | "brief"; revision: number } | null;
   // Les missions du ticket qui attendent derrière la pause d'un exécuteur (T-30) ; absent sans pause, et d'un hôte plus ancien.
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.

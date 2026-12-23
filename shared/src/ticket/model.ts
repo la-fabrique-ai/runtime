@@ -77,7 +77,10 @@ export type Ticket = {
 
 // Qui a posé l'option « enchaîner », et quand.
 export type ChainStamp = { by: string; at: string };
-export type ChangeStamp = { by: string; at: string; file: RevisionFile; revision: number };
+// `file` est la spec ou le plan quand l'humain a demandé une nouvelle version ; `brief` quand un brief a changé (T-146) : `revision` est
+// alors le numéro du changement des briefs (`/workspace/briefs/.forge/changes/<n>/`), et l'humain n'a pas encore décidé.
+export type ChangeFile = RevisionFile | "brief";
+export type ChangeStamp = { by: string; at: string; file: ChangeFile; revision: number };
 
 // Qui a fait passer le ticket maintenant, quand, et la mission que le geste a interrompue pour lui (`interrupted`,
 // facultatif : absent quand un exécuteur était libre, ou que le ticket attend). `subtask` est null pour une QA ou un examen.
@@ -285,7 +288,7 @@ const isPassStamp = (v: unknown): v is PassStamp => typeof v === "object" && v !
 
 export const isChangeStamp = (v: unknown): v is ChangeStamp => typeof v === "object" && v !== null && !Array.isArray(v) &&
   Object.keys(v).length === 4 && isLabel((v as ChangeStamp).by) && isIsoDate((v as ChangeStamp).at) &&
-  ((v as ChangeStamp).file === "spec" || (v as ChangeStamp).file === "split") &&
+  ((v as ChangeStamp).file === "spec" || (v as ChangeStamp).file === "split" || (v as ChangeStamp).file === "brief") &&
   Number.isSafeInteger((v as ChangeStamp).revision) && (v as ChangeStamp).revision >= 1;
 
 export function parseTicket(raw: unknown): Ticket {

@@ -113,18 +113,39 @@ for any change below.
 
 **A brief that changes.** Deposit the folder again after a change: forge
 compares the files each ticket comes from (only for the briefs the push
-carries), keeps their previous version, and
-stops every ticket under way that points to them (a request on the ticket, as
-for a developer's question; the mission under way finishes). The push lists
-the tickets it touched, and the Pilot gets one line. The Pilot reads the
-before and the after: a typo or a rewording it clears itself and tells you;
-anything else it explains to you, and you decide together. It then updates the
-spec, cancels the sub-tasks that have not started and no longer hold, creates
-fixes for what is built and new sub-tasks for what is missing, and answers
-the request with your decision; the ticket starts again. What is built is
-never cancelled: it is fixed. To drop a whole ticket, from your machine:
-open it in `forge` and choose **Cancel the ticket** (it asks first; the
-executor working on it is released, its branches stay in the team mirror).
+carries), keeps their previous version, and **opens a change** on every ticket
+that points to them and is not `done` or `cancelled` (host capability
+`ticket.brief-change`). Nothing is stopped:
+
+- a ticket that has started keeps its missions, which finish normally, but its
+  transitions are held, as for [a change of the spec or the plan after the
+  launch](tickets.md#change-the-spec-or-the-plan-after-the-launch): no
+  sub-task is handed out, the QA does not start, nothing is shipped;
+- a ticket that has not started stays at its step, and nothing automatic plays
+  on it (no approval by an option, no launch) until you have decided;
+- both are **yours**, with the reason that the brief changed (`changing.file`
+  is `brief`, `changing.revision` the number of the change), and the
+  orchestrator leaves a note `[forge brief] change <n>` on the ticket.
+
+The push lists the tickets it touched (`held`), and the Pilot gets one line. The
+Pilot reads the before and the after and tells you, on the ticket, what the
+change touches. **You decide, by a gesture** (`ticket.decide-brief`, the loop
+of `forge`, or `forge call ticket.decide-brief`):
+
+- **continue**: the change has no effect, the transitions resume, nothing else
+  changes;
+- **ask a new version** of the spec or of the plan (`ticket.request-change`, or
+  `ticket.decide-brief` with `decision: change`, with your text): the change
+  becomes that request; the Pilot deposits the version and you approve it, and
+  the fate of each sub-task comes with the plan;
+- **cancel** the ticket (it asks first; the executor working on it is
+  released, its branches stay in the team mirror).
+
+The text of a changed brief reaches no mission: only an approved version of the
+spec or of the plan does. A brief changed while a change of the spec or the
+plan is already open adds a note and does not replace that change. A ticket
+base whose adapter does not keep the mark gets the note only (`noted`): nothing
+is held, and nothing is stopped either.
 
 **Remove a brief.** A push never removes one; `forge briefs remove
 <set>/<brief>` does, after a yes that says its version, its files and the
