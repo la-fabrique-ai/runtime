@@ -236,7 +236,7 @@ that has none, opened before T-133, gets one at its next `open`)
 | `file` | `spec` or `split` |
 | `revision` | integer from 1, per file |
 | `text` | string, the Markdown of a spec; `null` for a split |
-| `items` | for a split, a list of at least one `{repository, title, text, covers}`, in the order of the stack: `repository` one of the ticket's, `title` one line not empty, `text` a string, `covers` a list of lines (the points of the spec it covers, each one line not empty); `null` for a spec |
+| `items` | for a split, a list of at least one `{repository, title, text, covers}`, in the order of the stack: `repository` one of the ticket's, `title` one line not empty, `text` a string, `covers` a list of lines (the points of the spec it covers, each one line not empty); `null` for a spec. **Optional** (T-146): an item of the plan of a ticket that has started may add `subtask` (a sub-task id of the ticket) and `fate` (`keep`, `redo` or `remove`), both or neither: the fate of that sub-task when the version is approved. An adapter that keeps only the four fields loses the fate; a version that depends on it is then refused when it is deposited or approved, never half applied |
 | `note` | one line, not empty: the Pilot's word on this version |
 | `at` | string, an ISO 8601 date: when it was added |
 | `approvedAt` | string, an ISO 8601 date, or `null` while it is not approved |
@@ -310,6 +310,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
 | `setTicketOptions` | `{id, options: {<option>: {by, at}}}` | the Ticket, whose `options` is now exactly that object (left out when it is empty) |
 | `setTicketParked` | `{id, parked: {by, at} \| null}` | the Ticket, with its new `parked` (left out when `parked` is `null`) |
+| `setSubtaskText` | `{id, title, text}` (optional) | the Subtask, with its new title and text |
 | `setTicketChanging` | `{id, changing: {by, at, file, revision} \| null}` | the Ticket, with its new `changing` (left out when `changing` is `null`) |
 | `setTicketPass` | `{id, pass: {by, at, interrupted?} \| null}` | the Ticket, with its new `pass` (left out when `pass` is `null`) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
@@ -398,6 +399,10 @@ executors have no verb that sets it.
 The operation is **optional for an adapter**. An adapter that does not know it leaves `parked` out of every Ticket and
 answers `unknown op "setTicketParked"` to the write: no ticket is paused, forge behaves as before, and the human's gesture
 is **refused** with a message that says so, never ignored in silence.
+
+### The text of a sub-task (optional, T-146)
+
+`setSubtaskText` `{id, title, text}` replaces the title and the text of an existing sub-task and returns the Subtask. forge calls it when the human approves a version of the plan that **redoes** a sub-task. The operation is **optional**: an adapter that does not know it answers `unknown op "setSubtaskText"`, and forge refuses the approval of a version that redoes a sub-task (before approving it); versions that keep, remove or add sub-tasks do not need it.
 
 ### The open change of a ticket (optional, T-146)
 

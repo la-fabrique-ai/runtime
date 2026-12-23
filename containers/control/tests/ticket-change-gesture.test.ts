@@ -14,6 +14,8 @@ const human = (d: ChannelDeps, req: object) => as(d, "human", req);
 const pilot = (d: ChannelDeps, req: object) => as(d, "pilot", req);
 const channelOn = (tickets: Connector, host: FakeHost | null = null): ChannelDeps => ({ tickets, problems: () => [], log: () => {}, host } as ChannelDeps);
 const ITEMS = [{ repository: "web", title: "A step", text: "Do it.", covers: ["a point"] }];
+// Une version du plan d'un ticket parti dit le sort de chaque sous-tâche (T-146, sous-tâche 2) : ici, les deux sous-tâches de T-2 sont gardées.
+const KEPT = ["T-2.1", "T-2.2"].map((subtask) => ({ ...ITEMS[0]!, subtask, fate: "keep" }));
 
 // T-2 est parti : sa préparation est `launched`, sa spec et son plan sont approuvés (version 1).
 export async function launched(tickets: Connector, id = "T-2") {
@@ -125,7 +127,7 @@ test("the Pilot deposits the new version of the open change, which approves noth
   await tickets.setTicketOptions!({ id: "T-2", options: { "approve-spec": { by: "alice", at: "2026-12-23T10:00:00.000Z" } } });
   const v = await pilot(d, { op: "propose-spec", id: "T-2", text: "# Spec\n\nv2\n", note: "n" });
   assert.deepEqual([v.ok, v.revision, v.autoApproved], [true, 2, undefined]);
-  const p = await pilot(d, { op: "propose-split", id: "T-2", subtasks: ITEMS, note: "n" });
+  const p = await pilot(d, { op: "propose-split", id: "T-2", subtasks: KEPT, note: "n" });
   assert.deepEqual([p.ok, p.revision], [true, 2]);
   assert.equal((await tickets.getPreparation({ ticket: "T-2" }))!.phase, "launched");
   const revisions = await tickets.listRevisions({ ticket: "T-2" });
@@ -139,7 +141,7 @@ test("the Pilot deposits the new version of the open change, which approves noth
   await human(d, { op: "withdraw-change", id: "T-2" });
   await ask(d, { file: "split", revision: 2, gesture: "g-3" });
   assert.equal((await pilot(d, { op: "propose-spec", id: "T-2", text: "# Spec\n\nv3\n", note: "n" })).ok, false);
-  assert.equal((await pilot(d, { op: "propose-split", id: "T-2", subtasks: ITEMS, note: "n" })).ok, true);
+  assert.equal((await pilot(d, { op: "propose-split", id: "T-2", subtasks: KEPT, note: "n" })).ok, true);
 });
 
 test("a ticket base that does not keep the open change refuses the request, and writes nothing", async () => {

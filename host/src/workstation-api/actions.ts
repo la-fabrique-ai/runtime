@@ -11,13 +11,13 @@ type Reading = {
   ticket: { status: string };
   parked?: unknown;
   // Le changement ouvert (T-146), quand le ticket en a un.
-  changing?: { file: string } | null;
+  changing?: { file: string; at?: string } | null;
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
   preparation?: {
     phase: string; interviewEnded: boolean; questions: Question[];
-    spec: { revisions: { revision: number; approvedAt?: string | null }[] }; split: { revisions: { revision: number; approvedAt?: string | null }[] };
+    spec: { revisions: { revision: number; writtenAt?: string; approvedAt?: string | null }[] }; split: { revisions: { revision: number; writtenAt?: string; approvedAt?: string | null }[] };
   } | null;
 };
 
@@ -58,7 +58,15 @@ export function actionsOf(t: Reading): Action[] {
   }
   // 3b. Un ticket parti (T-146) : un changement se demande sur la dernière version de la spec ou du plan, à toute étape ; ouvert, il se retire.
   if (prep !== null && prep.phase === "launched" && ["dev", "qa", "human-review", "pr-review"].includes(t.ticket.status)) {
-    if (t.changing != null) out.push({ verb: "ticket.withdraw-change", params: {} });
+    if (t.changing != null) {
+      // Une version que le Pilote a déposée depuis l'ouverture du changement et que l'humain n'a pas approuvée s'approuve (le sort des sous-tâches s'applique avec le plan).
+      const since = Date.parse(t.changing.at ?? "");
+      for (const file of ["spec", "split"] as const) {
+        const v = prep[file].revisions.at(-1);
+        if (v !== undefined && (v.approvedAt ?? null) === null && v.writtenAt !== undefined && Date.parse(v.writtenAt) > since) out.push({ verb: "ticket.approve", params: { file, revision: v.revision } });
+      }
+      out.push({ verb: "ticket.withdraw-change", params: {} });
+    }
     else {
       const spec = last(prep.spec.revisions);
       const split = last(prep.split.revisions);

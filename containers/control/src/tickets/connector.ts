@@ -69,6 +69,9 @@ export interface Connector {
     text: string;
   }): Promise<Subtask>;
   setSubtaskStatus(a: { id: string; status: SubtaskStatus; reason?: "rebase" }): Promise<Subtask>;
+  // Facultative (T-146) : le titre et le texte d'une sous-tâche refaite par une version du plan approuvée. Un adaptateur qui ne la
+  // connaît pas refuse l'approbation d'une version qui refait une sous-tâche (jamais ignorée en silence) ; le reste du sort s'applique.
+  setSubtaskText?(a: { id: string; title: string; text: string }): Promise<Subtask>;
   setSubtaskLinks(a: { id: string; branch?: string; pr?: string }): Promise<Subtask>;
   // Sans `subtask`, une question du Pilote sur le ticket ; `context`, une ligne (#240, lot 4).
   openRequest(a: { ticket: string; subtask?: string | null; text: string; recommended?: string; context?: string | null;

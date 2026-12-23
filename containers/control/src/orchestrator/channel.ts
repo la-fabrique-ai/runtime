@@ -48,6 +48,8 @@ import { effectivePriorities } from "../../../../shared/src/ticket/effective-pri
 import type { ExecutorStatus } from "../../../../shared/src/container-api/missions.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
+import { applyPlan, checkDiscard, discardWarning } from "./plan-apply.ts";
+import { changesStack, fatesOf, FatesError, replayPlan } from "./plan-fates.ts";
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
@@ -166,7 +168,8 @@ const HUMAN_VERBS: VerbSet = {
   "comment-ticket": { need: ["id", "text", "gesture"], may: ["by"] },
   "spec-request": { need: ["id"], may: ["by"] },
   "request-change": { need: ["id", "file", "revision", "text", "gesture"], may: ["by"] },
-  approve: { need: ["id", "file", "revision"], may: ["by"] },
+  // `discard`, `confirm` (T-146) : après le départ, les sous-tâches à refaire qui repartent de leur base, et le oui qu'elles demandent.
+  approve: { need: ["id", "file", "revision"], may: ["by", "discard", "confirm"] },
   // Lancer (T-133) : le geste qui crée la pile et fait partir le ticket. Approuver le plan ne crée rien.
   launch: { need: ["id"], may: ["by"] },
   // Cocher ou décocher une option du ticket (T-133) : seul l'humain, jamais le Pilote ni un exécuteur.
@@ -2478,6 +2481,8 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   const file = revisionFile(req.file, "approve");
   const revision = revisionNumber(req.revision, "approve", 1);
   const by = label(req.by, "approve");
+  // Un ticket parti (T-146) : l'approbation d'une version déposée pour un changement ouvert.
+  if ((await tickets.getPreparation({ ticket: id }))?.phase === "launched") return approveAfterLaunch(d, id, file, revision, by, req);
   const last = lastRevision(await tickets.listRevisions({ ticket: id }), file);
   if (last !== null && last.revision === revision && last.approvedAt !== null) {
     const prep = await tickets.getPreparation({ ticket: id });
@@ -2494,6 +2499,76 @@ async function approve(d: ChannelDeps, id: string, req: Obj): Promise<ChannelRep
   // L'option de lancement lance dès que la spec et le plan en cours sont approuvés, par un geste ou par une option.
   const launched = file === "split" ? await autoLaunch(d, id) : {};
   return gestureReply(tickets, id, { already: false, ...extra, ...launched });
+}
+
+const SETTLED = "[forge change] settled";
+
+// `approve` sur un ticket parti (T-146) : la version que le Pilote a déposée pour le changement ouvert, la dernière, déposée après
+// l'ouverture. La spec : son fichier de mission, rien d'autre ne bouge (toutes les sous-tâches sont gardées). Le plan : le sort de
+// chaque sous-tâche, vérifié avant tout, puis appliqué (plan-apply.ts), le fichier de mission du plan écrit, et, si une sous-tâche
+// est refaite, retirée ou ajoutée, le ticket repasse `dev` : sa QA est entière. Le changement se ferme quand aucune version de
+// l'autre fichier n'attend, et les transitions reprennent aussitôt. `discard` : les sous-tâches à refaire qui repartent de leur
+// base ; elles demandent `confirm` (un oui), un refus dit ce qui serait mis de côté. Rejoué : il finit ce qui manque, sans rien refaire.
+async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile, revision: number, by: string | null, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  const revisions = await tickets.listRevisions({ ticket: id });
+  const last = lastRevision(revisions, file);
+  if (last === null || last.revision !== revision) {
+    throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
+  }
+  if (t.changing === undefined) {
+    if (last.approvedAt !== null) return gestureReply(tickets, id, { already: true });
+    throw new ChannelError(`${id} is launched and has no change open: a version is approved only for a change (ask one first)`, "phase");
+  }
+  if (Date.parse(last.at) < Date.parse(t.changing.at)) {
+    throw new ChannelError(`${id}: the ${file} revision ${revision} was there before the change was asked: wait for the Pilot's new version`, "refused");
+  }
+  if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("approve: confirm is true or absent");
+  const discard = req.discard === undefined ? [] : req.discard;
+  if (!Array.isArray(discard) || discard.length > STACK_MAX || !discard.every((x) => typeof x === "string" && isSubtaskId(x)) || new Set(discard).size !== discard.length) {
+    throw new ChannelError("approve: discard must be a list of different sub-task ids");
+  }
+  if (file === "spec" && discard.length > 0) throw new ChannelError("approve: discard goes with a plan, not a spec");
+  const replay = last.approvedAt !== null;
+  let applied: Record<string, unknown> = {};
+  if (file === "spec") {
+    if (!replay) await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
+    await tickets.writeMission({ ticket: id, file: "spec", text: last.text! });
+  } else {
+    const subtasks = await tickets.listSubtasks({ ticket: id });
+    const items = last.items!;
+    try {
+      const plan = replay ? replayPlan(items, subtasks) : fatesOf(items, subtasks, mergedOf((await tickets.listComments({ ticket: id })).comments));
+      if (!replay) {
+        if (plan.redone.length > 0 && tickets.setSubtaskText === undefined) {
+          throw new FatesError("the ticket base does not keep the text of a sub-task (its adapter does not know setSubtaskText): a version that redoes a sub-task cannot be approved");
+        }
+        if (discard.length > 0) {
+          checkDiscard(plan, discard, subtasks);
+          if (req.confirm !== true) throw new FatesError(discardWarning(id, discard, subtasks));
+        }
+        await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
+      }
+      applied = await applyPlan({ tickets, host: d.host, log: d.log }, id, plan, discard, items);
+      await tickets.writeMission({ ticket: id, file: "split", text: splitText(items) });
+      // Refaite, retirée ou ajoutée : le ticket repasse par le développement, puis par une QA entière. Une QA en cours est libérée par le tour (le ticket n'est plus en `qa`).
+      if (changesStack(plan) && ["qa", "human-review", "pr-review"].includes(t.status)) await tickets.setTicketStatus({ id, status: "dev" });
+    } catch (e) {
+      if (e instanceof FatesError) throw new ChannelError(`approve: ${e.message}`, "refused");
+      throw e;
+    }
+  }
+  // Le changement se ferme, sauf si une version de l'autre fichier, déposée depuis, attend l'humain.
+  const other = lastRevision(revisions, file === "spec" ? "split" : "spec");
+  const waits = other !== null && other.approvedAt === null && Date.parse(other.at) > Date.parse(t.changing.at);
+  if (!waits) {
+    if (tickets.setTicketChanging === undefined) throw new ChannelError("approve: the ticket base does not keep the open change", "refused");
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${SETTLED} by the ${file} revision ${revision}${by === null ? "" : ` (${by})`}: the transitions resume` });
+    await tickets.setTicketChanging({ id, changing: null });
+  }
+  d.log(`approve ${id}: ${file} ${revision} for the open change${waits ? " (the other file still waits)" : ", the transitions resume"}`);
+  return gestureReply(tickets, id, { already: replay, changing: waits ? t.changing : null, ...applied });
 }
 
 const stackIds = async (tickets: Connector, id: string) => ({ subtasks: (await tickets.listSubtasks({ ticket: id })).map((s) => s.id) });
@@ -2659,6 +2734,8 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
       // Le changement ouvert (T-146) : qui, quand, le fichier et la version ; le texte de la demande est dans `news.texts` (sa première ligne est celle de forge).
       changing: ticket.changing ?? null },
     preparation: now,
+    // La pile du ticket (T-146), quand un changement est ouvert : ce dont la version du plan dit le sort (`subtask` et `fate` de ses items).
+    ...(ticket.changing === undefined ? {} : { stack: (await tickets.listSubtasks({ ticket: id })).filter((x) => x.kind === "implementation").map((x) => ({ id: x.id, repository: x.repository, status: x.status, pr: x.pr, title: x.title, text: x.text })) }),
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),
     // Les points qu'une QA a proposés pour ce ticket et que l'humain a acceptés : le texte de la QA, pas celui de l'humain.
     qaPoints: comments.filter(isAddedNote).map(said),
@@ -2714,13 +2791,19 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
   }
   const items: SplitItem[] = raw.map((x, i) => {
     const at = `propose-split: sub-task ${i + 1}`;
-    if (!isObj(x) || Object.keys(x).length !== 4 || !isRepoName(x.repository) || !("title" in x) || !("text" in x) || !("covers" in x)) {
-      throw new ChannelError(`${at} must be {"repository", "title", "text", "covers"}`);
+    // Après le départ (T-146), un item peut dire le sort d'une sous-tâche du ticket : `subtask` et `fate` ensemble.
+    const fated = isObj(x) && ("subtask" in x || "fate" in x);
+    if (!isObj(x) || Object.keys(x).length !== (fated ? 6 : 4) || !isRepoName(x.repository) || !("title" in x) || !("text" in x) || !("covers" in x)) {
+      throw new ChannelError(`${at} must be {"repository", "title", "text", "covers"}, with "subtask" and "fate" for the fate of a sub-task of a launched ticket`);
+    }
+    if (fated && (!isSubtaskId(x.subtask) || (x.fate !== "keep" && x.fate !== "redo" && x.fate !== "remove"))) {
+      throw new ChannelError(`${at}: subtask must be a sub-task id and fate one of keep, redo, remove`);
     }
     if (!Array.isArray(x.covers) || x.covers.length > COVERS_MAX) throw new ChannelError(`${at}: covers must be a list of at most ${COVERS_MAX} lines`);
     return {
       repository: x.repository, title: title(x.title, `${at}: the title`), text: text(x.text, `${at}: the text`),
       covers: x.covers.map((c, k) => line(c, `${at}: covers line ${k + 1}`)),
+      ...(fated ? { subtask: x.subtask as string, fate: x.fate as "keep" | "redo" | "remove" } : {}),
     };
   });
   const note = line(rawNote, "propose-split: note");
@@ -2728,6 +2811,16 @@ async function proposeSplit(d: ChannelDeps, id: string, raw: unknown, rawNote: u
   const declared = new Set(ticket.repositories.map((r) => r.name));
   const unknown = items.find((x) => !declared.has(x.repository));
   if (unknown) throw new ChannelError(`propose-split: ${id} does not declare the repository ${unknown.repository}`);
+  // Le sort des sous-tâches n'a de sens que pour un changement ouvert, et il est vérifié dès le dépôt : le Pilote sait tout de suite.
+  if (items.some((x) => x.subtask !== undefined) && !changing) throw new ChannelError("propose-split: the fate of sub-tasks is given only for the open change of a launched ticket");
+  if (changing) {
+    try {
+      fatesOf(items, await tickets.listSubtasks({ ticket: id }), mergedOf((await tickets.listComments({ ticket: id })).comments));
+    } catch (e) {
+      if (e instanceof FatesError) throw new ChannelError(`propose-split: ${e.message}`);
+      throw e;
+    }
+  }
   if (Buffer.byteLength(splitText(items), "utf8") > CHANNEL_FILE_MAX) {
     throw new ChannelError(`propose-split: the split would be longer than its mission file allows (${CHANNEL_FILE_MAX} bytes)`);
   }

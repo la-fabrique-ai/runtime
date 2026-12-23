@@ -168,7 +168,23 @@ Once a ticket has started (stages `development`, `qa`, `review`, `pull-request`)
 - **The Pilot is woken** (the fixed line, the ticket only) and deposits the new version with the verbs of the preparation, `propose-spec` and `propose-split`, which now accept a ticket that has started when a change is open on that file (a change of the spec lets it deposit both). The new version is added to the ticket and **nothing is approved or applied**: no mission file is written, the preparation stays `launched`, no option approves it. No agent in a mission is told that there is something new: a mission carries approved documents only.
 - **You can withdraw your request** (`ticket.withdraw-change`, the loop of `forge`, `forge call ticket.withdraw-change`): the transitions resume at once and nothing else changes: no mission was stopped, and a version the Pilot already deposited stays in the ticket, not approved.
 
-What a new version does to the sub-tasks, and approving it, come with the following sub-tasks of the same ticket.
+### The fate of the sub-tasks, applied when you approve the plan
+
+With the new version of the plan, the Pilot proposes **what becomes of each sub-task**; only your approval applies it, in one gesture, on one version. In the version, each item is a sub-task of the plan, and an item that carries `subtask` (a sub-task of the ticket) and `fate` says what happens to it: `keep`, `redo` (with the new text of the item) or `remove`; an item with neither is a **new** sub-task. Every live sub-task is named exactly once, the existing ones first in the order of the stack, the new ones after them (on top of the stack). The Pilot sees the stack in `forge-team inbox` while the change is open, and a list that does not say the fate of every sub-task is refused when it is deposited. The shape is optional for the connector ([the connector](connector.md#the-text-of-a-sub-task-optional-t-146)).
+
+You approve a version deposited **after** the change was opened (`ticket.approve`, the loop of `forge`; the host offers it when there is one, capability `ticket.plan-fates`). A version that is no longer the last is refused (`stale`), and so is one that was there before the change. A list nobody approved changes nothing. A new version of the spec without a new version of the plan keeps every sub-task: its approval writes `spec.md` and nothing else moves. When the change asked on one file has a version of the other file deposited since and not yet approved, the change stays open until that one is approved too (or withdrawn).
+
+On approval:
+
+- **kept**: nothing moves. If its mission runs it goes on without knowing; if not started it goes out in its turn.
+- **new**: it takes its place on top of the stack. A sub-task more on top stops nobody.
+- **redone**: its text is replaced; if its mission runs, it is stopped by the stop operation (sixty seconds to commit, then the commits are in the team mirror), and a new mission starts on the same sub-task with the new text, **from its commits** (a finished sub-task becomes ready again). The sub-tasks stacked on it are replaced on its new tip when it is done, by the usual replacement.
+- **removed**: its mission is stopped if it runs, the sub-task is cancelled, **its commits stay** on `agent/<sub-task>` in the team mirror.
+- The plan's mission file (`split.md`) is written without the removed ones, the change closes, and **the transitions resume at once**, with no gesture more. If a sub-task was redone, removed or added, a ticket in `qa`, `review` or `pull-request` goes back to development and passes a **whole QA**; a QA under way is freed (no commit is lost).
+
+**Throw the work away and start again.** For a redone sub-task you can ask that it starts from its base (`discard` with the sub-task, `forge call ticket.approve`). It asks for a yes (`confirm`): without it the answer says what would be set aside (its branch `agent/<sub-task>`, its pull request if any) and nothing happens. With it, the old sub-task is cancelled and **its branch is kept under its name, no commit is deleted**; the redone sub-task is a **new sub-task** (another id and branch) that starts from the base of the stack. It is refused when sub-tasks the plan keeps are stacked on the old one, or when it has a pull request.
+
+A finished sub-task whose branch was shipped is redone on its branch, which then gets more commits: ship the stack again (`forge ship` writes the new commits to the open pull requests, as after a fix).
 
 ### Comment at any stage
 

@@ -154,7 +154,12 @@ export type Preparation = {
   interviewEndedAt: string | null; pilotReadAt: string | null; pilotWroteAt: string | null;
 };
 // Une sous-tâche d'un découpage : `covers`, les points de la spec qu'elle couvre.
-export type SplitItem = { repository: string; title: string; text: string; covers: string[] };
+// T-146 : après le départ, une version du plan dit le sort de chaque sous-tâche : `subtask` (l'id de la sous-tâche du ticket) et `fate`
+// vont ensemble ; absents tous deux, l'item est une sous-tâche neuve. `keep` : rien ne bouge ; `redo` : refaite, avec le texte de l'item ;
+// `remove` : retirée (annulée, ses commits restent). Facultatifs : une version d'avant le départ n'en porte pas.
+export const SPLIT_FATES = ["keep", "redo", "remove"] as const;
+export type SplitFate = (typeof SPLIT_FATES)[number];
+export type SplitItem = { repository: string; title: string; text: string; covers: string[]; subtask?: string; fate?: SplitFate };
 // Une version de la spec (`text`) ou du découpage (`items`).
 export type Revision = {
   ticket: string; file: RevisionFile; revision: number; text: string | null; items: SplitItem[] | null;
@@ -373,11 +378,14 @@ export function parsePreparation(raw: unknown): Preparation {
 export const isCoverLine = isTitle;
 
 export function parseSplitItem(raw: unknown): SplitItem {
+  const o = raw as { subtask?: unknown; fate?: unknown };
+  if ((o?.subtask === undefined) !== (o?.fate === undefined)) throw new ConnectorError("split item: subtask and fate go together");
   return {
     repository: field(raw, "split item", "repository", isRepoName),
     title: field(raw, "split item", "title", isTitle),
     text: field(raw, "split item", "text", isString),
     covers: field(raw, "split item", "covers", (v): v is string[] => Array.isArray(v) && v.every(isCoverLine)),
+    ...(o.subtask !== undefined && { subtask: field(raw, "split item", "subtask", isSubtaskId), fate: field(raw, "split item", "fate", oneOf(SPLIT_FATES)) }),
   };
 }
 

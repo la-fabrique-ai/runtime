@@ -74,7 +74,8 @@ export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec"
 // `approval` (T-133, absent from an older host): by a gesture (who, when) or by an option (the reserved name, who ticked it).
 export type ApprovalLine = { kind: "gesture"; by: string | null; at: string } | { kind: "automatic"; by: string; at: string; optionBy: string | null };
 export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null; approval?: ApprovalLine | null };
-export type SplitItemLine = { repository: string; title: string; text: string; covers: string[] };
+// `subtask` et `fate` (T-146, capacité `ticket.plan-fates`) : le sort d'une sous-tâche dans une version du plan d'un ticket parti ; absents, l'item est neuf.
+export type SplitItemLine = { repository: string; title: string; text: string; covers: string[]; subtask?: string; fate?: "keep" | "redo" | "remove" };
 export type PreparationLine = {
   phase: string; since: string; openedBy: string | null; interviewEnded: boolean; pilot: PilotLine;
   questions: { id: string; text: string; context: string | null; type?: QuestionType | null; recommended: string | null; answer: string | null; revision: number;
@@ -247,7 +248,7 @@ const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
 const typeOk = (t: unknown): boolean => t === undefined || t === null || isQuestionType(t);
 const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
   (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval);
-const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str);
+const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str) && (x.fate === undefined || x.fate === "keep" || x.fate === "redo" || x.fate === "remove") && (x.subtask === undefined || str(x.subtask));
 const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
   isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&
   list(p.questions, (q): q is PreparationLine["questions"][number] => isObj(q) && str(q.id) && str(q.text) && strOrNull(q.context) &&

@@ -78,7 +78,9 @@ export function answersText(questions: Request[]): string {
 
 // Le fichier de mission `split`, écrit par l'approbation : chaque sous-tâche
 // dans l'ordre de la pile, ce qu'elle couvre de la spec (décision 88), son texte.
-export function splitText(items: SplitItem[]): string {
+export function splitText(all: SplitItem[]): string {
+  // Une sous-tâche retirée par une version du plan (T-146) ne fait plus partie de ce que les missions lisent.
+  const items = all.filter((it) => it.fate !== "remove");
   const blocks = items.map((it, i) => [
     `## ${i + 1}. ${it.title}`, "", `Repository: ${it.repository}`, "",
     ...(it.covers.length === 0 ? [] : ["Covers:", ...it.covers.map((c) => `- ${c}`), ""]),

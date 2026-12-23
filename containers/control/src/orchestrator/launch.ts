@@ -1,6 +1,7 @@
 import type {
   Connector,
 } from "../tickets/connector.ts";
+import { wasRedone } from "./plan-apply.ts";
 import { isResearchQuestion } from "../../../../shared/src/ticket/research-questions.ts";
 import { ciSettingOf } from "./ci-mission.ts";
 import {
@@ -244,7 +245,10 @@ export async function launch(
       // Le compte rendu d'étape d'une mission que forge a arrêtée (T-132) : la branche porte déjà son travail.
       const stop = interimStopOf(comments, s.id);
       if (stop !== null) resumed = resumed || true;
-      instruction = devInstruction(c, resumed, { answered, files, briefs, interim: stop?.text ?? null, lost: stop?.lost ?? null, ci: await ciSettingOf(host, s.repository) });
+      // Une sous-tâche refaite par une version du plan approuvée (T-146) : sa branche porte le travail d'avant.
+      const redo = wasRedone(comments, s.id);
+      if (redo) resumed = resumed || true;
+      instruction = devInstruction(c, resumed, { answered, files, briefs, interim: stop?.text ?? null, lost: stop?.lost ?? null, redo, ci: await ciSettingOf(host, s.repository) });
     }
     mission = {
       kind: c.kind,
