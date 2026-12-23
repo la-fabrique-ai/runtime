@@ -42,5 +42,40 @@ Work is sorted by rank first, whatever its priority:
   the lists of candidates (replacements, QA, re-checks, sub-tasks) no longer sort
   on their own.
 
-The options that follow in this ticket family (chaining, "pass now") are described
-on this page when they land.
+## Chaining: an option of the ticket
+
+A ticket that waits for **one** ticket of the **same repository** can start from the top
+of that ticket's stack instead of waiting for its merge (see
+[A ticket's life](tickets.md#starting-from-the-branch-of-the-ticket-it-waits-for)).
+When it may start from it is the choice of the human:
+
+- **By default** the ticket starts once the review of the other ticket is validated: the
+  other ticket is **delivered** (`pr-review` or `done`, after `forge ship`). While it is in
+  `human-review`, the ticket stays held back (`waits for T-3 human-review`). In contributor
+  mode, where the pull request is opened before the review, `pr-review` is still the
+  closest thing the ticket says: the repository setting is not a flag of the ticket, so
+  forge cannot tell a review validated from a pull request merely opened.
+- **With the option "chain"** the ticket starts as soon as the QA of the other ticket
+  has passed (`human-review`, `pr-review` or `done`), as forge did before the option.
+  The price: a review that changes the ticket below makes forge replace the tickets
+  stacked on it (a replacement, then a new QA).
+- A ticket **already begun** on the branch of another stays there, option or not.
+
+`forge ticket <id> chain on|off` sets or removes the option, **on that ticket only**.
+It is a gesture in two steps, as `forge ticket <id> merged` is: it first says what it
+would change (the ticket starts now, will start at the QA of the other, or goes back to
+waiting for its delivery) and its price, and asks; a no changes nothing. The option is
+kept on the ticket with its author and time (`chain` in [reading](reading.md)), and
+`forge ticket <id>` says when it is set. Only the human's channel carries the gesture: the
+Pilot and the executors have no verb that sets it.
+
+### What it changes at night
+
+Without the option, a ticket put on another does not advance until you have delivered the
+first. That ends the night effect where a chain of tickets ran to its end on QA alone. To
+keep it, **set the option on each ticket of a night's chain** before you leave
+(`forge ticket T-12 chain on`). Setting it when a brief is sent, on all its tickets, is not
+built yet: it follows in a small ticket, on the mechanism of the options set at the sending
+of a brief.
+
+The "pass now" gesture is described on this page when it lands.

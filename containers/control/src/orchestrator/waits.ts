@@ -119,13 +119,24 @@ export async function mirrorStale(
 // Rend la branche de départ, ou null : la branche par défaut du dépôt, avec la retenue de T-12.
 //  - plusieurs tickets attendus, un autre dépôt, ou aucune pile à lui (sans sous-tâche, ou toute
 //    fusionnée) : null ; un ticket ne part que d'une branche, sans commit de fusion ;
-//  - pas encore commencé : seulement quand le ticket attendu a passé sa QA (`human-review`,
-//    `pr-review`, `done`), jamais avant (ses branches sont encore réécrites par les correctifs) ;
-//    annulé, il ne retient plus rien : l'humain tranche (voir `cancelledWait`) ;
+//  - pas encore commencé : seulement quand la revue du ticket attendu est validée, c'est-à-dire
+//    livré (`pr-review`, `done`) ; avec l'option « enchaîner » (T-134, `ticket.chain`), dès sa QA
+//    passée (`human-review`, `pr-review`, `done`), jamais avant (ses branches sont encore réécrites
+//    par les correctifs) ; annulé, il ne retient plus rien : l'humain tranche (voir `cancelledWait`) ;
 //  - déjà commencé : il reste posé sur cette branche, quel que soit le statut du ticket attendu
 //    (renvoyé par l'humain, correctifs) ; la cascade le replace au besoin, comme une sous-tâche.
 // (Ce que `ticket.read` annonce est autre chose : voir `candidateBranch`, la candidate sans ces limites.)
 export const PASSED_QA: readonly string[] = ["human-review", "pr-review", "done"];
+// « La revue est validée » (T-134) : la revue de l'humain est faite quand le ticket est livré. Le mode contributeur
+// n'est pas un drapeau du ticket mais un réglage par dépôt, et aucune ligne du ticket ne dit « pull request ouverte
+// avant la revue » : `pr-review` (livré par `forge ship`) est le plus proche, et `human-review` n'en est jamais.
+export const DELIVERED: readonly string[] = ["pr-review", "done"];
+
+// Le statut qu'un ticket attendu doit avoir pour qu'un ticket pas commencé parte de sa pile : livré par défaut,
+// sa QA passée avec l'option « enchaîner ».
+export function startsAt(ticket: Ticket): readonly string[] {
+  return ticket.chain === undefined ? DELIVERED : PASSED_QA;
+}
 
 export function startsFrom(
   ticket: Ticket, waited: { ticket: Ticket; subtasks: Subtask[]; merged: Set<string> } | null, begun: boolean,
@@ -137,7 +148,7 @@ export function startsFrom(
   if (waited.ticket.repositories[0]!.name !== repository) return null;
   const top = stackOf(waited.subtasks, repository, waited.merged).at(-1);
   if (top === undefined) return null;
-  if (!begun && !PASSED_QA.includes(waited.ticket.status)) return null;
+  if (!begun && !startsAt(ticket).includes(waited.ticket.status)) return null;
   return `agent/${top.id}`;
 }
 
