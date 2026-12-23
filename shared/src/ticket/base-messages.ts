@@ -1,6 +1,6 @@
 // Les phrases d'une base absente (première installation, §6.1), partagées par
 // l'hôte (converge, sync, assign) et l'orchestrateur (create-tickets,
-// create-stack) : chacune nomme le dépôt et la commande à lancer. Un écran comme
+// le lancement) : chacune nomme le dépôt et la commande à lancer. Un écran comme
 // le Pilote les redisent à l'humain, sur sa machine : la commande est la sienne,
 // `forge sync` (qui lance forge team sync sur l'hôte, l'agent transmis).
 
