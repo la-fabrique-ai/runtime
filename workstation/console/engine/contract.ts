@@ -39,6 +39,15 @@ export interface IssueSummary extends OnHost {
   title: string;
   status: string;
   missionStage?: Stage;
+  /**
+   * The stage and the state the host gives (T-131, `ticketStage` and `ticketState`; `stage`: request, need, spec, plan, ready, development, qa, review, pull-request, done, cancelled;
+   * `state`: paused, you, replacement, waiting, running), with the reason (a code, at most one id) and since when. A word of a newer host is given as it
+   * is. Absent from an older host, or when its form is not the host's: `missionStage` and `waits` are then the console's own calculation.
+   */
+  ticketStage?: string;
+  ticketState?: string;
+  stateReason?: { code: string; id?: string };
+  stateSince?: string;
   problems?: TicketProblem[];
   /**
    * What the ticket waits for from the human, as forge says it (docs/reading.md, "What waits for the human"):

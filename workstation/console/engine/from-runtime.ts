@@ -6,7 +6,7 @@ import { machineName } from "../../src/services/herdr/machines.ts";
 import { replacementOf } from "../../../shared/src/ticket/replacement.ts";
 import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
-import type { NotebookReply } from "../../src/services/host/reading.ts";
+import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { isCommentId } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
@@ -20,6 +20,23 @@ const STATUS: Record<string, string> = {
   "human-review": "À relire", "pr-review": "PR à fusionner", done: "Terminé", cancelled: "Annulé",
 };
 const STAGE: Record<string, Stage> = { spec: "prepare", dev: "develop", qa: "test", "human-review": "validate", "pr-review": "validate", done: "validate" };
+
+// The stage of the host's own word (T-131) in the screen's four; a word it does not know (a newer host) gives none, and the local calculation stands.
+const HOST_STAGE: Record<string, Stage> = {
+  need: "prepare", spec: "prepare", plan: "prepare", ready: "prepare", development: "develop", qa: "test", review: "validate", "pull-request": "validate", done: "validate",
+};
+// The reasons of the state "you" that are an `awaits` word: the screen's `waits` is that word. The others (a review refused, a problem) are not one.
+const NOT_AWAITS = new Set(["refused-review", "problem"]);
+
+/** What the host says of the stage and the state, kept only when its form is the one forge checks (the console does not go through `reading.ts`): else, as if it said nothing. */
+export function hostStageOf(line: { stage?: unknown; state?: unknown; stateReason?: unknown; stateSince?: unknown }): Pick<IssueSummary, "ticketStage" | "ticketState" | "stateReason" | "stateSince"> {
+  if (!stageFieldsOk(line)) return {};
+  const { stage, state, stateReason, stateSince } = line as { stage?: string; state?: string | null; stateReason?: { code: string; id?: string } | null; stateSince?: string | null };
+  return {
+    ...(typeof stage === "string" ? { ticketStage: stage } : {}), ...(typeof state === "string" ? { ticketState: state } : {}),
+    ...(typeof state === "string" && stateReason ? { stateReason } : {}), ...(typeof stateSince === "string" ? { stateSince } : {}),
+  };
+}
 
 /** `opened`: the operator handed the ticket to Pilot, and the runtime has not moved it out of `todo` yet. */
 export function stageOf(status: string, opened = false): Stage | undefined {
@@ -61,10 +78,13 @@ export function waitsOf(line: Pick<TicketLine, "status"> & Partial<Pick<TicketLi
   return line.status === "human-review" ? "review" : line.status === "pr-review" ? "merge" : undefined;
 }
 
-export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
-  const waits = waitsOf(line);
+export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "problems"> & Partial<Pick<TicketLine, "stage" | "state" | "stateReason" | "stateSince" | "priority" | "held" | "waiting" | "awaits" | "waitingSince" | "sprint" | "rank" | "working" | "subtasks" | "pilot" | "dependsOn" | "retained" | "pendingFixes" | "pendingWait" | "refusedFixes" | "startsFrom" | "paused">>, opened = false): IssueSummary {
+  const host = hostStageOf(line);
+  // The state "you" of the host, with its reason, says what the human waits for; an older host, or a state it does not give, leaves forge's own rule.
+  const said = host.ticketState === "you" && host.stateReason && !NOT_AWAITS.has(host.stateReason.code) ? host.stateReason.code : undefined;
+  const waits = said ?? waitsOf(line);
   // The title is cleaned here, where it enters the screen data: the screen is installed as one file and imports nothing of the repo.
-  return { key: line.id, title: stripHidden(line.title), status: statusOf(line), phase: line.status, missionStage: stageOf(line.status, opened), problems: screenProblems(line.problems),
+  return { key: line.id, title: stripHidden(line.title), status: statusOf(line), phase: line.status, missionStage: (host.ticketStage === undefined ? undefined : HOST_STAGE[host.ticketStage]) ?? stageOf(line.status, opened), ...host, problems: screenProblems(line.problems),
     // Who works on it and its sub-tasks, as forge says: absent from an older host.
     ...(Array.isArray(line.working) ? { working: line.working.map(({ subtask, executor, kind }) => ({ subtask, executor, kind })) } : {}),
     ...(line.subtasks ? { subtasks: { ready: line.subtasks.ready, inDev: line.subtasks.inDev, done: line.subtasks.done, cancelled: line.subtasks.cancelled } } : {}),
@@ -73,7 +93,7 @@ export function issueOf(line: Pick<TicketLine, "id" | "title" | "status" | "prob
     ...(line.dependsOn?.length ? { dependsOn: line.dependsOn.map((x) => ({ key: x.id, status: STATUS[x.status] ?? x.status, satisfied: x.satisfied })), retained: line.retained === true, ...(line.startsFrom ? { startsFrom: line.startsFrom.ticket } : {}) } : {}),
     ...(typeof line.priority === "number" ? { priority: line.priority } : {}),
     // forge's time is the one of its own `awaits`: kept only when that is the reason given here (a held ticket's is its verdict's).
-    ...(waits ? { waits, ...(line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
+    ...(waits ? { waits, ...(waits === said && host.stateSince ? { waitingSince: host.stateSince } : line.waitingSince && (waits === line.awaits || waits === "held") ? { waitingSince: line.waitingSince } : {}) } : {}) };
 }
 
 /**

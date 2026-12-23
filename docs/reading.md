@@ -243,6 +243,10 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `repositories` | strings | its repositories, by their name in the project |
 | `awaits` | `"answer"`, `"review"`, `"merge"`, `"question"`, `"spec-request"`, `"spec-approval"`, `"split-approval"` or `null` | what it waits for from the human, by the rule of [What "waits for the human" means](#what-waits-for-the-human-means): `review` when held or in `human-review`, the four of a ticket prepared on a screen, `answer` for a developer's request without an answer, `merge` in `pr-review`; `null` when it waits for nothing from the human. The list may grow: show a value you do not know as it is, never refuse the ticket for it |
 | `waitingSince` | string or `null` | since when it waits for the human (ISO 8601), by `awaits` ([since when](#since-when)); `null` when it waits for nothing, or when forge wrote no such time |
+| `stage` | string | where the ticket stands, one word of the host: `request`, `need`, `spec`, `plan`, `ready`, `development`, `qa`, `review`, `pull-request`, `done`, `cancelled` ([the stages](stage-and-state.md#the-stages)). `ready` is in the vocabulary and not given yet. Absent from an older host, and for a status this host's forge does not know. The list may grow: show a word you do not know as it is |
+| `state` | string or `null` | who must act, one word: `paused`, `you`, `replacement`, `waiting`, `running` ([the states](stage-and-state.md#the-states)); `paused` is not given yet. `null` for a ticket that is done, cancelled, or still only a request; absent from an older host. Show a word you do not know as it is |
+| `stateReason` | `{code, id?}` or `null` | why it is in that state: a `code` of a closed list ([the reasons](stage-and-state.md#the-reasons)) and at most one `id`, of a ticket (`ticket`) or of an executor (`executor-paused`), never a text an agent wrote; `null` when `state` is `running` or `null`; absent from an older host. A station checks the form (a lowercase word, an `id` of a ticket or an executor) before showing it and refuses the answer otherwise; a code it does not know is shown as it is |
+| `stateSince` | string or `null` | since when, as `waitingSince` says it, when `state` is `you`; `null` otherwise and when nothing says it; absent from an older host |
 | `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket prepared in the terminal, and once launched |
 | `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket prepared in the terminal |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
@@ -261,7 +265,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 
 The tickets are sorted by priority (1, 2, 3, 4, then 0), then by number.
 `base`, `baseBranch`, `repository`, `repositories`, `heldReason`, `awaits`, `working`,
-`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom` and `paused` are absent from an older host's answer.
+`waitingSince`, `updatedAt`, `problems`, `preparing`, `pilot`, `dependsOn`, `retained`, `startsFrom`, `paused`, `stage`, `state`, `stateReason` and `stateSince` are absent from an older host's answer. A station that finds no `stage` keeps its own reading of `awaits`, `held`, `waiting` and the status: nothing here replaces them.
 `proofsLeft` (the proofs left to the human) and, in the answer of `forge-team ticket`, `dispensed` (the checks the human waived) left the answers with T-115: read neither. An older host still sends them, and a station ignores them.
 `waiting` counts a developer's requests only: the Pilot's questions are not requests (decision 95). The answer's own `problems` holds every line of the
 orchestrator, those of a ticket included, and the tickets the base could not
@@ -391,6 +395,8 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   In `forge tickets --json` and here, `retained` is false for a ticket placed on the awaited ticket's stack (it is no longer held back); the console then says it starts from that ticket's branch.
 - `ticket.updatedAt`, `ticket.createdBy`, `awaits` and `waitingSince`: as in `forge tickets
   --json`; absent from an older host's answer.
+- `stage`, `state`, `stateReason` and `stateSince` (T-131): as in `forge tickets --json`, the same calculation for the same ticket
+  ([stages and states](stage-and-state.md)); absent from an older host's answer.
 - `base`, `baseBranch` and `repository`: as in `forge tickets --json`, the
   bottom of its stack against its base, read the same way; absent from an
   older host's answer.
