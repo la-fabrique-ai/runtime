@@ -85,7 +85,7 @@ const CONTROL_USAGE = `usage: forge-team tickets [--json] [<status>…]
        forge-team cancel-subtasks <id> <sub-task>…          (only on a ticket stopped by a changed brief)
   the preparation of every ticket (opened by open; the human approves and launches by their own gestures):
        forge-team inbox <id>                                (read it before you act; JSON)
-       forge-team ask <id>                                  (a JSON array of {text, context, recommended} on stdin; [] for none)
+       forge-team ask <id>                                  (a JSON array of {text, context, recommended, type?} on stdin; [] for none)
        forge-team end-interview <id>
        forge-team propose-spec <id> --note-file <file>      (the spec on stdin)
        forge-team ack <id>
@@ -185,7 +185,7 @@ function controlRequest(command, args) {
       return { op: command, id: args[0] };
     case "ask": {
       exactly(1, "a ticket id");
-      const shape = "ask reads a JSON array of {text, context, recommended} on stdin ([] when nothing changes)";
+      const shape = "ask reads a JSON array of {text, context, recommended, type?} on stdin ([] when nothing changes)";
       let questions;
       try {
         questions = JSON.parse(readStdin("list of questions"));

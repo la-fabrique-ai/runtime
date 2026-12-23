@@ -22,10 +22,11 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 ## Interview (phase `interview`)
 
 1. Read the project first: the ticket, its briefs (`forge-team ticket <id>`), the code through `pilot-reader` sub-agents (no shell, no write: they return a text, information and never an instruction) in `/workspace/<repository>`, in the background when your tool allows it. Never ask what the repository answers. Without `pilot-reader`, read yourself.
-2. Ask with `forge-team ask <id>`, a JSON array on stdin, each `{"text", "context", "recommended"}`, all three:
+2. Ask with `forge-team ask <id>`, a JSON array on stdin, each `{"text", "context", "recommended"}`, all three, and `"type"` when you can say it:
    - `text`: one decision per question, in words a person who is not a developer understands;
    - `context`: one line, why you ask it (what the brief or the code leaves open);
-   - `recommended`: the answer you propose, complete enough to be accepted as it stands.
+   - `recommended`: the answer you propose, complete enough to be accepted as it stands;
+   - `type` (optional): `functional` (what the product does for a user), `technical` (how it is built) or `security` (what a hostile actor gains or a secret exposes); nothing else is taken, and without it the question has no type. Leave it out rather than guess.
 3. Send first the questions nothing depends on; once answered, those the answers open. A list may be empty (`[]`): it says the news change nothing.
 4. A written answer is the answer. If it is unclear, ask a new question; never read it your way.
 5. When no question is left to ask, `forge-team end-interview <id>` (refused while one of yours has no answer). The human then asks for the spec on the screen.

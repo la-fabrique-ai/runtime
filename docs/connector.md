@@ -178,6 +178,7 @@ the Pilot's, about the whole ticket while it prepares it on a screen
 | `subtask` | the sub-task id it is about, or `null` for a question of the Pilot about the whole ticket |
 | `text` | string: the question |
 | `recommended` | string or `null`: the answer the developer or the Pilot recommends |
+| `type` | optional: `functional`, `technical` or `security`, or `null`; absent, the question has no type |
 | `answer` | string or `null`: the human's answer, `null` while it waits |
 | `at` | string, an ISO 8601 date: when the request was opened |
 | `context` | one line saying why it is asked, or `null` (a developer's request) |
@@ -285,7 +286,7 @@ and why.
 | `createSubtask` | `{ticket, repository, position, rank, kind, fixes?, title, text}` | the new Subtask: status `ready`, `reason`, `branch` and `pr` null. `fixes` is given for a `fix`, and only for a `fix`; it names a sub-task of the same ticket. `title` is one line, not empty |
 | `setSubtaskStatus` | `{id, status, reason?: "rebase"}` | the Subtask; `reason` is set when given, cleared (`null`) when not |
 | `setSubtaskLinks` | `{id, branch?, pr?}` | the Subtask; only the fields given change |
-| `openRequest` | `{ticket, subtask?, text, recommended?, context?}` | the new Request, `answer` null, `revision` 0; without `subtask`, a question about the whole ticket |
+| `openRequest` | `{ticket, subtask?, text, recommended?, context?, type?}` | the new Request, `answer` null, `revision` 0; without `subtask`, a question about the whole ticket |
 | `answerRequest` | `{ticket, id, text, by?}` | the Request with its answer, `answeredAt` now, `revision` one more. A developer's request (with a `subtask`) already answered is refused, and keeps its first answer; a request without a `subtask` takes the new answer in place of the old one |
 | `addComment` | `{ticket, author, kind, subtask?, text, gesture?, by?}` | the new Comment, dated now; `subtask` (a sub-task of the ticket) when the comment is about one, `null` when it is not given; `gesture` and `by` `null` when not given |
 | `openRun` | `{ticket, subtask, executor, kind}` | the new Run, `startedAt` now, `endedAt` and `outcome` null |
