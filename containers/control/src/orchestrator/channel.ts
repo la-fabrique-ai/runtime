@@ -37,7 +37,7 @@ import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
-import { chainOfBriefs, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
+import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
@@ -420,6 +420,7 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
   const all = (await d.tickets.listTickets({})).tickets;
   const ids: string[] = [];
   let created = 0;
+  const fresh: { id: string; links: BriefLink[] }[] = [];
   for (const [i, it] of items.entries()) {
     const sameTitle = all.filter((t) => t.title === it.title && !ids.includes(t.id));
     const linked = sameTitle.find((t) => samePaths(readLinks(dir, t.id), it.links));
@@ -436,35 +437,60 @@ async function createTickets(d: ChannelDeps, items: NewTicket[]): Promise<Channe
     });
     await writeLinksBy(host, t.id, it.links);
     if (it.on.length > 0) await writeDependsOn(d, t.id, it.on, "create-tickets");
-    await applyBriefOptions(d, t.id, it.links);
+    fresh.push({ id: t.id, links: it.links });
     all.push(t);
     ids.push(t.id);
     created += 1;
   }
+  // Les options des briefs passent aux tickets de cet appel, ensemble, puis sont retirées (T-139).
+  await applyBriefOptions(d, fresh);
   d.log(`create-tickets: ${created} created, ${ids.length - created} already there`);
   return { ok: true, tickets: ids };
 }
 
-// Les options que l'envoi des briefs a posées (T-133, `forge briefs push`) passent au ticket créé depuis eux, avec leur
-// auteur et leur heure : c'est l'humain qui les a cochées à l'envoi, le Pilote ne fait que créer. Un adaptateur qui ne
-// garde pas les options les perd, et le journal le dit : le ticket se prépare alors par les gestes.
-async function applyBriefOptions(d: ChannelDeps, id: string, links: BriefLink[]): Promise<void> {
-  const said = (m: string) => d.log(`create-tickets ${id}: ${m}`);
-  const paths = links.map((l) => l.path);
-  // « Enchaîner » (T-136) : même source, même règle (chaque brief cité l'a) ; un adaptateur qui ne la garde pas la perd, dit.
-  const chain = chainOfBriefs(store(d), paths, said);
-  if (chain !== undefined) {
-    if (d.tickets.setTicketChain === undefined) said("the ticket base does not keep the chain option: the chain option of its briefs is not applied");
-    else {
-      await d.tickets.setTicketChain({ id, chain });
-      said("chain option of its briefs applied");
+// Les options que l'envoi des briefs a posées (T-133, `forge briefs push`) passent aux tickets créés depuis eux par cet appel,
+// avec leur auteur et leur heure : c'est l'humain qui les a cochées à l'envoi, le Pilote ne fait que créer. Elles valent une
+// fois (T-139) : tous les tickets de l'appel les reçoivent, puis l'hôte (seul à écrire le dossier des briefs) retire les
+// entrées ; un ticket créé plus tard depuis le même brief n'en reçoit rien. Retirées d'abord : si l'hôte ne le fait pas,
+// aucune option n'est passée (le ticket se prépare par les gestes, le journal le dit). Un adaptateur qui ne garde pas les
+// options les perd, et le journal le dit.
+async function applyBriefOptions(d: ChannelDeps, tickets: { id: string; links: BriefLink[] }[]): Promise<void> {
+  if (tickets.length === 0) return;
+  try {
+    // Tout se lit avant de retirer.
+    const found = tickets.map(({ id, links }) => {
+      const said = (m: string) => d.log(`create-tickets ${id}: ${m}`);
+      const paths = links.map((l) => l.path);
+      return { id, said, chain: chainOfBriefs(store(d), paths, said), options: optionsOfBriefs(store(d), paths, said), entries: optionEntriesOf(store(d), paths) };
+    });
+    const entries = found.flatMap((f) => f.entries).filter((e, i, all) => all.findIndex((x) => x.set === e.set && x.name === e.name) === i);
+    if (entries.length > 0) {
+      try {
+        const spent = await hostOf(d).spendOptions(entries);
+        // Moins que demandé : un appel en même temps a déjà passé ces options, qui ne valent qu'une fois.
+        if (spent < entries.length) throw new Error("spent by another call");
+      } catch (e) {
+        d.log(`create-tickets: the options of ${entries.map((x) => `${x.set}/${x.name}`).join(", ")} could not be retired (${(e as Error).message}): none is applied`);
+        return;
+      }
     }
+    for (const { id, said, chain, options } of found) {
+      // « Enchaîner » (T-136) : même source, même règle (chaque brief cité l'a) ; un adaptateur qui ne la garde pas la perd, dit.
+      if (chain !== undefined) {
+        if (d.tickets.setTicketChain === undefined) said("the ticket base does not keep the chain option: the chain option of its briefs is not applied");
+        else {
+          await d.tickets.setTicketChain({ id, chain });
+          said("chain option of its briefs applied");
+        }
+      }
+      if (Object.keys(options).length === 0) continue;
+      const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
+      said(r === undefined ? `the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`
+        : `options of its briefs: ${Object.keys(options).join(", ")}`);
+    }
+  } catch (e) {
+    d.log(`create-tickets: the options of the briefs were not applied: ${(e as Error).message}`);
   }
-  const options = optionsOfBriefs(store(d), paths, said);
-  if (Object.keys(options).length === 0) return;
-  const r: Ticket | undefined = d.tickets.setTicketOptions === undefined ? undefined : await d.tickets.setTicketOptions({ id, options });
-  d.log(r === undefined ? `create-tickets ${id}: the ticket base does not keep options: ${Object.keys(options).join(", ")} of its briefs are not applied`
-    : `create-tickets ${id}: options of its briefs: ${Object.keys(options).join(", ")}`);
 }
 
 // Les tickets attendus (T-12) : une liste d'ids de tickets, sans doublon, 20 au plus.

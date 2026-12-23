@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import { AUTO_APPROVER } from "../../../../shared/src/ticket/approval.ts";
 import { briefOptionsPath, entryHash, readSetOptions, type EntryOptions } from "../../../../shared/src/ticket/brief-options.ts";
+import { isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { isLabel, OPTION_NAMES, type OptionName } from "../../../../shared/src/ticket/model.ts";
 import { readable } from "./write.ts";
 import { withBriefsLock } from "./versions.ts";
@@ -58,4 +59,38 @@ export function writeBriefOptions(store: string, set: string, names: readonly st
     writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o644 });
     renameSync(tmp, path);
   }));
+}
+
+// `brief-options-spent` (T-139) : une option vaut une fois. L'orchestrateur, qui ne peut pas écrire le dossier des briefs,
+// demande à l'hôte de retirer les entrées dont il vient de passer les options aux tickets créés. Une entrée n'est retirée
+// que si elle porte encore l'empreinte donnée : un nouvel envoi entre-temps garde ses options. Rien d'autre ne bouge.
+export function spendBriefOptions(store: string, entries: unknown): number {
+  const bad = () => new ForgeError("brief-options-spent: entries must be a list of at most 50 { set, name, hash }");
+  if (!Array.isArray(entries) || entries.length > 50) throw bad();
+  const list = entries.map((e) => {
+    if (typeof e !== "object" || e === null || Array.isArray(e)) throw bad();
+    const { set, name, hash, ...extra } = e as Record<string, unknown>;
+    if (Object.keys(extra).length > 0 || typeof set !== "string" || typeof name !== "string" || typeof hash !== "string" || !isSetName(set) || !/^[0-9a-f]{64}$/.test(hash)) throw bad();
+    return { set, name, hash };
+  });
+  let spent = 0;
+  withBriefsLock(store, () => readable(() => {
+    for (const set of new Set(list.map((e) => e.set))) {
+      const path = briefOptionsPath(store, set);
+      if (!existsSync(path)) continue;
+      const all = readSetOptions(store, set);
+      let changed = false;
+      for (const e of list.filter((x) => x.set === set)) {
+        if (all[e.name]?.hash !== e.hash) continue;
+        delete all[e.name];
+        changed = true;
+        spent += 1;
+      }
+      if (!changed) continue;
+      const tmp = `${path}.tmp-${process.pid}`;
+      writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o644 });
+      renameSync(tmp, path);
+    }
+  }));
+  return spent;
 }

@@ -1829,6 +1829,7 @@ test("brief-write: the host writes the brief, marks it as the Pilot's, updates t
     assert.equal(no.ok, false, JSON.stringify(bad));
   }
   assert.deepEqual(await call(E1, { op: "brief-write", set: "shop", path: "n.md", text: "x" }), { ok: false, error: "brief-write is not a verb of the executor container" });
+  assert.deepEqual(await call(E1, { op: "brief-options-spent", entries: [] }), { ok: false, error: "brief-options-spent is not a verb of the executor container" });
 });
 
 test("brief-links: the host sets a ticket's links with the hashes of now; a path that is not a file of the store refuses the whole list", async () => {

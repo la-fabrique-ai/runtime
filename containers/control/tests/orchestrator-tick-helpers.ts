@@ -158,6 +158,9 @@ export class FakeHost implements HostApi {
   async setLinks(): Promise<{ path: string; hash: string | null }[]> {
     return [];
   }
+  async spendOptions(e: unknown[]): Promise<number> {
+    return e.length;
+  }
   async syncBrief(): Promise<BriefSynced> {
     return { outcome: "same", hash: null, change: null };
   }

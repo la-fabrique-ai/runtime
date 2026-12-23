@@ -46,6 +46,7 @@ import { CONTROL, projectMembers, repoOriginMirror, repoTeamMirror, type Project
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/project-config.ts";
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
+import { spendBriefOptions } from "../services/briefs/options.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
 import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { queueNotice } from "../services/sessions/pilot-queue.ts";
@@ -174,6 +175,8 @@ export type MissionRequest =
   // brief du Pilote, et les liens d'un ticket.
   | { op: "brief-write"; set: unknown; path: unknown; text: unknown }
   | { op: "brief-links"; ticket: unknown; briefs: unknown }
+  // T-139 : l'orchestrateur a passé les options d'un brief aux tickets créés ; l'hôte, seul à écrire, les retire.
+  | { op: "brief-options-spent"; entries: unknown }
   // Le contrôle des secrets pour ce que le Pilote dépose au carnet : la liste est à l'hôte, l'orchestrateur la lui demande.
   | { op: "notebook-check"; title: unknown; text: unknown; files: unknown }
   // Ce qu'un document du Studio met dans un jeu (spec de la synchro des briefs, §5.4).
@@ -192,13 +195,13 @@ export type MissionVerb = MissionRequest["op"];
 
 // Les verbes de chaque socket : un exécuteur ne confie rien, le contrôle ne finit rien.
 const VERBS: Record<Kind, readonly MissionVerb[]> = {
-  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-sync", "notebook-check", "usage", "tell"],
+  control: ["status", "assign", "release", "stop", "events", "stack", "arrived", "overlap", "replace", "compare", "ci-run", "ci-result", "align", "refresh", "base", "seen", "brief-write", "brief-links", "brief-options-spent", "brief-sync", "notebook-check", "usage", "tell"],
   executor: ["done", "status", "ask", "no-object", "interim"],
 };
 // Les champs exacts de chaque verbe ; `op` est lu à part.
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
-  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "notebook-check": ["title", "text", "files"],
+  stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
   "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
@@ -1287,6 +1290,10 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "brief-links": {
       const links = setLinksOnHost(briefsDir(p), req.ticket, req.briefs);
       return { reply: () => ({ ok: true, links }) };
+    }
+    case "brief-options-spent": {
+      const spent = spendBriefOptions(briefsDir(p), req.entries);
+      return { reply: () => ({ ok: true, spent }) };
     }
     case "notebook-check": {
       // Les mêmes bornes et la même liste de secrets que le rapport de QA ; un refus ne répète jamais le texte.

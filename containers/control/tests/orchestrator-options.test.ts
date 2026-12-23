@@ -12,7 +12,7 @@ import type { HostApi } from "../src/orchestrator/host-client.ts";
 import { handleChannel, type ChannelDeps } from "../src/orchestrator/channel.ts";
 import { AUTO_APPROVER, approvalOf } from "../../../shared/src/ticket/approval.ts";
 import { setLinksOnHost } from "../../../host/src/services/briefs/write.ts";
-import { writeBriefOptions } from "../../../host/src/services/briefs/options.ts";
+import { spendBriefOptions, writeBriefOptions } from "../../../host/src/services/briefs/options.ts";
 import { lastRevision } from "../../../shared/src/ticket/preparation.ts";
 
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
@@ -199,7 +199,7 @@ function briefStore(): string {
 }
 const withStore = (d: ChannelDeps, store: string) => {
   d.briefs = store;
-  d.host = { base: async () => ({ base: "main", present: true }), setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b) } as unknown as HostApi;
+  d.host = { base: async () => ({ base: "main", present: true }), setLinks: async (t: string, b: string[]) => setLinksOnHost(store, t, b), spendOptions: async (e: unknown) => spendBriefOptions(store, e) } as unknown as HostApi;
 };
 const NEW = (briefs: string[]) => [{ title: "Cart", text: "The cart.", repository: "web", briefs }];
 
