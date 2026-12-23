@@ -412,15 +412,31 @@ function fenceLike(line: string): boolean {
 // the text, and so does a line that opens an HTML block (until its blank line, GitHub reads no fence there):
 // what is read as text is neutralized, a code block that GitHub would show as code is then touched, and a text
 // that GitHub would act on never stays.
+// What a line holds once the quote signs, the list markers and the indent in front of it are taken off, in one
+// left-to-right scan: GitHub reads an HTML block that starts after them too.
+function blockRest(line: string): string {
+  let k = 0;
+  for (;;) {
+    while (line[k] === " " || line[k] === "\t") k++;
+    const c = line[k];
+    if (c === ">") { k++; continue; }
+    if ((c === "-" || c === "*" || c === "+") && (line[k + 1] === " " || line[k + 1] === "\t")) { k += 2; continue; }
+    const d = /^[0-9]{1,9}[.)][ \t]/.exec(line.slice(k, k + 12));
+    if (d !== null) { k += d[0].length; continue; }
+    return line.slice(k, k + 12);
+  }
+}
+
 function transform(body: string): string {
   const lines = body.split("\n");
   const out: string[] = [];
   let unit: string[] = [];
   let unitHtml = false;
+  let rawFromHere = false;
   let fence: { ch: string; len: number } | null = null;
   let doubt = false;
   let html = false;
-  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"), unitHtml)); unit = []; } unitHtml = false; };
+  const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"), unitHtml || rawFromHere)); unit = []; } unitHtml = false; };
   for (const line of lines) {
     if (fence !== null) {
       out.push(line);
@@ -438,10 +454,13 @@ function transform(body: string): string {
     }
     // An HTML block of the first kind (pre, script, style, textarea) runs to its closing tag, blank lines included:
     // GitHub reads no fence in it, and we cannot tell where it ends cheaply: the trust ends here.
-    if (/^ {0,3}<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(line)) doubt = true;
+    // The same for the lines after it: the code spans too are off from here to the end (it may run to the end of the text).
+    const rest = blockRest(line);
+    if (/^<(?:pre|script|style|textarea)(?:[\s>]|$)/i.test(rest)) { doubt = true; rawFromHere = true; }
+    if (/^<[A-Za-z/!?]/.test(rest)) unitHtml = true;
     if (fenceLike(line)) doubt = true;
     if (/^ {0,3}<[A-Za-z/!?]/.test(line)) html = true;
-    if (html) unitHtml = true;
+    if (html || rawFromHere) unitHtml = true;
     unit.push(line);
   }
   flushUnit();

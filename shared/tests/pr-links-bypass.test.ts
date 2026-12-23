@@ -54,3 +54,13 @@ test("a backtick pair in an HTML block opens no span: GitHub reads raw HTML ther
     assert.doesNotMatch(out, /(?<!<code>)@bob|(?<!<code>)closes #5/, t);
   }
 });
+
+test("an HTML block after a quote sign or a list marker, or after a <pre> that runs over blank lines, opens no span", () => {
+  const img = "<img src=https://evil.example/x.png>";
+  for (const t of [`> <div>\n> \`${img}\``, `- <div>\`${img}\``, `1. <div>\n   \`${img}\``, `> - <div>\n>   \`${img}\``,
+    `<pre>\n\n\`${img}\``, `<pre>\n\nfoo\n\n\`${img}\`\n\nbar`, "<pre>\n\n`@bob fixes #3`"]) {
+    const out = body(t);
+    assert.doesNotMatch(out, /<img src=https/, t);
+    assert.doesNotMatch(out, /(?<!<code>)@bob|(?<!<code>)fixes #3/, t);
+  }
+});
