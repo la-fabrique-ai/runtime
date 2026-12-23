@@ -258,6 +258,7 @@ a return by `forge-team`). The control container asks with two verbs, neither of
 - `ci-run` (`to`, `repository`, `branch`) starts the check and does not wait. `branch` is `agent/<sub-task>` (the team
   mirror) or `origin/<branch>` (the base, the origin mirror). It answers `running`, or `done` with the kept result.
 - `ci-result` (`repository`, `branch`) reads the state: `none`, `running`, or `done` with a result.
+- `ci-setting` (`repository`) reads the repository's `ci` setting (the command and its time), or `null` without one (T-142). The orchestrator names the command in the missions of a development, a fix and a rebase, and gives the QA what the host established per branch, read from its own notes. A host that does not know the verb changes nothing: the missions have no such section.
 
 What the host does, in the executor, as the agent user (never on the host, in the orchestrator or in the Pilot's
 container): fetches the mirror into the clone, checks that the tip is the one it read, makes a work folder

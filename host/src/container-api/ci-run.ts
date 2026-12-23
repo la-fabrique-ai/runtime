@@ -134,6 +134,14 @@ export async function ciResult(d: ApiDeps, p: ProjectConfig, req: CiResultReques
   return stateOf(keyOf(req.repository, tip, ci.command, ci.timeoutSeconds));
 }
 
+// T-142 : le réglage `ci` d'un dépôt déclaré, tel que l'humain l'a écrit (la commande et son temps), ou null sans réglage.
+// Lecture seule : la mission d'un développeur le nomme.
+export function ciSetting(p: ProjectConfig, req: { repository: string }): { command: string; timeoutSeconds: number } | null {
+  const r = p.repositories[req.repository];
+  if (r === undefined) throw new ForgeError(`repository ${req.repository} is not declared in the project`);
+  return r.ci === undefined ? null : { command: r.ci.command, timeoutSeconds: r.ci.timeoutSeconds };
+}
+
 // La marque d'un exécuteur qui lance la commande, vivante tant que `until` n'est pas passé.
 export function ciBusy(value: string | undefined, nowMs: number): { repository: string; branch: string } | null {
   if (value === undefined || value.trim() === "") return null;

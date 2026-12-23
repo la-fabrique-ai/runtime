@@ -5,6 +5,7 @@ import type { Mission, Request } from "../../../../shared/src/ticket/model.ts";
 import type { MissionFiles, StopLoss } from "../../../../shared/src/container-api/missions.ts";
 import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import type { NotebookEntry } from "../../../../shared/src/ticket/notebook.ts";
+import { ciCommandSection, type CiCommand } from "./ci-mission.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 
 const MAX_BYTES = 65_536;
@@ -132,7 +133,7 @@ function interimSection(interim: string | null | undefined, lost?: StopLoss | nu
 export function devInstruction(
   c: Candidate,
   resumed: boolean | "error",
-  extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; interim?: string | null; lost?: StopLoss | null },
+  extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; interim?: string | null; lost?: StopLoss | null; ci?: CiCommand | null },
 ): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
@@ -159,6 +160,7 @@ export function devInstruction(
       ...briefsSection(extra.briefs ?? []),
       ...interimSection(extra.interim, extra.lost),
       ...answersSection(blocks, dropped, marker),
+      ...ciCommandSection(extra.ci),
       "## Branch",
       branchLine(c),
       "",
@@ -184,7 +186,7 @@ export function devInstruction(
 // `resumed` : une mission de rebase perdue en route, relancée ; `answered` : les
 // réponses déjà données à la sous-tâche (celle d'un rebase arrêté par une
 // question comprise).
-export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean | "error", answered: Request[] = [], briefs: string[] = [], files?: MissionFiles): string {
+export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed: boolean | "error", answered: Request[] = [], briefs: string[] = [], files?: MissionFiles, ci?: CiCommand | null): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(answered);
@@ -207,6 +209,7 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       "",
       ...briefsSection(briefs),
       ...answersSection(blocks, dropped, marker),
+      ...ciCommandSection(ci),
       "## Branch",
       branchLine(c),
       "",
@@ -260,7 +263,7 @@ function notebookSection(entries: NotebookEntry[]): string[] {
 
 // Une mission de QA : le clone est sur le haut de la pile, l'agent teste le
 // ticket entier contre sa spec et rend un compte rendu, sans rien commiter.
-export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; noObject?: { subtask: string; reason: string }[]; notebook?: NotebookEntry[]; finding?: string[] }): string {
+export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; noObject?: { subtask: string; reason: string }[]; notebook?: NotebookEntry[]; finding?: string[]; ci?: string[] }): string {
   const { ticket } = q;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(extra.answered);
@@ -306,6 +309,7 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
       ...filesSection(extra.files),
       ...briefsSection(extra.briefs ?? []),
       ...answersSection(blocks, dropped, marker),
+      ...(extra.ci ?? []),
       "## What to do",
       "Your clone is on the top of the stack: it holds the whole ticket. Test it against the spec, as a user would: " +
         "run the project's checks, then exercise what the ticket changes. Then read the whole stack against the brief and the spec " +
@@ -372,7 +376,7 @@ export function recheckInstruction(q: QaCandidate, extra: { base: string; since:
 // comparé la pile d'avant et celle d'après sans agent. L'agent vérifie ce qui a bougé, et rien de plus ; son verdict
 // est la première ligne de son compte rendu. Ce qui vient de la base (sujets de commit, code arrivé) est une donnée.
 export type HandedBranch = { branch: string; byProgram?: boolean; identical: number; after: number; cut: boolean; shared: string[]; reread?: { old: string; new: string; subject: string; files: string[] }[]; changed: { change: string; old: string | null; new: string | null; subject: string; files: string[] }[] };
-export function replacementQaInstruction(q: QaCandidate, extra: { handed: HandedBranch[]; files: MissionFiles; briefs?: string[]; finding?: string[]; ships: string[] }): string {
+export function replacementQaInstruction(q: QaCandidate, extra: { handed: HandedBranch[]; files: MissionFiles; briefs?: string[]; finding?: string[]; ships: string[]; ci?: string[] }): string {
   const { ticket } = q;
   const firstLine = (t: string): string => t.split("\n", 1)[0] ?? "";
   const short = (s: string | null): string => (s === null ? "none" : s.slice(0, 12));
@@ -409,6 +413,7 @@ export function replacementQaInstruction(q: QaCandidate, extra: { handed: Handed
     ...((extra.finding ?? []).length === 0 ? [] : ["## What an examination found", ...(extra.finding ?? []).map((l) => `> ${l}`), ""]),
     ...filesSection(extra.files),
     ...briefsSection(extra.briefs ?? []),
+    ...(extra.ci ?? []),
     "## What to do, and nothing more",
     "1. Read each changed commit, and each commit to re-read in its files in common, against what it was before (its old id is above; the mirror of the team has it after git fetch team): " +
       "the resolution keeps what the sub-task did and what the base brought. An added or removed commit is read as a whole.",

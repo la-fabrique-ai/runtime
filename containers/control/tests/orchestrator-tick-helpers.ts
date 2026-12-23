@@ -247,6 +247,11 @@ export class FakeHost implements HostApi {
     if (this.ciMode !== "set") return this.ciMode;
     return this.ci.get(branch) ?? { state: "none" };
   }
+  // T-142 : le réglage `ci` que l'hôte donne aux missions (null : sans réglage).
+  ciSettingValue: { command: string; timeoutSeconds: number } | null = null;
+  async ciSetting(_repository: string): Promise<{ command: string; timeoutSeconds: number } | null> {
+    return this.ciSettingValue;
+  }
   async ciRun(to: string, _repository: string, branch: string): Promise<CiState> {
     this.calls.push(`ci-run ${to} ${branch}`);
     if (this.failCiRun) throw this.failCiRun;
