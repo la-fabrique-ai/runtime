@@ -30,7 +30,7 @@ One at a time. When several apply, the first in this list wins. There are four: 
 
 | State | Meaning |
 |---|---|
-| `you` | You have to act, or you hold the ticket back (it is paused, or waits for your launch): a question, a request to complete, a spec or a split to approve, a prepared ticket to launch, an answer to a developer, the review, the merge, a ticket held after two QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
+| `you` | You have to act, or you hold the ticket back (it is paused, or waits for your launch): a question, a request to complete, a spec or a split to approve, a prepared ticket to launch, an answer to a developer, the review, the merge, a ticket held after three QAs, a refused review to redeposit or discard, a problem only a gesture lifts |
 | `replacement` | Its stack is put back on its base, by an agent (a replacement by the program is done within one turn of the host and is not seen) |
 | `waiting` | Nothing for you to do: it waits for another ticket, for its repository mirror, for a free executor, or for an executor that is paused |
 | `running` | The team works on it |
@@ -53,7 +53,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `you` | `answer` | a developer's request waits for your answer |
 | `you` | `review` | the ticket waits for your review |
 | `you` | `merge` | its pull requests wait to be merged |
-| `you` | `held` | held after two QAs, or a QA that named no defect |
+| `you` | `held` | held after three QAs, or a QA that named no defect |
 | `you` | `refused-review` | a review you deposited was refused: redeposit or discard it |
 | `you` | `paused` | you paused the ticket ([pause a ticket](tickets.md#pause-a-ticket)); this reason comes before every other, an open question included: answering does not make it start again. Its `stateSince` is the time of the pause |
 | `you` | `problem` | a problem that only a gesture of yours lifts ([the codes of a problem](reading.md#the-codes-of-a-problem)) |

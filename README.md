@@ -28,7 +28,7 @@ le résultat. Les agents écrivent les specs, le code et la QA.
   specs et sous-tâches avec vous, et un orchestrateur confie chacune à un
   exécuteur libre.
 - 🧪 **Testé avant que vous regardiez.** Chaque ticket terminé passe en QA de
-  lui-même. Les défauts deviennent des correctifs, et après deux QA en échec
+  lui-même. Les défauts deviennent des correctifs, et après trois QA en échec
   de suite le ticket revient vers vous.
 - 📚 **Empilé et relisible.** Une pull request par sous-tâche, empilées sur
   GitHub, re-signées avec votre clé.
