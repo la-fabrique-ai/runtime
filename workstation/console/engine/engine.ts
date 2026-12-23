@@ -6,9 +6,10 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
-import { protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
+import { call, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
@@ -46,6 +47,17 @@ async function launchListed(forge: Forge, repository: string | null): Promise<bo
   const has = await hasLaunchList(forge, repository).catch(() => false);
   launchSeen.set(key, { at: Date.now(), has });
   return has;
+}
+
+// Une capacité de `hello`, lue une fois par minute et par hôte (et par dossier de réglages) : une erreur de lecture vaut non (l'écran reste comme avant).
+const announced = new Map<string, { at: number; capabilities: readonly string[] }>();
+async function hostAnnounces(forge: Forge, home: string, capability: string): Promise<boolean> {
+  const key = `${home}\0${forge.host}`;
+  const seen = announced.get(key);
+  if (seen !== undefined && Date.now() - seen.at < 60_000) return seen.capabilities.includes(capability);
+  const capabilities = await call(forge.host, "hello", {}).then((reply) => reply.data.capabilities ?? [], () => [] as readonly string[]);
+  announced.set(key, { at: Date.now(), capabilities });
+  return capabilities.includes(capability);
 }
 
 function saveSnapshot(path: string, value: unknown): void {
@@ -132,6 +144,7 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const seen = observe(was.seen ?? {}, whole.subtasks, new Date().toISOString());
       if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
+      if (mission.preparing !== undefined && await hostAnnounces(forge, home, "ticket.launch")) mission.launchable = true;
       if (team === undefined) mission.team = "unavailable";
       else mission.crew = crewOf(team);
       if (whole.ticket.status === "pr-review" && notes?.length) {
@@ -355,6 +368,22 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
           if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
           const raw = await ticket(forge, ticketKey).catch(() => undefined);
           if (raw?.preparation?.phase !== "launched") throw new CommandError(UNKNOWN, "outcome_unknown");
+        }
+        const after = await show(ticketKey).catch(() => undefined);
+        if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+        return { data: after };
+      },
+      // Cocher ou décocher une option (T-133), au canal de l'humain : le ticket relu dit où elle en est.
+      "plan.option": async ({ issueKey, option, on }) => {
+        if (!(OPTION_NAMES as readonly string[]).includes(option)) throw new CommandError("Option inconnue.");
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        const ticketKey = id(issueKey);
+        try {
+          await gesture(forge, "ticket.option", { id: ticketKey, option, on });
+        } catch (error) {
+          if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+          const raw = await ticket(forge, ticketKey).catch(() => undefined);
+          if (raw === undefined || (raw.ticket.options ?? []).some((o) => o.option === option) !== on) throw new CommandError(UNKNOWN, "outcome_unknown");
         }
         const after = await show(ticketKey).catch(() => undefined);
         if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");

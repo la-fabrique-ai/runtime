@@ -8,9 +8,9 @@ import { INVISIBLE, stripHidden } from "../../../shared/src/safe-text/title.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { stageFieldsOk, type NotebookReply } from "../../src/services/host/reading.ts";
 import { verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
-import { isCommentId } from "../../../shared/src/ticket/model.ts";
+import { isCommentId, OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { changeLine } from "../../../shared/src/ticket/preparation.ts";
-import type { Development, IssueSummary, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
+import type { Development, IssueSummary, TicketOption, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, MissionDetail, Plan, PreparedFile, QaRun, Question, Request, Spec, Stage, Results, TicketRun, TicketStep } from "./contract.ts";
 import type { Member, Subtask, TicketLine, TicketWhole } from "./forge.ts";
 import { replacementsOf } from "../../../shared/src/ticket/replacement.ts";
 import type { PrLine } from "../../src/services/git/sync-notes.ts";
@@ -323,6 +323,13 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     const step = STEP[preparing.phase];
     if (step) detail.preparing = step;
     detail.offers = offersOf(whole.actions);
+    if (ticket.options !== undefined) {
+      // Who ticked and when are host texts: cleaned here, as the screen cleans nothing.
+      const said = (text: string) => stripHidden(String(text).replace(/\s+/g, " ")).trim().slice(0, 80);
+      detail.options = ticket.options.filter((o) => (OPTION_NAMES as readonly string[]).includes(o.option))
+        .map((o) => ({ option: o.option as TicketOption, by: said(o.by), at: said(o.at) }));
+      if (whole.chain) detail.chain = { by: said(whole.chain.by), at: said(whole.chain.at) };
+    }
     // Who owes the next step is the host's reading (`preparation.pilot`), not the control's session.
     if (preparing.pilot.state === "working" && preparing.pilot.on !== null && BUSY[preparing.pilot.on]) detail.pilotBusy = BUSY[preparing.pilot.on];
   } else {

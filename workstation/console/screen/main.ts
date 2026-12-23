@@ -7,7 +7,7 @@ import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Results, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, TicketOption, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Results, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "notebook" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -1055,7 +1055,7 @@ export function subtasksDone(counts: SubtaskCounts | undefined): string {
 /** The words of the priorities (T-134), 1 to 4; the numbers stay underneath, in the data and the protocol. 0 is "none". */
 const PRIORITY_WORDS = ["aucune", "urgente", "haute", "normale", "basse"];
 const priorityWord = (priority: number): string => PRIORITY_WORDS[priority] ?? String(priority);
-const WAITS_ORDER = ["held", "answer", "question", "spec-request", "spec-approval", "split-approval", "review", "merge"];
+const WAITS_ORDER = ["held", "answer", "question", "spec-request", "spec-approval", "split-approval", "launch", "review", "merge"];
 
 /**
  * The Inbox, from the lists forge gives (one reading per server, nothing read ticket by ticket): the tickets that wait
@@ -1077,7 +1077,7 @@ export function waitLabel(waits: string): { text: string; tone: "inc" | "dec" | 
   const known: Record<string, { text: string; tone: "inc" | "dec" | "ok" }> = {
     held: { text: "Retenu : le test a échoué", tone: "inc" }, answer: { text: "Attend votre réponse", tone: "dec" },
     question: { text: "Questions de Pilot", tone: "dec" }, "spec-request": { text: "Spec à demander", tone: "dec" },
-    "spec-approval": { text: "Spec à valider", tone: "dec" }, "split-approval": { text: "Découpage à valider", tone: "dec" },
+    "spec-approval": { text: "Spec à valider", tone: "dec" }, "split-approval": { text: "Découpage à valider", tone: "dec" }, launch: { text: "Prêt à lancer", tone: "dec" },
     review: { text: "À relire", tone: "ok" }, merge: { text: "PR à fusionner", tone: "ok" },
   };
   return Object.hasOwn(known, waits) ? known[waits]! : { text: waits, tone: "dec" };
@@ -1119,7 +1119,7 @@ export type Situation = { tone: "human" | "working" | "problem" | "queued"; text
 
 const ASKED: Record<string, string> = {
   held: "test retenu", answer: "répondre", question: "questions du Pilote", "spec-request": "demander la spec",
-  "spec-approval": "valider la spec", "split-approval": "valider le découpage", review: "relire", merge: "fusionner la PR",
+  "spec-approval": "valider la spec", "split-approval": "valider le découpage", launch: "lancer le ticket", review: "relire", merge: "fusionner la PR",
 };
 const PHASE: Record<string, string> = {
   todo: "À préparer", spec: "En préparation", dev: "Développement en file", qa: "Test en file",
@@ -3113,7 +3113,7 @@ const BRIEF_PUSH = 180_000 + READ;
 const MARGIN = 15_000;
 
 /** The human's word on the spec or the split of a ticket prepared on a screen: approve it, or ask a change, at a version. */
-const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.change", "notebook.consolidate"];
+const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.start", "plan.option", "plan.change", "notebook.consolidate"];
 export function preparationAction(file: PreparedFile, mode: "approve" | "change"): "spec.validate" | "spec.change" | "plan.launch" | "plan.change" {
   return file === "spec" ? (mode === "approve" ? "spec.validate" : "spec.change") : (mode === "approve" ? "plan.launch" : "plan.change");
 }
@@ -3174,7 +3174,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.start", "plan.option", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3710,6 +3710,9 @@ export default class Console extends View {
   changeOpen: PreparedFile | null = null;
   /** A gesture on the preparation on its way, for the ticket it was sent for: no second one until its answer. */
   prepSending: string | null = null;
+  /** The launch of a ready ticket (T-136): asked once more before it goes (launching cannot be undone); one at a time. */
+  launching: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  launchError = "";
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
   confirmFresh = "";
   /** What the Pilot field last held as this copy knows it (typed, or put back by the screen); undefined: not known. */
@@ -4730,6 +4733,8 @@ export default class Console extends View {
     this.requestError = "";
     this.closing = null;
     this.closeError = "";
+    this.launching = null;
+    this.launchError = "";
     this.replacing = null;
     this.replaceError = "";
     this.cancelSub = null;
@@ -7481,6 +7486,10 @@ export default class Console extends View {
           .when(item.problems.length > 0, (el) => el.child(this.situationPill({ tone: "problem", text: "Ticket bloqué" })))
           .when(!blocked, (el) => el.child(this.situationPill({ tone: "human", text: waitLabel(item.waits!).text })))
           .child(div().id(`inbox-meta-${item.id}`).text_size(12.5).text_color("#9AA2AD").child(meta.join(" · ")))))
+      // A ticket ready to launch: « Lancer » (asked once more) in its row; the rest of the row still opens the ticket.
+      .when(item.waits === "launch", (el) => el.child(div().id(`inbox-launch-${item.id}`).flex_none()
+        .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click((_event, cx) => cx.stop_propagation())
+        .child(this.launchControl(item.issueKey, item.host, `inbox-${item.id}`))))
       .when(item.since !== undefined, (el) => el.child(v_flex().flex_none().items_end().gap(3)
         .child(div().text_size(13).font_semibold().text_color("#EAEDF1").whitespace_nowrap().child(receivedText(item.since!, now)))
         .child(div().text_size(12.5).whitespace_nowrap().text_color(waitsLong(item.since!, now) ? "#FF9B94" : "#9AA2AD").child(`attend depuis ${shortSince(item.since!, now)}`))));
@@ -9133,6 +9142,105 @@ export default class Console extends View {
         .child(this.prepButton(`${file}-change-cancel`, "Annuler", false, free, (cx) => { this.changeOpen = null; this.requestError = ""; cx.notify(); })));
   }
 
+  /**
+   * « Lancer » on a ready ticket (ticket.launch, the human's gesture): a first press asks, "Oui, lancer" sends, "Non"
+   * does nothing. Shared by the plan page and the Inbox: one launch at a time, whichever of the two asked.
+   */
+  launchControl(key: string, host: string | undefined, idPrefix: string): NativeElement {
+    const mine = this.launching !== null && this.launching.key === key && this.launching.host === host ? this.launching : null;
+    if (mine?.phase === "sending") return this.offButton("Lancement…");
+    if (mine?.phase === "confirm") {
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#C0C6CF").child(`Lancer ${key} ? Cela ne se défait pas.`))
+        .child(this.prepButton(`${idPrefix}-launch-yes`, "Oui, lancer", true, true, (cx) => this.startTicket(key, host, cx)))
+        .child(this.prepButton(`${idPrefix}-launch-no`, "Non", false, true, (cx) => { this.launching = null; cx.notify(); }));
+    }
+    return this.prepButton(`${idPrefix}-launch`, "Lancer", true, this.launching === null && this.prepSending === null, (cx) => {
+      this.launching = { key, host, phase: "confirm" };
+      this.launchError = "";
+      cx.notify();
+    });
+  }
+
+  /** The confirmed launch: plan.start, then the mission it gives back is shown when the ticket is still on screen. */
+  startTicket(key: string, host: string | undefined, cx: Context) {
+    if (this.launching?.key !== key || this.launching.host !== host || this.launching.phase !== "confirm") return void cx.notify();
+    this.launching = { key, host, phase: "sending" };
+    this.launchError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("plan.start", { issueKey: key, ...(host ? { host } : {}) });
+      this.launching = null;
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        if (turn === this.opens && this.page === "request" && this.requested === key && this.detail && isOnScreen(this.detail, key, host)) {
+          this.staged(mission, ++this.clock);
+          this.read(mission);
+          this.tab = ""; // the page follows the step the ticket is at now
+        }
+      } else {
+        this.launchError = reply.error.message;
+        if (gestureOutcome(reply) === "unknown" && turn === this.opens) this.follow(cx);
+      }
+      this.relist(cx);
+      cx.notify();
+    });
+  }
+
+  /**
+   * The options ticked on a ticket in preparation (T-133): who ticked each and when, and a button to tick or untick it.
+   * An approval option says what it lets through: an agent's text nobody has read. « Enchaîner » (T-134) is shown, not
+   * changed from here: the protocol has no verb for it.
+   */
+  optionsRow(detail: MissionDetail): NativeElement | null {
+    const options = detail.options;
+    if (options === undefined) return null;
+    const NAMES: Record<TicketOption, [string, string]> = {
+      "approve-spec": ["Approuver la spec", "la spec que Pilot écrit passe sans que personne l’ait lue"],
+      "approve-plan": ["Approuver le découpage", "le découpage que Pilot écrit passe sans que personne l’ait lu"],
+      launch: ["Lancer", "le ticket part dès que la spec et le découpage sont approuvés"],
+    };
+    const free = this.prepSending === null && this.launching === null;
+    return v_flex().id("ticket-options").flex_none().gap(6).px(18).py(12).rounded(12).border_1().border_color("#262A33").bg("#1C2029")
+      .child(div().text_size(11).font_semibold().text_color("#8C93A6").child("OPTIONS DU TICKET"))
+      .children((["approve-spec", "approve-plan", "launch"] as const).map((name) => {
+        const on = options.find((one) => one.option === name);
+        return h_flex().id(`option-${name}`).items_center().gap(12)
+          .child(v_flex().flex_1().min_w_0()
+            .child(div().text_size(14).font_semibold().text_color("#EAEDF1").child(`${on ? "✓" : "○"}  ${NAMES[name][0]}`))
+            .child(div().text_size(12.5).text_color("#9AA2AD").truncate().child(on ? `posée par ${on.by}, ${sinceLine(on.at, Date.now())}${name === "launch" ? "" : ` · ${NAMES[name][1]}`}` : NAMES[name][1])))
+          .child(this.prepButton(`option-${name}-toggle`, on ? "Décocher" : "Cocher", false, free, (cx) => this.setOption(detail, name, !on, cx)));
+      }))
+      .when(detail.chain !== undefined, (el) => el.child(div().id("option-chain").text_size(12.5).text_color("#9AA2AD")
+        .child(`✓  Enchaîner : posée par ${detail.chain!.by}, ${sinceLine(detail.chain!.at, Date.now())} · se retire avec forge ticket ${detail.issueKey} chain off`)));
+  }
+
+  /** Ticks or unticks an option of the ticket on screen (plan.option): done, the mission it gives back is shown; refused, the engine's reason is said. */
+  setOption(detail: MissionDetail, option: TicketOption, on: boolean, cx: Context) {
+    const key = this.here();
+    if (this.prepSending !== null || this.page !== "request" || !this.detail || !isOnScreen(this.detail, detail.issueKey, detail.host)) return void cx.notify();
+    this.prepSending = key;
+    this.requestError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("plan.option", { issueKey: detail.issueKey, ...this.onHost(), option, on });
+      this.prepSending = null;
+      if (turn !== this.opens || this.here() !== key) return void cx.notify();
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        this.staged(mission, ++this.clock);
+        this.read(mission);
+        this.relist(cx);
+      } else {
+        this.requestError = reply.error.message;
+        if (gestureOutcome(reply) === "unknown") this.follow(cx);
+      }
+      cx.notify();
+    });
+  }
+
   prepButton(id: string, label: string, primary: boolean, on: boolean, click: (cx: Context) => void): NativeElement {
     const button = h_flex().id(id).flex_none().h(40).px(16).items_center().rounded(10).border_1().text_size(14.5).font_semibold()
       .border_color(on ? (primary ? "#4DD4AE" : "#6B6CF5") : "#262A33").bg(on ? (primary ? "#224C43" : "#24254F") : "#1C2029")
@@ -10237,6 +10345,9 @@ export default class Console extends View {
     const launched = plan.launched === true;
     // A split under review on a ticket prepared on a screen: approved or sent back from here, at the version shown.
     const splitWord = !launched && plan.version !== undefined ? this.preparedButtons(detail, "split", plan.version) : null;
+    // Approved, on a host that separates approving from launching: the ticket is ready, and « Lancer » is its own gesture.
+    const ready = !launched && detail.launchable === true && plan.validated === true && plan.changeAsked === undefined;
+    const launchWord = ready && detail.offers?.launch === true ? this.launchControl(detail.issueKey, detail.host, "plan") : null;
     const atWork = executorsAtWork(detail.development?.tickets ?? []);
     const name = (id: string) => tickets.find((ticket) => ticket.id === id)?.key ?? `sous-tâche ${id}`;
     const banner = h_flex().h(76).flex_none().items_center().gap(16).px(22).rounded(12).border_1()
@@ -10246,14 +10357,15 @@ export default class Console extends View {
         .text_color(launched ? "#4DD4AE" : "#B7B8FF").font_bold().child("✓"))
       .child(v_flex().flex_1().min_w_0()
         .child(div().text_size(20).font_semibold().text_color("#ffffff").child(
-          launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
+          launched ? `C’est parti : ${tickets.length === 1 ? "1 sous-tâche créée" : `${tickets.length} sous-tâches créées`}` : ready ? `Le ticket est prêt : ${subtasks(tickets.length)}` : `Le découpage est prêt : ${subtasks(tickets.length)}`))
         .child(div().mt(4).text_size(14).text_color(launched ? "#C0C6CF" : "#C0C6CF").truncate().child(
           launched ? "Le découpage est figé · la suite se passe dans Développement"
           : plan.changeAsked !== undefined ? "Pilot met le découpage à jour d’après votre demande"
-          : splitWord ? (this.pageNotice() || "Votre accord lance le ticket ; un changement le fait réécrire")
+          : ready ? (this.launchError || this.pageNotice() || "Le lancer est un geste à part : rien ne part avant « Lancer »")
+          : splitWord ? (this.pageNotice() || (detail.launchable === true ? "Votre accord rend le ticket prêt ; un changement fait réécrire le découpage" : "Votre accord lance le ticket ; un changement le fait réécrire"))
           : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
       .when(!launched && plan.changeAsked !== undefined, (el) => el.child(this.offButton("Pilot met le découpage à jour…")))
-      .when(!launched && plan.changeAsked === undefined, (el) => el.child(splitWord ?? this.pilotButton(detail)));
+      .when(!launched && plan.changeAsked === undefined, (el) => el.child(launchWord ?? splitWord ?? this.pilotButton(detail)));
     const changeForm = !launched && this.changeOpen === "split" && plan.version !== undefined && detail.offers?.change.split === plan.version
       ? this.changeForm(detail, "split", plan.version) : null;
 
@@ -10871,7 +10983,8 @@ export default class Console extends View {
       const stale = detail && (this.detailError || detail.stale) ? [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112")
         .text_size(13.5).text_color("#F1C25B").child(this.detailError ? `Données non actualisées : ${this.detailError} · la page montre le dernier état lu.`
           : "Votre réponse est enregistrée, mais le reste de la page date d’avant elle : la console relit le ticket.")] : [];
-      return [header, this.steps(true, tab), ...waiting, ...stale, !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
+      const options = detail !== null && detail.preparing !== undefined && (tab === "questions" || tab === "spec" || tab === "plan") ? this.optionsRow(detail) : null;
+      return [header, this.steps(true, tab), ...waiting, ...stale, ...(options ? [options] : []), !detail ? note(this.detailError || "Chargement…", this.detailError ? "#F1C25B" : "#9AA2AD")
         // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
         : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
         : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
