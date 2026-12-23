@@ -104,6 +104,10 @@ test("a fenced block and a code span are left as they are", () => {
   // a fence that is not at the start of a line is not trusted: what GitHub could act on never stays
   assert.equal(acts(inert("> ```\n\n@bob")), false);
   assert.equal(acts(inert("- a\n  ```\n@bob\n  ```")), false);
+  // a fence we could not read with certainty ends the trust in the ones after it, and so does an HTML block
+  for (const body of [" ```\nfoo\n```\n@bob\n```", "  ~~~\nx\n~~~\n![a](http://e/a.png)\n~~~", "<div>\n```\n@bob\n```\n</div>", "1. a\n   ```\n   x\n```\n@bob\n```"]) {
+    assert.equal(acts(inert(body)), false, body);
+  }
   // an escape is honoured: an escaped bracket is no link
   assert.equal(inert("\\[a](https://x.example)"), "\\[a](https://x.example)");
 });

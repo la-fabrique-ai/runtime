@@ -27,6 +27,11 @@ export type Neutralized = { ok: true; body: string } | { ok: false; problem: str
 
 class TooLong extends Error {}
 
+// The look-ahead of the readers below is counted over a whole pass: a text built to make each `](` or
+// each `<a` read far ahead without finding its end is refused, and the work stays a small multiple of the length.
+type Meter = { left: number };
+const spend = (m: Meter, n: number): void => { m.left -= n; if (m.left < 0) throw new TooLong(); };
+
 type Edit = { s: number; e: number; r: string };
 
 // What a `<code>` we write may hold without a character reference: nothing that opens a construct.
@@ -93,13 +98,18 @@ function readMention(u: string, from: number, at: number): { end: number; name: 
 type Attr = { name: string; value: string };
 // An opening tag read as the HTML parser reads it: attributes, quotes only after `=`. Null when
 // no `>` ends it within the look-ahead (then it is no tag, or the text is refused: see the caller).
-function readTag(u: string, from: number): { end: number; attrs: Attr[] } | null {
+function readTag(u: string, from: number, m: Meter): { end: number; attrs: Attr[] } | null {
+  let reached = from;
+  try { return readTagAt(u, from, (j) => { reached = j; }); } finally { spend(m, reached - from + 1); }
+}
+function readTagAt(u: string, from: number, reach: (j: number) => void): { end: number; attrs: Attr[] } | null {
   const limit = Math.min(u.length, from + LOOK);
   let j = from + 1;
   if (u[j] === "/") j++;
   while (j < limit && /[A-Za-z0-9-]/.test(u[j]!)) j++;
   const attrs: Attr[] = [];
   while (j < limit) {
+    reach(j);
     const c = u[j]!;
     if (c === ">") return { end: j + 1, attrs };
     if (/[\s/]/.test(c)) { j++; continue; }
@@ -115,7 +125,7 @@ function readTag(u: string, from: number): { end: number; attrs: Attr[] } | null
       const q = u[j];
       if (q === '"' || q === "'") {
         const close = u.indexOf(q, j + 1);
-        if (close < 0 || close >= limit) return null;
+        if (close < 0 || close >= limit) { reach(limit); return null; }
         value = u.slice(j + 1, close);
         j = close + 1;
       } else {
@@ -131,7 +141,11 @@ function readTag(u: string, from: number): { end: number; attrs: Attr[] } | null
 
 type Dest = { end: number; dest: string; hasTitle: boolean };
 // The `(…)` of an inline link or image, from just after the `(`: the address, a title, the `)`.
-function readDest(u: string, from: number): Dest | null {
+function readDest(u: string, from: number, m: Meter): Dest | null {
+  let reached = from;
+  try { return readDestAt(u, from, (j) => { reached = j; }); } finally { spend(m, reached - from + 1); }
+}
+function readDestAt(u: string, from: number, reach: (j: number) => void): Dest | null {
   const limit = Math.min(u.length, from + LOOK);
   let j = from;
   const blanks = () => { while (j < limit && /[ \t\n]/.test(u[j]!)) j++; };
@@ -140,6 +154,7 @@ function readDest(u: string, from: number): Dest | null {
   if (u[j] === "<") {
     const s = ++j;
     while (j < limit && u[j] !== ">" && u[j] !== "\n" && u[j] !== "<") j += u[j] === "\\" ? 2 : 1;
+    reach(j);
     if (u[j] !== ">") { if (j >= limit && u.length > limit) throw new TooLong(); return null; }
     dest = u.slice(s, j++);
   } else {
@@ -152,6 +167,7 @@ function readDest(u: string, from: number): Dest | null {
       else if (c === ")") { if (depth === 0) break; depth--; }
       j++;
     }
+    reach(j);
     if (j >= limit && u.length > limit) throw new TooLong();
     dest = u.slice(s, j);
   }
@@ -162,11 +178,13 @@ function readDest(u: string, from: number): Dest | null {
     const closer = q === "(" ? ")" : q;
     let k = j + 1;
     while (k < limit && u[k] !== closer) k += u[k] === "\\" ? 2 : 1;
+    reach(k);
     if (k >= limit) { if (u.length > limit) throw new TooLong(); return null; }
     hasTitle = true;
     j = k + 1;
     blanks();
   }
+  reach(j);
   if (u[j] !== ")") return null;
   return { end: j + 1, dest, hasTitle };
 }
@@ -203,6 +221,7 @@ function definitionAt(u: string, p: number): number {
 
 function pass(u: string): string {
   const n = u.length;
+  const meter: Meter = { left: 16 * n + 4096 };
   const edits: Edit[] = [];
   // Backtick runs, by length, for the code spans.
   const runs = new Map<number, number[]>();
@@ -263,7 +282,7 @@ function pass(u: string): string {
       const name = t[2]!.toLowerCase();
       const closing = t[1] === "/";
       if (name !== "a" && !(MEDIA.has(name) && !closing)) continue;
-      const tag = readTag(u, i - 1);
+      const tag = readTag(u, i - 1, meter);
       if (tag === null) { if (u.length - (i - 1) > LOOK) throw new TooLong(); continue; }
       const start = i - 1;
       i = tag.end;
@@ -303,7 +322,7 @@ function pass(u: string): string {
     if (c === "]") {
       const open = stack.pop();
       if (open !== undefined && u[i + 1] === "(") {
-        const d = readDest(u, i + 2);
+        const d = readDest(u, i + 2, meter);
         if (d !== null) {
           const dest = decodeAddress(d.dest);
           const text = u.slice(open.start, i).trim();
@@ -352,14 +371,36 @@ function pass(u: string): string {
   return out + u.slice(at);
 }
 
-// The body cut in paragraphs and fenced blocks. A fence is recognised at the start of a line
-// only, with no indent, no quote sign: anything less certain is read as text and neutralized
-// (a code block that GitHub would show as code is then touched, a text it would act on never stays).
+// A line that looks like a fence, with whatever a quote or a list item puts before it. Read by hand, once.
+function fenceLike(line: string): boolean {
+  let j = 0;
+  for (;;) {
+    const c = line[j];
+    if (c === " " || c === "\t" || c === ">" || c === "*" || c === "+" || c === "-") { j++; continue; }
+    if (c !== undefined && c >= "0" && c <= "9") {
+      let k = j;
+      while (line[k] !== undefined && line[k]! >= "0" && line[k]! <= "9") k++;
+      if (line[k] === "." || line[k] === ")") { j = k + 1; continue; }
+    }
+    break;
+  }
+  const r = line.slice(j, j + 3);
+  return (r === "```" && !line.slice(j + 3).includes("`")) || r === "~~~";
+}
+
+// The body cut in paragraphs and fenced blocks. A fence is trusted only where its reading is certain: at the
+// start of a line, no indent, no quote sign, and while no earlier line made the reading doubtful. A fence that
+// GitHub would read (indented, in a quote or a list item) that we did not trust ends the trust for the rest of
+// the text, and so does a line that opens an HTML block (until its blank line, GitHub reads no fence there):
+// what is read as text is neutralized, a code block that GitHub would show as code is then touched, and a text
+// that GitHub would act on never stays.
 function transform(body: string): string {
   const lines = body.split("\n");
   const out: string[] = [];
   let unit: string[] = [];
   let fence: { ch: string; len: number } | null = null;
+  let doubt = false;
+  let html = false;
   const flushUnit = () => { if (unit.length > 0) { out.push(pass(unit.join("\n"))); unit = []; } };
   for (const line of lines) {
     if (fence !== null) {
@@ -368,14 +409,16 @@ function transform(body: string): string {
       if (f !== null && f[1]![0] === fence.ch && f[1]!.length >= fence.len) fence = null;
       continue;
     }
+    if (line.trim() === "") { flushUnit(); out.push(line); html = false; continue; }
     const open = /^(`{3,}|~{3,})(.*)$/.exec(line);
-    if (open !== null && !(open[1]![0] === "`" && open[2]!.includes("`"))) {
+    if (open !== null && !(open[1]![0] === "`" && open[2]!.includes("`")) && !doubt && !html) {
       flushUnit();
       fence = { ch: open[1]![0]!, len: open[1]!.length };
       out.push(line);
       continue;
     }
-    if (line.trim() === "") { flushUnit(); out.push(line); continue; }
+    if (fenceLike(line)) doubt = true;
+    if (/^ {0,3}<[A-Za-z/!?]/.test(line)) html = true;
     unit.push(line);
   }
   flushUnit();
@@ -392,7 +435,7 @@ export function neutralizePrBody(body: string): Neutralized {
     }
     return { ok: false, problem: "its links, mentions or closing words could not be made inert: simplify the text" };
   } catch (e) {
-    if (e instanceof TooLong) return { ok: false, problem: `a link address, a title or an HTML tag is longer than ${LOOK} characters: shorten it` };
+    if (e instanceof TooLong) return { ok: false, problem: `a link address, a title or an HTML tag is longer than ${LOOK} characters, or too many of them are left open: shorten or close them` };
     throw e;
   }
 }
