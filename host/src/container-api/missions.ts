@@ -64,7 +64,7 @@ import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { ciBusy, CI_KEY, ciResult, ciRun, ciSetting } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
-import { allDefects, BASE_CONTAINS_MAX, INSTRUCTION_MAX } from "../../../shared/src/container-api/missions.ts";
+import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
 import { STOP_LOSSES, type StopLoss } from "../../../shared/src/container-api/missions.ts";
@@ -678,6 +678,12 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
 // `text` (non vide, au plus QA_DEFECT_MAX octets, sans secret).
 const QA_DEFECTS_MAX = 50;
 const QA_DEFECT_MAX = 8_192;
+// Pourquoi un défaut retient le ticket (T-143) : optionnel, mais une valeur hors de la liste fermée refuse le rapport.
+function parseReason(v: unknown, where: string): DefectReason | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || !(DEFECT_REASONS as readonly string[]).includes(v)) throw new ForgeError(`done: ${where} must be one of ${DEFECT_REASONS.join(", ")}`);
+  return v as DefectReason;
+}
 // `ran` : ce que la QA a lancé et exercé comme un utilisateur ; un ok en tient
 // au moins une ligne (décision du mainteneur), un ko peut n'en tenir aucune.
 const QA_RAN_MAX = 20;
@@ -702,14 +708,15 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   const defects = list.map((d, i) => {
     const where = `qa.defects[${i}]`;
     if (!isObj(d)) throw new ForgeError(`done: ${where} must be an object`);
-    unknownFields(`done: ${where}`, d, ["subtask", "text"]);
+    unknownFields(`done: ${where}`, d, ["subtask", "text", "reason"]);
     const sub = d.subtask;
     if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) {
       throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
     }
     if (typeof d.text !== "string") throw new ForgeError(`done: ${where}.text must be a string`);
     checkText(d.text, QA_DEFECT_MAX, `${where}.text`, secrets);
-    return { subtask: sub as string | null, text: d.text };
+    const reason = parseReason(d.reason, `${where}.reason`);
+    return { subtask: sub as string | null, text: d.text, ...(reason === undefined ? {} : { reason }) };
   });
   const rawRan = v.ran ?? [];
   if (!Array.isArray(rawRan)) throw new ForgeError("done: qa.ran must be a list of one-line entries");
@@ -762,7 +769,7 @@ function parseFindings(v: unknown, where: string, ticket: string, secrets: reado
   return v.map((f, i) => {
     const at = `${where}[${i}]`;
     if (!isObj(f)) throw new ForgeError(`done: ${at} must be an object`);
-    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text"]);
+    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text", "reason"]);
     const sub = f.subtask;
     if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) throw new ForgeError(`done: ${at}.subtask is not a sub-task of ${ticket}`);
     // Un constat se prouve : le fichier et la ligne, puis le scénario qui échoue.
@@ -771,7 +778,8 @@ function parseFindings(v: unknown, where: string, ticket: string, secrets: reado
     if (typeof f.text !== "string" || f.text.trim() === "") throw new ForgeError(`done: ${at}.text must be the failing scenario`);
     checkText(f.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
     checkText(f.text, QA_DEFECT_MAX, `${at}.text`, secrets);
-    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text };
+    const reason = parseReason(f.reason, `${at}.reason`);
+    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text, ...(reason === undefined ? {} : { reason }) };
   });
 }
 function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: string, secrets: readonly string[]): void {

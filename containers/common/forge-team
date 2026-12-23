@@ -427,7 +427,7 @@ function printControl(req, reply) {
       }
       if (process.argv.includes("--json")) return w(JSON.stringify(reply.tickets));
       for (const t of reply.tickets) {
-        const note = t.held ? "\t(held after two failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
+        const note = t.held ? "\t(held after three failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
         w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}`);
       }
       for (const p of reply.problems) w(`problem: ${p}`);
