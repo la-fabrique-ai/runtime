@@ -6,7 +6,7 @@
 // enforces; these settings only point the tools at the proxy, so a failure to
 // write them is never a way out. Nothing here, and no command, gives a container
 // a direct way out.
-import { ForgeError, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
+import { ForgeError, answerText, mustSucceed, type Context } from "../../../../shared/src/system/context.ts";
 import { loadConfig } from "../config/config.ts";
 import { requireStrictIncus } from "../incus/host-contract.ts";
 import {
@@ -219,8 +219,8 @@ export async function applyStrictSettings(ctx: Context, container: string, plan:
   const agent = opts.agentHome === false ? null : await execAsAgentArgv(ctx, container,
     ["node", "-e", AGENT_PROXY_SCRIPT, proxyUrl(plan), plan.proxyAddress, String(PROXY_PORT)], { timeoutMs: INSTANCE_CALL_MS });
   // The ACL already enforces; only these tools' own settings are late.
-  if (agent !== null && agent.code !== 0) ctx.err(`WARNING: could not write the proxy settings of the agent's tools in ${container}: ${agent.stderr.trim() || `exit code ${agent.code}`}`);
-  if (dockerChanged) await restartDocker(ctx, container);
+  if (agent !== null && agent.code !== 0) ctx.err(`WARNING: could not write the proxy settings of the agent's tools in ${container}: ${answerText(agent.stderr) || `exit code ${agent.code}`}`);
+  if (dockerChanged && opts.agentHome !== false) await restartDocker(ctx, container);
 }
 
 // The mode a container really has: its NIC says, never a label. Only the old direct one is "open"; a
@@ -251,7 +251,12 @@ export async function egressBeforeStart(ctx: Context, container: string): Promis
   const instance = instances.find((i) => i.name === container);
   if (!instance) return null;
   const effective = effectiveEgress(instance.expandedDevices, egressNames(forgeProject()));
-  if (effective !== "strict") return effective === "open" ? "open" : null;
+  if (effective !== "strict") {
+    // Not moved yet: said at every start, so that a container left on the old direct rule is never silent.
+    ctx.err(`WARNING: ${container} ${effective === "open" ? "still has the old direct rule, from before every container went behind the proxy" : "has an eth0 that is neither the proxy rule nor the old direct one"}. ` +
+      `Move it: forge egress <owner/repo> strict on the stopped container.`);
+    return effective === "open" ? "open" : null;
+  }
   await requireStrictIncus(ctx);
   const proxy = instances.find((i) => i.name === proxyInstance());
   if (!proxy) {

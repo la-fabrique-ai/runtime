@@ -131,3 +131,26 @@ test("an orchestrator still on the old direct rule gets no proxy variable: it co
   assert.ok(!unit.includes("Environment="), unit);
   assert.ok(orchestratorUnit(cfg.project!.tickets, { HTTPS_PROXY: "http://x:1" }).includes('Environment="HTTPS_PROXY=http://x:1"'));
 });
+
+// Raison 1 : le script que l'agent lance sur ses propres fichiers ne casse pas ce qu'un agent y a mis, ne suit pas un
+// lien (il le remplace) et dit ce qu'il refuse.
+test("the script of the agent's own files leaves a foreign file as it is, replaces a link, and says what it refused", async () => {
+  const { AGENT_PROXY_SCRIPT } = await import("../src/services/egress/strict.ts");
+  const { spawnSync } = await import("node:child_process");
+  const { lstatSync, readFileSync, symlinkSync } = await import("node:fs");
+  const h = join(home, "agent");
+  mkdirSync(join(h, ".docker"), { recursive: true });
+  writeFileSync(join(h, ".docker", "config.json"), "[1, 2]");
+  mkdirSync(join(h, ".gradle"), { recursive: true });
+  const target = join(home, "elsewhere");
+  writeFileSync(target, "untouched");
+  symlinkSync(target, join(h, ".gradle", "gradle.properties"));
+  const r = spawnSync(process.execPath, ["-e", AGENT_PROXY_SCRIPT, "http://10.77.0.2:3128", "10.77.0.2", "3128"],
+    { env: { ...process.env, HOME: h }, encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /docker: not a JSON object/);
+  assert.equal(readFileSync(join(h, ".docker", "config.json"), "utf8"), "[1, 2]");
+  assert.equal(readFileSync(target, "utf8"), "untouched");
+  assert.ok(lstatSync(join(h, ".gradle", "gradle.properties")).isFile());
+  assert.match(readFileSync(join(h, ".gradle", "gradle.properties"), "utf8"), /systemProp\.https\.proxyHost=10\.77\.0\.2/);
+});

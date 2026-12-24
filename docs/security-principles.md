@@ -109,7 +109,8 @@ one of those places, it is said in the report and a human reviews it.
 9. **The network is closed by default towards what is private.** A
    container reaches the internet through the proxy alone, never the host,
    the LAN, another container or the cloud's metadata service, and no
-   setting, option or command gives it a direct way out; the host itself
+   setting, option or command gives it a direct way out (a VM executor keeps
+   its own rule until its own change); the host itself
    starts no new connection to the private ranges, the metadata service or
    (in local mode) its gateway, except named exceptions. The closed list
    narrows the proxy to an allowlist. Every new rule carries its reason
