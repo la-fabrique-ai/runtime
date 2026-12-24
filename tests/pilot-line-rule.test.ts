@@ -217,6 +217,20 @@ test("a return to rest or to work, or an absent session, resets the delay of a s
   assert.deepEqual((await tick(w, MIN)).gaveUp, { ticket: "T-1", code: "stuck" });
 });
 
+test("a look with no ticket in the queue does not feed the stuck delay: a ticket approved after a long block gets the full delay", async () => {
+  const { w } = world();
+  await setupTickets(w, 1);
+  w.session.status = "blocked";
+  // Eight hours of looks, each within the watch's 5-minute gap, made with an empty queue (a drain of a pending notice): ticket null, nothing to type.
+  for (let m = 0; m < 120; m++) { advance(w, 4 * MIN); await w.host.askPilot!({ ticket: null, type: false, minRestMs: 0 }); }
+  await human(w, { op: "prepare", id: "T-1" });
+  const r = await tick(w, MIN);
+  assert.equal(r.gaveUp, undefined);
+  assert.equal((await row(w, "T-1")).stateReason, null);
+  for (let m = 1; m < 29; m++) assert.equal((await tick(w, MIN)).gaveUp, undefined);
+  assert.deepEqual((await tick(w, 2 * MIN)).gaveUp, { ticket: "T-1", code: "stuck" });
+});
+
 test("the 23 December bug: two specs approved one after the other, two splits deposited in order, no turn interrupted", async () => {
   const { w } = world();
   await setupTickets(w, 2);

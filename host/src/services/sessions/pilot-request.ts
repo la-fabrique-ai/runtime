@@ -7,7 +7,7 @@ import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { pilotSessionAbsent } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { sessionInfo } from "./hc-session.ts";
 import { CONTROL } from "../project/project.ts";
-import { noteTold, restartStuckWatch, toldRecently, watchSession } from "./pilot-queue.ts";
+import { noteTold, restartStuckWatch, toldRecently, watchSession, type WatchKind } from "./pilot-queue.ts";
 
 // Le texte fixe de la ligne de demande : l'identifiant d'un ticket validé, rien d'autre n'y entre.
 export const requestLine = (id: string): string => {
@@ -50,7 +50,11 @@ async function request(ctx: Context, req: PilotRequest, deps: PilotRequestDeps):
   const state: PilotAskedReply["state"] = raw === "idle" || raw === "done" ? "rest" : raw === "working" ? "working" : raw === "blocked" ? "blocked"
     : pilotSessionAbsent(raw as never) ? "absent" : "unknown";
   // Un repos ne se compte qu'après la garde : juste après une ligne, l'état lu est celui d'avant.
-  const kept = watchSession(state === "rest" && !settling ? "rest" : state === "blocked" || state === "unknown" ? "stuck" : null, now);
+  // Le délai d'une session bloquée ne court que pour des tickets qui attendent : un regard sans ticket (la file est vide, un
+  // regard de vidange) ne le nourrit pas et l'efface, pour qu'un ticket approuvé plus tard ne trouve pas un délai déjà écoulé.
+  const queued = req.ticket !== null || req.resetStuck;
+  const kind: WatchKind | null = state === "rest" && !settling ? "rest" : (state === "blocked" || state === "unknown") && queued ? "stuck" : null;
+  const kept = watchSession(kind, now);
   const restMs = state === "rest" ? kept : null;
   const stuckMs = state === "blocked" || state === "unknown" ? kept : null;
   const reply = (over: Partial<PilotAskedReply>): PilotAskedReply => ({ told: false, started: false, settling: false, state, restMs, stuckMs, ...over });
