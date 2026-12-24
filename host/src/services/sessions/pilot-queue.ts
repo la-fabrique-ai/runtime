@@ -93,17 +93,18 @@ export function takeQueued(): string[] {
 // ligne de forge ne l'est jamais, elle ne porte que des valeurs d'un schéma fixe).
 export function queueLine(line: string): "queued" | "already" | "refused" {
   if (line === "" || line.length > NOTICE_MAX_CHARS || line.includes("\n")) return "refused";
-  const all = take();
-  const notices = all.filter((e): e is { notice: string } => "notice" in e);
-  if (notices.some((e) => e.notice === line)) {
-    put(all);
-    return "already";
+  const waiting = readFile().filter((e) => "notice" in e).length;
+  if (queuedNotices().includes(line)) return "already";
+  // Un ajout seul (jamais de lecture-puis-réécriture) : `forge notify`, `forge comments` et l'API écrivent ce fichier depuis des
+  // processus différents, et un ajout ne perd rien de ce qu'un autre écrit en même temps.
+  put([{ notice: line }]);
+  // Au-delà de la borne, la plus ancienne cède : un avis perdu vaut mieux qu'une file qui grandit sans fin pendant qu'un Pilote
+  // ne répond pas (chaque avis est un pointeur vers ce que le Pilote relit).
+  if (waiting + 1 > NOTICES_MAX) {
+    const all = take();
+    let over = all.filter((e) => "notice" in e).length - NOTICES_MAX;
+    put(all.filter((e) => !("notice" in e && over-- > 0)));
   }
-  const kept: Entry[] = [...all];
-  kept.push({ notice: line });
-  // La plus ancienne cède : un avis perdu vaut mieux qu'une file qui grandit sans fin pendant qu'un Pilote ne répond pas.
-  let over = kept.filter((e) => "notice" in e).length - NOTICES_MAX;
-  put(kept.filter((e) => !("notice" in e && over-- > 0)));
   return "queued";
 }
 // Les avis en attente, dans l'ordre où ils seront tapés.

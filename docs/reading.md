@@ -674,6 +674,10 @@ characters on one line, and the same line never waits twice. A line is taken out
 typing was not confirmed, and it is not typed again). What you type by hand in the terminal, and the line forge keeps during
 a restart of the Pilot, are never delayed by it.
 
+`pilot.open` (and `forge pilot`, `forge init`) no longer confirm that the Pilot can receive its opening line: the session is started
+if it is absent, then the line is queued, so the refusals `pilot-session-absent` and `pilot-session-blocked` are no longer raised for
+a Pilot that already runs.
+
 The receipts do not change: a line accepted by the queue is `told` (it will be typed once, as a line kept during a restart
 is), `not running` when the session is absent (nothing is kept), `not told` only when the queue refuses a line. The
 answer of `tell` for `returned`, `fixes-created` and `fixes-refused` carries `told: false` and `queued: true` when the line was accepted; an older
