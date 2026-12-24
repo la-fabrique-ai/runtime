@@ -58,26 +58,43 @@ async function pass(tickets: Connector, host: HostApi): Promise<PassResult> {
   const byId = new Map(lines.map((l) => [l.id, l]));
   const asksOf = (e: QueueEntry) => { const l = byId.get(e.ticket)!; return pilotAsks(l.comments, l.prep?.pilotWroteAt ?? null); };
   const counted = queue.map((e) => ({ e, count: asksOf(e).count }));
-  // Un ticket jamais demandé passe avant une reprise ; sinon, la reprise du premier de la file.
-  const next = counted.find((c) => c.count === 0) ?? counted[0]!;
-  const spent = next.count >= ASKS_MAX;
+  // Un ticket jamais demandé passe avant une reprise ; puis la reprise du premier ticket dont les trois lignes ne sont pas tapées ;
+  // un ticket épuisé n'est servi que seul : il ne retient pas ceux qui le suivent.
+  const spentOf = (c: { count: number }) => c.count >= ASKS_MAX;
+  const next = counted.find((c) => c.count === 0) ?? counted.find((c) => !spentOf(c)) ?? counted[0]!;
+  // Un ticket épuisé de la file est observé d'abord (aucune ligne tapée) : il passe « à vous » après son repos ou sa session
+  // absente, bloquée ou illisible, sans attendre que les autres soient servis.
+  const lead = counted.find(spentOf);
+  if (lead !== undefined && lead !== next) {
+    const seen = await host.askPilot({ ticket: lead.e.ticket, type: false, minRestMs: 0 });
+    const gave = await giveUp(tickets, host.askPilot.bind(host), queue, lead.e.ticket, true, seen);
+    if (gave) return { ticket: lead.e.ticket, asked: seen, gaveUp: gave };
+  }
+  const spent = spentOf(next);
   const retry = next.count > 0;
   // `spent` : la ligne d'origine et ses deux reprises sont tapées ; l'hôte ne tape plus rien et dit seulement le repos.
   const asked = await host.askPilot({ ticket: next.e.ticket, type: !spent, minRestMs: retry ? REPEAT_REST_MS : 0 });
-  // Bloquée ou illisible trop longtemps : la tête de la file passe « à vous », une seule par délai ; le suivant repart de zéro.
-  if ((asked.state === "blocked" || asked.state === "unknown") && asked.stuckMs !== null && asked.stuckMs >= STUCK_MS) {
-    const head = queue[0]!.ticket;
-    await note(tickets, head, gaveUpNote("stuck"));
-    await host.askPilot({ ticket: null, type: false, minRestMs: 0, resetStuck: true });
-    return { ticket: next.e.ticket, asked, gaveUp: { ticket: head, code: "stuck" } };
-  }
-  if (spent && asked.state === "rest" && asked.restMs !== null && asked.restMs >= REPEAT_REST_MS) {
-    await note(tickets, next.e.ticket, gaveUpNote("silent"));
-    return { ticket: next.e.ticket, asked, gaveUp: { ticket: next.e.ticket, code: "silent" } };
-  }
+  const gave = await giveUp(tickets, host.askPilot.bind(host), queue, next.e.ticket, spent, asked);
+  if (gave) return { ticket: next.e.ticket, asked, gaveUp: gave };
   // Le compte ne monte que pour une ligne réellement tapée.
   if (asked.told) await note(tickets, next.e.ticket, askedNote());
   return { ticket: next.e.ticket, asked };
+}
+
+// Les deux renonciations : la tête de la file après un délai de blocage (ou de session absente), un ticket épuisé après son repos.
+async function giveUp(tickets: Connector, ask: NonNullable<HostApi["askPilot"]>, queue: QueueEntry[], ticket: string, spent: boolean, asked: PilotAsked): Promise<{ ticket: string; code: GiveUp } | null> {
+  // Bloquée, illisible ou absente trop longtemps : la tête de la file passe « à vous », une seule par délai ; le suivant repart de zéro.
+  if ((asked.state === "blocked" || asked.state === "unknown" || asked.state === "absent" || asked.state === "failed") && asked.stuckMs !== null && asked.stuckMs >= STUCK_MS) {
+    const head = queue[0]!.ticket;
+    await note(tickets, head, gaveUpNote("stuck"));
+    await ask({ ticket: null, type: false, minRestMs: 0, resetStuck: true });
+    return { ticket: head, code: "stuck" };
+  }
+  if (spent && asked.state === "rest" && asked.restMs !== null && asked.restMs >= REPEAT_REST_MS) {
+    await note(tickets, ticket, gaveUpNote("silent"));
+    return { ticket, code: "silent" };
+  }
+  return null;
 }
 
 // L'humain agit de nouveau sur un ticket, ou relance le Pilote : le compte et la renonciation repartent de zéro. Rien n'est

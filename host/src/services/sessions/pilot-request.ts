@@ -53,10 +53,12 @@ async function request(ctx: Context, req: PilotRequest, deps: PilotRequestDeps):
   // Le délai d'une session bloquée ne court que pour des tickets qui attendent : un regard sans ticket (la file est vide, un
   // regard de vidange) ne le nourrit pas et l'efface, pour qu'un ticket approuvé plus tard ne trouve pas un délai déjà écoulé.
   const queued = req.ticket !== null || req.resetStuck;
-  const kind: WatchKind | null = state === "rest" && !settling ? "rest" : (state === "blocked" || state === "unknown") && queued ? "stuck" : null;
+  const kind: WatchKind | null = state === "rest" && !settling ? "rest" : (state === "blocked" || state === "unknown" || state === "absent") && queued ? "stuck" : null;
   const kept = watchSession(kind, now);
   const restMs = state === "rest" ? kept : null;
-  const stuckMs = state === "blocked" || state === "unknown" ? kept : null;
+  // Une session absente que la demande ne lance pas (la ligne d'un ticket épuisé n'est plus tapée) ou qui ne démarre pas compte
+  // comme une session bloquée : la file ne l'attend pas sans limite.
+  const stuckMs = state === "blocked" || state === "unknown" || state === "absent" ? kept : null;
   const reply = (over: Partial<PilotAskedReply>): PilotAskedReply => ({ told: false, started: false, settling: false, state, restMs, stuckMs, ...over });
   if (!req.type || req.ticket === null) return reply({ settling: state === "rest" && settling });
   const line = requestLine(req.ticket);

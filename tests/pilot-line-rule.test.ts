@@ -277,3 +277,26 @@ test("the 23 December bug: two specs approved one after the other, two splits de
   assert.deepEqual([(await w.tickets.getPreparation({ ticket: "T-1" }))!.phase, (await w.tickets.getPreparation({ ticket: "T-2" }))!.phase], ["split-review", "split-review"]);
   assert.equal((await tick(w, 5 * MIN)).ticket, null);
 });
+
+test("a spent ticket whose Pilot session disappears does not hold the queue for ever: it is given back after the stuck delay and the next one is served", async () => {
+  const { w } = world();
+  await setupTickets(w, 2);
+  await human(w, { op: "prepare", id: "T-1" });
+  // Three lines typed to the head, no deposit, the session back to rest between them.
+  for (let i = 0; i < 80 && (await asked(w, "T-1")).length < 3; i++) {
+    await tick(w, MIN);
+    if (sessionOf(w) === "working") w.session.status = "idle";
+  }
+  assert.equal((await asked(w, "T-1")).length, 3);
+  w.session.status = "absent";
+  let gave: { ticket: string; code: string } | undefined;
+  for (let i = 0; i < 40 && gave === undefined; i++) gave = (await tick(w, 5 * MIN)).gaveUp;
+  assert.deepEqual(gave, { ticket: "T-1", code: "stuck" });
+  assert.equal((await row(w, "T-1")).stateReason?.code, "pilot-stuck");
+  // The queue moves on: a ticket prepared afterwards is served, the absent session is started.
+  await human(w, { op: "prepare", id: "T-2" });
+  const before = w.started();
+  await tick(w, MIN);
+  assert.ok(w.started() > before);
+  assert.ok(w.typed.includes(line("T-2")));
+});
