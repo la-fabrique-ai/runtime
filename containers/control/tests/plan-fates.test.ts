@@ -210,7 +210,7 @@ test("an adapter that does not keep the text of a sub-task refuses a version tha
   const { tickets, d } = await changing();
   await deposit(d, [keep("T-2.1", "s1"), item({ subtask: "T-2.2", fate: "redo", text: "again" })]);
   const bare = { ...tickets } as Connector;
-  delete bare.setSubtaskText;
+  bare.setSubtaskText = async () => undefined as never;
   const r = await approve(channelOn(bare, d.host as FakeHost));
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
   assert.equal((await tickets.listRevisions({ ticket: "T-2" })).find((x) => x.file === "split" && x.revision === 2)!.approvedAt, null);

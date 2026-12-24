@@ -60,7 +60,7 @@ export async function resumeCancelled(d: ResumeDeps, oldId: string, gesture: str
   if (mine === undefined) {
     // Les refus d'abord : rien n'est créé tant qu'ils ne sont pas passés.
     if (old.status !== "cancelled") throw new ResumeError(`${oldId} is ${old.status}: only a cancelled ticket is resumed`, "phase");
-    if (tickets.setTicketResumes === undefined) throw new ResumeError(NO_RESUMES);
+    if (await tickets.setTicketResumes?.({ id: oldId, resumes: old.resumes ?? null }) === undefined) throw new ResumeError(NO_RESUMES);
     if (old.repositories.length !== 1) {
       throw new ResumeError(`${oldId} has ${old.repositories.length} repositories: a ticket of one repository is resumed from its branch (the new ticket starts from one branch only); create a new ticket from its briefs instead`);
     }
@@ -77,7 +77,7 @@ export async function resumeCancelled(d: ResumeDeps, oldId: string, gesture: str
   const orphan = mine !== undefined && mine.resumes === undefined && mine.title === old.title && mine.description === old.description;
   if (mine !== undefined && mine.resumes !== oldId && !orphan) throw new ResumeError(`the gesture ${gesture} created ${mine.id}, which does not resume ${oldId}`);
   const id = t.id;
-  if (t.resumes === undefined) await tickets.setTicketResumes!({ id, resumes: oldId });
+  if (t.resumes === undefined) await tickets.setTicketResumes?.({ id, resumes: oldId });
 
   // Les mêmes briefs : les chemins de l'ancien, liés au nouveau (ses empreintes sont celles de maintenant, posées par l'hôte).
   const paths = d.briefPaths(oldId);

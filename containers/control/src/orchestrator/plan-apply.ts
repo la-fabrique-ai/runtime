@@ -47,17 +47,25 @@ export function checkDiscard(plan: FatePlan, ids: string[], subtasks: Subtask[])
   }
 }
 
+export const NO_SUBTASK_TEXT = "the ticket base does not keep the text of a sub-task (its adapter does not know setSubtaskText): a version that redoes a sub-task cannot be applied";
+
+// Un adaptateur qui ne connaît pas `setSubtaskText` répond `unknown op` : le client rend `undefined`, la propriété existe toujours.
+// La présence se prouve donc par un appel, avant tout changement : le texte actuel de la première sous-tâche à refaire, réécrit tel quel.
+export async function requireSubtaskText(tickets: Connector, plan: FatePlan, discard: string[]): Promise<void> {
+  const first = plan.redone.find(({ subtask: s }) => !discard.includes(s.id) && s.status !== "cancelled");
+  if (first === undefined) return;
+  if (await tickets.setSubtaskText?.({ id: first.subtask.id, title: first.subtask.title ?? first.item.title, text: first.subtask.text }) === undefined) throw new FatesError(NO_SUBTASK_TEXT);
+}
+
 // Applique le sort. `discard` : les sous-tâches à refaire qui repartent de leur base (déjà confirmées). Rend les missions à arrêter.
 export async function applyPlan(d: Deps, ticket: string, plan: FatePlan, discard: string[], items: SplitItem[]): Promise<{ stopped: string[] }> {
   const { tickets } = d;
-  if ((plan.redone.length > 0) && tickets.setSubtaskText === undefined) {
-    throw new FatesError("the ticket base does not keep the text of a sub-task (its adapter does not know setSubtaskText): a version that redoes a sub-task cannot be applied");
-  }
+  await requireSubtaskText(tickets, plan, discard);
   const toStop: { id: string; reason: "changes" | "cancelled" }[] = [];
   // Refaites : le texte neuf, la sous-tâche prête (une finie repart), le mot « refaite » ; leur mission est arrêtée si elle tourne.
   for (const { subtask: s, item } of plan.redone) {
     if (discard.includes(s.id) || s.status === "cancelled") continue;
-    if (s.title !== item.title || s.text !== item.text) await tickets.setSubtaskText!({ id: s.id, title: item.title, text: item.text });
+    if (s.title !== item.title || s.text !== item.text) await tickets.setSubtaskText?.({ id: s.id, title: item.title, text: item.text });
     await noteOnce(d, ticket, s.id, `${REDO_MARK} ${s.id}: redone by an approved version of the plan; its branch agent/${s.id} keeps its commits, the new mission starts from them\n`);
     if (s.status === "done") await tickets.setSubtaskStatus({ id: s.id, status: "ready" });
     else if (s.status === "in-dev") toStop.push({ id: s.id, reason: "changes" });

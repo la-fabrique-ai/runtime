@@ -195,8 +195,8 @@ test("the Pilot's channel has neither the changed brief nor its decision (règle
 
 test("an adapter that does not keep the mark holds nothing: the note alone, as before, and no request", async () => {
   const { tickets } = await setup();
-  const { setTicketChanging: _gone, ...bare } = tickets;
-  const d = channelOn(bare as Connector);
+  const bare = { ...tickets, setTicketChanging: async () => undefined } as unknown as Connector;
+  const d = channelOn(bare);
   assert.deepEqual(await human(d, CHANGED("T-2")), { ok: true, outcome: "noted" });
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 1);
   assert.equal((await tickets.listRequests({ ticket: "T-2", open: true })).length, 0);
