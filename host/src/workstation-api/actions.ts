@@ -58,7 +58,7 @@ export function actionsOf(t: Reading): Action[] {
   }
   // 3b. Un ticket parti (T-146) : un changement se demande sur la dernière version de la spec ou du plan, à toute étape ; ouvert, il se retire.
   if (prep !== null && prep.phase === "launched" && ["dev", "qa", "human-review", "pr-review"].includes(t.ticket.status)) {
-    if (t.changing != null) {
+    if (t.changing != null && t.changing.file !== "brief") {
       // Une version que le Pilote a déposée depuis l'ouverture du changement et que l'humain n'a pas approuvée s'approuve (le sort des sous-tâches s'applique avec le plan).
       const since = Date.parse(t.changing.at ?? "");
       for (const file of ["spec", "split"] as const) {
@@ -73,6 +73,11 @@ export function actionsOf(t: Reading): Action[] {
       if (spec !== null) out.push({ verb: "ticket.request-change", params: { file: "spec", revision: spec } });
       if (split !== null) out.push({ verb: "ticket.request-change", params: { file: "split", revision: split } });
     }
+  }
+  // 3c. Un brief changé (T-146), avant ou après le départ : l'humain décide. Continuer (sans effet), ou demander une nouvelle version de la
+  // spec ou du plan (`ticket.request-change`, plus haut avant le départ, ici après) ; annuler est le geste d'annulation du ticket.
+  if (t.changing != null && t.changing.file === "brief" && t.ticket.status !== "done" && t.ticket.status !== "cancelled") {
+    out.push({ verb: "ticket.decide-brief", params: { decision: "continue" } });
   }
   // 4. Un ticket `todo` jamais préparé.
   if (t.ticket.status === "todo" && prep === null) {

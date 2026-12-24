@@ -112,7 +112,7 @@ export async function tellChange(ctx: Context, store: string, n: number): Promis
   }
   const untold = tickets.filter((t) => t.outcome === "not told").map((t) => t.ticket);
   if (untold.length > 0) ctx.err(`the orchestrator was not told of ${untold.join(", ")}: forge team briefs-changed ${n} sends it again`);
-  const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted").length;
+  const touched = tickets.filter((t) => t.outcome === "stopped" || t.outcome === "noted" || t.outcome === "held").length;
   if (touched === 0) return { tickets, pilot: "nothing" };
   const delivery = await tellPilot(ctx, `[forge] briefs ${record.set}: ${touched} tickets touched by a change (/workspace/briefs/.forge/changes/${n}/)`);
   return { tickets, ...noticeReceipt(delivery) };

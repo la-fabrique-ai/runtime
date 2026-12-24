@@ -66,7 +66,7 @@ export type StateReasonLine = { code: string; id?: string };
 export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
 export type ChainLine = { by: string; at: string };
-export type ChangeLine = { by: string; at: string; file: "spec" | "split"; revision: number };
+export type ChangeLine = { by: string; at: string; file: "spec" | "split" | "brief"; revision: number };
 export type PassLine = { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: string } };
 // `parked`: the ticket it waits for is paused (T-145); present only then.
 export type WaitLine = { id: string; status: string; satisfied: boolean; parked?: true };

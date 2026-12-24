@@ -127,6 +127,8 @@ const HUMAN_VERBS: VerbSet = {
   merged: { need: ["id"] },
   "peer-comments": { need: ["id", "comments"] },
   "brief-changed": { need: ["id", "change", "paths"] },
+  // La décision de l'humain sur un brief changé (T-146) : continuer, demander une nouvelle version de la spec ou du plan, ou annuler.
+  "decide-brief": { need: ["id", "decision"], may: ["by", "file", "revision", "text", "gesture"] },
   cancel: { need: ["id"] },
   // Ajouter ou retirer un ticket attendu (T-12), tant que `id` n'est pas lancé.
   "depends-add": { need: ["id", "on"], may: ["by"] },
@@ -1091,6 +1093,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return requestChange(d, ticketId(req.id), req);
     case "withdraw-change":
       return withdrawChange(d, ticketId(req.id), label(req.by, "withdraw-change"));
+    case "decide-brief":
+      return decideBrief(d, ticketId(req.id), req);
     case "approve":
       return approve(d, ticketId(req.id), req);
     case "launch": {
@@ -1142,29 +1146,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "propose-split":
       return proposeSplit(d, ticketId(req.id), req.subtasks, req.note);
     case "cancel": {
-      // Le geste de l'humain (ticket.cancel) : de tout statut sauf `done`. Ses
-      // branches, ses pull requests et ses liens de brief restent. Il répond
-      // comme un geste (décision 98), sans jamais réveiller le Pilote.
       const id = ticketId(req.id);
       label(req.by, "cancel");
-      const t = await tickets.getTicket({ id });
-      if (t.status === "done") throw new ChannelError(`${id} is done`, "phase");
-      // La phase lue avant le statut : une lecture qui échoue n'annonce jamais
-      // l'échec d'une annulation déjà appliquée.
-      const phase = await phaseOf(tickets, id);
-      if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
-      // Les missions en cours du ticket sont arrêtées sans rien perdre (T-132). L'annulation est déjà écrite : un hôte
-      // qui ne répond pas ne la défait pas, le tour arrête ces missions au passage suivant.
-      if (d.host) {
-        try {
-          for (const e of await d.host.status()) if (e.mission?.ticket === id) await d.host.stop(e.name, "cancelled");
-        } catch (e) {
-          if (!(e instanceof HostError)) throw e;
-          d.log(`cancel ${id}: the host did not stop its missions: ${e.message}`);
-        }
-      }
-      d.log(`cancel ${id}`);
-      return { ok: true, already: t.status === "cancelled", phase, wake: false };
+      return cancelTicket(d, id);
     }
     case "cancel-subtask":
       return cancelSubtask(d, req);
@@ -1822,12 +1806,14 @@ async function prStates(d: ChannelDeps, id: string, rawIn: unknown, rawCommitsIn
   return unproven.length > 0 ? { ok: true, done, unproven } : { ok: true, done };
 }
 
-// `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt : un
-// ticket `dev` ou `qa` sans demande de brief changé ouverte en reçoit une, sur
-// sa sous-tâche active (ou le haut de sa pile, toutes finies) : il s'arrête
-// (`stopped`). Sinon, un commentaire de l'orchestrateur (`noted`). Un ticket
-// `done` ou `cancelled` : rien (`ignored`). Renvoyé avec le même numéro, rien
-// de neuf : la même issue.
+// `brief-changed` (spec des briefs, §6.3), le geste de l'hôte à un dépôt (`forge briefs push`). Depuis T-146 il n'arrête rien : un
+// ticket qui n'est ni `done` ni `cancelled` reçoit un changement ouvert (la marque `changing`, fichier `brief`, le numéro du changement
+// des briefs) et une note de l'orchestrateur que lit le Pilote pour dire ce que le changement touche. Un ticket parti a ses
+// transitions retenues, ses missions en cours finissent ; un ticket pas encore parti reste à son étape et rien d'automatique ne joue
+// (ni approbation par option, ni lancement). Le ticket est « à vous » jusqu'à la décision de l'humain (`decide-brief`). Un changement
+// déjà ouvert (une demande de spec ou de plan, ou un brief plus ancien) n'est pas remplacé : la note seule s'ajoute. Un adaptateur qui
+// ne garde pas la marque ne retient rien : la note seule (`noted`). Un ticket `done` ou `cancelled` : rien (`ignored`). Renvoyé avec le
+// même numéro, rien de neuf : la même issue. Le texte du brief n'entre dans aucune mission : seule une version approuvée y entre.
 export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: string, change: unknown, paths: unknown): Promise<ChannelReply> {
   if (typeof change !== "number" || !Number.isSafeInteger(change) || change < 1) throw new ChannelError("brief-changed: change must be a change number");
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > BRIEFS_MAX || !paths.every((p) => splitStorePath(p) !== null)) {
@@ -1836,23 +1822,21 @@ export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: 
   const { tickets } = d;
   const t = await tickets.getTicket({ id });
   if (t.status === "done" || t.status === "cancelled") return { ok: true, outcome: "ignored" };
+  // Une demande de brief changé ouverte avant ce ticket (T-146) : elle arrête encore sa sous-tâche, comme avant.
   const requests = await tickets.listRequests({ ticket: id });
   if (requests.some((r) => isBriefChange(r) && briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
   const { comments } = await tickets.listComments({ ticket: id });
-  if (comments.some((c) => c.author === "orchestrator" && briefChangeOf(c.text) === change)) return { ok: true, outcome: "noted" };
-  const text = briefChangeText(change, paths as string[]);
-  if ((t.status === "dev" || t.status === "qa") && !requests.some((r) => r.answer === null && isBriefChange(r))) {
-    const subtasks = await tickets.listSubtasks({ ticket: id });
-    const on = activeSubtask(subtasks) ?? stackOf(subtasks, t.repositories[0]?.name ?? "").at(-1);
-    if (on !== undefined) {
-      await tickets.openRequest({ ticket: id, subtask: on.id, text });
-      d.log(`brief-changed ${id}: change ${change}, stopped on ${on.id}`);
-      return { ok: true, outcome: "stopped" };
-    }
+  const noted = comments.some((c) => c.author === VERDICT_AUTHOR && briefChangeOf(c.text) === change);
+  const held = tickets.setTicketChanging !== undefined;
+  // La marque d'abord : un arrêt entre les deux se finit au renvoi (la note manque, la marque est là).
+  if (held && t.changing === undefined && !noted) {
+    await tickets.setTicketChanging!({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } });
   }
-  await tickets.addComment({ ticket: id, author: "orchestrator", kind: "note", text });
-  d.log(`brief-changed ${id}: change ${change}, noted`);
-  return { ok: true, outcome: "noted" };
+  if (!noted) {
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: briefChangeText(change, paths as string[]) });
+    d.log(`brief-changed ${id}: change ${change}, ${held ? "held" : "noted"}`);
+  }
+  return { ok: true, outcome: held ? "held" : "noted" };
 }
 
 async function peerComments(d: ChannelDeps, id: string, raw: unknown): Promise<ChannelReply> {
@@ -2164,7 +2148,7 @@ async function preparedToDeposit(
 ): Promise<{ ticket: Ticket; prep: Preparation; changing: boolean }> {
   const ticket = await tickets.getTicket({ id });
   const prep = await tickets.getPreparation({ ticket: id });
-  if (prep?.phase === "launched" && ticket.changing !== undefined && files.includes(ticket.changing.file)) {
+  if (prep?.phase === "launched" && ticket.changing !== undefined && (files as string[]).includes(ticket.changing.file)) {
     return { ticket, prep, changing: true };
   }
   return { ...(await prepared(tickets, id, verb, phases)), changing: false };
@@ -2395,6 +2379,7 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
       last?.revision === revision && CHANGE_PHASES[file].includes(prep.phase)) {
       await tickets.setPreparation({ ticket: id, phase: CHANGE_BACK[file] });
     }
+    await clearBriefChange(d, id);
     return gestureReply(tickets, id, { already: true, comment: mine.id });
   }
   await prepared(tickets, id, `request-change on the ${file}`, CHANGE_PHASES[file]);
@@ -2405,8 +2390,32 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
     ticket: id, author: HUMAN_AUTHOR, kind: "change-request", text: `${changeLine(file, revision)}\n${body}`, gesture, ...given(by),
   });
   await tickets.setPreparation({ ticket: id, phase: CHANGE_BACK[file] });
+  await clearBriefChange(d, id);
   d.log(`request-change ${id}: ${file} ${revision}, ${CHANGE_BACK[file]}`);
   return gestureReply(tickets, id, { already: false, comment: c.id });
+}
+
+// `cancel`, le geste de l'humain (ticket.cancel) : de tout statut sauf `done`. Ses branches, ses pull requests et ses liens de brief
+// restent. Il répond comme un geste (décision 98), sans jamais réveiller le Pilote. Aussi une des trois décisions sur un brief changé.
+async function cancelTicket(d: ChannelDeps, id: string): Promise<ChannelReply> {
+  const { tickets } = d;
+  const t = await tickets.getTicket({ id });
+  if (t.status === "done") throw new ChannelError(`${id} is done`, "phase");
+  // La phase lue avant le statut : une lecture qui échoue n'annonce jamais l'échec d'une annulation déjà appliquée.
+  const phase = await phaseOf(tickets, id);
+  if (t.status !== "cancelled") await tickets.setTicketStatus({ id, status: "cancelled" });
+  // Les missions en cours du ticket sont arrêtées sans rien perdre (T-132). L'annulation est déjà écrite : un hôte qui ne répond pas
+  // ne la défait pas, le tour arrête ces missions au passage suivant.
+  if (d.host) {
+    try {
+      for (const e of await d.host.status()) if (e.mission?.ticket === id) await d.host.stop(e.name, "cancelled");
+    } catch (e) {
+      if (!(e instanceof HostError)) throw e;
+      d.log(`cancel ${id}: the host did not stop its missions: ${e.message}`);
+    }
+  }
+  d.log(`cancel ${id}`);
+  return { ok: true, already: t.status === "cancelled", phase, wake: false };
 }
 
 // La première ligne de la note qui dit qu'un changement est retiré (forge l'écrit, jamais un agent) : un geste rejoué après le retrait
@@ -2430,14 +2439,16 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
   if (first >= 0) {
     const mine = comments[first]!;
     const ended = comments.slice(first + 1).some((x) => x.text.startsWith(CHANGE_WITHDRAWN) || x.text.startsWith(CHANGE_SETTLED));
-    if (t.changing === undefined && !ended && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
+    const open = t.changing !== undefined && t.changing.file !== "brief";
+    if (!open && !ended && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
       await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: mine.at, file: c.file, revision: c.revision } });
     }
     return gestureReply(tickets, id, { already: true, comment: mine.id, changing: (await tickets.getTicket({ id })).changing ?? null });
   }
   if (t.status === "done" || t.status === "cancelled") throw new ChannelError(`${id} is ${t.status}: no change is asked on it`, "phase");
   if (t.status === "todo" || t.status === "spec") throw new ChannelError(`${id} is ${t.status}: its preparation is launched, but it has not started`, "phase");
-  if (t.changing !== undefined) {
+  // Le changement d'un brief (T-146) se remplace par la demande que l'humain en tire (c'est sa décision) ; tout autre reste ouvert.
+  if (t.changing !== undefined && t.changing.file !== "brief") {
     throw new ChannelError(`${id} already has a change open (${t.changing.file}, version ${t.changing.revision}): withdraw it first, or wait for its new version`, "refused");
   }
   if (tickets.setTicketChanging === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
@@ -2467,6 +2478,37 @@ async function withdrawChange(d: ChannelDeps, id: string, by: string | null): Pr
   }
   await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${CHANGE_WITHDRAWN} by ${by ?? HUMAN_AUTHOR}: the ${t.changing.file} of version ${t.changing.revision} goes on` });
   d.log(`withdraw-change ${id}: the transitions resume`);
+  return { ok: true, already: false, changing: null, phase: await phaseOf(tickets, id), wake: false };
+}
+
+// La marque d'un brief changé (T-146) se lève ; tout autre changement ouvert reste.
+async function clearBriefChange(d: ChannelDeps, id: string): Promise<void> {
+  const t = await d.tickets.getTicket({ id });
+  if (t.changing?.file === "brief" && d.tickets.setTicketChanging !== undefined) await d.tickets.setTicketChanging({ id, changing: null });
+}
+
+// `decide-brief` (T-146), le geste de l'humain sur un brief changé : `continue` (le changement est sans effet : la marque se lève, les
+// transitions reprennent, rien d'autre ne change), `change` (il demande une nouvelle version de la spec ou du plan, comme
+// `request-change`, avec son texte : la marque du brief est remplacée par la demande, les transitions restent retenues jusqu'à
+// l'approbation) ou `cancel` (le ticket est annulé). Un ticket pas encore parti : `change` suit `request-change` d'avant le départ.
+// Rien n'arrête de mission, hors l'annulation. Rejoué : la même issue.
+async function decideBrief(d: ChannelDeps, id: string, req: Obj): Promise<ChannelReply> {
+  const { tickets } = d;
+  const by = label(req.by, "decide-brief");
+  const decision = req.decision;
+  if (decision !== "continue" && decision !== "change" && decision !== "cancel") throw new ChannelError("decide-brief: decision must be continue, change or cancel");
+  const extra = decision === "change" ? [] : ["file", "revision", "text", "gesture"].filter((k) => req[k] !== undefined);
+  if (extra.length > 0) throw new ChannelError(`decide-brief: ${extra.join(", ")} go with the decision change`);
+  if (decision === "cancel") return cancelTicket(d, id);
+  if (decision === "change") return requestChange(d, id, req);
+  const t = await tickets.getTicket({ id });
+  if (t.changing === undefined) return { ok: true, already: true, changing: null, phase: await phaseOf(tickets, id), wake: false };
+  if (t.changing.file !== "brief") throw new ChannelError(`${id}: the open change is not a changed brief: withdraw it with withdraw-change`, "phase");
+  if (tickets.setTicketChanging === undefined || await tickets.setTicketChanging({ id, changing: null }) === undefined) {
+    throw new ChannelError(`decide-brief: ${NO_CHANGING}`, "refused");
+  }
+  await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${CHANGE_WITHDRAWN} by ${by ?? HUMAN_AUTHOR}: the change ${t.changing.revision} of the brief has no effect, the transitions resume` });
+  d.log(`decide-brief ${id}: continue, the transitions resume`);
   return { ok: true, already: false, changing: null, phase: await phaseOf(tickets, id), wake: false };
 }
 
@@ -2517,6 +2559,7 @@ async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile
   if (last === null || last.revision !== revision) {
     throw new ChannelError(`${id}: the last ${file} is revision ${last?.revision ?? 0}, not ${revision}: read it again`, "stale", last?.revision ?? 0);
   }
+  if (t.changing?.file === "brief") throw new ChannelError(`${id} has a changed brief to decide first: continue, ask a new version of the spec or the plan, or cancel`, "refused");
   if (t.changing === undefined) {
     if (last.approvedAt !== null) return gestureReply(tickets, id, { already: true });
     throw new ChannelError(`${id} is launched and has no change open: a version is approved only for a change (ask one first)`, "phase");
@@ -2639,8 +2682,9 @@ async function autoApprove(d: ChannelDeps, id: string, v: Revision): Promise<Rec
   const { tickets } = d;
   const name = approvalOption(v.file);
   const ticket = await tickets.getTicket({ id });
-  // Rien d'automatique ne joue sur un ticket en pause (T-145) : la version est gardée, l'option reste cochée.
-  if (ticket.parked !== undefined) return {};
+  // Rien d'automatique ne joue sur un ticket en pause (T-145), ni sur un ticket dont un changement est ouvert (T-146, un brief changé
+  // avant le départ) : la version est gardée, l'option reste cochée.
+  if (ticket.parked !== undefined || ticket.changing !== undefined) return {};
   const stamp = ticket.options?.[name];
   if (stamp === undefined) return {};
   await writeOptions(d, id, name, null);
@@ -2656,8 +2700,8 @@ async function autoApprove(d: ChannelDeps, id: string, v: Revision): Promise<Rec
 async function autoLaunch(d: ChannelDeps, id: string): Promise<Record<string, unknown>> {
   const { tickets } = d;
   const ticket = await tickets.getTicket({ id });
-  // Rien d'automatique ne joue sur un ticket en pause (T-145) : l'option reste cochée, le lancement attend la reprise.
-  if (ticket.parked !== undefined) return {};
+  // Rien d'automatique ne joue sur un ticket en pause (T-145) ni sur un changement ouvert (T-146) : l'option reste cochée, le lancement attend.
+  if (ticket.parked !== undefined || ticket.changing !== undefined) return {};
   const stamp = ticket.options?.launch;
   if (stamp === undefined) return {};
   const [prep, revisions] = await Promise.all([tickets.getPreparation({ ticket: id }), tickets.listRevisions({ ticket: id })]);

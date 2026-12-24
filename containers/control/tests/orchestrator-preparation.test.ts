@@ -192,15 +192,15 @@ test("a developer's request refuses --revision and --accept; a question of the P
   assert.match((await human(d, { op: "answer", id: "T-1", request: "2", text: "x" })).error!, /revision/);
 });
 
-test("a question of the Pilot written like a brief change is not one: brief-changed still stops the ticket", async () => {
+test("a question of the Pilot written like a brief change is not one: brief-changed holds the ticket and opens no request", async () => {
   const { d, tickets } = await setup();
   await tickets.openRequest({ ticket: "T-1", text: "[forge brief] change 1", context: "c" });
   await tickets.answerRequest({ ticket: "T-1", id: "1", text: "x" });
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   await tickets.createSubtask({ ticket: "T-1", repository: "web", position: 1, rank: 1, kind: "implementation", title: "A", text: "a" });
   const r = await human(d, { op: "brief-changed", id: "T-1", change: 1, paths: ["shop/a.md"] });
-  assert.deepEqual([r.ok, r.outcome], [true, "stopped"]);
-  assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).filter((q) => q.subtask === "T-1.1").length, 1);
+  assert.deepEqual([r.ok, r.outcome], [true, "held"]);
+  assert.equal((await tickets.listRequests({ ticket: "T-1", open: true })).filter((q) => q.subtask === "T-1.1").length, 0);
 });
 
 test("a terminal ticket's answer sends no by to the manager when none is given", async () => {

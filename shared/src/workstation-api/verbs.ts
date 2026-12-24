@@ -100,6 +100,12 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
   "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // La décision de l'humain sur un brief changé (T-146, capacité `ticket.brief-change`) : `continue` (le changement est sans effet, les
+  // transitions reprennent), `change` (une nouvelle version de la spec ou du plan : `file`, `revision`, `text` et `gesture`, comme
+  // `ticket.request-change`) ou `cancel` (le ticket est annulé).
+  "ticket.decide-brief": write(30_000, z.strictObject({
+    id: ticketId, decision: z.enum(["continue", "change", "cancel"]), file: file.optional(), revision: seq.optional(), text: text.optional(), gesture: gesture.optional(),
+  }), r.gestureResult, GESTURE),
   // `discard` et `confirm` (T-146, capacité `ticket.plan-fates`) : après le départ, les sous-tâches à refaire qui repartent de leur base, et le oui qu'elles demandent.
   "ticket.approve": write(30_000, z.strictObject({
     id: ticketId, file, revision: seq,

@@ -19,7 +19,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
-  "request-change": "ticket.request-change", "withdraw-change": "ticket.withdraw-change", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
+  "request-change": "ticket.request-change", "withdraw-change": "ticket.withdraw-change", "decide-brief": "ticket.decide-brief", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
   retry: "ticket.retry", "comment-ticket": "ticket.comment", "pause-ticket": "ticket.pause", "resume-ticket": "ticket.resume", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
@@ -85,6 +85,9 @@ test("every gesture's real answer from the channel, through the host's code, pas
   // T-146: after the launch a change is asked (the transitions are held), then withdrawn.
   await play("request-change", { id: "T-1", file: "split", revision: 1, text: "One more step.", gesture: "g-change-late" });
   await play("withdraw-change", { id: "T-1" });
+  // T-146: a changed brief opens a change; the human decides to go on.
+  assert.equal(((await handleChannel(d, JSON.stringify({ op: "brief-changed", id: "T-1", change: 1, paths: ["shop/a.md"] }), "human")) as unknown as { outcome: string }).outcome, "held");
+  await play("decide-brief", { id: "T-1", decision: "continue" });
   await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change.", confirm: true });
   await play("cancel", { id: "T-2" });
   // T-56: a ticket in review goes back to the QA path on the human's request.
