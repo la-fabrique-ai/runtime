@@ -359,6 +359,10 @@ export interface MissionDetail extends Mission {
    * approve or ask a change of the spec or the split.
    */
   offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true; specRequest?: true };
+  /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
+  ticketOffers?: { pause?: true; resume?: true; comment?: true };
+  /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */
+  comments?: TicketComment[];
   /** The host announces `ticket.launch`: approving the plan only makes the ticket ready, and launching it is a gesture of its own. Absent from an older host, where the approval launches. */
   launchable?: true;
   /** The options ticked on the ticket (T-133), each with who ticked it and when; absent from a host that does not know them. */
@@ -366,6 +370,9 @@ export interface MissionDetail extends Mission {
   /** The "chain" option (T-134): who set it and when. Shown only: no verb of the protocol sets it from a screen. */
   chain?: { by: string; at: string };
 }
+
+/** One comment of the ticket's thread. `text` is data: the screen draws it as it is. */
+export interface TicketComment { id: string; author: string; at: string; text: string }
 
 /** The three options a ticket takes (OPTION_NAMES of shared/src/ticket/model.ts). */
 export type TicketOption = "approve-spec" | "approve-plan" | "launch";
@@ -533,6 +540,12 @@ export interface Payloads {
   "tickets.cancel": OfMission;
   /** Put a ticket in review back on the QA path (ticket.replace): its stack is replaced on its base, then the QA runs again. */
   "tickets.replace": OfMission;
+  /** Put a ticket on hold (ticket.pause), confirmed on the screen: its missions are stopped with their delay, their work kept. Only on the host's offer. */
+  "tickets.pause": OfMission;
+  /** Lift the pause of a ticket (ticket.resume): it starts nothing. Only on the host's offer. */
+  "tickets.resume": OfMission;
+  /** Comment a ticket at any step (ticket.comment): a free text, once per `gesture` (an id the screen made for this send). Only on the host's offer. */
+  "tickets.comment": OfMission & { text: string; gesture: string };
   /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
@@ -642,6 +655,10 @@ export interface Results {
   "tickets.replace": null;
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
+  /** The ticket as the host has it after the pause, the resume or the comment (a refusal of the host carries its own sentence). */
+  "tickets.pause": MissionDetail;
+  "tickets.resume": MissionDetail;
+  "tickets.comment": MissionDetail;
   /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */

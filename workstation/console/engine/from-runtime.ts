@@ -292,6 +292,29 @@ function offersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["o
   return offers;
 }
 
+/** What the host offers on any ticket now (`actions`): pause, resume, comment. Only what it offers; the console tries no verb of its own. */
+function ticketOffersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["ticketOffers"]> {
+  const offers: NonNullable<MissionDetail["ticketOffers"]> = {};
+  for (const action of actions ?? []) {
+    if (action?.verb === "ticket.pause") offers.pause = true;
+    if (action?.verb === "ticket.resume") offers.resume = true;
+    if (action?.verb === "ticket.comment") offers.comment = true;
+  }
+  return offers;
+}
+
+// The thread: the words people put on the ticket (the human's comments and messages, a change asked, a note of a peer), not the
+// QA's reports, the links or the orchestrator's own notes (those have a place of their own). Texts are data: cleaned here,
+// as the screen cleans nothing, and bounded; the last THREAD_MAX are kept, so a comment just sent is always among them.
+const THREAD_KINDS = new Set(["detail", "message", "change-request", "note"]);
+const THREAD_MAX = 100, THREAD_TEXT = 8_192;
+function threadOf(comments: TicketWhole["comments"]): NonNullable<MissionDetail["comments"]> {
+  return comments.filter((c) => THREAD_KINDS.has(c.kind) && !(c.kind === "note" && c.author === "orchestrator"))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || 0).slice(-THREAD_MAX)
+    .map((c) => ({ id: String(c.id), author: stripHidden(String(c.author).replace(/\s+/g, " ")).trim().slice(0, 80), at: String(c.at).slice(0, 40),
+      text: printableText(String(c.text).replace(/\r\n?/g, "\n")).replace(INVISIBLE, "").trim().slice(0, THREAD_TEXT) }));
+}
+
 export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Member[], host?: string): MissionDetail {
   const { ticket, mission } = whole;
   const subtasks = whole.subtasks.filter((s): s is LiveSubtask => s.status !== "cancelled").sort((a, b) => a.position - b.position || a.rank - b.rank);
@@ -302,6 +325,8 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
     issueKey: ticket.id, title: ticket.title, stage, host, details: [], questions: (whole.preparation?.questions ?? []).map(question),
     qaRuns: qaRunsOf(whole), replacements: replacementsOf(whole.comments), problems: screenProblems(whole.problems),
   };
+  detail.ticketOffers = ticketOffersOf(whole.actions);
+  detail.comments = threadOf(whole.comments);
   if (ticket.status === "human-review") detail.delivery = whole.held ? "held" : "human-review";
   if (ticket.status === "pr-review") detail.delivery = "pr-review";
   if (detail.delivery !== undefined && whole.reviewReport != null) detail.reviewReport = whole.reviewReport.text;

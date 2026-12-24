@@ -1081,7 +1081,7 @@ export function waitLabel(waits: string): { text: string; tone: "inc" | "dec" | 
     held: { text: "Retenu : le test a échoué", tone: "inc" }, answer: { text: "Attend votre réponse", tone: "dec" },
     question: { text: "Questions de Pilot", tone: "dec" }, "spec-request": { text: "Spec à demander", tone: "dec" },
     "spec-approval": { text: "Spec à valider", tone: "dec" }, "split-approval": { text: "Découpage à valider", tone: "dec" }, launch: { text: "Prêt à lancer", tone: "dec" },
-    review: { text: "À relire", tone: "ok" }, merge: { text: "PR à fusionner", tone: "ok" },
+    review: { text: "À relire", tone: "ok" }, merge: { text: "PR à fusionner", tone: "ok" }, paused: { text: "En pause", tone: "dec" },
   };
   return Object.hasOwn(known, waits) ? known[waits]! : { text: waits, tone: "dec" };
 }
@@ -1123,6 +1123,7 @@ export type Situation = { tone: "human" | "working" | "problem" | "queued"; text
 const ASKED: Record<string, string> = {
   held: "test retenu", answer: "répondre", question: "questions du Pilote", "spec-request": "demander la spec",
   "spec-approval": "valider la spec", "split-approval": "valider le découpage", launch: "lancer le ticket", review: "relire", merge: "fusionner la PR",
+  paused: "en pause",
 };
 const PHASE: Record<string, string> = {
   todo: "À préparer", spec: "En préparation", dev: "Développement en file", qa: "Test en file",
@@ -1218,6 +1219,7 @@ export function blockersOf(t: { host?: string; phase?: string; retained?: boolea
 }
 
 export function situationOf(t: { host?: string; waits?: string; waitingSince?: string; working?: readonly Working[]; problems?: readonly { text: string }[]; phase?: string; pilot?: { state: string; since: string }; retained?: boolean; dependsOn?: readonly { key: string; satisfied: boolean }[] }, issues?: readonly { key: string; host?: string; title: string }[]): Situation {
+  if (t.waits === "paused") return { tone: "human", text: "En pause", ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.waits) return { tone: "human", text: `À toi · ${ASKED[t.waits] ?? t.waits}`, ...(t.waitingSince ? { since: t.waitingSince } : {}) };
   if (t.problems?.length) return { tone: "problem", text: "Problème signalé" };
   const work = t.working?.[0];
@@ -3134,10 +3136,10 @@ export function engineTimeout(action: Action, withAlias = true): number {
   if (action === "pilot.send") return pick + PILOT_SEND + MARGIN; // 315 s
   if (action === "questions.reply" || action === "questions.validate" || action === "requests.answer") return pick + ANSWER + MARGIN; // 510 s
   // A gesture on the preparation may start a stopped Pilot, as an answer does, then reads the ticket back.
-  if (PREPARATION_ACTIONS.includes(action)) return pick + ANSWER + MARGIN;
+  if (PREPARATION_ACTIONS.includes(action) || action === "tickets.comment") return pick + ANSWER + MARGIN; // a comment on a ticket in preparation may start a stopped Pilot
   if (action === "projects.list") return DISCOVERY + MARGIN; // 45 s
   if (action === "missions.show" || action === "develop.start" || action === "briefs.tickets" || action === "briefs.entries") return pick + MISSION_READ + MARGIN; // 90 s
-  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set" || action === "notebook.consolidate") return pick + GESTURE + MARGIN; // 45 s
+  if (action === "tickets.retry" || action === "tickets.cancel" || action === "tickets.replace" || action === "tickets.pause" || action === "tickets.resume" || action === "tickets.cancelSubtask" || action === "tickets.depend" || action === "tickets.undepend" || action === "tickets.priority" || action === "agents.set" || action === "notebook.consolidate") return pick + GESTURE + MARGIN; // 45 s
   return pick + READ + MARGIN; // a list, an issue, the Pilot's conversation, the briefs, the agents: one read, 45 s
 }
 
@@ -3177,7 +3179,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.pause", "tickets.resume", "tickets.comment", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3213,7 +3215,7 @@ export function contractSuccess(action: Action, payload: unknown, data: unknown)
   if (action === "questions.reply" || action === "questions.validate") {
     return mission(data) && Array.isArray(data.questions) && data.questions.some((one) => isRecord(one) && one.id === asked.questionId);
   }
-  if (PREPARATION_ACTIONS.includes(action)) return mission(data) && Array.isArray(data.questions);
+  if (PREPARATION_ACTIONS.includes(action) || action === "tickets.pause" || action === "tickets.resume" || action === "tickets.comment") return mission(data) && Array.isArray(data.questions);
   if (action === "briefs.push") {
     // The set asked: the name given, else the folder's in lower case, as forge derives it (`depositBrief`).
     const set = typeof asked.name === "string" && asked.name ? asked.name : typeof asked.folder === "string" ? setOfFolder(asked.folder) : undefined;
@@ -3642,6 +3644,14 @@ export default class Console extends View {
   /** T-56: the human asks for the replacement of a ticket in review (ticket.replace); a first press asks, the second sends. */
   replacing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   replaceError = "";
+  /** T-151: the pause of a ticket (ticket.pause) asks first and sends on a yes; the resume (ticket.resume) sends at once. */
+  pausing: { key: string; host: string | undefined; phase: "confirm" | "sending"; verb: "pause" | "resume" } | null = null;
+  pauseError = "";
+  /** T-151: the comment typed on a ticket, the ticket it is on its way to, and the gesture id of the last send (kept while its outcome is unknown, so a second send is a replay). */
+  commentText: InputState | null = null;
+  commenting: string | null = null;
+  commentGesture: { text: string; id: string } | null = null;
+  commentError = "";
   /** Why the last Close failed, or that its result is not known; shown beside the button. */
   closeError = "";
   /** T-48: the human cancels a sub-task under way: which one, its reason typed, then a yes (ticket.cancel-subtask). */
@@ -3900,6 +3910,8 @@ export default class Console extends View {
     }
     this.changeText = InputState.new({ placeholder: "Ce qui doit changer…" });
     this.watch("change", this.changeText);
+    this.commentText = InputState.new({ placeholder: "Un commentaire sur ce ticket…" });
+    this.commentText.on("change", (_event, cx) => cx.notify()); // Commenter follows the text
     this.cancelSubReason = InputState.new({ placeholder: "Pourquoi cette sous-tâche n’a plus lieu d’être…" });
     this.cancelSubReason.on("change", (_event, cx) => cx.notify()); // Oui, annuler follows the text
     this.notebookSearch = InputState.new({ placeholder: "Chercher dans les titres et les textes…" });
@@ -4745,6 +4757,10 @@ export default class Console extends View {
     this.specError = "";
     this.replacing = null;
     this.replaceError = "";
+    this.pausing = null;
+    this.pauseError = "";
+    this.commenting = null;
+    this.commentError = "";
     this.cancelSub = null;
     this.cancelSubError = "";
     this.prioritizing = null;
@@ -11027,12 +11043,16 @@ export default class Console extends View {
       .when(this.waitsControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.waitsControl(key, this.requestedHost, live)!))
       .when(this.cancelSubtaskControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.cancelSubtaskControl(key, this.requestedHost, live)!))
       .when(this.priorityControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.priorityControl(key, this.requestedHost, live)!))
+      .when(this.pauseControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.pauseControl(key, this.requestedHost, live)!))
       .when(this.replaceControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.replaceControl(key, this.requestedHost, live)!))
       .when(this.closeControl(key, this.requestedHost, live) !== undefined, (el) => el.child(this.closeControl(key, this.requestedHost, live)!)), { label: key, go: { kind: "open", key, host: this.requestedHost } })
       : this.header("issues", this.projectName(this.requestedHost), h_flex().child("La demande"));
     const note = (text: string, color: `#${string}` = "#9AA2AD") => this.card().px(24).py(22).child(this.note(text, color));
     const waiting = this.provisionalAt === null ? [] : [div().flex_none().px(14).py(8).rounded(9).border_1().border_color("#6B5218").bg("#2A2112").text_size(13.5).text_color("#F1C25B")
       .child(`${this.issueError || this.detailError ? `Relecture impossible : ${this.issueError || this.detailError} · ` : ""}État lu il y a ${ageText(this.provisionalAt, Date.now())} : la console relit le ticket.`)];
+    // The ticket's thread and its Commenter field, at every step of an open ticket, under the page.
+    const talk = this.commentPanel(key, this.requestedHost);
+    const thread = talk ? [talk] : [];
     if (created && tab !== "request") {
       // The questions and the spec are local: they never wait for the tracker.
       const detail = this.detail;
@@ -11045,10 +11065,10 @@ export default class Console extends View {
         // Without sub-tasks (none yet, or all cancelled) the board has nothing to show: the mission says why.
         : (tab === "develop" || tab === "test" || tab === "validate") && !detail.plan?.tickets.length ? this.noPlanBody(detail)
         : tab === "test" || tab === "validate" ? this.developBody(detail, tab)
-        : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail)];
+        : tab === "develop" ? this.developBody(detail) : tab === "plan" ? this.planBody(detail) : tab === "spec" ? this.specBody(detail) : this.questionsBody(detail), ...thread];
     }
     if (!issue) return [header, ...(created ? [this.steps(true)] : []), note(this.issueError || "Chargement…", this.issueError ? "#F1C25B" : "#9AA2AD")];
-    return [header, ...waiting, this.steps(created), this.requestBody(issue, created)];
+    return [header, ...waiting, this.steps(created), this.requestBody(issue, created), ...thread];
   }
 
   /**
@@ -11078,6 +11098,129 @@ export default class Console extends View {
         if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
         this.closing = { key, host: project, phase: "confirm" }; this.closeError = ""; cx.notify();
       }));
+  }
+
+  /**
+   * Pause (T-151), beside Replace: « Mettre en pause » only on the host's offer, for any open ticket; a first press asks (what
+   * the pause does), the second sends ticket.pause. A paused ticket says « En pause » and shows « Reprendre » on the host's
+   * offer, which sends ticket.resume at once (it starts nothing and is done again without harm). A refusal is shown as the host said it.
+   */
+  pauseControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
+    const detail = this.detail && isOnScreen(this.detail, key, host) ? this.detail : null;
+    const offers = detail?.ticketOffers ?? {};
+    const paused = offers.resume === true || (issue?.key === key && issue.waits === "paused");
+    if (!offers.pause && !paused) return undefined;
+    const mine = this.pausing && this.pausing.key === key && (host === undefined || this.pausing.host === host) ? this.pausing : null;
+    const button = (id: string, label: string, act?: (cx: Context) => void) => {
+      const el = h_flex().id(id).flex_none().h(36).px(16).items_center().rounded(9).border_1()
+        .border_color("#262A33").bg("#20242D").text_size(13.5).font_semibold().text_color("#C0C6CF").child(label);
+      return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
+    };
+    if (mine?.phase === "sending") return h_flex().flex_none().child(button("ticket-pause", mine.verb === "pause" ? "Mise en pause…" : "Reprise…"));
+    if (mine?.phase === "confirm") {
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#C0C6CF").child(`Mettre ${key} en pause ? Les missions en cours sont arrêtées (60 s pour commiter), leur travail est gardé.`))
+        .child(button("ticket-pause-confirm", "Oui, mettre en pause", (cx) => this.pauseTicket("pause", key, host, cx)))
+        .child(button("ticket-pause-keep", "Non", (cx) => { this.pausing = null; cx.notify(); }));
+    }
+    return h_flex().flex_none().items_center().gap(10)
+      .when(this.pauseError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.pauseError)))
+      .when(paused, (el) => el.child(div().text_size(13.5).font_semibold().text_color("#F1C25B").child("En pause")))
+      .when(offers.resume === true, (el) => el.child(button("ticket-resume", "Reprendre", (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify();
+        this.pausing = { key, host: project, phase: "confirm", verb: "resume" }; // no question: the resume starts nothing
+        this.pauseTicket("resume", key, host, cx);
+      })))
+      .when(offers.pause === true && !paused, (el) => el.child(button("ticket-pause", "Mettre en pause", (cx) => {
+        const project = this.ticketProject();
+        if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
+        this.pausing = { key, host: project, phase: "confirm", verb: "pause" }; this.pauseError = ""; cx.notify();
+      })));
+  }
+
+  /** The pause (confirmed) or the resume: ticket.pause or ticket.resume, then the ticket as the host now has it. */
+  pauseTicket(verb: "pause" | "resume", key: string, host: string | undefined, cx: Context) {
+    if (this.page !== "request" || this.requested !== key || this.pausing?.key !== key || this.pausing.verb !== verb || this.pausing.phase !== "confirm") return void cx.notify();
+    const target = this.pausing.host;
+    // The project is the one of the first click: a reading that names another one since makes the confirmation void.
+    if (this.ticketProject() !== target) { this.pausing = null; return void cx.notify(); }
+    this.pausing = { key, host: target, phase: "sending", verb };
+    this.pauseError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call(verb === "pause" ? "tickets.pause" : "tickets.resume", { issueKey: key, ...(target ? { host: target } : {}) });
+      if (turn !== this.opens) return; // the operator opened another page meanwhile
+      this.pausing = null;
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        if (this.page === "request" && this.requested === key && this.detail && isOnScreen(this.detail, key, host)) { this.staged(mission, ++this.clock); this.read(mission); }
+      } else if (gestureOutcome(reply) === "unknown") this.pauseError = "Forge n’a pas confirmé le geste : la console relit le ticket.";
+      else this.pauseError = reply.error.message;
+      this.readIssue(turn, key, target, cx);
+      this.follow(cx);
+      this.relist(cx);
+      cx.notify();
+    });
+  }
+
+  /**
+   * The thread of the ticket on screen (oldest first: author, date, the text as data) and, on the host's offer, the field
+   * « Commenter » (ticket.comment). Nothing is drawn for a ticket without comments whose host does not offer to comment.
+   * A text is a plain child of the page, never markdown: what a comment says is not read as markup.
+   */
+  commentPanel(key: string, host: string | undefined): NativeElement | undefined {
+    const detail = this.detail && isOnScreen(this.detail, key, host) ? this.detail : null;
+    if (detail === null) return undefined;
+    const thread = detail.comments ?? [];
+    const offered = detail.ticketOffers?.comment === true;
+    if (!offered && thread.length === 0) return undefined;
+    const text = this.commentText?.value().trim() ?? "";
+    const free = this.commenting === null;
+    return div().flex_none().px(36).pt(18).pb(22).border_t_1().border_color("#262A33")
+      .child(div().mb(10).text_size(13.5).font_semibold().text_color("#C0C6CF").child("Commentaires"))
+      .children(thread.map((comment) => div().id(`comment-${comment.id}`).mb(10)
+        .child(div().text_size(12.5).text_color("#9AA2AD").child(`${comment.author} · ${comment.at.slice(0, 16).replace("T", " ")}`))
+        .child(div().text_size(14).text_color("#E6E9EE").child(comment.text))))
+      .when(this.commentError !== "", (el) => el.child(div().mb(8).text_size(13.5).text_color("#F1C25B").child(this.commentError)))
+      .when(offered, (el) => el.child(h_flex().items_center().gap(10)
+        .child(div().flex_1().min_w_0().px(12).py(8).rounded(10).border_1().border_color("#3A4049").bg("#0C0E12").text_size(14.5)
+          .child(this.commentText ? Input.new(this.commentText) : div()))
+        .child(this.prepButton("comment-send", free ? "Commenter" : "Envoi…", true, free && text !== "", (cx) => this.sendComment(key, host, cx)))));
+  }
+
+  /**
+   * The comment typed, sent once: ticket.comment with a gesture id made for this send. Done: the ticket as the host has it
+   * (the comment is in its thread) is shown and the field is emptied. Refused: the host's sentence, the text stays. Not
+   * known: the text stays and the ticket is read again; sending it again is a replay of the same gesture, which writes nothing twice.
+   */
+  sendComment(key: string, host: string | undefined, cx: Context) {
+    const text = this.commentText?.value().trim() ?? "";
+    if (text === "" || this.commenting !== null || this.page !== "request" || this.requested !== key || this.detail?.ticketOffers?.comment !== true) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify();
+    const id = this.commentGesture?.text === text ? this.commentGesture.id : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    this.commentGesture = { text, id };
+    this.commenting = key;
+    this.commentError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("tickets.comment", { issueKey: key, ...(target ? { host: target } : {}), text, gesture: id });
+      if (turn !== this.opens) return;
+      this.commenting = null;
+      if ("data" in reply) {
+        this.commentGesture = null;
+        this.commentText?.set_value("");
+        const mission = reply.data as MissionDetail;
+        if (this.page === "request" && this.requested === key && this.detail && isOnScreen(this.detail, key, host)) { this.staged(mission, ++this.clock); this.read(mission); }
+      } else {
+        this.commentError = gestureOutcome(reply) === "unknown" ? "Forge n’a pas confirmé le commentaire : votre texte reste, la console relit le ticket." : reply.error.message;
+        if (gestureOutcome(reply) === "unknown") this.follow(cx);
+      }
+      cx.notify();
+    });
   }
 
   /**
