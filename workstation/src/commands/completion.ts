@@ -45,7 +45,7 @@ export function completionScript(forgeBin: string): string {
           if [ "\${COMP_WORDS[2]}" = "log" ]; then
             COMPREPLY=($(compgen -W "$(${forgeBin} completion repos 2>/dev/null)" -- "$cur"))
           else
-            COMPREPLY=($(compgen -W "strict open" -- "$cur"))
+            COMPREPLY=($(compgen -W "strict" -- "$cur"))
           fi
           ;;
       esac
