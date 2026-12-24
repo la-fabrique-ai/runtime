@@ -601,7 +601,7 @@ async function onDossierDone(tickets: Connector, host: HostApi, ev: DoneEvent, q
   const pile = toShip(subs, mergedOf(comments));
   await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], comments);
   await writeAcceptedPrTexts(tickets, ev.ticket, defectsOfVerdict(comments, last.event) ?? acceptance.defects);
-  await writeDossier(tickets, ev.ticket, ev.id, qa);
+  await writeDossier(tickets, ev.ticket, ev.id, qa, undefined, false);
   if (!dossierDoneFor((await tickets.listComments({ ticket: ev.ticket })).comments, last.event)) {
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: dossierDoneNote(last.event, text) });
   }
