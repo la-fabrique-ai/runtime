@@ -7,6 +7,8 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable, printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { parseProposal } from "../../../../shared/src/ticket/review.ts";
+import { ownBody } from "../../../../shared/src/safe-text/pr-check.ts";
+import { TOUR_PLACEHOLDER_COMMIT, tourBlockPreview, tourBlockRoom, type TourBlockInput } from "../../../../shared/src/safe-text/pr-tour-block.ts";
 import { cleanPrText, closedIssues, publishedText, withAuthorLine, type PrText, type TextBy } from "../../services/git/pr-text.ts";
 
 export type TextItem = {
@@ -17,11 +19,14 @@ export type TextItem = {
   open?: { url: string; text: PrText };
   // The mechanical text (the commits' subjects): shown and checked like the proposal when it is taken.
   mechanical: () => Promise<PrText>;
+  // T-156: the data of the summary of the walkthrough that ends the pull request (never a text); absent: none.
+  tour?: TourBlockInput;
 };
 
 // What to do with one pull request: the text to publish, author line included (the mechanical text too: it is shown and checked),
 // or null to keep the text GitHub has (an open one).
-export type TextChoice = { text: PrText; by: TextBy } | null;
+// `tour`: the summary's data and the block as it was shown; the publisher composes it again and compares (services/git/pr.ts).
+export type TextChoice = { text: PrText; by: TextBy; tour?: { input: TourBlockInput; shown: string } } | null;
 
 const SHOWN_LINES = 40;
 
@@ -65,6 +70,17 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
       if (checked.ok && (checked.text.title !== source.title || checked.text.body !== source.body)) {
         ctx.out("  links show their address, and mentions, closing words and remote images are made inert: this is the text as it will leave");
       }
+      // The summary of the walkthrough, composed by the program after the checks: shown whole, as it will leave but for the
+      // commit, which only signing makes known.
+      const block = item.tour !== undefined && checked.ok ? tourBlockPreview(item.tour, tourBlockRoom([...ownBody(text.body)].length)) : "";
+      if (item.tour !== undefined && checked.ok) {
+        if (block === "") ctx.out("  the pull request ends with no summary of the walkthrough: the text leaves no room for it");
+        else {
+          ctx.out("  then forge adds this summary of the walkthrough (the whole one is in the console):");
+          for (const l of block.split("\n")) ctx.out(`  | ${printable(l)}`);
+          ctx.out(`  its links go to the files at the commit that signing makes known (${TOUR_PLACEHOLDER_COMMIT.slice(0, 7)}… here); a file that commit does not hold as it was tested is shown without a link, and with no identical tree there is no link`);
+        }
+      }
       // Not refused, but never silent: merging the pull request closes these issues (read on the text that is published;
       // the team's closing words are inert, so this is the human's own text).
       const closes = closedIssues(text);
@@ -77,7 +93,7 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
       const options = [...(publishable ? [use] : []), "Edit it", ...(keep ? [keep] : []), "Stop: ship nothing"];
       const picked = await ctx.prompt.pick(`Text of ${item.branch}'s pull request?`, options);
       const choice = picked === null ? "Stop: ship nothing" : options[picked - 1];
-      if (choice === use && publishable) { out.set(item.branch, { text, by }); break; }
+      if (choice === use && publishable) { out.set(item.branch, { text, by, ...(block !== "" && item.tour !== undefined ? { tour: { input: item.tour, shown: block } } : {}) }); break; }
       if (choice === keep && item.open) { out.set(item.branch, null); break; }
       if (choice === keep) { source = cleanPrText(await item.mechanical()); mechanical = true; edited = false; by = "agent"; continue; }
       if (choice === "Edit it") {

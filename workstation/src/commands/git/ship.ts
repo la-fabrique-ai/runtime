@@ -15,7 +15,10 @@ import { checkedStartsFrom } from "../../services/git/starts-from.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { ensurePr, linkStack, mechanicalPrText, openPrText, prState, replacePrText, requireGh } from "../../services/git/pr.ts";
 import { cleanPrText, withAuthorLine } from "../../services/git/pr-text.ts";
-import { confirmTexts, type TextItem } from "./ship-texts.ts";
+import { tourInputFor, tourLinks } from "../../services/git/pr-tour.ts";
+import { withoutTourBlock } from "../../../../shared/src/safe-text/pr-tour-block.ts";
+import { confirmTexts, type TextChoice, type TextItem } from "./ship-texts.ts";
+import type { TourPublication } from "../../services/git/pr.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { findReplayConflict, pushSigned, ReplayStop, signStack, type SpecFile } from "../../services/git/replay.ts";
 import { agentRef, githubRef, notShipped, planTask, prBaseFor, refExists, resolveRef, type Base, type TaskPlan } from "../../services/git/ship-plan.ts";
@@ -204,6 +207,11 @@ export async function cmdShip(
   }
 
   // (c) only now the pull requests, bottom first.
+  // The links of the summary of the walkthrough (T-156) point at the published top, and only if its files are the tested ones.
+  const topBranch = t.subtasks.at(-1)!.branch;
+  const tourPaths = [...texts.values()].flatMap((c) => c?.tour?.input.steps.flatMap((x) => x.files) ?? []);
+  const links = t.tour === null || tourPaths.length === 0 ? null
+    : await tourLinks(ctx, root, t.tour.commit, tips.get(topBranch) ?? await resolveRef(ctx, root, githubRef(topBranch)), specCommit, tourPaths);
   const withPr: string[] = [];
   for (const { plan, merged, subtask, open: openPr } of steps) {
     const branch = `agent/${plan.task}`;
@@ -221,11 +229,11 @@ export async function cmdShip(
         await mustSucceed(`git fetch origin ${branch}`, ctx.exec(
           ["git", "fetch", "--no-prune-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: root }));
       }
-      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by);
+      const pr = await ensurePr(ctx, root, ownerRepo, branch, plan.prBase, texts.get(branch)?.text, texts.get(branch)?.by, tourOf(texts.get(branch), links));
       // An open pull request whose text the human chose to replace.
       const chosen = texts.get(branch);
       // Only a pull request the human was shown as open: one opened since is not replaced unseen.
-      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by);
+      if (!pr.created && chosen && openPr) await replacePrText(ctx, root, ownerRepo, pr.url, chosen.text, chosen.by, tourOf(chosen, links));
       urls.set(subtask.id, pr.url);
       withPr.push(branch);
       ctx.out(`${branch}: ${what}, ${pr.created ? "created" : "existing"} PR ${pr.url}`);
@@ -339,6 +347,11 @@ export function leftOver(steps: { plan: TaskPlan }[], i: number, sentOut: string
   return { pushed: [...sentOut], notPushed };
 }
 
+// The summary of the walkthrough of a chosen text, with what its links may point at; undefined: none.
+function tourOf(c: ReturnType<Map<string, TextChoice>["get"]>, links: Awaited<ReturnType<typeof tourLinks>>): TourPublication | undefined {
+  return c?.tour === undefined ? undefined : { input: c.tour.input, shown: c.tour.shown, links };
+}
+
 // The pull requests that have a text to show: a new one (the proposal, or the
 // mechanical text when there is none), or an
 // open one whose text on GitHub is not the proposal. An open pull request
@@ -353,13 +366,14 @@ async function textItems(
     const branch = `agent/${plan.task}`;
     const about = { ticket: t.id, n: step.n, total: t.subtasks.length, text: step.subtask.title, carries: step.subtask.carries };
     const mechanical = () => mechanicalPrText(ctx, root, branch, plan.limit, plan.tip, about);
-    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical };
+    const tour = tourInputFor(t.tour, t.id, ownerRepo, step.subtask.id) ?? undefined;
+    const base = { branch, n: step.n, total: t.subtasks.length, proposal, mechanical, ...(tour ? { tour } : {}) };
     if (step.open) {
       // Without a proposal an open pull request keeps the text GitHub has.
       if (!proposal) continue;
       const text = await openPrText(ctx, root, ownerRepo, step.open);
       // What GitHub holds is the text that was published, author line included: the proposal is compared as it would be published.
-      const a = cleanPrText(text), b = withAuthorLine(cleanPrText(proposal));
+      const a = cleanPrText({ title: text.title, body: withoutTourBlock(text.body) }), b = withAuthorLine(cleanPrText(proposal));
       if (a.title !== b.title || a.body !== b.body) items.push({ ...base, open: { url: step.open, text } });
     } else if (plan.commits.length > 0 || plan.rewrite || plan.shipped || (specCommit && i === steps.length - 1)) {
       items.push(base);

@@ -4,6 +4,8 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTaskName } from "../../../../shared/src/safe-text/validate.ts";
+import { readTour } from "../../../../shared/src/ticket/tour.ts";
+import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
 import { remoteExec } from "./remote.ts";
 import type { LaptopHost } from "./state.ts";
 
@@ -33,6 +35,9 @@ export type TicketStack = {
   // T-56: how many commits the base of the first branch has gained since the QA tested it (null: the host does not say), and
   // the "nothing to do" reasons noted since that QA (a commit and the agent's words, as data). [] from a host that does not say.
   behind: number | null; nothingToDo: { tip: string; reason: string }[];
+  // T-156: the walkthrough the host keeps (steps, sensitivity, the mark "not complete"), null from a host that does not say or a
+  // ticket without one. Only read: a walkthrough that cannot be read is none, never a reason to refuse the ticket.
+  tour: QaTour | null;
 };
 
 const TICKET_ID = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
@@ -45,6 +50,12 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
 const nullableStr = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+// The walkthrough in the host's reading (`tour`: commit, complete, steps), as the data the host kept; null when absent or unreadable.
+function tourOfReading(v: unknown): QaTour | null {
+  if (!isObj(v)) return null;
+  return readTour({ commit: v.commit, steps: v.steps, ...(v.complete === false ? { complete: false } : {}) });
+}
 
 // The stack of `repository` in the host's reply, or why not.
 export function parseTicket(raw: unknown, repository: string, hostName: string): TicketStack {
@@ -114,6 +125,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     behind: mine.behind,
+    tour: tourOfReading(raw.tour),
     nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),
   };
 }

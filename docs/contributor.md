@@ -215,6 +215,12 @@ The body is bound by GitHub's 65 536 characters, less the author line. The
 images that `gh --attach` uploads are out of this rule: the program that
 publishes adds them after the checks.
 
+T-156 adds one block after the checks: the summary of the ticket's walkthrough, the only place of a pull request text where a
+link stays clickable. This ticket adds nothing to the relay, which still publishes nothing. The day the publisher publishes, it
+runs the same checks and composes the block only with the same function of the program (`tourBlock`,
+`shared/src/safe-text/pr-tour-block.ts`), from the walkthrough kept on the ticket and the published commit, never from a
+string it received.
+
 ## What comes next
 
 Publishing, bringing GitHub's state back, and the switch of `forge ship`,
