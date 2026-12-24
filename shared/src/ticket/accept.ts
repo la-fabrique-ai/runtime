@@ -3,8 +3,6 @@
 // <n> est le verdict accepté (on n'accepte que le dernier), suivie des défauts acceptés, un par ligne ; sa date est celle du
 // commentaire. Aucun champ du connecteur : un adaptateur ne la lit que comme du texte. Le programme, jamais la QA, décide de ce que
 // dit la pull request d'une sous-tâche qui porte un défaut accepté : une phrase fixe, jamais le défaut d'un défaut de sécurité.
-import { PR_BODY_MAX, prLength } from "../safe-text/pr-text.ts";
-import { checkPrText } from "../safe-text/pr-check.ts";
 import { DEFECT_REASONS, OBSERVATION_TEXT_MAX, type DefectReason, type QaObservation } from "../container-api/missions.ts";
 import type { Comment } from "./model.ts";
 import type { PrProposal } from "./review.ts";
@@ -16,6 +14,10 @@ export const ACCEPTED_REVIEW_LINE = "Accepted by the human despite the QA's refu
 
 const FIRST = /^\[forge accept\] event ([1-9][0-9]{0,15}) by (.{1,80})$/;
 const LINE_MAX = 300;
+// La part de la QA dans un corps de pull request, en caractères : sous la borne de GitHub (65 536), la phrase fixe en plus. Ce
+// dossier est copié dans le contrôle sans `safe-text/` : les quatre contrôles du texte (liens, mentions, secrets) ont déjà passé
+// à la remise du rapport de la QA, et `forge ship` les rejoue avant de publier ; la phrase fixe n'en a pas besoin.
+const BODY_ROOM = 60_000;
 const REASON = new RegExp(`^\\[(${DEFECT_REASONS.join("|")})\\] `);
 
 export type AcceptedDefect = { subtask: string | null; text: string; reason?: DefectReason; security?: true };
@@ -119,21 +121,15 @@ export function namesSecurityDefect(text: string, defects: AcceptedDefect[]): bo
 }
 
 // Le texte de la pull request d'une sous-tâche qui porte un défaut accepté : celui de la QA, moins ce qui recopie un défaut de
-// sécurité, plus la phrase fixe. Sans texte de la QA, le titre de la sous-tâche et la phrase seule. Passe par le contrôle
-// des textes de pull request ; ce qui ne passe pas retombe sur la phrase seule.
+// sécurité, plus la phrase fixe. Sans texte de la QA, le titre de la sous-tâche et la phrase seule.
 export function acceptedPrText(proposal: PrProposal | null, fallbackTitle: string, all: AcceptedDefect[]): PrProposal {
   let title = proposal?.title ?? fallbackTitle;
   let body = proposal?.body ?? "";
   if (namesSecurityDefect(title, all)) title = fallbackTitle;
   if (namesSecurityDefect(body, all)) body = "";
   body = body.replace(ACCEPTED_PR_SENTENCE, "").trim();
-  const room = PR_BODY_MAX - prLength(ACCEPTED_PR_SENTENCE) - 2;
-  if (prLength(body) > room) body = [...body].slice(0, room).join("").trimEnd();
-  const text = { title, body: body === "" ? ACCEPTED_PR_SENTENCE : `${body}\n\n${ACCEPTED_PR_SENTENCE}` };
-  const checked = checkPrText(text);
-  if (checked.ok) return checked.text;
-  const bare = checkPrText({ title: fallbackTitle, body: ACCEPTED_PR_SENTENCE });
-  return bare.ok ? bare.text : { title: fallbackTitle, body: ACCEPTED_PR_SENTENCE };
+  if ([...body].length > BODY_ROOM) body = [...body].slice(0, BODY_ROOM).join("").trimEnd();
+  return { title, body: body === "" ? ACCEPTED_PR_SENTENCE : `${body}\n\n${ACCEPTED_PR_SENTENCE}` };
 }
 
 // La note de « Needs your attention » : qui, quand, ce qui a été accepté, les défauts de sécurité à part, en tête.
