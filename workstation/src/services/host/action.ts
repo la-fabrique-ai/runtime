@@ -34,7 +34,7 @@ const LABELS: Record<string, string> = {
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
   "ticket.retry": "Retry what is stuck",
 };
-const NO_CONFIRMATION = new Set(["ticket.resume", "ticket.retry"]);
+const NO_CONFIRMATION = new Set(["ticket.launch", "ticket.pause", "ticket.resume", "ticket.retry"]);
 // Asked a yes even though a text (its reason) is asked first: it stops work under way.
 const ALWAYS_CONFIRM = new Set(["ticket.cancel-subtask"]);
 // Ce que la boucle remplit elle-même : le ticket, et un identifiant de geste neuf.

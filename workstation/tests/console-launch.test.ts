@@ -106,29 +106,27 @@ function screen() {
   return { one, sent, draw, press };
 }
 
-test("« Lancer » asks first: a no sends nothing, a yes sends once", () => {
-  const { one, sent, press } = screen();
+test("« Lancer » sends at once, without a question, and only once while it is on its way", () => {
+  const { one, sent, draw, press } = screen();
+  assert.ok(!draw().some((d) => d.id === "plan-launch-yes" || d.id === "plan-launch-no"));
   press("plan-launch");
-  assert.equal(one.launching.phase, "confirm");
-  assert.deepEqual(sent, []); // the first press only asks
-  press("plan-launch-no");
-  assert.equal(one.launching, null);
-  assert.deepEqual(sent, []);
-  press("plan-launch");
-  press("plan-launch-yes");
   assert.equal(sent.length, 1);
   assert.deepEqual([sent[0]?.[0], sent[0]?.[1]], ["T-3", undefined]);
+  one.launching = { key: "T-3", host: undefined }; // on its way: the button is off
+  assert.equal(draw().find((d) => d.id === "plan-launch")?.click, undefined);
+  assert.equal(sent.length, 1);
 });
 
-test("a launch that was never confirmed sends nothing, whoever calls it", () => {
+test("startTicket sends plan.start once, and not while another launch is on its way", () => {
   const one: any = Object.create(Console.prototype);
-  Object.assign(one, { launching: null, launchError: "" });
-  const calls: unknown[] = [];
-  let notified = 0;
-  Object.assign(one, { relist: () => calls.push("relist") });
-  Console.prototype.startTicket.call(one, "T-3", undefined, { notify: () => notified++, spawn: () => calls.push("spawn") });
-  assert.deepEqual(calls, []);
-  assert.equal(one.launching, null);
+  Object.assign(one, { launching: null, launchError: "", prepSending: null, opens: 0 });
+  const calls: string[] = [];
+  const cx = { notify: () => calls.push("notify"), spawn: () => calls.push("spawn") };
+  Console.prototype.startTicket.call(one, "T-3", undefined, cx);
+  assert.deepEqual(one.launching, { key: "T-3", host: undefined });
+  assert.deepEqual(calls, ["notify", "spawn"]);
+  Console.prototype.startTicket.call(one, "T-3", undefined, cx);
+  assert.deepEqual(calls, ["notify", "spawn", "notify"]);
 });
 
 test("the Inbox puts a ticket ready to launch after the one that waits for its plan", () => {

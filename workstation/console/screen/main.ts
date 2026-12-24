@@ -3644,8 +3644,8 @@ export default class Console extends View {
   /** T-56: the human asks for the replacement of a ticket in review (ticket.replace); a first press asks, the second sends. */
   replacing: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   replaceError = "";
-  /** T-151: the pause of a ticket (ticket.pause) asks first and sends on a yes; the resume (ticket.resume) sends at once. */
-  pausing: { key: string; host: string | undefined; phase: "confirm" | "sending"; verb: "pause" | "resume" } | null = null;
+  /** T-151: the pause (ticket.pause) and the resume (ticket.resume) of a ticket send at once (both are taken back). */
+  pausing: { key: string; host: string | undefined; phase: "sending"; verb: "pause" | "resume" } | null = null;
   pauseError = "";
   /** T-151: the comment typed on a ticket, the ticket it is on its way to, and the gesture id of the last send (kept while its outcome is unknown, so a second send is a replay). */
   commentText: InputState | null = null;
@@ -3723,8 +3723,8 @@ export default class Console extends View {
   changeOpen: PreparedFile | null = null;
   /** A gesture on the preparation on its way, for the ticket it was sent for: no second one until its answer. */
   prepSending: string | null = null;
-  /** The launch of a ready ticket (T-136): asked once more before it goes (launching cannot be undone); one at a time. */
-  launching: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  /** The launch of a ready ticket (T-136): sent at once (a launched ticket is paused or cancelled); one at a time. */
+  launching: { key: string; host: string | undefined } | null = null;
   launchError = "";
   /** « Demander la spec » (T-150): asked once more before it goes (the answers are then fixed); one at a time. */
   specAsking: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
@@ -9167,29 +9167,19 @@ export default class Console extends View {
   }
 
   /**
-   * « Lancer » on a ready ticket (ticket.launch, the human's gesture): a first press asks, "Oui, lancer" sends, "Non"
-   * does nothing. Shared by the plan page and the Inbox: one launch at a time, whichever of the two asked.
+   * « Lancer » on a ready ticket (ticket.launch, the human's gesture): the press sends, no question (a launched ticket
+   * is paused or cancelled). Shared by the plan page and the Inbox: one launch at a time, whichever of the two asked.
    */
   launchControl(key: string, host: string | undefined, idPrefix: string): NativeElement {
     const mine = this.launching !== null && this.launching.key === key && this.launching.host === host ? this.launching : null;
-    if (mine?.phase === "sending") return this.offButton("Lancement…");
-    if (mine?.phase === "confirm") {
-      return h_flex().flex_none().items_center().gap(8)
-        .child(div().text_size(13).text_color("#C0C6CF").child(`Lancer ${key} ? Cela ne se défait pas.`))
-        .child(this.prepButton(`${idPrefix}-launch-yes`, "Oui, lancer", true, true, (cx) => this.startTicket(key, host, cx)))
-        .child(this.prepButton(`${idPrefix}-launch-no`, "Non", false, true, (cx) => { this.launching = null; cx.notify(); }));
-    }
-    return this.prepButton(`${idPrefix}-launch`, "Lancer", true, this.launching === null && this.prepSending === null, (cx) => {
-      this.launching = { key, host, phase: "confirm" };
-      this.launchError = "";
-      cx.notify();
-    });
+    if (mine) return this.offButton("Lancement…");
+    return this.prepButton(`${idPrefix}-launch`, "Lancer", true, this.launching === null && this.prepSending === null, (cx) => this.startTicket(key, host, cx));
   }
 
-  /** The confirmed launch: plan.start, then the mission it gives back is shown when the ticket is still on screen. */
+  /** The launch: plan.start, then the mission it gives back is shown when the ticket is still on screen. */
   startTicket(key: string, host: string | undefined, cx: Context) {
-    if (this.launching?.key !== key || this.launching.host !== host || this.launching.phase !== "confirm") return void cx.notify();
-    this.launching = { key, host, phase: "sending" };
+    if (this.launching !== null || this.prepSending !== null) return void cx.notify(); // one launch at a time
+    this.launching = { key, host };
     this.launchError = "";
     cx.notify();
     const turn = this.opens;
@@ -11101,8 +11091,8 @@ export default class Console extends View {
   }
 
   /**
-   * Pause (T-151), beside Replace: « Mettre en pause » only on the host's offer, for any open ticket; a first press asks (what
-   * the pause does), the second sends ticket.pause. A paused ticket says « En pause » and shows « Reprendre » on the host's
+   * Pause (T-151), beside Replace: « Mettre en pause » only on the host's offer, for any open ticket; the press sends
+   * ticket.pause at once (the resume undoes it). A paused ticket says « En pause » and shows « Reprendre » on the host's
    * offer, which sends ticket.resume at once (it starts nothing and is done again without harm). A refusal is shown as the host said it.
    */
   pauseControl(key: string, host: string | undefined, issue: IssueDetail | null): NativeElement | undefined {
@@ -11117,34 +11107,18 @@ export default class Console extends View {
       return act ? el.cursor_pointer().hover((style) => style.text_color("#ffffff")).on_click((_event, cx) => act(cx)) : el.opacity(0.6);
     };
     if (mine?.phase === "sending") return h_flex().flex_none().child(button("ticket-pause", mine.verb === "pause" ? "Mise en pause…" : "Reprise…"));
-    if (mine?.phase === "confirm") {
-      return h_flex().flex_none().items_center().gap(8)
-        .child(div().text_size(13).text_color("#C0C6CF").child(`Mettre ${key} en pause ? Les missions en cours sont arrêtées (60 s pour commiter), leur travail est gardé.`))
-        .child(button("ticket-pause-confirm", "Oui, mettre en pause", (cx) => this.pauseTicket("pause", key, host, cx)))
-        .child(button("ticket-pause-keep", "Non", (cx) => { this.pausing = null; cx.notify(); }));
-    }
     return h_flex().flex_none().items_center().gap(10)
       .when(this.pauseError !== "", (el) => el.child(div().max_w(320).text_size(13).text_color("#F1C25B").truncate().child(this.pauseError)))
       .when(paused, (el) => el.child(div().text_size(13.5).font_semibold().text_color("#F1C25B").child("En pause")))
-      .when(offers.resume === true, (el) => el.child(button("ticket-resume", "Reprendre", (cx) => {
-        const project = this.ticketProject();
-        if (project === false) return void cx.notify();
-        this.pausing = { key, host: project, phase: "confirm", verb: "resume" }; // no question: the resume starts nothing
-        this.pauseTicket("resume", key, host, cx);
-      })))
-      .when(offers.pause === true && !paused, (el) => el.child(button("ticket-pause", "Mettre en pause", (cx) => {
-        const project = this.ticketProject();
-        if (project === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to confirm
-        this.pausing = { key, host: project, phase: "confirm", verb: "pause" }; this.pauseError = ""; cx.notify();
-      })));
+      .when(offers.resume === true, (el) => el.child(button("ticket-resume", "Reprendre", (cx) => this.pauseTicket("resume", key, host, cx))))
+      .when(offers.pause === true && !paused, (el) => el.child(button("ticket-pause", "Mettre en pause", (cx) => this.pauseTicket("pause", key, host, cx))));
   }
 
-  /** The pause (confirmed) or the resume: ticket.pause or ticket.resume, then the ticket as the host now has it. */
+  /** The pause or the resume: ticket.pause or ticket.resume, then the ticket as the host now has it. */
   pauseTicket(verb: "pause" | "resume", key: string, host: string | undefined, cx: Context) {
-    if (this.page !== "request" || this.requested !== key || this.pausing?.key !== key || this.pausing.verb !== verb || this.pausing.phase !== "confirm") return void cx.notify();
-    const target = this.pausing.host;
-    // The project is the one of the first click: a reading that names another one since makes the confirmation void.
-    if (this.ticketProject() !== target) { this.pausing = null; return void cx.notify(); }
+    if (this.page !== "request" || this.requested !== key || this.pausing !== null) return void cx.notify();
+    const target = this.ticketProject();
+    if (target === false) return void cx.notify(); // its readings disagree, or no project is sure: nothing to send
     this.pausing = { key, host: target, phase: "sending", verb };
     this.pauseError = "";
     cx.notify();

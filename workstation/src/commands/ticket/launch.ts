@@ -15,14 +15,6 @@ export async function cmdTicketLaunch(ctx: Context, id: string | undefined, opts
   if (id === undefined || !isTicketId(id)) throw new ForgeError(USAGE);
   const host = await selectHost(ctx, opts.host);
   requireCapability(await readCapabilities(ctx, host), "ticket.launch", "the gesture \"launch the ticket\"");
-  // Lancer ne se défait pas : il demande, et un non (ou aucun terminal) ne fait rien. `--json` est l'appel d'un
-  // programme : il n'a pas de terminal à qui demander, il envoie.
-  if (!opts.json) {
-    const yes = await ctx.prompt.confirm(`Launch ${id}? Its sub-tasks are created and the development starts; this cannot be undone.`);
-    if (yes !== true) {
-      ctx.out("Nothing launched.");
-      return 1;
-    }
-  }
+  // Lancer ne demande rien : un ticket lancé se met en pause ou s'annule (T-145).
   return sendRequest(ctx, host, "ticket.launch", { id }, { json: opts.json }, (r) => said("ticket.launch", r));
 }

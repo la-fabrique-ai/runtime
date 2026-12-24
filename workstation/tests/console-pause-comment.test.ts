@@ -162,16 +162,10 @@ test("« Mettre en pause » exists only on the host's offer, and so does « Repr
   assert.ok(said.found.some((d) => d.text.includes("En pause")) && !said.found.some((d) => d.id === "ticket-resume"));
 });
 
-test("the pause asks first: a no sends nothing, a yes sends once; the resume sends at once", () => {
-  const { one, sent, press } = screen(detailOf({ pause: true }));
+test("the pause and the resume send at once, without a question", () => {
+  const { sent, drawPause, press } = screen(detailOf({ pause: true }));
+  assert.ok(!drawPause().found.some((d) => d.id === "ticket-pause-confirm" || d.id === "ticket-pause-keep"));
   press("ticket-pause");
-  assert.equal(one.pausing.phase, "confirm");
-  assert.deepEqual(sent, []);
-  press("ticket-pause-keep");
-  assert.equal(one.pausing, null);
-  assert.deepEqual(sent, []);
-  press("ticket-pause");
-  press("ticket-pause-confirm");
   assert.deepEqual(sent.map((s) => [s[0], s[1]]), [["pause", "T-3"]]);
 
   const back = screen(detailOf({ resume: true }), { key: "T-3", waits: "paused" });

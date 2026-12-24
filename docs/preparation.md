@@ -16,7 +16,7 @@ Three gestures of yours, distinct, each at a version it names:
 
 1. **Approve the spec**, at its version (`ticket.approve`, file `spec`). The approved spec becomes the ticket's `spec.md`, and the Pilot writes the split.
 2. **Approve the split**, at its version (`ticket.approve`, file `split`). The plan is kept, **nothing is created**: the phase stays `split-review`. You can prepare a ticket in the evening and decide its departure the next day.
-3. **Launch** (`ticket.launch`; `forge ticket <id> launch`). The runtime writes `split.md`, creates the sub-tasks of the approved split, sets the ticket `dev` and the phase `launched`. It cannot be undone.
+3. **Launch** (`ticket.launch`; `forge ticket <id> launch`). The runtime writes `split.md`, creates the sub-tasks of the approved split, sets the ticket `dev` and the phase `launched`. It asks for no confirmation: a launched ticket is paused or cancelled.
 
 A version that is no longer the last one is refused when you approve it (`stale`): read it again. Launching is refused while the spec or the split in progress is not approved. Asking for a change of the spec after the split was approved sends the preparation back to writing the spec: the new spec and the new split come back to you, and the ticket is no longer ready.
 
