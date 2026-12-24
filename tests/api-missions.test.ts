@@ -1638,6 +1638,11 @@ test("a rebase done must stand on its base's tip, with a commit beyond it: refus
 const tipRule = (mirror: string, ref: string, sha: string | null): ExecRule => ({
   match: `--git-dir=${mirror} rev-parse --verify --quiet ${ref}`, ...(sha === null ? { code: 1 } : { stdout: `${sha}\n` }),
 });
+// T-148 : `tip` (la pointe de la branche) est testé à part ; les autres lectures de `stack` la mettent de côté.
+const bare = (r: unknown): unknown => {
+  const o = r as { branches?: { tip?: string }[] };
+  return o.branches === undefined ? r : { ...o, branches: o.branches.map(({ tip: _tip, ...rest }) => rest) };
+};
 const STACK = [
   { repository: "web", branch: "agent/T-1.1", base: "origin/main" },
   { repository: "web", branch: "agent/T-1.2", base: "agent/T-1.1" },
@@ -1650,7 +1655,9 @@ test("stack: each branch against the tip of its base today, from the host's mirr
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "agent/T-1.1", executor: E2 });
   setBuiltOn("web", "agent/T-1.2", OLD);
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TEAM_TIP)]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: STACK }), { ok: true, branches: [
+  const read = (await call(CONTROL, { op: "stack", branches: STACK })) as { branches: { tip?: string }[] };
+  assert.equal(read.branches[0]!.tip, TEAM_TIP);
+  assert.deepEqual(bare(read), { ok: true, branches: [
     { branch: "agent/T-1.1", current: true, builtOn: SHA, behind: false },
     { branch: "agent/T-1.2", current: false, builtOn: OLD, behind: false },
   ] });
@@ -1663,7 +1670,7 @@ test("stack: each branch against the tip of its base today, from the host's mirr
 // d'essai qui entre en conflit la dit à rebaser.
 test("stack: a branch without a record is behind, not current when its trial merge conflicts; one the team mirror lacks is refused; an executor may not ask", async () => {
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-tree", code: 1 }]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [STACK[0]] }), { ok: true, branches: [
+  assert.deepEqual(bare(await call(CONTROL, { op: "stack", branches: [STACK[0]] })), { ok: true, branches: [
     { branch: "agent/T-1.1", current: false, builtOn: null, behind: true },
   ] });
   setup([tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.2", null)]);
@@ -1928,7 +1935,7 @@ test("stack: a base that did not move is current; one that moved on another file
   setBuiltOn("web", "agent/T-1.1", m.base);
   const b = [{ repository: "web", branch: "agent/T-1.1", base: "origin/main", top: "agent/T-1.1" }];
   const { ctx, merges } = counting();
-  assert.deepEqual(await stackStates(ctx, b), [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }]);
+  assert.deepEqual(bare({ branches: await stackStates(ctx, b) }), { branches: [{ branch: "agent/T-1.1", current: true, builtOn: m.base, behind: false }] });
   m.moveBase("b.txt", "b moved\n");
   assert.deepEqual((await stackStates(ctx, b)).map((s) => [s.behind, s.current]), [[true, true]]);
   assert.equal(merges(), 1);
@@ -2142,7 +2149,7 @@ test("stack: the trial merge takes the branch's builtOn as its merge base when i
   setBuiltOn("web", "agent/T-1.2", OLD);
   const top = { repository: "web", branch: "agent/T-1.2", base: "origin/main", top: "agent/T-1.2" };
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), { match: `git --git-dir=${repoOriginMirror("web")} merge-base --is-ancestor`, code: 1 }, { match: "merge-base --is-ancestor", code: 0 }, { match: "merge-tree", code: 0 }]);
-  assert.deepEqual(await call(CONTROL, { op: "stack", branches: [top] }), { ok: true, branches: [
+  assert.deepEqual(bare(await call(CONTROL, { op: "stack", branches: [top] })), { ok: true, branches: [
     { branch: "agent/T-1.2", current: true, builtOn: OLD, behind: true },
   ] });
   const merge = joined().find((c) => c.includes("merge-tree"))!;

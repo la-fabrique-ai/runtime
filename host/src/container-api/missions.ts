@@ -2749,7 +2749,8 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
   const out: StackState[] = [];
   for (const b of branches) {
     const team = repoTeamMirror(b.repository);
-    if ((await tip(team, `refs/heads/${b.branch}`)) === null) {
+    const branchTip = await tip(team, `refs/heads/${b.branch}`);
+    if (branchTip === null) {
       throw new ForgeError(`${b.branch} is not in the team mirror of ${b.repository}`);
     }
     const record = branchRecord(b.repository, b.branch);
@@ -2764,10 +2765,10 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
         const a = await ctx.exec(["git", `--git-dir=${team}`, "merge-base", "--is-ancestor", builtOn, baseTip], { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS });
         let clean = false;
         if (a.code === 0 && own !== null) clean = (await trialMerge(ctx, b.repository, baseTip, own, `${b.top ?? b.branch} with ${b.base}`, builtOn)) === "clean";
-        out.push({ branch: b.branch, current: clean, builtOn, behind: true });
+        out.push({ branch: b.branch, current: clean, builtOn, behind: true, tip: branchTip });
         continue;
       }
-      out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn, behind: false });
+      out.push({ branch: b.branch, current: builtOn !== null && baseTip !== null && baseTip === builtOn, builtOn, behind: false, tip: branchTip });
       continue;
     }
     const label = `${b.branch} with ${b.base}`;
@@ -2775,7 +2776,7 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
     if (baseTip === null) throw new ForgeError(`cannot try the merge of ${label}: ${b.base} is not in the origin mirror`);
     const behind = builtOn !== baseTip;
     if (!behind) {
-      out.push({ branch: b.branch, current: true, builtOn, behind });
+      out.push({ branch: b.branch, current: true, builtOn, behind, tip: branchTip });
       continue;
     }
     // Une branche dont la pointe est dans la branche par défaut est fusionnée (l'ascendance, pas la comparaison
@@ -2783,7 +2784,7 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
     const own = await tip(team, `refs/heads/${b.branch}`);
     if (own !== null && (await ctx.exec(["git", `--git-dir=${repoOriginMirror(b.repository)}`, "merge-base", "--is-ancestor", own, baseTip],
       { cwd: HOST_GIT_CWD, timeoutMs: GIT_MS })).code === 0) {
-      out.push({ branch: b.branch, current: true, builtOn, behind });
+      out.push({ branch: b.branch, current: true, builtOn, behind, tip: branchTip });
       continue;
     }
     const topRef = b.top ?? b.branch;
@@ -2794,7 +2795,7 @@ export async function stackStates(ctx: Context, branches: StackBranch[]): Promis
       clean = (await trialMerge(ctx, b.repository, baseTip, topTip, label, builtOn)) === "clean";
       if (clean) setClean(b.repository, b.branch, { base: baseTip, top: topTip });
     }
-    out.push({ branch: b.branch, current: clean, builtOn, behind });
+    out.push({ branch: b.branch, current: clean, builtOn, behind, tip: branchTip });
   }
   return out;
 }

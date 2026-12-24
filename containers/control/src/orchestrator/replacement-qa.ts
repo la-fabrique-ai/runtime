@@ -17,26 +17,27 @@ import type { ChangedCommit, RereadCommit, StackComparison } from "../../../../s
 export const REPLACEMENT_STARTED = "[forge qa] replacement started";
 export const fullQaAfter = (event: number): string => `[forge qa] full QA after event ${event}`;
 
-const SHA = "(?:[0-9a-f]{40}|[0-9a-f]{64})";
+export const SHA = "(?:[0-9a-f]{40}|[0-9a-f]{64})";
 const BEFORE = new RegExp(`^Before: (${SHA}) (${SHA})$`);
 
 export const beforeLine = (before: { oldBase: string; oldTip: string }): string => `Before: ${before.oldBase} ${before.oldTip}`;
 
-const first = (c: Comment): string => c.text.split("\n", 1)[0] ?? "";
-const mine = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
+export const first = (c: Comment): string => c.text.split("\n", 1)[0] ?? "";
+export const mine = (c: Comment): boolean => c.author === VERDICT_AUTHOR && c.kind === "note";
 
 // Une note de replacement d'une branche : par le programme, par un agent, « déjà posée », ou la marque d'une réponse perdue.
-const isReplacementNote = (c: Comment): boolean => mine(c) && (first(c).startsWith("[forge rebase] ") || /^\[forge replay\] \S+ (replayed by the program on|already stands on) /.test(first(c)) || /^\[forge replay\] \S+: the host did not answer/.test(first(c)));
+export const isReplacementNote = (c: Comment): boolean => mine(c) && (first(c).startsWith("[forge rebase] ") || /^\[forge replay\] \S+ (replayed by the program on|already stands on) /.test(first(c)) || /^\[forge replay\] \S+: the host did not answer/.test(first(c)));
 
 // T-125 : une note qui dit que le programme de l'hôte a rejoué la branche, sans agent. Rien d'autre ne le dit.
-const isProgramNote = (c: Comment): boolean => /^\[forge replay\] \S+ replayed by the program on /.test(first(c));
+export const isProgramNote = (c: Comment): boolean => /^\[forge replay\] \S+ replayed by the program on /.test(first(c));
 
 // Le geste de l'humain (`ticket.replace`) garde le chemin d'avant : la pile replacée, puis la QA entière.
 const isHumanAsk = (c: Comment): boolean => mine(c) && first(c).startsWith("[forge replay] ") && first(c).includes(" goes back to QA: the human asked ");
 
+export type ScopedBranch = { subtask: string; branch: string; comparison: Extract<StackComparison, { kind: "known" }>; byProgram: boolean };
 export type Scope =
   | { kind: "full"; why: string }
-  | { kind: "replacement"; branches: { subtask: string; branch: string; comparison: Extract<StackComparison, { kind: "known" }>; byProgram: boolean }[] };
+  | { kind: "replacement"; branches: ScopedBranch[] };
 
 export type ScopeInput = {
   comments: Comment[]; runs: Run[];
@@ -110,9 +111,9 @@ const full = (why: string): Scope => ({ kind: "full", why });
 
 // Ce que l'humain lit dans le ticket et ce que la machine relit : le nombre de commits rejoués à l'identique, les commits
 // changés (un par ligne, leur sujet cité comme une donnée), les fichiers en commun avec ce qui est arrivé.
-const LIST_MAX = 40;
-const FILES_MAX = 60;
-const oneLine = (s: string): string => s.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+export const LIST_MAX = 40;
+export const FILES_MAX = 60;
+export const oneLine = (s: string): string => s.replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 
 export function startedText(ticket: string, scope: Extract<Scope, { kind: "replacement" }>): string {
   const lines = [REPLACEMENT_STARTED, `${ticket}: the QA of the replacement, not the full QA: the host compared the stack before and after, without an agent.`];
@@ -147,7 +148,8 @@ export function startedChanged(comments: Comment[]): string[] {
 
 // Ce que la mission donne à la QA de replacement : les commits changés et les fichiers en commun, par branche.
 export type Handed = { branch: string; byProgram: boolean; identical: number; after: number; changed: ChangedCommit[]; reread: RereadCommit[]; shared: string[]; cut: boolean }[];
-export function handed(scope: Extract<Scope, { kind: "replacement" }>): Handed {
+// T-148 : sert aussi la portée d'une QA après un correctif (même forme de branche comparée).
+export function handed(scope: { branches: ScopedBranch[] }): Handed {
   return scope.branches.map((b) => ({
     branch: b.branch, byProgram: b.byProgram, identical: b.comparison.identical, after: b.comparison.after,
     changed: b.comparison.changed.slice(0, LIST_MAX).map((c) => ({ ...c, subject: oneLine(c.subject), files: c.files.slice(0, FILES_MAX).map(oneLine) })),
