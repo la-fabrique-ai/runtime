@@ -30,6 +30,37 @@
     group: root
   notify: Reload systemd units
 
+# The resolver the host really uses is read here, on the host, never written
+# in the role: systemd-resolved's own file lists its upstream servers, while
+# /etc/resolv.conf only names the stub on the loopback. A host without
+# systemd-resolved falls back on the facts of /etc/resolv.conf.
+- name: Read the resolvers the host uses
+  ansible.builtin.slurp:
+    src: /run/systemd/resolve/resolv.conf
+  register: firewall_resolved
+  failed_when: false
+  changed_when: false
+
+- name: Keep the resolvers the egress chain lets through
+  ansible.builtin.set_fact:
+    firewall_resolv_conf: "{{ firewall_resolved.content | default('') | b64decode }}"
+
+- name: Check the egress exceptions an inventory declares
+  ansible.builtin.assert:
+    that:
+      - item.address | default('') | string | length > 0
+      - item.port | default(0) | int in range(1, 65536)
+      - item.protocol | default('') in ['tcp', 'udp']
+      - item.comment | default('') | string | length > 0
+      - "'\n' not in item.comment"
+      - "'\"' not in item.address"
+    fail_msg: >-
+      firewall_output_exceptions needs an address, a port, a protocol (tcp or
+      udp) and a one-line comment that says why, on every entry: {{ item }}
+  loop: "{{ firewall_output_exceptions }}"
+  loop_control:
+    label: "{{ item.address | default('?') }}"
+
 - name: Write the host firewall
   ansible.builtin.template:
     src: nftables.conf.j2
