@@ -76,8 +76,9 @@ export function recordOf(comments: Comment[], ticket: string): QaRecord | null {
 // ce qu'il y a dessous s'il est un dossier sans `/` final.
 export function touches(covers: QaVerifiedLine["covers"], files: readonly string[]): boolean {
   if (covers === COVERS_REPO) return true;
-  return covers.some((p) => {
-    const path = p.replace(/^\.\//, "");
+  return covers.some((path) => {
+    // Un chemin que le contrôle de l'hôte refuserait (`.`, `a//b`, une note éditée à la main) ne se dit pas : le doute, la zone est touchée.
+    if (!VERIFIED_PATH.test(path)) return true;
     const dir = path.endsWith("/") ? path : `${path}/`;
     return files.some((f) => f === path || f.startsWith(dir));
   });
@@ -106,7 +107,8 @@ export function nextRecord(input: {
   const { previous, event, delta } = input;
   const fresh: RecordLine[] = [];
   const seen = new Set<string>();
-  for (const [by, list] of [["qa", input.lines], ["host", input.host]] as const) {
+  // Les lignes de l'hôte d'abord : une ligne de la QA au même texte ne se fait jamais passer pour celle de l'hôte.
+  for (const [by, list] of [["host", input.host], ["qa", input.lines]] as const) {
     for (const l of list) {
       if (seen.has(l.text)) continue;
       seen.add(l.text);

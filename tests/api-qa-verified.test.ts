@@ -19,7 +19,7 @@ test("a report with its lines carries them as given; a report without them is th
 test("a line outside its shape is refused, each rule by its field", () => {
   for (const [over, field] of [
     [{ result: "great" }, "result"], [{ commit: "abc" }, "commit"], [{ covers: [] }, "covers"], [{ covers: "docs" }, "covers"],
-    [{ covers: ["../secret"] }, "covers"], [{ covers: ["/etc/passwd"] }, "covers"], [{ covers: ["a*"] }, "covers"], [{ text: "two\nlines" }, "text"],
+    [{ covers: ["../secret"] }, "covers"], [{ covers: ["/etc/passwd"] }, "covers"], [{ covers: ["a*"] }, "covers"], [{ covers: ["."] }, "covers"], [{ covers: ["a//b"] }, "covers"], [{ covers: ["a/./b"] }, "covers"], [{ text: "two\nlines" }, "text"],
     [{ extra: 1 }, "unknown field"],
   ] as const) assert.throws(() => parse(ko({ verified: [one(over)] })), new RegExp(field));
   assert.throws(() => parse(ko({ verified: "x" })), /qa\.verified must be a list/);

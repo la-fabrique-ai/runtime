@@ -17,5 +17,5 @@ export const VERIFIED_LINES_MAX = 40;
 export const VERIFIED_TEXT_MAX = 300;
 export const VERIFIED_COVERS_MAX = 10;
 export const VERIFIED_PATH_MAX = 200;
-// Un chemin : sans caractère de contrôle, sans glob, ni absolu, ni segment `..`.
-export const VERIFIED_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@+\-/ ]{1,200}$/;
+// Un chemin : sans caractère de contrôle, sans glob, ni absolu, ni segment `..` ou `.`, ni segment vide (`a//b`).
+export const VERIFIED_PATH = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)[A-Za-z0-9._@+\-/ ]{1,200}$/;

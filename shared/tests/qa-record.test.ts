@@ -22,6 +22,8 @@ test("a zone is touched by its file, or by what is under its folder; the whole r
   assert.equal(touches(["src/a.ts"], ["src/ab.ts", "docs/a.ts"]), false);
   assert.equal(touches(["src"], ["srcx/a.ts"]), false);
   assert.equal(touches("repo", []), true);
+  // A path the host would refuse (a hand-edited note) cannot be placed: it counts as touched.
+  for (const p of [".", "./", "src//", "src/./a", "../a"]) assert.equal(touches([p], ["docs/x.md"]), true);
 });
 
 test("three passes: a line is added, kept while its zone is untouched, retired when it changes, found again when re-verified", () => {
@@ -65,7 +67,9 @@ test("the lines of the host are read again at each pass, never kept, and never c
   const two = step(one, 2, [], ["src/a.ts"], []);
   assert.deepEqual(two.lines, []);
   // A QA line with the same text as a host line does not become the host's.
-  assert.equal(step(null, 1, [green], null).lines[0]!.by, "qa");
+  // ... and when both give the same text, the host's line stands, not the QA's.
+  const both = step(null, 1, [line(green.text, "repo", sha("f"), "pass")], null, [{ ...green, result: "fail" }]);
+  assert.deepEqual(both.lines.map((l) => [l.by, l.result]), [["host", "fail"]]);
 });
 
 test("the record is bounded: the oldest kept lines go to the list of what is to re-verify", () => {
