@@ -415,7 +415,10 @@ because nothing reads them by name and the table is replaced whole at each
 reload, which resets any counter, named or not.
 
 Replies (`established,related`) and the loopback pass first, so SSH from your
-machine, even from a private address, is unaffected. The rules apply to every
+machine is unaffected when conntrack tracks the session. A session from a
+private address that was opened before the table's first load, and whose
+source port is not the one the exception below names, is not (see "Observed"
+at the end of this section). The rules apply to every
 account of the host. They do not stop the forge user, who is root-equivalent
 through Incus and can remove the rule; they stop what runs under an account
 without rights. Nothing flushes the ruleset: the table is replaced in one
@@ -595,9 +598,12 @@ What to try once on a cloud host and once on a host on a local network, after
 `forge install`, before relying on the chain. Keep a second SSH session open
 for the whole list.
 
-- **A session open**: the SSH session that runs the install survives the
-  reload (the packets of the SSH server, from a socket of root, pass); a new
-  session opens afterwards.
+- **A session open**: the SSH session that runs the install should survive the
+  reload: the packets of the SSH server, from a socket of root, pass, from the
+  new port and from port 22 (the port of a session opened before the install
+  moved sshd). Established on a Lima VM and, from a private address, on the
+  Incus VM of `vm-test.sh` (see "Observed"); not tried on a host at a provider
+  or on a local network. A new session opens afterwards.
 - **A reboot**: `sudo reboot`, then time how long sshd takes to answer; on a
   cloud host, compare to the delays above. Read `systemd-analyze blame` and
   `systemd-analyze critical-chain ssh.service`.
@@ -646,16 +652,20 @@ example Azure's `168.63.129.16`) stay open; DNS over TLS (port 853) to a private
 resolver is rejected.
 
 Observed on the default `vm-test.sh` target (an Incus VM, administered from
-the bridge gateway `10.63.182.1`, a private address): the run did **not**
-pass. The SSH session opened before the table's first load, on the old port
-22, stalled when the table loaded (`ss` showed it established with unsent
-data, and the `@private_v4` refusal counter rose by 18 packets / 48 KB). The
-likely cause, not proven, is that the connection was not tracked before the
-first load, so its next packet is neither `established` nor the new-connection
-exception and is refused as private. A run from a public address, or the Lima
-target (the session reaches the VM through a loopback forward), does not meet
-it. The counters, the neighbor rule and the `nft list` format of both were
-read on that VM and show as rendered. **Not verified**, for lack of a host at a provider or a local network:
+the bridge gateway `10.63.182.1`, a private address; sshd moves from port 22
+to 2222). A first run, with the exception for the SSH server naming only the
+new port, did **not** pass: the session opened before the first load kept 22
+as source port, so its packets were neither `established` (conntrack had not
+seen it begin) nor the new-connection exception, and fell to the
+`@private_v4` refusal (the counter rose by 18 packets / 48 KB) and the run
+stalled at the firewall's reload handler. The cause is the port, not the
+address: any install from a private address that moves sshd off 22 met it.
+The exception now accepts port 22 as well as the new one (root's sockets, new
+connections only), and the same target then passed (`vm-test: PASS`, public
+exposure), the session surviving the load. The Lima target (the session
+comes through a loopback forward, sshd stays on 22) was not run: one target
+only. The counters, the neighbor rule and the `nft list` format were read on
+that VM and show as rendered. **Not verified**, for lack of a host at a provider or a local network:
 everything in the try list above that needs one (cloud-init's behaviour at a
 boot without the metadata service, a private resolver or NTP or apt mirror at
 the provider, a host joined by its private address, the conntrack handling of

@@ -137,7 +137,12 @@ table inet forge_host {
 		# root: an account without rights, even one that binds the same port
 		# (a port of 1024 or above, or a lowered
 		# net.ipv4.ip_unprivileged_port_start), does not match.
-		tcp sport {{ forge_ssh_port }} meta skuid 0 ct state new accept
+		#
+		# When the install moves sshd off port 22, the session that runs it
+		# was opened on 22 and keeps 22 as source port: the old port is
+		# accepted too, on the same terms (root's sockets, and a port below
+		# 1024 an account without rights cannot bind).
+		tcp sport {{ '{ 22, ' ~ forge_ssh_port ~ ' }' if forge_ssh_port | int != 22 else forge_ssh_port }} meta skuid 0 ct state new accept
 
 		# Exception, the forge bridge: the host talks to its instances (the
 		# host's API, DHCP and DNS replies to them). The role knows the bridge

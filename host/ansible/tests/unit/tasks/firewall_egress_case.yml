@@ -63,5 +63,5 @@
     unit_expected_accepts: >-
       {{ ['ct state established,related accept', 'oif lo accept',
           'udp sport 68 udp dport 67 accept', 'udp sport 546 udp dport 547 accept',
-          'tcp sport 2222 meta skuid 0 ct state new accept', 'oifname "forgebr0" accept']
+          'tcp sport { 22, 2222 } meta skuid 0 ct state new accept', 'oifname "forgebr0" accept']
          + unit_case.expect_dns + unit_case.expect_exceptions + [unit_neighbor_rule] }}
