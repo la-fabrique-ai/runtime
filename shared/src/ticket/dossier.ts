@@ -1,7 +1,7 @@
 // Le dossier de la QA (T-147) gardé dans le ticket : une note `[forge dossier] <évènement>` de l'orchestrateur, écrite à
 // l'acceptation d'un ok, dont le corps est le JSON des pièces. Rien de neuf dans le connecteur : un adaptateur qui ne sait
 // rien de cela la garde comme une note. Le dernier dossier vaut, sauf si un ko l'a suivi (il parlerait d'un autre état).
-import { DELIVERY_KINDS, type DeliveryNote, type HumanTest, type QaDossier } from "../container-api/qa-dossier.ts";
+import { DELIVERY_KINDS, DOSSIER_ORDER, type DeliveryNote, type HumanTest, type QaDossier } from "../container-api/qa-dossier.ts";
 import type { Comment } from "./model.ts";
 import { REPORT_AUTHOR } from "./review.ts";
 import { VERDICT_AUTHOR } from "./verdicts.ts";
@@ -12,8 +12,39 @@ const KO_LINE = /^\[forge qa\] ko event /;
 export const hasDossier = (d: QaDossier): boolean =>
   d.summary !== undefined || d.deliveryNotes !== undefined || d.humanTests !== undefined || d.frameGap !== undefined;
 
-export const dossierNote = (event: number | string, d: QaDossier): string =>
-  `[forge dossier] ${event}\n\n${JSON.stringify({ summary: d.summary, deliveryNotes: d.deliveryNotes, humanTests: d.humanTests, frameGap: d.frameGap }, null, 2)}`;
+// T-148 : le commit où chaque pièce a été écrite (« written »), que l'orchestrateur garde d'une QA à l'autre quand une QA du delta
+// ne change pas la pièce. Optionnel : un dossier d'avant n'en a pas, et un lecteur d'avant l'ignore.
+export type DossierPiece = (typeof DOSSIER_ORDER)[number];
+export type DossierWritten = Partial<Record<DossierPiece, string>>;
+
+export const dossierNote = (event: number | string, d: QaDossier, written?: DossierWritten): string =>
+  `[forge dossier] ${event}\n\n${JSON.stringify({ summary: d.summary, deliveryNotes: d.deliveryNotes, humanTests: d.humanTests, frameGap: d.frameGap, ...(written === undefined ? {} : { written }) }, null, 2)}`;
+
+// Les commits d'une note : un mot de la liste des pièces, un commit complet ; autre chose est ignoré (le doute : pas de commit).
+function parseWritten(json: string): DossierWritten {
+  try {
+    const w = (JSON.parse(json) as { written?: unknown }).written;
+    if (typeof w !== "object" || w === null || Array.isArray(w)) return {};
+    const out: DossierWritten = {};
+    for (const k of DOSSIER_ORDER) { const x = (w as Record<string, unknown>)[k]; if (typeof x === "string" && /^[0-9a-f]{40}$/.test(x)) out[k] = x; }
+    return out;
+  } catch { return {}; }
+}
+
+// Le dernier dossier écrit, un ko qui l'a suivi compris (T-148 : après un refus et un correctif, la QA du delta refait les seules
+// pièces que le delta touche, et garde les autres de ce dossier avec leur commit), et les commits où ses pièces ont été écrites.
+export function previousDossier(comments: Comment[]): { dossier: QaDossier; written: DossierWritten } | null {
+  let found: { dossier: QaDossier; written: DossierWritten } | null = null;
+  for (const c of comments) {
+    if (c.author !== REPORT_AUTHOR || c.kind !== "note") continue;
+    const lines = c.text.split("\n");
+    if (!DOSSIER_MARK.test(lines[0] ?? "")) continue;
+    const body = lines.slice(1).join("\n");
+    const d = parse(body);
+    if (d !== null) found = { dossier: d, written: parseWritten(body) };
+  }
+  return found;
+}
 
 // Une note abîmée (éditée à la main) n'est pas un dossier : rien, jamais une pièce devinée.
 function parse(json: string): QaDossier | null {

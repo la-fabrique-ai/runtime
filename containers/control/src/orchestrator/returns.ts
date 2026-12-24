@@ -106,9 +106,12 @@ import {
 import {
   dossierNote,
   dossierOf,
+  previousDossier,
+  type DossierWritten,
   hasDossier,
 } from "../../../../shared/src/ticket/dossier.ts";
-import type { QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
+import { DOSSIER_ORDER, type QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
+import { scopeNoteOf, writeRecord } from "./qa-record.ts";
 import { tourNote } from "../../../../shared/src/ticket/tour.ts";
 import {
   addFix,
@@ -147,10 +150,20 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
 }
 
 // Le dossier de la QA (T-147), une note `[forge dossier]` de l'orchestrateur ; déjà écrit pour cet évènement (rejoué), rien de plus.
-async function writeDossier(tickets: Connector, ticket: string, event: number | string, qa: QaDossier): Promise<void> {
+// T-148 : après une QA du delta, une pièce que le nouveau rapport redit à l'identique garde le commit où elle a été écrite ; une pièce
+// changée prend celui de cette QA. Une QA entière réécrit tout à son commit.
+async function writeDossier(tickets: Connector, ticket: string, event: number | string, qa: QaDossier, commit: string | undefined, delta: boolean): Promise<void> {
   if (!hasDossier(qa)) return;
-  const text = dossierNote(event, qa);
   const { comments } = await tickets.listComments({ ticket });
+  const before = delta ? previousDossier(comments) : null;
+  const written: DossierWritten = {};
+  for (const k of DOSSIER_ORDER) {
+    if (qa[k] === undefined) continue;
+    const kept = before !== null && JSON.stringify(before.dossier[k]) === JSON.stringify(qa[k]) ? before.written[k] : undefined;
+    const at = kept ?? commit;
+    if (at !== undefined) written[k] = at;
+  }
+  const text = dossierNote(event, qa, written);
   if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) return;
   await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
 }
@@ -461,7 +474,9 @@ export async function onQaDone(
   // reste en `qa` et la QA repasse ; la note dit ce qui manque.
   const fullPile = toShip(await tickets.listSubtasks({ ticket: ev.ticket }), mergedOf((await tickets.listComments({ ticket: ev.ticket })).comments));
   // Une QA de replacement refait le texte des seules branches dont un commit a changé ; les autres gardent celui de la dernière QA entière.
-  const pile = lighter ? fullPile.filter((id) => startedChanged(before).includes(id)) : fullPile;
+  // T-148 : de même après un correctif, quand l'hôte a borné la QA à son delta (la note de portée du départ).
+  const delta = scopeNoteOf(before);
+  const pile = lighter ? fullPile.filter((id) => startedChanged(before).includes(id)) : delta?.kind === "fix" ? fullPile.filter((id) => delta.changed.includes(id)) : fullPile;
   const missing = qa.verdict === "ok" ? missingTexts(pile, qa.prs ?? []) : [];
   if (missing.length > 0) {
     const what = `the pull request text of ${missing.join(", ")}`;
@@ -522,6 +537,9 @@ export async function onQaDone(
       // T-149 : un correctif par sous-tâche résolue, un pour les défauts transverses (fix-groups.ts) ; la décision, le verdict et le compte restent ceux de allDefects.
       for (const f of fixesOf(ticket, await tickets.listSubtasks({ ticket: ev.ticket }), allDefects(qa))) fixes.push((await addFix(tickets, ticket, f)).id);
     }
+    // T-148 : le relevé cumulé du ticket, avant le verdict (rejoué, un relevé déjà écrit pour cet évènement ne l'est pas deux fois).
+    const live = (await tickets.listSubtasks({ ticket: ev.ticket })).filter((s) => s.status !== "cancelled").map((s) => `agent/${s.id}`);
+    await writeRecord(tickets, ev.ticket, Number(ev.id), (await tickets.listComments({ ticket: ev.ticket })).comments, qa.verified, live);
     // Le marqueur après les correctifs (pas encore finis : le nombre compté
     // avant reste juste), avant le statut.
     await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: verdictText(ev.id, qa, outcome, done, ev.subtask, fixes, reportId) });
@@ -534,7 +552,7 @@ export async function onQaDone(
   const pieces = qa.verdict === "ok" || outcome === "held for the human";
   if (pieces) await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   // T-147 : le dossier d'un ok, gardé après le verdict (un ko postérieur l'écarte) ; un ok sans pièce (un rapport d'avant) n'en écrit pas.
-  if (pieces) await writeDossier(tickets, ev.ticket, ev.id, qa);
+  if (pieces) await writeDossier(tickets, ev.ticket, ev.id, qa, qa.review?.commit, delta !== null && delta.kind !== "full");
   // T-156 : la visite guidée, gardée de même ; après une QA du delta (T-148) elle est refaite en entier, la dernière vaut.
   if (qa.verdict === "ok") await writeTour(tickets, ev.ticket, ev.id, qa);
   let entered = false;

@@ -59,7 +59,9 @@ export function parseStackNote(c: Comment): RecordedBranch[] | null {
 export type FixScope =
   | { kind: "not-a-fix" }
   | { kind: "full"; why: string }
-  | { kind: "fix"; since: string; branches: ScopedBranch[] };
+  // `baseMoved` (T-148) : la base du ticket a bougé depuis la QA d'avant, ou l'hôte ne l'a pas dit : les fichiers que la base a changés
+  // ne sont dans aucun commit de la pile, le delta ne les nomme donc pas.
+  | { kind: "fix"; since: string; branches: ScopedBranch[]; baseMoved: boolean };
 
 export type FixScopeInput = {
   comments: Comment[]; runs: Run[];
@@ -67,6 +69,9 @@ export type FixScopeInput = {
   subtasks: { id: string; kind: SubtaskKind; fixes: string | null }[];
   // La pile du ticket, de bas en haut.
   stack: { subtask: string; branch: string }[];
+  // T-148, optionnel : la base sur laquelle l'hôte lit chaque branche de la pile (`builtOn`), dans l'ordre de la pile.
+  // Sans elle (ou pour une base illisible), la base est tenue pour bougée.
+  builtOn?: (string | null)[];
   compare: (branch: string, before: { oldBase: string; oldTip: string; byProgram?: boolean }) => Promise<StackComparison>;
 };
 
@@ -133,5 +138,6 @@ export async function fixScopeOf(input: FixScopeInput): Promise<FixScope> {
   if (commits > DELTA_MAX_COMMITS) return full(`${commits} commits changed since the last QA, more than the ${DELTA_MAX_COMMITS} a delta may hold`);
   const files = new Set(branches.flatMap((b) => [...b.comparison.changed, ...b.comparison.reread].flatMap((x) => x.files)));
   if (files.size > DELTA_MAX_FILES) return full(`${files.size} files changed since the last QA, more than the ${DELTA_MAX_FILES} a delta may hold`);
-  return { kind: "fix", since: recorded.at(-1)!.tip, branches };
+  const baseMoved = input.builtOn === undefined || input.builtOn[0] === null || input.builtOn[0] !== recorded[0]!.base;
+  return { kind: "fix", since: recorded.at(-1)!.tip, branches, baseMoved };
 }
