@@ -47,7 +47,7 @@ test("a folder out of bounds, with a link, a hidden file or no prepare.sh is ref
   for (const [name, make] of Object.entries(bad)) {
     rmSync(join(dir, "script"), { recursive: true, force: true });
     const ctx = fakeContext({ rules: [hello(["project.prepare"])] });
-    await assert.rejects(prepareSend(ctx, make(), {}), undefined, name);
+    await assert.rejects(prepareSend(ctx, make(), {}), /./, name);
     assert.ok(!reached(ctx), name);
   }
 });

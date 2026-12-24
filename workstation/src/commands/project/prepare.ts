@@ -220,12 +220,14 @@ export async function prepareRemove(ctx: Context, opts: PrepareOptions): Promise
   requireCapability(await readCapabilities(ctx, host), CAPABILITY, WHAT);
   const before = await readHost(ctx, host);
   if (before.script === null) {
+    if (opts.json) { ctx.out(JSON.stringify({ version: 1, fingerprint: null, previous: null, files: 0, executors: [] })); return 0; }
     ctx.out(`${host.name} has no preparation script: nothing to remove.`);
     return 0;
   }
-  const effect = effectOf(null, before.executors);
-  ctx.out(`Removing the preparation script of ${host.name} (version ${short(before.script.fingerprint)}): the host alone keeps it, it cannot be read back once removed.`);
-  sayEffect(ctx, effect);
+  if (!opts.json) {
+    ctx.out(`Removing the preparation script of ${host.name} (version ${short(before.script.fingerprint)}): the host alone keeps it, it cannot be read back once removed.`);
+    sayEffect(ctx, effectOf(null, before.executors));
+  }
   if (opts.yes !== true && (await ctx.prompt.confirm(`Remove the script from ${host.name}?`)) !== true) {
     ctx.out("Nothing was changed.");
     return 1;

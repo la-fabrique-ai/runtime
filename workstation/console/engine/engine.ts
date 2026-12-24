@@ -5,13 +5,14 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
+import { CommandError, type Action, type MissionDetail, type TeamMember, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
 import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, dropPilotRestart, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, readPrepare, readPrepareOutput, removePrepare, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
@@ -25,7 +26,18 @@ interface Kept { opened?: true; seen?: Seen }
 
 const effectiveOf = (e: EffectivePriority | undefined) => (e === undefined || e.for === null ? {} : { effectivePriority: { priority: e.priority, for: e.for } });
 /** The team as the screen reads it (`team.list`, and `crew` of a mission read: the same `status`, read once). */
-const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart }) => ({ name, kind, present, session,
+// What the host says of an executor's preparation (T-169), checked field by field and cleaned: its tail is a text of the machine.
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+export function prepareOf(raw: unknown): TeamMember["prepare"] | undefined {
+  const p = raw as { state?: unknown; fingerprint?: unknown; at?: unknown; seconds?: unknown; tail?: unknown } | null | undefined;
+  if (typeof p !== "object" || p === null) return undefined;
+  if (p.state !== "prepared" && p.state !== "failed" && p.state !== "redo") return undefined;
+  if (typeof p.at !== "string" || typeof p.seconds !== "number" || !Number.isFinite(p.seconds)) return undefined;
+  const fingerprint = typeof p.fingerprint === "string" && FINGERPRINT.test(p.fingerprint) ? p.fingerprint : null;
+  return { state: p.state, fingerprint, at: printable(p.at).slice(0, 40), seconds: p.seconds, ...(p.state === "failed" && typeof p.tail === "string" ? { tail: printableText(p.tail).slice(0, 16_384) } : {}) };
+}
+const crewOf = (team: Awaited<ReturnType<typeof members>>) => team.map(({ name, kind, present, session, mission, orchestrator, vm, restart, prepare }) => ({ name, kind, present, session,
+  ...(prepareOf(prepare) ? { prepare: prepareOf(prepare) } : {}),
   mission: mission ? { kind: mission.kind, ticket: mission.ticket, subtask: mission.subtask } : null,
   ...(orchestrator ? { orchestrator } : {}), ...(vm ? { vm } : {}), ...(restart ? { restart } : {}) }));
 
@@ -413,6 +425,13 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       },
       // T-167: "do not restart" (the human's verb): the note goes, the session keeps its instructions.
       "agents.dropRestart": async () => ({ data: await dropPilotRestart(forge) }),
+      // The project's preparation script (T-169): what the host keeps, one executor's whole output, and the removal the screen asked for.
+      "prepare.read": async () => ({ data: await readPrepare(forge) }),
+      "prepare.output": async ({ executor }) => {
+        if (typeof executor !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(executor)) throw new CommandError("Nom d’exécuteur invalide.");
+        return { data: await readPrepareOutput(forge, executor) };
+      },
+      "prepare.remove": async () => { liftHumanWait({ name: forge.host }); return { data: await removePrepare(forge) }; },
       "host.size": async () => ({ data: await readSize(forge) }),
       "missions.create": async ({ issueKey, details = [], fresh = false }) => {
         // The runtime has no command that adds a detail to a ticket: saying it beats losing it silently.

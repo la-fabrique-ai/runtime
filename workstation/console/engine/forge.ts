@@ -7,7 +7,7 @@ import type { AgentEffort, AgentProfile, AgentsView, HostSize, LaunchList, Previ
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
-import { printable } from "../../../shared/src/safe-text/printable.ts";
+import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { briefEntries, entryState, orphanTickets, ticketsOfEntry } from "../../../shared/src/ticket/brief-entries.ts";
 import type { ProjectMemberStatus, ProjectStatus } from "../../../shared/src/workstation-api/results.ts";
 import { createContext } from "../../../shared/src/system/context.ts";
@@ -567,8 +567,9 @@ export async function consolidateNotebook(forge: Forge): Promise<Results["notebo
  * and the answer says to update it (`host_outdated`), instead of a silent failure. It never runs the `forge` command for them, and it never
  * wakes the Pilot: a verb here goes through `call`, not `gesture` (whose replay starts a stopped Pilot).
  */
-export type PlainVerb = "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
+export type PlainVerb = "executor.prepare-output" | "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
 export const CAPABILITY_OF: Record<PlainVerb, string> = {
+  "executor.prepare-output": "project.prepare",
   "ticket.chain": "ticket.chain", "ticket.pass": "ticket.pass", "ticket.merged": "ticket.merged",
   "briefs.remove": "briefs.protocol", "briefs.sent": "briefs.protocol", "briefs.versions": "briefs.protocol",
 };
@@ -585,4 +586,56 @@ export async function plainVerb<V extends PlainVerb>(forge: Forge, verb: V, para
     if ((code === "refused" || code === "usage" || code === "phase" || code === "not-found" || code === "stale") && said) throw new CommandError(said, code === "stale" ? "stale" : "failed");
     throw error;
   }
+}
+
+// ---- The project's preparation script (T-169, capability `project.prepare`) --------------------------------------------------
+// Reads and removals go through the forge command (the host's script commands are not verbs of the protocol: a redo takes
+// minutes); only the output is a verb. Sending a folder stays the command `forge project prepare send`: it redoes executors
+// (VMs take minutes each), longer than any request of this screen, and its effect is said in the terminal before it acts.
+const PREPARE_REMOVE_TIMEOUT_MS = 30 * 60_000;
+const PREPARE_READ_TIMEOUT_MS = 60_000;
+const FP = /^[0-9a-f]{64}$/;
+
+export async function prepareSupported(forge: Forge): Promise<boolean> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  return (hello.capabilities ?? []).includes("project.prepare");
+}
+
+/** What the host keeps: a host without the capability says `supported: false` (the screen then offers nothing, as before), never an error. */
+export async function readPrepare(forge: Forge): Promise<Results["prepare.read"]> {
+  if (!(await prepareSupported(forge))) return { host: forge.host, supported: false, script: null };
+  const r = await createContext().exec([forge.bin, "project", "prepare", "show", "--json", "--host", forge.host], { timeoutMs: PREPARE_READ_TIMEOUT_MS });
+  if (r.code !== 0 || r.timedOut) throw outdated();
+  let v: { script?: { fingerprint?: unknown; files?: unknown } | null };
+  try { v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch { throw outdated(); }
+  const s = v.script;
+  if (s === null || s === undefined) return { host: forge.host, supported: true, script: null };
+  if (typeof s.fingerprint !== "string" || !FP.test(s.fingerprint) || !Array.isArray(s.files)) throw outdated();
+  return { host: forge.host, supported: true, script: { fingerprint: s.fingerprint, files: s.files.length } };
+}
+
+/** The output of the script on one executor: the host cleaned and bounded it; it is cleaned again here, and stays a text of the machine. */
+export async function readPrepareOutput(forge: Forge, executor: string): Promise<Results["prepare.output"]> {
+  const called = await plainVerb(forge, "executor.prepare-output", { executor });
+  const d = called.data;
+  return { host: forge.host, executor: d.executor, state: d.state, fingerprint: d.fingerprint, at: d.at, seconds: d.seconds, text: printableText(d.text), bytes: d.bytes };
+}
+
+/** Remove the script (the screen asked): an exit that tells nothing, or a timeout, is an unknown outcome, never a refusal. */
+export async function removePrepare(forge: Forge): Promise<Results["prepare.remove"]> {
+  if (!(await prepareSupported(forge))) throw outdated("Cet hôte ne connaît pas encore le script de préparation : lancez forge update --host depuis cette machine.");
+  const r = await createContext().exec([forge.bin, "project", "prepare", "remove", "--yes", "--json", "--host", forge.host], { timeoutMs: PREPARE_REMOVE_TIMEOUT_MS });
+  const unknown = new CommandError("Forge n’a pas confirmé le retrait : la console relit l’état de la forge.", "outcome_unknown");
+  if (r.timedOut) throw unknown;
+  let v: { executors?: unknown } | undefined;
+  try { v = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch { /* no line: the exit code says */ }
+  // An executor whose preparation failed after the removal makes the command exit 1 with its line: the script is removed all the same.
+  if (r.code !== 0 && r.code !== 1) throw unknown;
+  if (v === undefined || !Array.isArray(v.executors)) {
+    if (r.code === 1) throw new CommandError("Forge n’a pas retiré le script.", "failed");
+    throw unknown;
+  }
+  const executors = (v.executors as { executor?: unknown; effect?: unknown }[]).filter((e) => typeof e.executor === "string" && typeof e.effect === "string")
+    .map((e) => ({ executor: printable(e.executor as string), effect: printable(e.effect as string) }));
+  return { host: forge.host, removed: true, executors };
 }
