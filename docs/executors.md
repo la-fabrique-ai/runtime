@@ -191,8 +191,14 @@ it names its ticket, and the record of another ticket is never read or given). T
 
 After a QA of the delta, the pieces of the dossier follow the same rule: the pull request text of a branch is redone only if the delta
 changed that branch, and a dossier piece the QA tells again unchanged keeps the commit where it was written (a piece has no zone: the
-QA still gives all four, and the commit is what the host keeps). The skill does not ask for the lines yet, and the readings
-(`forge ticket`, the review report) do not show the record yet.
+QA still gives all four, and the commit is what the host keeps; the readings and the review report show it, `(written at commit …)`).
+
+The `qa` skill asks for the lines at every pass (`verified`, one line per verification, with the commit and what it covers), and for
+a fix it has a section of its own: the QA reads its scope in the mission, never judges it, never reduces it, and says in its report
+when it widened it on its own. The readings (`forge ticket`, its JSON, `ticket.read`, the review report) return the whole record,
+each line with its commit and its mark, and, apart, what has no line any more (*to re-verify, not redone*): see
+[`docs/reading.md`](reading.md#the-qa-record-t-148) and [`docs/tickets.md`](tickets.md#what-the-qa-verified-pass-after-pass-t-148).
+An older host gives no record, and an older console ignores the fields it does not know.
 
 ### What the QA's stack review costs
 

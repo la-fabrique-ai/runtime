@@ -5,17 +5,19 @@ import { NOTHING_MARK, isNothingMark, type QaDossier } from "../container-api/qa
 
 const one = (t: string): string => t.replace(/\s*\n\s*/g, " ").trim();
 
-export function dossierSections(d: QaDossier): string[] {
+// T-148 : `written`, optionnel, le commit où chaque pièce a été écrite ; une pièce gardée après une QA du delta le dit.
+export function dossierSections(d: QaDossier, written: Partial<Record<string, string>> = {}): string[] {
   const sections: string[] = [];
+  const at = (piece: string): string => (written[piece] === undefined ? "" : `\n\n(written at commit ${written[piece]!.slice(0, 12)})`);
   if (d.deliveryNotes !== undefined) {
-    sections.push(`## Delivery notes\n\n${d.deliveryNotes.length === 0 ? NOTHING_MARK : d.deliveryNotes.map((n) => `- ${n.kind}: ${one(n.text)}`).join("\n")}`);
+    sections.push(`## Delivery notes\n\n${d.deliveryNotes.length === 0 ? NOTHING_MARK : d.deliveryNotes.map((n) => `- ${n.kind}: ${one(n.text)}`).join("\n")}${at("deliveryNotes")}`);
   }
   if (d.humanTests !== undefined) {
     sections.push(`## Tests for you to run\n\n${d.humanTests.length === 0 ? NOTHING_MARK
-      : d.humanTests.map((t, i) => `${i + 1}. Run: ${one(t.run)}\n   Expect: ${one(t.expect)}`).join("\n")}`);
+      : d.humanTests.map((t, i) => `${i + 1}. Run: ${one(t.run)}\n   Expect: ${one(t.expect)}`).join("\n")}${at("humanTests")}`);
   }
-  if (d.frameGap !== undefined) sections.push(`## Gap with the frame\n\n${isNothingMark(d.frameGap) ? NOTHING_MARK : d.frameGap.trim()}`);
-  if (d.summary !== undefined) sections.push(`## Summary of the ticket\n\n${d.summary.trim()}`);
+  if (d.frameGap !== undefined) sections.push(`## Gap with the frame\n\n${isNothingMark(d.frameGap) ? NOTHING_MARK : d.frameGap.trim()}${at("frameGap")}`);
+  if (d.summary !== undefined) sections.push(`## Summary of the ticket\n\n${d.summary.trim()}${at("summary")}`);
   return sections;
 }
 

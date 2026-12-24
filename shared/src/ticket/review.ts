@@ -19,6 +19,7 @@ import { isSubtaskId, type Comment, type Subtask } from "./model.ts";
 import { discardedLine, discardedReviews, itemsOf, reviewsOf } from "./deposit.ts";
 import { STOP_LOSSES, type StopLoss } from "../container-api/missions.ts";
 import { dossierSections } from "./dossier-text.ts";
+import { recordSections, type RecordReading } from "./qa-record-reading.ts";
 import type { QaDossier } from "../container-api/qa-dossier.ts";
 import { droppedLines, followUpLines, type DroppedGroup, type StoredFollowUp } from "./follow-up.ts";
 
@@ -255,6 +256,10 @@ export function assembleReview(a: {
   approvals?: string[];
   // T-147 : le dossier de la dernière QA qui a dit ok, ou rien (un ticket d'avant, un ko) : ses sections suivent l'attention, dans l'ordre fixe des lectures.
   dossier?: QaDossier | null;
+  // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque), et ce qui est à revérifier.
+  record?: RecordReading | null;
+  // T-148 : les commits où les pièces du dossier ont été écrites.
+  dossierWritten?: Record<string, string>;
 }): string {
   // Une sous-tâche rendue sans objet ne disparaît jamais en silence ; un correctif que
   // l'humain a demandé (T-26) vient en tête, avec la raison de l'agent.
@@ -285,6 +290,9 @@ export function assembleReview(a: {
   const done: string[] = [];
   const verified: string[] = (a.coverage ?? []).length === 0 ? [] : [`### What each QA covered\n\n${(a.coverage ?? []).join("\n")}`];
   if ((a.ci?.verified ?? []).length > 0) verified.push(`### CI command, branch by branch\n\n${a.ci!.verified.join("\n")}`);
+  const recordParts = recordSections(a.record);
+  verified.push(...recordParts);
+  if ((a.record?.toReverify.length ?? 0) > 0) attention.push(`- ${a.record!.toReverify.length} line${a.record!.toReverify.length === 1 ? "" : "s"} of the QA's record to re-verify, not redone: see "To re-verify, not redone" under What was verified.`);
   const entries = reportsOf(a.comments).map((r) => ({ label: r.subtask, text: r.text }));
   if (a.qa !== null) entries.push({ label: a.qa.subtask === null ? "QA" : `QA of ${a.qa.subtask}`, text: a.qa.text });
   for (const e of entries) {
@@ -310,7 +318,7 @@ export function assembleReview(a: {
     "",
     block("Needs your attention", attention, "Nothing was reported."),
     "",
-    ...(a.dossier == null ? [] : dossierSections(a.dossier).flatMap((x) => [x, ""])),
+    ...(a.dossier == null ? [] : dossierSections(a.dossier, a.dossierWritten).flatMap((x) => [x, ""])),
     block("What was done", done, "Nothing was reported."),
     "",
     block("What was verified", verified, "Nothing was reported."),

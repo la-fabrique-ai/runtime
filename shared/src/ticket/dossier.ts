@@ -76,21 +76,32 @@ function parse(json: string): QaDossier | null {
   return out;
 }
 
-// Le dossier du dernier ok du ticket, ou null (aucun, abîmé, ou suivi d'un ko).
-export function dossierOf(comments: Comment[]): QaDossier | null {
-  let found: QaDossier | null = null;
+// Le dossier du dernier ok du ticket avec les commits où ses pièces ont été écrites, ou null (aucun, abîmé, ou suivi d'un ko).
+function lastOk(comments: Comment[]): { dossier: QaDossier; written: DossierWritten } | null {
+  let found: { dossier: QaDossier; written: DossierWritten } | null = null;
   for (const c of comments) {
     if (c.author === VERDICT_AUTHOR && c.kind === "note" && KO_LINE.test(c.text.split("\n", 1)[0] ?? "")) { found = null; continue; }
     if (c.author !== REPORT_AUTHOR || c.kind !== "note") continue;
     const lines = c.text.split("\n");
     if (!DOSSIER_MARK.test(lines[0] ?? "")) continue;
-    found = parse(lines.slice(1).join("\n"));
+    const body = lines.slice(1).join("\n");
+    const d = parse(body);
+    found = d === null ? null : { dossier: d, written: parseWritten(body) };
   }
   return found;
 }
 
+// Le dossier du dernier ok du ticket, ou null (aucun, abîmé, ou suivi d'un ko).
+export const dossierOf = (comments: Comment[]): QaDossier | null => lastOk(comments)?.dossier ?? null;
+// Les commits où les pièces de ce dossier ont été écrites (T-148) ; vide d'un dossier d'avant ou sans dossier.
+export const dossierWrittenOf = (comments: Comment[]): DossierWritten => lastOk(comments)?.written ?? {};
+
 // La lecture du dossier (`ticket.read`, `forge ticket --json`) : chaque pièce, dans l'ordre fixe, `null` quand la QA ne l'a pas
 // donnée (un rapport d'avant) ; une pièce « rien » reste une liste vide ou le mot, jamais `null`. Le tout est null sans dossier.
-export type DossierReading = { deliveryNotes: DeliveryNote[] | null; humanTests: HumanTest[] | null; frameGap: string | null; summary: string | null };
-export const dossierReading = (d: QaDossier | null): DossierReading | null =>
-  d === null ? null : { deliveryNotes: d.deliveryNotes ?? null, humanTests: d.humanTests ?? null, frameGap: d.frameGap ?? null, summary: d.summary ?? null };
+// T-148 : `written`, optionnel, le commit où chaque pièce a été écrite (une pièce gardée après une QA du delta garde le sien).
+export type DossierReading = { deliveryNotes: DeliveryNote[] | null; humanTests: HumanTest[] | null; frameGap: string | null; summary: string | null; written?: DossierWritten };
+export const dossierReading = (d: QaDossier | null, written?: DossierWritten): DossierReading | null =>
+  d === null ? null : {
+    deliveryNotes: d.deliveryNotes ?? null, humanTests: d.humanTests ?? null, frameGap: d.frameGap ?? null, summary: d.summary ?? null,
+    ...(written === undefined || Object.keys(written).length === 0 ? {} : { written }),
+  };
