@@ -137,6 +137,8 @@ export const QA_SHIPS_KEY = "user.forge.qa-ships";
 // T-156 : combien de fois la visite guidée est déjà revenue à la QA dans cette session (le compteur de l'instance de la mission) ;
 // posé au premier renvoi, retiré avec la mission.
 export const QA_TOUR_RETURNS_KEY = "user.forge.qa-tour-returns";
+// T-155 : « ce passage de QA est le dernier avant l'humain » ; posée avec la mission, retirée avec elle.
+export const QA_LAST_TRY_KEY = "user.forge.qa-last-try";
 // Ce que l'orchestrateur a donné à une consolidation (T-128) : le cadre contre lequel `done` vérifie son résultat, en JSON ;
 // posé à l'assign d'une mission `consolidate`, retiré avec la mission.
 export const CONSOLIDATION_KEY = "user.forge.consolidation";
@@ -305,7 +307,7 @@ function parseSeenBranches(v: unknown): { repository: string; branch: string }[]
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
   // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships", "consolidation"]);
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships", "lastTry", "consolidation"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -334,6 +336,7 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   return {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
     files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs), ships: parseShips(v.ships, m.kind, m.ticket),
+    ...(parseLastTry(v.lastTry, m.kind) ? { lastTry: true as const } : {}),
   };
 }
 
@@ -346,6 +349,7 @@ function parseConsolidate(v: Record<string, unknown>, m: Record<(typeof MISSION_
   }
   if (!REPO_NAME.test(m.repository)) throw new ForgeError("assign: mission.repository is not a repository name");
   if (v.ships !== undefined) throw new ForgeError("assign: mission.ships goes with a QA mission only");
+  if (v.lastTry !== undefined) throw new ForgeError("assign: mission.lastTry goes with a QA mission only");
   const files = parseFiles(v.files, secrets);
   if (files.spec !== null || files.answers !== null || files.split !== null || parseBriefs(v.briefs).length > 0) {
     throw new ForgeError("assign: a consolidate mission has no ticket files or briefs");
@@ -362,6 +366,14 @@ const frameOf = (v: unknown): ConsolidationFrame => {
     throw e instanceof ConsolidationRefusal ? new ForgeError(e.message) : e;
   }
 };
+
+// T-155 : la marque « dernier essai », vraie ou absente, pour une QA seulement.
+function parseLastTry(v: unknown, kind: string): boolean {
+  if (v === undefined) return false;
+  if (v !== true) throw new ForgeError("assign: mission.lastTry is true or absent");
+  if (kind !== "qa") throw new ForgeError("assign: mission.lastTry goes with a QA mission only");
+  return true;
+}
 
 // La pile à livrer d'une QA : des sous-tâches du ticket, une fois chacune ; seule une QA en a.
 function parseShips(v: unknown, kind: string, ticket: string): string[] | undefined {
@@ -705,11 +717,18 @@ function parseReason(v: unknown, where: string): DefectReason | undefined {
   if (typeof v !== "string" || !(DEFECT_REASONS as readonly string[]).includes(v)) throw new ForgeError(`done: ${where} must be one of ${DEFECT_REASONS.join(", ")}`);
   return v as DefectReason;
 }
+// La marque de sécurité (T-155) : un booléen ; faux est omis (un orchestrateur plus ancien lit le rapport comme avant).
+// Elle ne change ni la raison du défaut ni le compte.
+function parseSecurity(v: unknown, where: string): boolean {
+  if (v === undefined) return false;
+  if (typeof v !== "boolean") throw new ForgeError(`done: ${where} must be true or false`);
+  return v;
+}
 // `ran` : ce que la QA a lancé et exercé comme un utilisateur ; un ok en tient
 // au moins une ligne (décision du mainteneur), un ko peut n'en tenir aucune.
 const QA_RAN_MAX = 20;
 const QA_RAN_LINE_MAX = 500;
-export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
+export function parseQaReport(v: unknown, ticket: string, secrets: readonly string[], lastTry = false): QaReport {
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
   // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
   if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
@@ -729,7 +748,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   const defects = list.map((d, i) => {
     const where = `qa.defects[${i}]`;
     if (!isObj(d)) throw new ForgeError(`done: ${where} must be an object`);
-    unknownFields(`done: ${where}`, d, ["subtask", "text", "reason"]);
+    unknownFields(`done: ${where}`, d, ["subtask", "text", "reason", "security"]);
     const sub = d.subtask;
     if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) {
       throw new ForgeError(`done: ${where}.subtask is not a sub-task of ${ticket}`);
@@ -737,7 +756,8 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     if (typeof d.text !== "string") throw new ForgeError(`done: ${where}.text must be a string`);
     checkText(d.text, QA_DEFECT_MAX, `${where}.text`, secrets);
     const reason = parseReason(d.reason, `${where}.reason`);
-    return { subtask: sub as string | null, text: d.text, ...(reason === undefined ? {} : { reason }) };
+    const security = parseSecurity(d.security, `${where}.security`);
+    return { subtask: sub as string | null, text: d.text, ...(reason === undefined ? {} : { reason }), ...(security ? { security: true as const } : {}) };
   });
   const rawRan = v.ran ?? [];
   if (!Array.isArray(rawRan)) throw new ForgeError("done: qa.ran must be a list of one-line entries");
@@ -752,11 +772,12 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
       "if nothing could be run, it is a question for the human (forge-team ask)");
   }
   // `prs` vide est omis : un orchestrateur plus ancien, qui ne connaît pas ce champ, lit un ko (ou une pile vide) sans refuser le done.
-  const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets);
+  const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets, lastTry);
   const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
   parseStackReview(v, out, ticket, secrets);
-  // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun.
-  Object.assign(out, parseDossier(v, v.verdict, secrets));
+  // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun,
+  // sauf au dernier essai (T-155) : il en porte les pièces qu'il a pu produire, aucune obligatoire.
+  Object.assign(out, parseDossier(v, v.verdict, secrets, lastTry));
   // T-156 : la visite guidée d'un ok est contrôlée contre le dépôt par `handBack` (git) ; un ko n'en écrit aucune.
   if (v.verdict === "ko" && v.tour !== undefined) throw new ForgeError("done: qa.tour: a ko report writes no walkthrough");
   // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
@@ -794,7 +815,7 @@ function parseFindings(v: unknown, where: string, ticket: string, secrets: reado
   return v.map((f, i) => {
     const at = `${where}[${i}]`;
     if (!isObj(f)) throw new ForgeError(`done: ${at} must be an object`);
-    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text", "reason"]);
+    unknownFields(`done: ${at}`, f, ["subtask", "file", "line", "text", "reason", "security"]);
     const sub = f.subtask;
     if (sub !== null && (!isSubtaskId(sub) || sub.slice(0, sub.indexOf(".")) !== ticket)) throw new ForgeError(`done: ${at}.subtask is not a sub-task of ${ticket}`);
     // Un constat se prouve : le fichier et la ligne, puis le scénario qui échoue.
@@ -804,7 +825,8 @@ function parseFindings(v: unknown, where: string, ticket: string, secrets: reado
     checkText(f.file, QA_LINE_MAX * 4, `${at}.file`, secrets);
     checkText(f.text, QA_DEFECT_MAX, `${at}.text`, secrets);
     const reason = parseReason(f.reason, `${at}.reason`);
-    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text, ...(reason === undefined ? {} : { reason }) };
+    const security = parseSecurity(f.security, `${at}.security`);
+    return { subtask: sub as string | null, file: f.file, line: f.line, text: f.text, ...(reason === undefined ? {} : { reason }), ...(security ? { security: true as const } : {}) };
   });
 }
 function parseStackReview(v: Record<string, unknown>, out: QaReport, ticket: string, secrets: readonly string[]): void {
@@ -904,8 +926,9 @@ export function checkCovered(qa: QaReport, tip: string | null, branch: string): 
 // aucun (il n'écrit rien). Que chaque sous-tâche à livrer ait le sien, `handBack` le
 // vérifie au done contre la pile de la mission (`ships`) ; l'orchestrateur le revérifie à la réception.
 const PR_TEXTS_MAX = 50;
-function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[]): PrText[] {
-  if (verdict === "ko") {
+function parsePrTexts(v: unknown, verdict: "ok" | "ko", ticket: string, secrets: readonly string[], lastTry = false): PrText[] {
+  // Au dernier essai (T-155), un refus porte les textes qu'il a pu écrire, forme contrôlée comme celle d'un ok.
+  if (verdict === "ko" && !lastTry) {
     if (v !== undefined && !(Array.isArray(v) && v.length === 0)) throw new ForgeError("done: qa.prs: a ko report writes no pull request text");
     return [];
   }
@@ -1546,6 +1569,13 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     }
     // Une mission neuve repart sans renvoi de visite (T-156).
     if ((await configRead(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS })) !== "") await configUnset(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS });
+    // T-155 : la marque « dernier essai », posée avec la QA qui la porte, retirée sinon.
+    if (m.kind === "qa" && m.lastTry === true) {
+      await mustSucceed("record the last try of the QA",
+        inTime(`recording the last try of ${to}`, INCUS_MS, configSet(ctx, to, QA_LAST_TRY_KEY, "1", { timeoutMs: INCUS_MS })));
+    } else if ((await configRead(ctx, to, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS })) !== "") {
+      await configUnset(ctx, to, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS });
+    }
     // Le cadre d'une consolidation : ce que `done` vérifiera ; retiré des autres missions.
     if (m.kind === "consolidate" && m.consolidation !== undefined) {
       await mustSucceed("record the frame of the consolidation",
@@ -2891,7 +2921,9 @@ async function handBack(
   let qa: QaReport | undefined;
   if (req.op === "done" && m.kind === "qa") {
     if (req.qa === null) throw new ForgeError("a QA mission ends with forge-team done --qa-report-file <file>");
-    qa = parseQaReport(req.qa, m.ticket, d.secrets);
+    // Le dernier essai est une marque de la mission que l'hôte a posée ; la lire d'un rapport ne la donnerait jamais.
+    const lastTry = (await configRead(d.ctx, caller.name, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS })) === "1";
+    qa = parseQaReport(req.qa, m.ticket, d.secrets, lastTry);
     // Un ok sans le texte d'une sous-tâche de la pile est refusé ici, avec la sous-tâche nommée :
     // l'agent complète et redépose, sans que la QA soit rejouée.
     if (qa.verdict === "ok") {

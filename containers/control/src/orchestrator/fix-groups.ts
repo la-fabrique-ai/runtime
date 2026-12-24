@@ -6,6 +6,7 @@
 import type { Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import type { QaDefect } from "../../../../shared/src/container-api/missions.ts";
 import { fixTitle, resolveFixed } from "./fixes.ts";
+import { quotedInstruction } from "../../../../shared/src/ticket/relaunch.ts";
 
 // La première ligne d'un texte groupé ; la mission d'un développeur la reconnaît pour demander le compte rendu par numéro.
 export const DEFECT_LIST_MARK = "Defects to fix";
@@ -46,7 +47,8 @@ const renderEntry = (n: number, e: Entry): string =>
 
 // Les correctifs à créer : un par groupe, ou plusieurs quand la liste dépasse la borne. Chacun : cible (null :
 // au sommet de la pile), titre écrit par forge, texte. Les numéros se suivent d'un correctif à l'autre.
-export function fixesOf(ticket: Ticket, subtasks: Subtask[], defects: QaDefect[]): { fixes: string | null; title: string; text: string }[] {
+// `instruction` (T-155) : la consigne de l'humain qui relance un ticket, citée à la fin de chaque correctif comme sa parole.
+export function fixesOf(ticket: Ticket, subtasks: Subtask[], defects: QaDefect[], instruction?: string): { fixes: string | null; title: string; text: string }[] {
   const out: { fixes: string | null; title: string; text: string }[] = [];
   for (const g of groupDefects(subtasks, defects)) {
     const parts: { from: number; entries: Entry[] }[] = [];
@@ -64,7 +66,7 @@ export function fixesOf(ticket: Ticket, subtasks: Subtask[], defects: QaDefect[]
       out.push({
         fixes: g.target?.id ?? null,
         title: `${fixTitle(ticket, g.target)}${tag === "" ? "" : ` (${tag})`}`,
-        text: `${head}\n\n${p.entries.map((e, i) => renderEntry(p.from + i + 1, e)).join("\n")}`,
+        text: `${head}\n\n${p.entries.map((e, i) => renderEntry(p.from + i + 1, e)).join("\n")}${instruction === undefined ? "" : `\n${quotedInstruction(instruction)}`}`,
       });
     });
   }

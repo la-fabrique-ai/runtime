@@ -296,12 +296,17 @@ function parseReason(v: unknown): { reason?: DefectReason } {
   if (v === undefined) return {};
   return isStr(v) && (DEFECT_REASONS as readonly string[]).includes(v) ? { reason: v as DefectReason } : bad();
 }
+// La marque de sécurité (T-155), optionnelle : vraie ou absente (l'hôte omet « faux »).
+function parseSecurity(v: unknown): { security?: true } {
+  if (v === undefined) return {};
+  return v === true ? { security: true } : bad();
+}
 function parseFindings(v: unknown): QaFinding[] {
   if (!Array.isArray(v)) return bad();
   return v.map((f) => {
-    if (!exact(f, ["subtask", "file", "line", "text"], ["reason"]) || !(f.subtask === null || isStr(f.subtask)) || !isStr(f.file) || typeof f.line !== "number" || !isStr(f.text)) bad();
+    if (!exact(f, ["subtask", "file", "line", "text"], ["reason", "security"]) || !(f.subtask === null || isStr(f.subtask)) || !isStr(f.file) || typeof f.line !== "number" || !isStr(f.text)) bad();
     const o = f as Obj;
-    return { subtask: o.subtask as string | null, file: o.file as string, line: o.line as number, text: o.text as string, ...parseReason(o.reason) };
+    return { subtask: o.subtask as string | null, file: o.file as string, line: o.line as number, text: o.text as string, ...parseReason(o.reason), ...parseSecurity(o.security) };
   });
 }
 function parseStrings(v: unknown): string[] {
@@ -315,9 +320,9 @@ function parseQa(v: unknown): QaReport {
   const r = v as Obj;
   const ran = r.ran === undefined ? [] : parseStrings(r.ran);
   const defects = (r.defects as unknown[]).map((d) => {
-    if (!exact(d, ["subtask", "text"], ["reason"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
+    if (!exact(d, ["subtask", "text"], ["reason", "security"]) || !(d.subtask === null || isStr(d.subtask)) || !isStr(d.text)) bad();
     const o = d as Obj;
-    return { subtask: o.subtask as string | null, text: o.text as string, ...parseReason(o.reason) };
+    return { subtask: o.subtask as string | null, text: o.text as string, ...parseReason(o.reason), ...parseSecurity(o.security) };
   });
   const prs = r.prs === undefined ? [] : Array.isArray(r.prs) ? (r.prs as unknown[]).map((t) => {
     if (!exact(t, ["subtask", "title", "body"]) || !isStr(t.subtask) || !isStr(t.title) || !isStr(t.body)) bad();

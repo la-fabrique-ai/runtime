@@ -80,7 +80,7 @@ export function verdictText(
   const ran = qa.ran.length === 0 ? "" : `\nRan:\n${qa.ran.map((r) => `- ${indent(r)}`).join("\n")}\n`;
   const all = allDefects(qa);
   // La raison (T-143), quand le défaut en a une, ouvre son texte : `- <sous-tâche>: [<raison>] <texte>`. Un lecteur d'avant la lit dans le texte.
-  const defects = all.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.reason === undefined ? "" : `[${d.reason}] `}${indent(d.text)}`).join("\n");
+  const defects = all.map((d) => `- ${d.subtask ?? "(transverse)"}: ${d.reason === undefined ? "" : `[${d.reason}] `}${d.security === true ? `${SECURITY_MARK} ` : ""}${indent(d.text)}`).join("\n");
   if (outcome !== "held for the human") return all.length === 0 ? `${head}\n${ran}` : `${head}\n${ran}\nDefects:\n${defects}\n`;
   if (all.length === 0) {
     return `${head}\n${ran}\n${NO_DEFECT}\n`;
@@ -96,11 +96,13 @@ const NO_DEFECT = "The QA said ko without naming a defect: no fix was created, t
 // défauts : null et des listes vides.
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: Outcome; at: string; subtask: string | null;
-  ran: string[]; defects: { subtask: string | null; text: string; reason?: DefectReason }[]; fixes: string[]; reportId: string | null;
+  ran: string[]; defects: { subtask: string | null; text: string; reason?: DefectReason; security?: true }[]; fixes: string[]; reportId: string | null;
 };
 
 // Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
 const DEFECT = /^- (\S+): (.*)$/;
+// La marque de sécurité d'un défaut (T-155), en tête de son texte dans le commentaire du verdict, après la raison.
+export const SECURITY_MARK = "[security]";
 const REASON = new RegExp(`^\\[(${DEFECT_REASONS.join("|")})\\] `);
 
 export function qaPasses(comments: Comment[]): QaPass[] {
@@ -125,7 +127,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
     const reportId = named ?? lastReport;
     lastReport = null;
     const ran: string[] = [];
-    const defects: { subtask: string | null; text: string; reason?: DefectReason }[] = [];
+    const defects: { subtask: string | null; text: string; reason?: DefectReason; security?: true }[] = [];
     let section: "head" | "ran" | "rest" = "head";
     for (const l of lines.slice(1)) {
       if (l === "Ran:") { section = "ran"; continue; }
@@ -140,7 +142,11 @@ export function qaPasses(comments: Comment[]): QaPass[] {
       if (d && (d[1] === "(transverse)" || isSubtaskId(d[1]))) {
         // La raison (T-143) : `[<raison>] ` en tête du texte, un mot de la liste fermée ; un autre crochet reste dans le texte.
         const r = REASON.exec(d[2]!);
-        defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: r ? d[2]!.slice(r[0].length) : d[2]!, ...(r ? { reason: r[1] as DefectReason } : {}) });
+        let body = r ? d[2]!.slice(r[0].length) : d[2]!;
+        // La marque de sécurité (T-155) suit la raison ; un texte d'avant ne l'a pas.
+        const sec = body.startsWith(`${SECURITY_MARK} `);
+        if (sec) body = body.slice(SECURITY_MARK.length + 1);
+        defects.push({ subtask: d[1] === "(transverse)" ? null : d[1], text: body, ...(r ? { reason: r[1] as DefectReason } : {}), ...(sec ? { security: true as const } : {}) });
       }
       else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
     }
@@ -205,3 +211,11 @@ export function reviewSeen(t: { status: string }, subtasks: { id: string; status
 // passe avant un ticket jamais revu, à priorité égale.
 export const wasReviewed = (comments: Comment[]): boolean =>
   verdictsOf(comments).some((v) => v.outcome !== "fixes");
+
+// Pourquoi un ticket est « à vous », dit par un champ de lecture de plus (T-155) : `heldReason` garde ses deux valeurs
+// (une valeur neuve dans cette liste fermée ferait refuser la lecture d'un poste plus ancien). « three-refusals » : la QA a
+// refusé KO_LIMIT fois de suite en nommant des défauts. null : pas retenu, ou retenu sans défaut nommé.
+export type HeldCause = "three-refusals";
+export function heldCause(t: Ticket, comments: Comment[]): HeldCause | null {
+  return heldReason(t, comments) === "two-kos" ? "three-refusals" : null;
+}

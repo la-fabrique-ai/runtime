@@ -49,10 +49,12 @@ import {
   SPEC_WITHOUT_QUESTION_NOTICE,
   splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
-import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
+import { addFix, applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
-import { heldForHuman, heldReason, lastVerdict, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
+import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
+import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote } from "../../../../shared/src/ticket/relaunch.ts";
+import { fixesOf } from "./fix-groups.ts";
 import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
@@ -170,6 +172,9 @@ const HUMAN_VERBS: VerbSet = {
   "withdraw-change": { need: ["id"], may: ["by"] },
   // T-146 : l'humain reprend un ticket annulé (`id`) : un nouveau ticket relié, parti des branches de l'ancien, spec et plan à approuver.
   "resume-cancelled": { need: ["id", "gesture"], may: ["by"] },
+  // T-155 : « relancer avec une consigne », sur un ticket « à vous » après trois refus de la QA. Réservé à l'humain, avec son
+  // auteur : ni le Pilote, ni un exécuteur, ni la QA, ni une option n'ont ce verbe (le jeu `VERBS` ne le porte pas).
+  "relaunch-ticket": { need: ["id", "text"], may: ["by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -794,7 +799,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, heldCause: null as ReturnType<typeof heldCause>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -815,7 +820,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -1206,6 +1211,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
     case "pause-ticket":
     case "resume-ticket":
       return pauseGesture(d, op === "pause-ticket", ticketId(req.id), label(req.by, op));
+    case "relaunch-ticket":
+      return relaunchGesture(d, ticketId(req.id), req, label(req.by, op));
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
@@ -1566,6 +1573,39 @@ async function pauseGesture(d: ChannelDeps, pause: boolean, id: string, by: stri
   }
   const stopped = pause ? await stopMissionsOf(d, id) : [];
   return { ok: true, already, parked, stopped, phase, wake: false };
+}
+
+// `relaunch-ticket` (T-155), le geste de l'humain seul sur un ticket « à vous » après trois refus de la QA : il écrit ce qu'il veut
+// voir essayer. Les correctifs des défauts restants (ceux du dernier verdict) partent avec sa consigne, citée dans leur texte comme
+// sa parole entre deux marques (elle ne change ni la spec ni le plan), par le chemin des correctifs d'une QA (un par sous-tâche) ;
+// le compte des refus repart de zéro (le verdict « retenu » l'a remis à zéro, trois essais de plus) ; la consigne, son auteur et
+// sa date restent sur le ticket par une note de l'orchestrateur que personne n'efface. Rejoué après un arrêt au milieu : la note
+// d'un même verdict n'est pas écrite deux fois, et addFix ne crée rien deux fois.
+async function relaunchGesture(d: ChannelDeps, id: string, req: Obj, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  const body = text(req.text, "relaunch-ticket: text");
+  if (body.trim() === "") throw new ChannelError("relaunch-ticket: the instruction is empty: write what you want to see tried");
+  if (Buffer.byteLength(body, "utf8") > RELAUNCH_MAX) throw new ChannelError(`relaunch-ticket: the instruction is longer than ${RELAUNCH_MAX} bytes`);
+  if (body.includes(RELAUNCH_OPEN) || body.includes(RELAUNCH_CLOSE)) throw new ChannelError("relaunch-ticket: the instruction holds a mark of the quotation");
+  const t = await tickets.getTicket({ id });
+  const { comments } = await tickets.listComments({ ticket: id });
+  if (!heldForHuman(t, comments) || heldCause(t, comments) !== "three-refusals") {
+    throw new ChannelError(`${id} is not held after three refusals of the QA: there is nothing to relaunch`, "phase");
+  }
+  // Un secret dans la consigne : le même contrôle que le carnet, fait par l'hôte qui tient la liste des secrets.
+  await hostOf(d).checkNotebookEntry({ title: "Instruction", text: body, files: [] });
+  const verdict = lastVerdict(comments)!;
+  const pass = qaPasses(comments).filter((p) => p.event === verdict.event).at(-1);
+  const who = by ?? HUMAN_AUTHOR;
+  if (!relaunchesOf(comments).some((r) => r.event === verdict.event)) {
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: relaunchNote(verdict.event, who, body) });
+  }
+  const subtasks = await tickets.listSubtasks({ ticket: id });
+  const ids: string[] = [];
+  for (const f of fixesOf(t, subtasks, pass?.defects ?? [], body)) ids.push((await addFix(tickets, t, f)).id);
+  await tickets.setTicketStatus({ id, status: "dev" });
+  d.log(`relaunch-ticket ${id}: ${ids.length} fixes from the verdict ${verdict.event}, ticket to dev`);
+  return gestureReply(tickets, id, { already: false, fixes: ids });
 }
 
 // Les missions que le ticket tient, arrêtées (raison `paused`) : `{executor, subtask, mission}` de chacune. L'hôte laisse 60 s

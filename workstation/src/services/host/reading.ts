@@ -21,6 +21,9 @@ export type TicketLine = {
   problems?: Stuck[];
   // What the ticket waits for from the human, and who works on it (#240).
   heldReason?: HeldReason | null;
+  // Why it is held, one field more (T-155): "three-refusals", or null; and the gestures the human is offered ("relaunch"). A value this forge
+  // does not know is kept; absent from an older host.
+  heldCause?: string | null; offered?: string[];
   // How many fixes of a human review are deposited and not yet created (T-26); absent from an older host.
   pendingFixes?: number; pendingWait?: string | null;
   // How many reviews were refused and neither redeposited nor discarded (T-45); absent from an older host.
@@ -121,6 +124,8 @@ export type TicketWhole = {
   resumes?: ResumesLine | null; resumedBy?: string[];
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
+  // As in the list (T-155); absent from an older host.
+  heldCause?: string | null; offered?: string[];
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
   pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
   // The reviews refused and neither redeposited nor discarded, with the reason (T-45); absent from an older host.

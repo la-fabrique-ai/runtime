@@ -2,6 +2,7 @@
 // read the ticket from the host, never from a session on it. `--json` prints the host's line as it
 // is (docs/reading.md); otherwise a readable form, every text from the ticket base passed through
 // printableText.
+import { KO_LIMIT } from "../../../../shared/src/ticket/verdicts.ts";
 import { pickTicketOr2 } from "../../ui/pick-ticket.ts";
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
@@ -65,6 +66,10 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   ctx.out(`${t.id} [${t.status}] priority ${priorityWord(t.priority)}${effective === undefined ? "" : ` (${effectiveNote(effective)})`} ${p(t.title)}${w === null ? "" : `  (${w})`}`);
   const where = stageNote(reply);
   if (where !== null) ctx.out(where);
+  // T-155: held after three refusals of the QA, with the gestures offered.
+  if (reply.heldCause === "three-refusals") {
+    ctx.out(`held after ${KO_LIMIT} refusals of the QA in a row: ${(reply.offered ?? []).includes("relaunch") ? `forge ticket ${t.id} relaunch (your instruction on stdin) sends the remaining defects back to work with it` : "the defects stay in the ticket"}`);
+  }
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   // The options the human ticked (T-133): what is let through without them.
   for (const o of t.options ?? []) ctx.out(`option ${p(o.option)}: ticked by ${p(o.by)} at ${p(o.at)}${o.option === "launch" ? "" : " (it approves the next version without a person reading it)"}`);
