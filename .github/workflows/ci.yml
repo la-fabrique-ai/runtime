@@ -34,6 +34,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm run check
+      # The Console's gesture exploration draws at random from fixed seeds. `pnpm test` runs a
+      # short run of it (100 sequences, the test's default); the whole one (1500) runs here, on
+      # each push to main only (not on pull requests), so it always runs somewhere.
+      - name: Console gesture exploration, every seed (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CONSOLE_GESTES: "1500"
+        run: bash tests/lib/run-node-tests.sh workstation/tests/console-screen-gestes.test.ts
 
   ansible-lint:
     runs-on: ubuntu-26.04

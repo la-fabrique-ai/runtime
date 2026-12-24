@@ -15,7 +15,7 @@
 //      TARGET (its key in the store, the ledger's entry for that target, a field drawn for it, or a send of that very
 //      text after its last keystroke); never by likeness with an older send or another owner's text.
 // On failure: the seed, the minimal sequence found, and the broken invariant.
-// CONSOLE_GESTES=<sequences> lengthens the run, CONSOLE_GESTES_SEED=<n> starts from another seed, CONSOLE_GESTES_REJOUER
+// CONSOLE_GESTES=<sequences> lengthens the run (default 100; CI runs 1500 on main), CONSOLE_GESTES_SEED=<n> starts from another seed, CONSOLE_GESTES_REJOUER
 // replays a sequence (and fails on a violation), CONSOLE_GESTES_MUTATION=<name> injects a control defect in memory.
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1013,7 +1013,9 @@ async function shrink(seed: number, gestures: Played[]): Promise<{ gestures: Pla
   return { gestures: best, failure };
 }
 
-const SEQUENCES = Number(process.env.CONSOLE_GESTES ?? 1500);
+// The short run is the default of every `pnpm test` (about 3 s); the whole exploration, 1500 sequences (about 40 s), runs
+// in CI on each push to main (.github/workflows/ci.yml: CONSOLE_GESTES=1500). Ask for it with the variable.
+const SEQUENCES = Number(process.env.CONSOLE_GESTES ?? 100);
 const FIRST = Number(process.env.CONSOLE_GESTES_SEED ?? 1);
 const LENGTH = Number(process.env.CONSOLE_GESTES_LONGUEUR ?? 40);
 
