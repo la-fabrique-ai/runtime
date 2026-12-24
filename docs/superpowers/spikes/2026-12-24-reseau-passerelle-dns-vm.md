@@ -20,9 +20,9 @@ Quick reading:
 | 3. The shortest request, outside the tool | Not tried, with a key (the executor has none) and with the subscription (the provider's documentation does not allow a program other than its own tool to carry it) | Not tried, reasons in section 3 |
 | 4. A long answer through a relay | A relay between Claude Code and the provider, on a real session of at least one hour, passed every answer as it came, without a cut. Only Claude Code could be tried with a real credential | Answered for Claude Code (section 4) |
 | 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` did not stop the bridge from answering (lines 1 and 2 of the table: a query for `example.com` and for the name of another instance both got an answer). One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
-| 6. A VM through the proxy | A VM with only "the proxy, the DHCP, the host API port" ran a current project: `apt`, `git clone`, `npm install` and the 1 285 tests of Express, a Docker pull, a Docker build, a container that reaches out, Maven, Gradle and Chrome. Each needed a setting that points it at the proxy; without it the command failed at once (no name service, no other way out). The Docker build and the containers need `proxies` in `~/.docker/config.json`, on top of the daemon's setting. Through the proxy a download ran at 36 to 58 MB/s in six of seven runs (one run: 0.68 MB/s, cause not found), against 52 to 251 MB/s direct from a container of the same bridge. Root in the VM tried other ports and hosts, UDP, ICMP, a second address, another MAC, the proxy as a gateway and Docker's host network: nothing got around the rule | Answered (section 6) |
+| 6. A VM through the proxy | A VM with only "the proxy, the DHCP, the host API port" ran a current project: `apt`, `git clone`, `npm install` and the 1 285 tests of Express, a Docker pull, a Docker build, a container that reaches out, Maven, Gradle and Chrome. Each needed a setting that points it at the proxy; without it the command failed with an error (no name service, no other way out); the two timed, Maven and Gradle, took 15 s and 74 s to fail. The Docker build and the containers need `proxies` in `~/.docker/config.json`, on top of the daemon's setting. Through the proxy a download ran at 36 to 58 MB/s in six of seven runs (one run: 0.68 MB/s, cause not found), against 52 to 251 MB/s direct from a container of the same bridge. Root in the VM tried other ports and hosts, UDP, ICMP, a second address, another MAC, the proxy as a gateway and Docker's host network: nothing got around the rule | Answered (section 6) |
 | 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: not described in this document (the mission's report holds it) | Answered for IPv4 (section 7) |
-| 8. What still ignores the proxy | With the proxy variables only, `git`, `curl` and `npm` go out (`apt` has its own file, as `aptConf` writes it); Node's own `fetch` needs `NODE_USE_ENV_PROXY=1` **and** a Node that reads it (Node 24.24.0 does, Ubuntu's Node 18.19.1 does not; the versions between were not tried); Java, Maven and Gradle read none of the variables and need JVM properties (`JAVA_TOOL_OPTIONS`, or a file per tool); Docker needs its daemon setting and `~/.docker/config.json`; Chrome works with the lowercase variables or `--proxy-server`. Everything else stays closed: other ports, UDP, ICMP, ssh. Each failure is immediate | Answered (section 8) |
+| 8. What still ignores the proxy | With the proxy variables only, `git`, `curl` and `npm` go out (`apt` has its own file, as `aptConf` writes it); Node's own `fetch` needs `NODE_USE_ENV_PROXY=1` **and** a Node that reads it (Node 24.24.0 does, Ubuntu's Node 18.19.1 does not; the versions between were not tried); Java, Maven and Gradle read none of the variables and need JVM properties (`JAVA_TOOL_OPTIONS`, or a file per tool); Docker needs its daemon setting and `~/.docker/config.json`; Chrome works with the lowercase variables or `--proxy-server`. Everything else stays closed: other ports, UDP, ICMP, ssh. Each failure is an error, not a silent hang; the two timed failures took 15 s (Maven) and 74 s (Gradle), the others were not timed | Answered (section 8) |
 
 ## What the executor had
 
@@ -383,8 +383,8 @@ The legacy builder was used because Ubuntu's `docker.io` has no `buildx`
 was not run (see "What could not be verified").
 
 Through the proxy during the whole session the VM made 1 634 requests and
-1.12 GB; the names it reached, from the proxy's log (and, for the last one but
-three, the `apk` message), were
+1.12 GB; the names it reached, from the proxy's log (except `dl-cdn.alpinelinux.org`,
+named only by the `apk` message), were
 `registry.npmjs.org`, `archive.ubuntu.com`, `security.ubuntu.com`,
 `repo.maven.apache.org`, `nodejs.org`, `registry-1.docker.io`,
 `production.cloudfront.docker.com`, `dl-cdn.alpinelinux.org` (named by `apk` in
@@ -478,8 +478,9 @@ only, which was not set up.
 - **Design 6.3, no DNS in the instance.** Nothing that resolves a name by
   itself works: Node 18's `fetch` and `https` (`EAI_AGAIN`), `curl
   --noproxy`, `git@` over ssh (name resolution fails before port 22 is even
-  tried), Java without properties. What the proxy resolves works. Each is a
-  failure at once, with a clear error, not a hang.
+  tried), Java without properties. What the proxy resolves works. Each fails with a
+  clear error (`EAI_AGAIN`, a failed resolution) rather than hanging; only the
+  Maven (15 s) and Gradle (74 s) failures of section 8.3 were timed.
 - **Design 6.4, the VM.** The VM rule did not need a second exception beyond
   7070. The `br_netfilter` refusal above means the VM profile as written may
   not start on a host that lacks the module; see "What could not be verified".
@@ -720,7 +721,7 @@ the bridge (now stopped by section 5's setting).
 
 - **The Node setting is conditional on the Node version.** 6.2 names
   `NODE_USE_ENV_PROXY` for Node. On the Node 18 that an Ubuntu `nodejs`
-  package gives it does nothing and `fetch` fails at once. Paths that exist:
+  package gives it does nothing and `fetch` fails with `EAI_AGAIN` (not timed). Paths that exist:
   count on a recent Node and say so; push a loader or `undici` setting per
   project (not tried); or leave a Node that cannot be set to fail closed,
   which is what happens today. The first costs a requirement, the second
