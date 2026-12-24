@@ -19,6 +19,11 @@ test("retry asks nothing", () => {
   assert.deepEqual(plan("ticket.retry"), { kind: "run", questions: [], confirm: false });
 });
 
+test("what is taken back is sent without a question: launch, pause, resume; what is not still asks", () => {
+  for (const verb of ["ticket.launch", "ticket.pause", "ticket.resume"]) assert.deepEqual(plan(verb), { kind: "run", questions: [], confirm: false });
+  for (const verb of ["ticket.cancel", "ticket.spec-request", "ticket.replace"]) assert.deepEqual(plan(verb), { kind: "run", questions: [], confirm: true });
+});
+
 test("id and gesture are never asked", () => {
   const p = plan("ticket.note");
   assert.equal(p.kind, "run");

@@ -1,5 +1,5 @@
-// forge ticket <id> launch (T-133): launching cannot be undone, so it asks first; a no, or no terminal, sends nothing
-// (rule 4); a host without the capability `ticket.launch` is not asked.
+// forge ticket <id> launch (T-133, T-152): launching asks nothing (a launched ticket is paused or cancelled); a host
+// without the capability `ticket.launch` is told to update and nothing is sent.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -31,15 +31,12 @@ const ctxOf = (answers: (boolean | null)[], capabilities = ["ticket.launch"]) =>
   fakeContext({ answers, rules: [hello(capabilities), rpcAnswers("ticket.launch", { ticket: "T-3", already: false, phase: "launched", pilot: null })] });
 const sent = (ctx: ReturnType<typeof ctxOf>) => requests(ctx).map((r) => r.verb).filter((v) => v !== "hello");
 
-test("launch asks before it sends: a no, or no terminal, sends nothing; a yes sends ticket.launch", async () => {
-  for (const a of [false, null]) {
-    const ctx = ctxOf([a]);
-    assert.equal(await cmdTicketLaunch(ctx, "T-3"), 1);
-    assert.deepEqual(sent(ctx), []);
+test("launch sends ticket.launch without asking, with or without a terminal answer", async () => {
+  for (const json of [false, true]) {
+    const ctx = ctxOf([]); // no answer is given: a question would find none
+    assert.equal(await cmdTicketLaunch(ctx, "T-3", { json }), 0);
+    assert.deepEqual(sent(ctx), ["ticket.launch"]);
   }
-  const yes = ctxOf([true]);
-  assert.equal(await cmdTicketLaunch(yes, "T-3"), 0);
-  assert.deepEqual(sent(yes), ["ticket.launch"]);
 });
 
 test("a host without the capability is told to update, and nothing is sent", async () => {
