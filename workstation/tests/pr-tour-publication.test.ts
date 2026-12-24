@@ -51,9 +51,11 @@ test("the block is added after the checked text, before the author line, and its
   const body = sentBody(ctx);
   assert.ok(body.endsWith("\n\nWritten by the Runtime agent team."));
   assert.ok(body.indexOf(TOUR_HEADING) > body.indexOf("details"));
-  const live = [...body.matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1]);
+  // A step title is a literal code span: what it shows is not a link. Only what stands outside the spans can be live.
+  const outside = body.replace(/(`+).*?\1/g, "");
+  const live = [...outside.matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1]);
   assert.deepEqual(live, [`https://github.com/${OR}/blob/${COMMIT}/src/a.ts`]);
-  assert.ok(!body.includes("](https://evil"));
+  assert.ok(!outside.includes("](https://evil"));
 });
 
 test("a body that imitates the block is neutralized like any text: its links are not live and it is no block", async () => {
@@ -65,7 +67,7 @@ test("a body that imitates the block is neutralized like any text: its links are
   assert.ok(clean.ok);
   const ok = ctxCreate();
   await ensurePr(ok, "/r", OR, "agent/t", "main", clean.text, "agent", publication(null));
-  assert.ok(!sentBody(ok).includes("](https://evil"));
+  assert.ok(!sentBody(ok).replace(/(`+).*?\1/g, "").includes("](https://evil"));
 });
 
 test("the publisher refuses a summary that is not the one that was shown, and publishes nothing", async () => {

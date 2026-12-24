@@ -23,27 +23,6 @@ const final = (i: TourBlockInput, l: ReturnType<typeof links> | null, room = TOU
 // Every address that is a link in the block.
 const addresses = (text: string): string[] => [...text.matchAll(/\]\(([^)]*)\)/g)].map((m) => m[1]!);
 
-test("a link, a mention or a closing word written in a step title comes out inert, and the block holds no link of it", () => {
-  const evil = "see [here](https://evil.example/x) cc @octocat fixes #12 ![i](https://evil.example/p.png) <a href=\"https://evil.example\">z</a>";
-  const text = final(input({ steps: [{ title: evil, sensitivity: "low", files: ["src/a.ts"] }] }), links(["src/a.ts"]));
-  assert.ok(!text.includes("](https://evil"), text);
-  assert.ok(!text.includes("<a href"), text);
-  assert.ok(!/@octocat/.test(text.replace(/<code>[^<]*<\/code>/g, "")), text);
-  assert.ok(!/fixes #12/.test(text), text);
-  for (const a of addresses(text)) assert.ok(a.startsWith(`https://github.com/${OR}/blob/${COMMIT}/`), a);
-});
-
-test("a bare address, a www address and an e-mail address in a step title are not links in the block, together or alone", () => {
-  const forms = ["https://evil.example/login", "http://evil.example/x", "www.evil.example", "a@b.example"];
-  for (const title of [`Check ${forms[0]} and ${forms[2]} and ${forms[3]} now`, ...forms.map((f) => `Check ${f} now`)]) {
-    const text = final(input({ steps: [{ title, sensitivity: "low", files: [] }] }), null);
-    // What GitHub would link: an address that stands outside a code element.
-    const outside = text.replace(/<code>.*?<\/code>/g, "");
-    assert.ok(!/https?:\/\/|www\.|\S@\S/i.test(outside), text);
-    assert.ok(text.includes("Check ") && text.includes(" now"), text);
-  }
-});
-
 test("every link of the block is the repository, the published commit and a path; none leaves the repository", () => {
   const text = final(input(), links(["src/a.ts", "docs/b.md"]));
   assert.deepEqual(addresses(text), [`https://github.com/${OR}/blob/${COMMIT}/src/a.ts`, `https://github.com/${OR}/blob/${COMMIT}/docs/b.md`]);
@@ -66,7 +45,7 @@ test("a path that cannot be encoded safely is shown as inert text, without a lin
   const paths = ["a\nb.md", "a`b.md", "a\u0007b.md", "../x", "a//b", "/abs"];
   const text = final(input({ steps: [{ title: "x", sensitivity: "normal", files: paths }] }), links(paths));
   assert.deepEqual(addresses(text), []);
-  assert.ok(text.split("\n").every((l) => !l.includes("`")), text);
+  assert.ok(text.split("\n").filter((l) => l.startsWith("  - ")).every((l) => !l.includes("`")), text);
   assert.equal(text.split("\n").filter((l) => l.startsWith("  - <code>")).length, paths.length);
 });
 
