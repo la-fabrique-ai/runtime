@@ -46,6 +46,13 @@ export function allowlistPath(): string {
   return join(configDir(), "egress-allowlist");
 }
 
+// Le script de préparation des exécuteurs (T-169) : un dossier à côté de config.json, 0700, fichiers 0600, que le seul
+// compte de forge lit. Jamais sous le dossier des briefs (monté, lisible de tous), jamais monté : le dossier de
+// configuration est interdit au montage. `config.json` ne le nomme pas : sa présence est le réglage.
+export function prepareDir(): string {
+  return join(configDir(), "prepare");
+}
+
 function configDir(): string {
   const base = process.env.XDG_CONFIG_HOME || join(forgeHome(), ".config");
   return join(base, "agent-forge");
@@ -95,6 +102,12 @@ export function previewLockPath(): string {
 // La dernière activité d'une connexion relayée (sa date de modification) : l'aperçu muet s'arrête seul.
 export function previewActivityPath(): string {
   return join(dataDir(), "preview.activity");
+}
+
+// La sortie du script de préparation de chaque exécuteur (T-169), un fichier par exécuteur, que seul le compte de
+// forge lit. Un dossier à côté des autres états de l'hôte : aucun device ne le monte, aucune clé d'instance n'en porte le texte.
+export function prepareOutputDir(): string {
+  return join(dataDir(), "prepare-output");
 }
 
 // Le journal de l'API, les fiches des branches et le verrou des missions y vivent.

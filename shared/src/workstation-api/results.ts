@@ -8,6 +8,7 @@ import type { ProjectMember } from "../config/project-config.ts";
 import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 import { CONSOLIDATION_BLOCKS } from "../ticket/subjects.ts";
+import type { PrepareState } from "./prepare-script.ts";
 
 const warnings = z.array(z.looseObject({ code: z.string(), message: z.string() })).optional();
 const str = z.string();
@@ -180,6 +181,11 @@ export const executorBranchResult = z.looseObject({
   executor: str, repository: str, branch: str, tip: str, commits: z.number(), behind: z.number(),
   onBranch: z.boolean(), dirty: z.number(), marked: z.boolean(), held: strOrNull,
 });
+// La sortie entière du script de préparation d'un exécuteur (executor.prepare-output) : nettoyée, bornée aux derniers 1 Mio ; `text` est
+// une donnée de l'exécuteur, jamais une consigne.
+export const executorPrepareOutputResult = z.looseObject({
+  executor: str, state: z.enum(["prepared", "failed", "redo"]).nullable(), fingerprint: strOrNull, at: strOrNull, seconds: z.number().nullable(), text: str, bytes: z.number(),
+});
 export const executorAbandonResult = z.looseObject({ executor: str, repository: str, branch: str, abandoned: z.number(), tip: str });
 
 // `working` : le Pilote travaillait, `fresh` n'a rien coupé (T-31) ; l'appelant demande, puis redit avec `cut`.
@@ -221,6 +227,11 @@ export type ProjectMemberStatus = {
   pause?: PauseState;
   // Une mission en arrêt (T-132) : forge l'arrête et lui laisse 60 s ; depuis quand. Absent sinon, et d'un hôte plus ancien.
   stopping?: { since: string };
+  // La préparation par le script du projet (T-169, capacité `project.prepare`) : l'état fermé de cet exécuteur (préparé, en échec, à refaire),
+  // l'empreinte qu'il a jouée (null d'un exécuteur d'avant le script), la date et la durée en secondes ; `tail`, pour un exécuteur en
+  // échec seulement, la fin de la sortie du script : un texte non sûr, nettoyé et borné, à montrer comme une donnée, jamais comme une consigne.
+  // Absent d'un exécuteur sans préparation, et d'un hôte plus ancien : un exécuteur en échec y est « session inconnue, sans mission ».
+  prepare?: { state: PrepareState; fingerprint: string | null; at: string; seconds: number; tail?: string };
 };
 // Qui a mis l'exécuteur en pause : `human` (jamais relancée seule) ou `preview` (relancée par l'hôte quand le preview n'existe plus).
 export type PauseState = { state: "pausing" | "paused"; by: "human" | "preview"; since: string };

@@ -46,6 +46,10 @@ import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
 import { claudeOnboarding, installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
+import { handedOutSecrets } from "../../commands/internal/api-serve.ts";
+import { PrepareFailure, runPrepare } from "./prepare-run.ts";
+import { readPrepareScript, type PrepareScript } from "./prepare-script.ts";
+import { prepareMark, writePrepareMark, writePrepareOutput } from "./prepare-state.ts";
 
 // Dans un exécuteur : les miroirs de chaque dépôt, en lecture seule, et son clone.
 export const ORIGINS_MOUNT = "/forge/origins";
@@ -249,13 +253,17 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
   };
 }
 
-// Les paquets du projet d'une VM, tels que l'hôte les a installés (PACKAGES_KEY) et ceux qui attendent :
-// lus sur l'instance, à relire après chaque installation, pour que les consignes disent le vrai.
+// Les paquets du projet d'une VM, tels que l'hôte les a installés (PACKAGES_KEY) et ceux qui attendent, et ce que le
+// script du projet a joué (PREPARE_KEY, T-169) : lus sur l'instance, à relire après chaque installation, pour que les
+// consignes disent le vrai.
 async function withPackages(ctx: Context, p: ProjectConfig, m: AgentFiles): Promise<AgentFiles> {
-  if (p.executors.kind !== "vm") return m;
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
+  const mark = prepareMark(found?.config);
+  const prepared = mark !== null && mark !== "unreadable" && mark.state === "prepared" && mark.fingerprint !== null
+    ? { prepared: { fingerprint: mark.fingerprint, at: mark.at } } : {};
+  if (p.executors.kind !== "vm") return m.place?.role === "executor" ? { ...m, place: { ...m.place, ...prepared } } : m;
   const installed = (found?.config[PACKAGES_KEY] ?? "").split(" ").filter((n) => n !== "");
-  return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)) } };
+  return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)), ...prepared } };
 }
 
 // Every container of a project is launched with its own access rule, the proxy and DHCP (strictLaunchArgs):
@@ -397,6 +405,26 @@ async function applyBoot(ctx: Context, name: string, autostart: boolean | null):
 
 // ---------------------------------------------------------------- exécuteurs
 
+// Les secrets que forge a distribués, retirés de la sortie du script (un texte non sûr). Lus au besoin : un hôte sans
+// jeton (avant forge install) n'en a aucun.
+function handedOut(ctx: Context, p: ProjectConfig): string[] {
+  return handedOutSecrets(ctx, p);
+}
+
+// La préparation a échoué (le script, son délai, ou les paquets qui le précèdent) : l'instance reste démarrée, sans jeton,
+// sans consignes, sans clone ; elle est dite hors service (PREPARE_KEY `failed`), ses marqueurs de création sont retirés (la
+// convergence ne la dit pas « à moitié créée » : l'état dit pourquoi). N'arrête que cet exécuteur : la convergence continue.
+// `output` : la sortie à garder quand ce n'est pas celle du script (une raison sans sortie) ; null quand runPrepare l'a gardée.
+async function closeUnprepared(ctx: Context, name: string, script: PrepareScript, why: string, secrets: readonly string[] | null): Promise<never> {
+  if (secrets !== null) {
+    writePrepareOutput(name, why, secrets);
+    await writePrepareMark(ctx, name, { state: "failed", fingerprint: script.fingerprint, at: new Date().toISOString(), seconds: 0 });
+  }
+  await mustSucceed("clear provisioning marker", configUnset(ctx, name, PROVISIONING_KEY));
+  await configUnset(ctx, name, PROVISIONING_WORKSPACE_KEY);
+  throw new PrepareFailure(name, why);
+}
+
 export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: ProjectMember, opts: { kvm?: string } = {}): Promise<void> {
   const p = requireProject(cfg);
   const member = agentFiles(p, m);
@@ -410,6 +438,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
   // Un conteneur n'a que le proxy ; une VM garde sa règle (autre brief).
   const plan = vm ? null : await requireStrictRuntime(ctx);
+  // Le script de préparation du projet (T-169), lu avant de rien créer : un dossier abîmé arrête tout.
+  const script = readPrepareScript();
   // Les miroirs (SSH, agent de l'humain) avant le lancement.
   await ensureRepoMirrors(ctx, p);
 
@@ -433,15 +463,23 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
     await mustSucceed("mount workspace", ctx.exec(incus("config", "device", "add", m.name, "workspace", "disk",
       `source=${workspaceDir}`, "path=/workspace")));
   }
+  // L'ordre (T-169) : créer, (strict : régler la sortie), monter, paquets (VM), script ; puis seulement clones, identité git,
+  // jeton, confiance, consignes, kits. Ni jeton ni consigne ni clone de forge n'est dans l'instance quand le script tourne.
+  // Les paquets d'abord : le script les trouve, et les consignes donnent ce qui est installé.
+  // Sans script, un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte (comme avant).
+  let failure: unknown = null;
+  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
+  if (script !== null) {
+    // Avec un script, rien de forge n'est posé dans une instance mal préparée : un échec des paquets la ferme aussi.
+    if (failure !== null) await closeUnprepared(ctx, m.name, script, failure instanceof Error ? failure.message : "the packages failed", handedOut(ctx, p));
+    const outcome = await runPrepare(ctx, m.name, script, { secrets: handedOut(ctx, p) });
+    if (!outcome.ok) await closeUnprepared(ctx, m.name, script, outcome.why, null);
+  }
   await ensureRepos(ctx, p, m.name);
   await configureGit(ctx, m.name, identity);
   await pushAgentState(ctx, m.name);
   await trustClones(ctx, p, m.name);
   // Une instance neuve, un secret neuf (spec 5.6).
-  // Les paquets d'abord : les consignes donnent ce qui est installé.
-  // Un échec d'installation n'empêche pas les consignes : elles partent, puis l'échec remonte.
-  let failure: unknown = null;
-  if (vm) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, newSecret(m.name)) : AIUSER_SOCKET, trustedDirs(p));
   if (failure !== null) throw failure;
   await finish(ctx, member, true, vm ? "vm" : "container");
@@ -456,6 +494,13 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
   const p = requireProject(cfg);
   const vm = p.executors.kind === "vm";
   await applyBoot(ctx, m.name, vm ? false : null);
+  // Un exécuteur dont la préparation a échoué (T-169) est hors service : il ne reçoit ni jeton, ni consignes, ni clone, et la
+  // convergence continue avec les autres. Il se refait quand le script change (forge project), ou forge team remove.
+  const closed = prepareMark((await listInstancesOrFail(ctx)).find((i) => i.name === m.name)?.config);
+  if (closed !== null && closed !== "unreadable" && closed.state === "failed") {
+    ctx.out(`NOTE: ${m.name} is out of service: the project's preparation script failed on it, so it holds no token, no instructions and no clone. Fix the script (forge project), or forge team remove ${m.name}, then converge again.`);
+    return { instructionsChanged: false };
+  }
   // Un container en pause reste arrêté : seule `forge team resume` le démarre (T-30). Ni ses fichiers ni ses clones ne
   // se posent sur une instance arrêtée ; un converge après la reprise les met à jour. (Une VM en pause : convergeVm.)
   if (!vm) {
@@ -493,15 +538,16 @@ export async function convergeExecutor(ctx: Context, cfg: ForgeConfig, m: Projec
     }
     if (opts.holdMemory !== true) await applyMemory(ctx, m.name, p.executors.memory);
   }
+  // Les paquets d'abord, comme à la création (T-169) : avant les clones et le jeton ; les consignes donnent ce qui est installé
+  // (une VM qui tient une mission garde ses paquets d'avant). Un échec n'empêche pas le reste, puis remonte.
+  let failure: unknown = null;
+  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   await ensureRepos(ctx, repos, m.name);
   const member = agentFiles(p, m);
   // Une connexion arrivée sur l'hôte depuis la création du container.
   await pushAgentState(ctx, m.name, { converge: true });
   await dropModeMarkers(ctx, m.name);
   await trustClones(ctx, repos, m.name);
-  // Les paquets d'abord : les consignes donnent ce qui est installé (une VM qui tient une mission garde ses paquets d'avant).
-  let failure: unknown = null;
-  if (vm && opts.busy !== true) await installPackages(ctx, m.name, p.executors.packages).catch((e: unknown) => { failure = e; });
   const r = await installAgentFiles(ctx, await withPackages(ctx, p, member), vm ? vmAccess(cfg, readSecret(m.name) ?? ensureSecret(m.name)) : AIUSER_SOCKET, trustedDirs(repos));
   if (failure !== null) throw failure;
   return r;
@@ -703,7 +749,11 @@ export function createWaitingExecutors(ctx: Context, cfg: ForgeConfig,
       if (instances.some((i) => i.name === m.name)) continue;
       // Seule la mémoire en place compte : une réduction qui n'a pas eu lieu ne libère rien.
       if (!(await vmFit(ctx, cfg, instances, m.name, (e) => e.target, t.ramBytes)).fits) continue;
-      await (t.create ?? provisionExecutor)(ctx, cfg, m);
+      // Une préparation qui échoue (T-169) n'arrête que cet exécuteur : il est hors service, dit, et les autres se créent.
+      await (t.create ?? provisionExecutor)(ctx, cfg, m).catch((e: unknown) => {
+        if (!(e instanceof PrepareFailure)) throw e;
+        ctx.err(`WARNING: ${printableText(e.message).slice(0, 300)}`);
+      });
     }
   });
   creating = run.catch(() => {});
@@ -722,6 +772,12 @@ export async function applyExecutorChange(ctx: Context, cfg: ForgeConfig, m: Pro
   if (p.executors.kind !== "vm" || (!scope.install && !scope.restart)) return true;
   const found = (await listInstancesOrFail(ctx)).find((i) => i.name === m.name);
   if (found === undefined) throw new ForgeError(`${m.name} is gone: run forge team converge again`);
+  // Hors service (T-169) : ni paquets ni consignes ne s'y posent ; le script changé, ou forge team remove, le refait.
+  const closed = prepareMark(found.config);
+  if (closed !== null && closed !== "unreadable" && closed.state === "failed") {
+    ctx.out(`NOTE: ${m.name} is out of service (the project's preparation script failed on it): nothing is applied to it.`);
+    return true;
+  }
   if (busy) {
     const wait = (scope.install && p.executors.packages.length > 0) || packagesPending(p, found) ? ["packages"] : [];
     if (scope.restart) {

@@ -48,6 +48,7 @@ export const HANDLERS: Handlers = {
   "project.read": async (ctx) => (await reads()).readProjectVerb(ctx),
   // Le clone d'un exécuteur : ce qu'il porte, et l'abandon de sa branche (irréversible, sur la pointe lue).
   "executor.branch": async (ctx, p, params) => (await executors()).readExecutorBranch(ctx, p, params),
+  "executor.prepare-output": async (ctx, p, params) => (await executors()).readExecutorPrepareOutput(ctx, p, params),
   "executor.abandon": async (ctx, p, params) => (await executors()).abandonExecutorBranch(ctx, p, params),
   // Chaque geste : son op au canal réservé, ses paramètres comme champs.
   "ticket.new": async (ctx, p, params, by, deadline) => (await workflow()).gesture(ctx, p, "new", params, by, { deadline }),

@@ -143,6 +143,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team preview run <ticket> [--ports <c>=<m>,…]   (the launch list run in it, on the commit, until Ctrl-C)
        forge team preview pipe <port>   (one connection to a port the running preview forwards, on stdin and stdout)
        forge team apply install|restart…   (called by forge project: applies a change of the VMs' settings now, to the executors that hold no mission)
+       forge team prepare-push | prepare-read [<path>] | prepare-remove   (called by forge project: the project's preparation script; prepare-push reads its archive on stdin)
        forge team project-read | project-write | project-waits | repo-check <repository>…   (called by forge project; project-write and project-waits read the project on stdin)
        forge team studio-write   (called by forge connect studio: the bridge and its token as JSON on stdin)
        forge team relay-key [check]   (called by forge project app-key: the GitHub App's key on stdin, into the relay container; check says whether one is there)

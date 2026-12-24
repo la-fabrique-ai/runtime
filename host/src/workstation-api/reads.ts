@@ -17,6 +17,7 @@ import { pilotInstructionsStale } from "../services/sessions/pilot.ts";
 import { pilotRestartReading } from "../services/sessions/pilot-stale.ts";
 import { listInstances, type Instance } from "../services/incus/incus.ts";
 import { RESTART_FAILED_KEY, RESTART_KEY } from "../services/incus/containers.ts";
+import { prepareMark, readPrepareOutput } from "../services/project/prepare-state.ts";
 import { briefFile, splitStorePath } from "../../../shared/src/ticket/brief-links.ts";
 import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
@@ -156,6 +157,15 @@ export async function memberStatuses(
     const pause = m.kind === "executor" ? pauseOf(inst?.config) : null;
     if (pause !== null) row.pause = pause;
     if (waits !== undefined) row.restart = waits;
+    // La préparation par le script du projet (T-169) : l'état de cet exécuteur, et la fin de la sortie quand il est hors service.
+    const prepared = m.kind === "executor" ? prepareMark(inst?.config) : null;
+    if (prepared !== null) {
+      const mark = prepared === "unreadable" ? { state: "failed" as const, fingerprint: null, at: "", seconds: 0 } : prepared;
+      const tail = mark.state === "failed" ? (prepared === "unreadable" ? "its preparation record cannot be read" : readPrepareOutput(m.name)?.tail) : undefined;
+      row.prepare = { ...mark, ...(tail === undefined ? {} : { tail }) };
+      text = `${text}; preparation ${mark.state === "failed" ? "failed: out of service" : mark.state === "redo" ? "to redo" : `done (${mark.seconds} s)`}`;
+      if (mark.state === "failed") warn2(`WARNING: ${m.name} is out of service: the project's preparation script failed on it; it gets no mission. Fix the script (forge project), or forge team remove ${m.name}.`);
+    }
     if (waits !== undefined) text = `${text}; waits for a restart (${waits})`;
     if (pause !== null) text = `${text}; ${pauseText(pause)}`;
     const stop = m.kind === "executor" && held !== null ? readStop(inst?.config[STOP_KEY]) : null;

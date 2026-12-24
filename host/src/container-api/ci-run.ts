@@ -31,6 +31,7 @@ import { projectMembers, repoOriginMirror, repoTeamMirror } from "../services/pr
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
 import { pauseMarked } from "./pause-marks.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
+import { prepareRefusal } from "../services/project/prepare-state.ts";
 import { withMissionLock } from "./mission-lock.ts";
 import { bounded, clearStaleLocks, CloneFault, exclusive, gitIn, INCUS_MS, MISSION_KEY, readHeld, VM_START_MS, type ApiDeps } from "./missions.ts";
 
@@ -173,6 +174,8 @@ export async function ciRun(d: ApiDeps, p: ProjectConfig, req: CiRunRequest): Pr
     if (mine === "unreadable") throw new ForgeError(`${req.to} has an unreadable mission key: release it first`);
     if (mine !== null) throw new ForgeError(`${req.to} holds ${mine.subtask}: a CI check needs a free executor`);
     if (target.config[RESTART_KEY] !== undefined) throw new ForgeError(`${req.to} waits for a restart: the host restarts it when it is free`);
+    const unprepared = prepareRefusal(req.to, target.config);
+    if (unprepared !== null) throw new ForgeError(unprepared);
     const busy = ciBusy(target.config[CI_KEY], Date.now());
     if (busy !== null) throw new ForgeError(`${req.to} already runs a CI check (${busy.branch}): one at a time`);
     if (target.type === "virtual-machine" && target.status === "Stopped") {

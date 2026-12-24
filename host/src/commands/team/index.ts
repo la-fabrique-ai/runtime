@@ -48,11 +48,12 @@ import { shippedCommand } from "./shipped.ts";
 import { acceptTicketCommand, chainTicketCommand, mergedCommand, mergeTicketCommand, pauseTicketCommand, passTicketCommand, relaunchTicketCommand } from "./merged.ts";
 import { briefsListCommand } from "./briefs-list.ts";
 import { receiveCommand } from "./receive.ts";
+import { prepareReadCommand, prepareRemoveCommand, preparePushCommand } from "./prepare.ts";
 
 const SUBCOMMANDS = [
   "converge", "status", "sync", "assign", "release", "pause", "resume", "remove", "for-repo", "task-base", "upload-pack", "ticket", "shipped", "merged", "merge-ticket", "chain-ticket", "pass-ticket", "pause-ticket", "resume-ticket", "relaunch-ticket", "accept-ticket", "peer-comments", "pr-states",
   "briefs-receive", "briefs-push", "briefs-versions", "briefs-send", "briefs-sent", "briefs-list", "briefs-changed", "briefs-remove", "repositories",
-  "project-read", "project-write", "project-waits", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
+  "project-read", "project-write", "project-waits", "prepare-push", "prepare-read", "prepare-remove", "apply", "repo-check", "studio-write", "studio-sync", "preview", "receive", "relay-key", "relay-ready", "contributor",
 ];
 
 export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = {}): Promise<number> {
@@ -89,6 +90,9 @@ export async function cmdTeam(ctx: Context, args: string[], opts: TeamOptions = 
   switch (sub) {
     case "converge": return converge(ctx, p, cfg, a, opts);
     case "apply": return applyCommand(ctx, p, cfg, args.slice(1));
+    case "prepare-push": return preparePushCommand(ctx, cfg, p, opts);
+    case "prepare-read": return prepareReadCommand(ctx, p, a);
+    case "prepare-remove": return prepareRemoveCommand(ctx, cfg, p, opts);
     case "preview": return previewCommand(ctx, cfg, a, b, opts);
     case "status": return status(ctx, p, opts.json === true, opts.quick === true);
     case "sync": return sync(ctx, p, a);
