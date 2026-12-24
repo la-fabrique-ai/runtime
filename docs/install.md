@@ -221,8 +221,9 @@ In between it does, in order:
    (`~/.config/agent-forge/claude-token`, `codex-auth.json` or
    `opencode-auth.json`, mode 600); every new container gets
    its own copy, as a file only the agent can read;
-7. runs `forge setup` there: forge's Incus objects, the egress proxy and its
-   allowlist when Incus is recent enough (see
+7. runs `forge setup` there: forge's Incus objects and the egress proxy
+   with its allowlist, in every project; it refuses an Incus that is too old
+   before creating anything (see
    [Strict egress mode](executors.md#strict-egress-mode));
 8. builds `agent-base` (about 10 minutes) when it is missing or older than the
    checkout's image inputs;
