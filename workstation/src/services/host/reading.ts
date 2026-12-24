@@ -276,7 +276,7 @@ const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
 const typeOk = (t: unknown): boolean => t === undefined || t === null || isQuestionType(t);
 const versionLine = (r: unknown): r is VersionLine => isObj(r) && int(r.revision) && isIsoDate(r.writtenAt) && str(r.note) &&
   (r.approvedAt === null || isIsoDate(r.approvedAt)) && strOrNull(r.approvedBy) && approvalOk(r.approval);
-const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str) && (x.fate === undefined || x.fate === "keep" || x.fate === "redo" || x.fate === "remove") && (x.subtask === undefined || str(x.subtask));
+const splitItem = (x: unknown): x is SplitItemLine => isObj(x) && str(x.repository) && str(x.title) && str(x.text) && list(x.covers, str) && (x.fate === undefined) === (x.subtask === undefined) && (x.fate === undefined || x.fate === "keep" || x.fate === "redo" || x.fate === "remove") && (x.subtask === undefined || isSubtaskId(x.subtask));
 const preparationOk = (p: unknown): boolean => p === undefined || p === null || (isObj(p) && str(p.phase) && PHASE.test(p.phase) &&
   isIsoDate(p.since) && strOrNull(p.openedBy) && typeof p.interviewEnded === "boolean" && pilotOk(p.pilot) &&
   list(p.questions, (q): q is PreparationLine["questions"][number] => isObj(q) && str(q.id) && str(q.text) && strOrNull(q.context) &&

@@ -21,12 +21,13 @@ const AFTER: Record<string, (params: Record<string, unknown>) => string> = {
 /**
  * Whether a gesture hands the ticket to the Pilot for a step that comes back to the human within minutes (the loop then
  * waits for it): preparing, answering a question of the Pilot, asking for the spec, approving the spec, asking a change.
- * Approving the split creates nothing (the ticket is ready, launching is another gesture) and waits for no one, so it
+ * Approving the spec of a ticket that has started (`started`) asks nothing of the Pilot either: forge writes it and closes the
+ * change (T-164). Approving the split creates nothing (the ticket is ready, launching is another gesture) and waits for no one, so it
  * hands nothing over; an executor's request answered and a retry give the work back to the orchestrator: what follows
  * is the executors' work, and the loop says so instead of waiting (`resumes`).
  */
-export const handsOver = (verb: string, params: Record<string, unknown>): boolean =>
-  Object.hasOwn(AFTER, verb) && !resumes(verb, params) && !(verb === "ticket.approve" && params.file === "split");
+export const handsOver = (verb: string, params: Record<string, unknown>, started = false): boolean =>
+  Object.hasOwn(AFTER, verb) && !resumes(verb, params) && !(verb === "ticket.approve" && (params.file === "split" || (params.file === "spec" && started)));
 
 /** A gesture after which the work resumes with the orchestrator: an executor's request answered (no revision), a retry. */
 export const resumes = (verb: string, params: Record<string, unknown>): boolean =>

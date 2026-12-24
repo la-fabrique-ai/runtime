@@ -12,6 +12,8 @@ import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { ticketText } from "../../../../shared/src/ticket/dossier-text.ts";
+import { itemFateLine, summaryLines } from "../../../../shared/src/ticket/plan-summary.ts";
+import { planView } from "../../services/host/plan-view.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
@@ -148,6 +150,19 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
         if (a?.kind === "gesture") ctx.out(`    approved by ${p(a.by ?? "the human")} at ${p(a.at)}`);
         if (a?.kind === "automatic") ctx.out(`    approved automatically (${p(a.by)}) by an option ticked by ${p(a.optionBy ?? "the human")} at ${p(a.at)}: an agent's text that no person read`);
       }
+    }
+  }
+  // T-164: the version of the plan waiting for approval on a ticket that has started and changes: each item with its
+  // sub-task and its fate, then what approving does. Without the fates (an older host), nothing here, as before.
+  const pending = (reply.actions ?? []).find((a) => a.verb === "ticket.approve" && a.params.file === "split");
+  const last = prep?.split.revisions.at(-1);
+  if (pending !== undefined && last !== undefined && last.revision === pending.params.revision && prep?.split.items != null) {
+    const view = planView(reply, prep.split.items, true);
+    if (view.fates && view.summary !== null) {
+      ctx.out("");
+      ctx.out(`Plan waiting for your approval (version ${last.revision}):`);
+      for (const [i, it] of prep.split.items.entries()) ctx.out(`  ${i + 1}. ${itemFateLine("ticket", it, view.changeOpen) ?? "-"}  ${p(it.title)}`);
+      for (const l of summaryLines("ticket", view.summary)) ctx.out(`  ${l}`);
     }
   }
   if (reply.briefs.length > 0) {
