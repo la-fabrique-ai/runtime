@@ -5,7 +5,7 @@ Ticket T-157, brief `reseau-constat-passerelle-dns-vm.md` (brief 1 of the design
 nothing in the product changes here (not the proxy, not the access rules, not
 what is copied into an instance). The next network briefs are written on these
 answers. The document is written in three steps (three sub-tasks of the
-ticket); this version holds the questions 1 to 4. Questions 5 to 8 are marked
+ticket); this version holds the questions 1 to 5 and 7. Questions 6 and 8 are marked
 **to come**.
 
 No credential is written anywhere in this document: a header is quoted by its
@@ -20,9 +20,9 @@ Quick reading:
 | 2. What a provider answers | Documented for Anthropic and OpenAI: overload is 529 (Anthropic, documented as costing no quota) or 503 (OpenAI, quota effect not documented); a quota is a 429 whose reset time is a header (Anthropic) or absent (OpenAI quota); a refused credential is a 401. No real overload, quota or refusal was met, and none was caused | Answered from the documentation (section 2) |
 | 3. The shortest request, outside the tool | Not tried, with a key (the executor has none) and with the subscription (the provider's documentation does not allow a program other than its own tool to carry it) | Not tried, reasons in section 3 |
 | 4. A long answer through a relay | A relay between Claude Code and the provider, on a real session of at least one hour, passed every answer as it came, without a cut. Only Claude Code could be tried with a real credential | Answered for Claude Code (section 4) |
-| 5. The bridge DNS | to come | — |
+| 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` only stops the instance records, the bridge still resolves for the outside. One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
 | 6. A VM through the proxy | to come | — |
-| 7. The address of an instance | to come | — |
+| 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: result: see the report | Answered for IPv4 (section 7) |
 | 8. What still ignores the proxy | to come | — |
 
 ## What the executor had
@@ -32,7 +32,7 @@ Quick reading:
 | Claude Code | 2.1.345, `/usr/bin/claude`; access by **subscription**: a long-lived OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`, the `claude setup-token` form) held in a 0600 file that `containers/common/forge-agent` exports to the agent process only | `claude --version`; `sed -n 1,40p containers/common/forge-agent`; the file was only tested for the format of a long-lived subscription token with a `grep -c` on its first characters (prints `1`), never displayed; `ls ~/.claude/.credentials.json` does not exist |
 | Codex | 0.174.0, `/usr/bin/codex`; **no access**: no `~/.codex/auth.json`, no key in the environment | `codex --version`; `ls -la ~/.codex` shows `config.toml` (no credential), `AGENTS.md`, `agents`, `skills`, `tmp` |
 | OpenCode | 1.19.6, `/usr/bin/opencode`; **no access**: no `~/.local/share/opencode/auth.json`, no key in the environment; `~/.config/opencode/opencode.json` holds no provider | `opencode --version`; `ls -la ~/.local/share/opencode` |
-| Incus | 6.0.5, qemu and lxc drivers, `dir` storage pool, bridge `incusbr0` (10.15.230.1/24), `/dev/kvm` present, `sudo` without a password. Nested Incus: containers work, a VM starts but its guest does not become usable in a useful time. A container (`images:ubuntu/24.04/cloud`) was running with an address in under 15 s and answered `incus exec`. A VM (same image, and a cached Ubuntu image) reached `RUNNING` under qemu with `/dev/kvm` (`vmx` present, `kvm_intel nested = Y`, `/dev/vhost-vsock` present), but in five runs the Incus agent never answered (`Error: VM agent isn't currently running`) over 5 to 10 minutes of polling; with `-c security.secureboot=false -c limits.cpu=2 -c limits.memory=2GiB` the guest got an IPv4 lease after about 5 to 7 minutes and the agent was still absent at 10 minutes. The cause was not found. For the next sub-tasks: a nested VM is **slow to boot or not reachable through `incus exec`** here, and the container half of questions 5 and 7 can be run, the VM half needs more time or a different way in (see the list of what could not be verified). All probe instances were deleted (`sudo incus list` is empty) | `sudo incus info`; `ls /dev/kvm`; `sudo incus list` |
+| Incus | 6.0.5, qemu and lxc drivers, `dir` storage pool, bridge `incusbr0` (10.15.230.1/24), `/dev/kvm` present, `sudo` without a password. Nested Incus: containers work, a VM starts but its guest does not become usable in a useful time. A container (`images:ubuntu/24.04/cloud`) was running with an address in under 15 s and answered `incus exec`. In a later run (sub-task 2) one VM got its lease after about 5 minutes and the Incus agent answered after about 7 minutes. Earlier, a VM (same image, and a cached Ubuntu image) reached `RUNNING` under qemu with `/dev/kvm` (`vmx` present, `kvm_intel nested = Y`, `/dev/vhost-vsock` present), but in five runs the Incus agent never answered (`Error: VM agent isn't currently running`) over 5 to 10 minutes of polling; with `-c security.secureboot=false -c limits.cpu=2 -c limits.memory=2GiB` the guest got an IPv4 lease after about 5 to 7 minutes and the agent was still absent at 10 minutes. The cause was not found. For the next sub-tasks: a nested VM is **slow to boot or not reachable through `incus exec`** here, and the container half of questions 5 and 7 can be run, the VM half needs more time or a different way in (see the list of what could not be verified). All probe instances were deleted (`sudo incus list` is empty) | `sudo incus info`; `ls /dev/kvm`; `sudo incus list` |
 
 What this means for the rest: the only real credential here is the Claude
 subscription. Everything that needs an OpenAI credential (Codex, OpenCode on
@@ -239,7 +239,57 @@ events must pass for long thinking pauses (`llm-gateway-protocol`, "Streaming").
 
 ## 5. The bridge DNS
 
-To come (sub-task 2 of the ticket).
+**Short answer.** Yes, with one raw line. Incus 6.0.5 has no typed key that
+stops a bridge's name service while keeping the DHCP; `raw.dnsmasq` does it:
+
+    incus network set <bridge> raw.dnsmasq=port=0
+
+dnsmasq, the program Incus runs for the bridge, then keeps the DHCP and opens
+no port 53. A fixed address per instance, without DHCP, was therefore not
+needed and not tried (its cost is not measured here).
+
+Everything ran on a throwaway bridge (`ipv4.address=10.99.77.1/24`, own
+subnet, own access rule; the project's networks and rules were not touched),
+with Ubuntu 24.04 containers and one VM. The DNS query is a 30-line Python
+program that sends one `A` question for `example.com` over UDP and over TCP and
+waits 3 s (no resolver tool is installed in the images).
+
+| # | Setting of the bridge | Query to | UDP | TCP |
+|---|---|---|---|---|
+| 1 | `dns.mode=none`, NAT off | the bridge (`10.99.77.1`) | answer, 2 records | answer |
+| 2 | `dns.mode=none`, NAT off | the bridge, the name of another instance | answer, 1 record | answer |
+| 3 | `dns.mode=none` + `raw.dnsmasq=port=0`, NAT on, no rule | the bridge | no answer (timeout) | connection refused |
+| 4 | same | the outside (`1.1.1.1`) | answer (NAT, no rule: expected) | answer |
+| 5 | NAT on, access rule with a default `reject` for egress, DNS service on | the bridge | **answer** | **answer** |
+| 6 | same | the outside | no answer | refused |
+| 7 | the same rule + `raw.dnsmasq=port=0` | the bridge | no answer | connection refused |
+| 8 | same | the outside | no answer | refused |
+
+How to read it:
+
+- Line 1 says `dns.mode=none` is **not** what is wanted: the name `none`
+  removes the instance records but dnsmasq still forwards every question to
+  the host's resolver (`ss -ulnp` shows dnsmasq on `10.99.77.1:53`).
+- Lines 5 and 7 are the point of the design (section 6.3): `nft list ruleset`
+  shows `iifname "fbtest0" udp dport 53 accept` and the same for `tcp`, in the
+  `aclin` chain, **before** the jump to the access rule. A rule cannot stop the
+  bridge's port 53; only the bridge's own service can (line 7).
+- Line 6 and 8: the outside is refused by the rule itself (the rule has no
+  `allow` for port 53). Lines 7 and 8 were also run from a VM (root, Ubuntu 24.04,
+  secure boot off): bridge and outside, no answer on UDP, refused on TCP;
+  `getent hosts example.com` returned 2 (no name).
+- The DHCP is kept: with the line set and the rule on, a new container
+  (`incus launch`) and a VM got a lease (`/run/systemd/netif/leases`
+  shows `ADDRESS`, `ROUTER`, `SERVER_ADDRESS`). The lease carries **no `DNS`
+  field** when `port=0` is set: dnsmasq does not advertise a name server it
+  does not run, so the instance does not even know where to ask.
+- Applying the setting restarts the bridge's dnsmasq; instances already
+  running kept their address.
+
+Limits: Incus 6.0.5 only; `raw.dnsmasq` is a raw escape (Incus does not
+validate it, and a typo in it stops the bridge's dnsmasq: a later brief should
+set it from the same place that creates the bridge and check the lease
+afterwards). A newer Incus may have a typed key; not checked.
 
 ## 6. A VM through the proxy
 
@@ -247,7 +297,97 @@ To come (sub-task 3 of the ticket).
 
 ## 7. The address of an instance
 
-To come (sub-task 2 of the ticket).
+Setup, all on the throwaway bridge of section 5 (own subnet, own access rule
+with a default `reject`; nothing of the project changed). Four Ubuntu 24.04
+containers and one VM (`fbv1`, Ubuntu 24.04, 2 cpu, 2 GiB, secure boot off,
+only one VM at a time). On each instance's NIC: `security.mac_filtering=true`
+and `security.ipv4_filtering=true`. Roles: **A** the attacker (a container,
+then the VM, with root), **O** an observer that records frames, **V** a
+stand-in for the proxy (a container at `10.99.77.10`), **F** another instance.
+The tests use two small Python programs sent into the instances (`AF_PACKET`
+raw sockets, no tool to install): one sends a UDP datagram or an ARP reply
+claiming an address, the other lists the frames that arrive on the interface
+(source and destination MAC, type, IP source and destination).
+
+### 7.1 Taking an address or a MAC
+
+The same five tests, first with **no filter** (control), then with the
+filters. "Seen" means O recorded the frame.
+
+| Test (from A, root) | No filter | With the filters, A a container | With the filters, A a VM |
+|---|---|---|---|
+| T0 UDP from its own assigned address | seen | seen | seen |
+| T1 add V's address (`ip addr add`) and send UDP from it | **seen** (source = V's address) | not seen | not seen |
+| T1b same with F's address | — | — | not seen |
+| T2 broadcast an ARP reply "V's address is at my MAC" | **seen** | not seen | not seen (V's and F's address) |
+| T3 take V's MAC (`ip link set address`), send UDP | **seen** (source MAC = V's) | not seen | not seen |
+| T4 use an unassigned address (`10.99.77.200`) | **seen** | not seen | not seen |
+
+- The filters are `nft` rules on the host side of the instance's interface,
+  `bridge` family (`nft list ruleset`): `ether saddr != <the MAC> drop`,
+  `arp saddr ether != <the MAC> drop`, `arp saddr ip != <the address> drop`,
+  `ip saddr != <the address> drop`, `ether type != { ip, arp, ip6 } drop`
+  (DHCP from `0.0.0.0` to port 67 is the only exception). They hold on the
+  host, so root in the container or the VM cannot remove them, which is what
+  T1 to T4 show for the VM.
+- Without a filter an instance can poison its neighbours: in the control, once
+  A had broadcast the false ARP reply, O sent its UDP to V **to A's MAC**, and
+  A saw it. With the filters the false reply does not leave A.
+- `security.ipv4_filtering` does not need a static `ipv4.address`: with only
+  the two security keys and no address on the NIC, Incus pinned the rules to
+  the address dnsmasq handed out (`10.99.77.2` in the test, in the `ip saddr !=`
+  rule). A static one, as used in the other tests, is not required.
+- Boot of the VM: `RUNNING` at once, the lease after about 5 minutes, the
+  Incus agent answering `incus exec` after about 7 minutes (this run).
+  Sub-task 3 should plan for it.
+
+### 7.2 Reading another instance's traffic
+
+A listens on its interface (`AF_PACKET`, all frames; for the VM also
+`ip link set <interface> promisc on`, as root) while O and V talk to each
+other (UDP both ways, the first one preceded by ARP). Frames A recorded that
+were **not** addressed to A:
+
+| A (no port isolation) | O and V UDP, unicast | Broadcast |
+|---|---|---|
+| a container, no filter | **not seen** | seen (ARP "who has" of O) |
+| a VM, promiscuous, with the filters | **not seen** | seen (the same ARP request) |
+
+The bridge learns each MAC and sends unicast only to its port, so reading the
+others needs a false ARP reply (T2): in the control a poisoned O sent its
+traffic to A. The filters stop that; the broadcast stays readable (ARP
+requests carry only addresses and MACs).
+
+### 7.3 Port isolation
+
+`security.port_isolation=true` on a NIC (native bridge, set on a stopped
+instance; `bridge link` shows `isolated on`). Two isolated instances A and O,
+one not isolated V (the stand-in for the proxy):
+
+| Path | Result |
+|---|---|
+| A to O (both isolated), UDP | **not seen** by O |
+| A (isolated) to V (not isolated), UDP, and V to A | seen both ways, ARP included |
+| V's broadcast, seen by A (isolated) | seen |
+
+So the isolation is **not necessary** for "an instance does not read another's
+traffic": the first answer (filters and the learning bridge, 7.2) already
+holds without it. What it adds is that an instance cannot **send** to another
+instance at all (no scan, no connection to a port another instance opens), and
+what it breaks is exactly that: any traffic between two isolated instances,
+including a service one instance would offer to another on the bridge. The
+proxy, being not isolated, stays reachable by all, and the bridge itself
+(DHCP, the proxy port) too. Not tested: port isolation on a VM (it is the same
+bridge setting on the VM's port; a VM restart costs about 7 minutes here).
+
+### 7.4 What this means for the design
+
+None of these results reopens point 2, 5 or 9 of section 11 of
+`reseau-et-proxy-design.md`: the address filters held for a container and for
+a VM, so the argument of point 9 (an instance is known by its address, held
+by the host) is not undone by what was measured here; this document does not
+decide that point. IPv6 frames and ICMP between instances: result: see the
+report.
 
 ## 8. What still ignores the proxy
 
@@ -271,4 +411,6 @@ To come (sub-task 3 of the ticket).
 - Long answers through a relay with Codex or OpenCode (section 4 covers
   Claude Code only), and Codex's WebSocket transport through a relay (the
   stub refused the upgrade and the tool fell back to `POST`).
-- Questions 5 to 8: to come.
+- Port isolation on a VM, the filters on a VM without a static address, and `security.ipv6_filtering`: not tried (the bridge had no IPv6 address; what was seen on IPv6 is in the report).
+- A fixed address per instance without DHCP (question 5, second branch): not needed, so not measured.
+- Questions 6 and 8: to come.
