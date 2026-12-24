@@ -11,6 +11,16 @@ cd "$ROOT"
 
 FAILED=()
 
+# FORGE_SLOW_TESTS=<seconds> asks every node --test of the run (tests/lib/run-node-tests.sh)
+# for its slow tests; this script gathers them in one list at the end. Unset, nothing changes.
+if [ -n "${FORGE_SLOW_TESTS:-}" ]; then
+  if [ -z "${FORGE_SLOW_TESTS_FILE:-}" ]; then
+    FORGE_SLOW_TESTS_FILE="$(mktemp)"
+    trap 'rm -f "$FORGE_SLOW_TESTS_FILE"' EXIT
+    export FORGE_SLOW_TESTS_FILE
+  fi
+fi
+
 # step <label> <command...>: runs the command, records the label if it fails.
 step() {
   local label="$1"
@@ -48,6 +58,12 @@ for family in "$@"; do
       done ;;
   esac
 done
+
+if [ -n "${FORGE_SLOW_TESTS:-}" ] && [ -s "$FORGE_SLOW_TESTS_FILE" ]; then
+  echo
+  echo "SLOW TESTS (>= ${FORGE_SLOW_TESTS}s), slowest first: file<TAB>name<TAB>ms"
+  sort -t "$(printf '\t')" -k3,3nr "$FORGE_SLOW_TESTS_FILE"
+fi
 
 if [ "${#FAILED[@]}" -gt 0 ]; then
   echo
