@@ -32,7 +32,7 @@ Quick reading:
 | Claude Code | 2.1.345, `/usr/bin/claude`; access by **subscription**: a long-lived OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`, the `claude setup-token` form) held in a 0600 file that `containers/common/forge-agent` exports to the agent process only | `claude --version`; `sed -n 1,40p containers/common/forge-agent`; the file was only tested for the format of a long-lived subscription token with a `grep -c` on its first characters (prints `1`), never displayed; `ls ~/.claude/.credentials.json` does not exist |
 | Codex | 0.174.0, `/usr/bin/codex`; **no access**: no `~/.codex/auth.json`, no key in the environment | `codex --version`; `ls -la ~/.codex` shows `config.toml` (no credential), `AGENTS.md`, `agents`, `skills`, `tmp` |
 | OpenCode | 1.19.6, `/usr/bin/opencode`; **no access**: no `~/.local/share/opencode/auth.json`, no key in the environment; `~/.config/opencode/opencode.json` holds no provider | `opencode --version`; `ls -la ~/.local/share/opencode` |
-| Incus | 6.0.5, qemu and lxc drivers, `dir` storage pool, bridge `incusbr0` (10.15.230.1/24), `/dev/kvm` present, `sudo` without a password. Nested Incus: containers work, a VM starts but its guest does not become usable in a useful time. A container (`images:ubuntu/24.04/cloud`) was running with an address in under 15 s and answered `incus exec`. In a later run (sub-task 2) one VM got its lease after about 5 minutes and the Incus agent answered after about 7 minutes. Earlier, a VM (same image, and a cached Ubuntu image) reached `RUNNING` under qemu with `/dev/kvm` (`vmx` present, `kvm_intel nested = Y`, `/dev/vhost-vsock` present), but in five runs the Incus agent never answered (`Error: VM agent isn't currently running`) over 5 to 10 minutes of polling; with `-c security.secureboot=false -c limits.cpu=2 -c limits.memory=2GiB` the guest got an IPv4 lease after about 5 to 7 minutes and the agent was still absent at 10 minutes. The cause was not found. For the next sub-tasks: a nested VM is **slow to boot or not reachable through `incus exec`** here, and the container half of questions 5 and 7 can be run, the VM half needs more time or a different way in (see the list of what could not be verified). All probe instances were deleted (`sudo incus list` is empty) | `sudo incus info`; `ls /dev/kvm`; `sudo incus list` |
+| Incus | 6.0.5, qemu and lxc drivers, `dir` storage pool, bridge `incusbr0` (10.15.230.1/24), `/dev/kvm` present, `sudo` without a password. Nested Incus: containers work, a VM starts but its guest does not become usable in a useful time. A container (`images:ubuntu/24.04/cloud`) was running with an address in under 15 s and answered `incus exec`. In a later run (sub-task 2) one VM got its lease after about 5 minutes and the Incus agent answered after about 7 minutes. Earlier, a VM (same image, and a cached Ubuntu image) reached `RUNNING` under qemu with `/dev/kvm` (`vmx` present, `kvm_intel nested = Y`, `/dev/vhost-vsock` present), but in five runs the Incus agent never answered (`Error: VM agent isn't currently running`) over 5 to 10 minutes of polling; with `-c security.secureboot=false -c limits.cpu=2 -c limits.memory=2GiB` the guest got an IPv4 lease after about 5 to 7 minutes and the agent was still absent at 10 minutes. The cause was not found. For the next sub-tasks: a nested VM is **slow to boot or not reachable through `incus exec`** here, and the container half of questions 5 and 7 can be run, and the VM half too if one waits (about 7 minutes in a later run, sections 5 and 7). All probe instances were deleted (`sudo incus list` is empty) | `sudo incus info`; `ls /dev/kvm`; `sudo incus list` |
 
 What this means for the rest: the only real credential here is the Claude
 subscription. Everything that needs an OpenAI credential (Codex, OpenCode on
@@ -257,7 +257,7 @@ waits 3 s (no resolver tool is installed in the images).
 | # | Setting of the bridge | Query to | UDP | TCP |
 |---|---|---|---|---|
 | 1 | `dns.mode=none`, NAT off | the bridge (`10.99.77.1`) | answer, 2 records | answer |
-| 2 | `dns.mode=none`, NAT off | the bridge, the name of another instance | answer, 1 record | answer |
+| 2 | `dns.mode=none`, NAT off | the bridge, the name of another instance | answer, 1 record (why `none` still gives it was not looked at) | answer |
 | 3 | `dns.mode=none` + `raw.dnsmasq=port=0`, NAT on, no rule | the bridge | no answer (timeout) | connection refused |
 | 4 | same | the outside (`1.1.1.1`) | answer (NAT, no rule: expected) | answer |
 | 5 | NAT on, access rule with a default `reject` for egress, DNS service on | the bridge | **answer** | **answer** |
@@ -382,12 +382,12 @@ bridge setting on the VM's port; a VM restart costs about 7 minutes here).
 
 ### 7.4 What this means for the design
 
-None of these results reopens point 2, 5 or 9 of section 11 of
+No measured IPv4 result reopens points 2, 5 or 9 of section 11 of
 `reseau-et-proxy-design.md`: the address filters held for a container and for
 a VM, so the argument of point 9 (an instance is known by its address, held
-by the host) is not undone by what was measured here; this document does not
-decide that point. IPv6 frames and ICMP between instances: result: see the
-report.
+by the host) is not undone; point 5 (the gateway test) and point 2 (the tool
+fallback) are not touched by sections 5 and 7. This document does not decide
+any of them. IPv6 frames and ICMP between instances: result: see the report.
 
 ## 8. What still ignores the proxy
 
@@ -411,6 +411,6 @@ To come (sub-task 3 of the ticket).
 - Long answers through a relay with Codex or OpenCode (section 4 covers
   Claude Code only), and Codex's WebSocket transport through a relay (the
   stub refused the upgrade and the tool fell back to `POST`).
-- Port isolation on a VM, the filters on a VM without a static address, and `security.ipv6_filtering`: not tried (the bridge had no IPv6 address; what was seen on IPv6 is in the report).
+- Port isolation on a VM, the filters on a VM without a static address, and `security.ipv6_filtering`: not tried (the bridge had no IPv6 address).
 - A fixed address per instance without DHCP (question 5, second branch): not needed, so not measured.
 - Questions 6 and 8: to come.
