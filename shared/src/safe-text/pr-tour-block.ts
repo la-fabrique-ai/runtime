@@ -37,7 +37,7 @@ export const TOUR_PLACEHOLDER_COMMIT = "0".repeat(40);
 
 const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
 const OWNER_REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
-const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const COMMIT = /^[0-9a-f]{40}$/; // the length of the placeholder: the block shown and the block published measure the same
 // A control character, a line or paragraph separator, or a backtick: no link.
 const UNSAFE_CHAR = /[\p{Cc}\p{Zl}\p{Zp}`\\]/u;
 
