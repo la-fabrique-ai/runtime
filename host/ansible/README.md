@@ -395,7 +395,8 @@ connections are **rejected** (a `reject`, so a command fails at once instead
 of waiting) towards:
 
 - the cloud metadata service, `169.254.169.254` and `fd00:ec2::254`, with no
-  exception;
+  exception built into the role (an inventory exception is rendered before
+  the refusal and would win);
 - in local mode, the VM's gateway (the host's default route, read from the
   facts, never written in the role: the Lima gateway reaches your machine);
 - the private ranges, `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`,
@@ -458,8 +459,10 @@ example Azure's `168.63.129.16`) stay open; DNS over TLS (port 853) to a private
 resolver is rejected.
 
 Verified: `vm-test.sh --lima` (a Lima VM, local mode), where the gateway is
-refused within 2 seconds, a public connection passes, the SSH session that
-loads the table survives, and Incus images download through the chain. **Not
+refused within 2 seconds, a public connection passes and the SSH session that
+loads the table survives. Incus images were also seen downloading through the
+chain in that run (the memory-watchdog test launches containers), but no check
+of the test asserts it. **Not
 verified**, for lack of a host at a provider: whether cloud-init needs the
 metadata service at each boot, a private resolver or NTP or apt mirror at the
 provider, a host joined by its private address, a VPN in `100.64.0.0/10`. On
