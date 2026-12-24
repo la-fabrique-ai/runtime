@@ -14,6 +14,8 @@ A ticket that was in `spec` without a preparation when the update came (opened b
 
 When several tickets wait for a deposit of the Pilot (questions, the spec, the split, or a new version after a change you asked), they form a queue that is **calculated from the tickets at each reading**: nothing is kept for it. The order is the ticket's priority first, then the oldest wait, then its number, never what the Pilot says. Each ticket in the queue reads "waits for the Pilot, rank n" (`forge tickets`, `forge ticket <id>`, `forge-team tickets`, the console); rank 1 is the next. Only a deposit (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`, or a new version for a change) takes a ticket out of it: a Pilot that reads a ticket with `forge-team inbox` and stops without a deposit leaves it in the queue, and is no longer shown as "working" for it without limit. A ticket you paused, and a ticket waiting for your answer, are not in the queue. See [the Pilot's queue](reading.md#the-pilots-queue) for the fields.
 
+Forge types the line that wakes the Pilot only when its session is at rest, for one ticket at a time (the head of the queue), so that no request interrupts a turn and none is lost: your gesture is applied at once and its line waits its turn. A request that stays without a deposit is given again after 10 minutes of rest, twice at most; then the ticket is **to you** with the reason `pilot-silent`. A session blocked or unreadable for 30 minutes gives the head back with `pilot-stuck`, one ticket per delay. The rule, its delays and its notes are in [when a line is typed to the Pilot](reading.md#when-a-line-is-typed-to-the-pilot-t-1612).
+
 ## The three gestures
 
 Three gestures of yours, distinct, each at a version it names:

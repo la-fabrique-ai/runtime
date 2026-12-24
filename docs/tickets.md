@@ -372,6 +372,8 @@ approval of a version, the launch, the answer to a request, your review and the
 shipping stay yours: the Pilot has no verb that does them. A request with no
 brief gets one, a few lines the Pilot writes from your words.
 
+Forge types its line (the one that tells the Pilot to read a ticket) only when the Pilot's session is at rest, for one ticket at a time, and repeats a request that stays without a deposit twice at most ([the rule](reading.md#when-a-line-is-typed-to-the-pilot-t-1612)); what you type by hand is never delayed.
+
 Only you write into the Pilot's session (`forge pilot`, `forge init`'s line
 naming your first brief, and what you type):
 no developer and no orchestrator message reaches it. It reaches the tickets

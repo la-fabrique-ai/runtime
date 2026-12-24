@@ -603,8 +603,44 @@ from the tickets and never from what the Pilot says. `rank` 1 is the next one. T
 console (the ticket's situation). `tickets` also gives it in the reading of the control (`queueRank` in `ticket`, `null`
 when the ticket is not in the queue). Reading the queue never marks a reading of the Pilot (`pilotReadAt`):
 only `forge-team inbox <id>`, refused outside its phase as before, does. This reading adds no verb and no
-capability: a station that does not know `queued` and `rank` ignores them. Whether a line was typed to the
-Pilot, and the repeats of a request that stays without a deposit, are the typing rule's (a later change).
+capability: a station that does not know `queued` and `rank` ignores them.
+
+#### When a line is typed to the Pilot (T-161.2)
+
+The line that tells the Pilot to read a ticket is typed by the host, never by a gesture, and **only when the Pilot's
+session is at rest**, for **one ticket at a time**: the head of the queue. The orchestrator (its turn, and an immediate
+pass after each gesture of yours that wakes the Pilot: the control's verb `pilot-pass`) names the head; the host
+reads the session and types, or says why not. A gesture never waits for it: it is applied at once, and the line goes
+as fast as before when the session is at rest and nothing is ahead; otherwise it waits its turn.
+
+- *At rest* is `idle` or `done`, as `hc` reads it from the Pilot's tool, **and** 60 seconds after the last line forge typed
+  (the state only updates a moment after a line). `working`, `blocked` and an unreadable session (`unknown`) are not at
+  rest: nothing is typed. An absent session is started first (its clones brought up to date), as before, then told.
+- The line is a fixed text written in the host: `[forge] T-1: the human acted; read it with forge-team inbox T-1`. It
+  carries a ticket id the host has checked (`isTicketId`) and nothing else: no text of an agent, of a brief or of a
+  ticket. What you type by hand in the terminal is never delayed nor filtered; forge's line waits while the session works.
+- A request **without a deposit** (no verb that writes arrived for that ticket since its line, read from the ticket,
+  never from what the Pilot says) is given again once the session has been at rest for **10 minutes without a break**:
+  the first line plus two repeats at most, three lines. The count is a note of the orchestrator on the ticket
+  (`[forge pilot] asked`, written only for a line really typed); a deposit of the Pilot, a new gesture of yours on the
+  ticket, or a relaunch of the Pilot (`forge pilot --fresh`, or a session that starts) starts it again from zero
+  (`[forge pilot] reset`). After the third line and 10 more minutes of rest without a deposit, the ticket is
+  **to you** with the reason `pilot-silent` ("the Pilot did not answer"), the note `[forge pilot] gave up silent`, and forge
+  goes on to the next ticket.
+- A session that stays **blocked** (it waits for you) or **unreadable** for **30 minutes without a break**, while tickets
+  wait for the Pilot, gives the head of the queue back: **to you** with the reason `pilot-stuck` ("the Pilot waits for you
+  or does not answer"), the note `[forge pilot] gave up stuck`. No line is typed for that and the count of repeats does
+  not go up. One ticket per delay: the next one becomes the head and its 30 minutes start from zero. A return to rest or
+  to work, or an absent session, resets the delay. The host keeps the time from the state of the session alone (a file of
+  its own), so an orchestrator that restarts does not reset it. These two reasons approve nothing and launch nothing.
+  Your next gesture on the ticket, or relaunching the Pilot, takes the reason away and puts the ticket back in the queue.
+- The host's answer to the control's `tell` with `what: "pilot-request"` carries `told` (the line was typed), `started`,
+  `settling` (kept by the 60-second guard), `state` (`rest`, `working`, `blocked`, `unknown`, `absent`, `failed`), `restMs`
+  and `stuckMs`: `told` alone says nothing of why. The request carries the ticket (`null` to only look), `type`,
+  `minRestMs` and `resetStuck`; a text is never part of it. An older host refuses the verb; the orchestrator then asks nothing.
+- `ticket.tell`, `ticket.approve` and the other gestures keep their result: `pilot` is `told` or `started` when a line was
+  typed or the Pilot started, `null` when the line waits its turn (not a warning), and `not told` with the warning
+  `pilot-not-told` only when the pass itself failed.
 
 ### The preparation
 
