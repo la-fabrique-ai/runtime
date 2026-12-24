@@ -622,6 +622,25 @@ it.
 **Accept earlier.** The same gesture is offered after a first or a second refusal, without waiting for the third: while the fixes of that refusal are under way (`dev`) or done and waiting for their QA (`qa`), `forge ticket <id>` lists `accept` among what is offered. The gesture asks as before and says what it stops. A yes then, besides the trace and the notebook: (1) the fixes of that verdict that are not finished are stopped by the stop operation (60 seconds to commit; **the host commits what is left itself, `chore: work in progress (mission stopped by forge)`, on the branch the fix works on, which is part of the top you accept**), and their sub-tasks are cancelled, neither deleted nor resumed; a note of the orchestrator keeps which fixes were stopped and on which branch (`[forge accept] stopped event <n>`); (2) the ticket goes to `qa` and **waits for the dossier**: it is not yours yet, and `forge ticket <id>` (and its JSON, `awaiting: "dossier"`) says so. A **short mission** of the QA (`dossierOnly` in the mission, a mark the host keeps) produces the dossier on the top as it stands, read only: it names the stopped fixes and the work-in-progress commit, and says it in the dossier. It renders **no verdict** and no defect (the host refuses them), commits nothing (the host refuses a clone with changes, and copies nothing), counts neither as an ok nor as a refusal (the count of refusals does not move), and no one but the gesture can start it: the Pilot, the missions API, an executor and every option have no verb for it, and a short report that no acceptance waits for is left aside. (3) When it hands back, forge keeps the dossier and the pull request texts, adds the fixed sentence to the sub-tasks the accepted defects touch, writes the review report, and the ticket goes to `human-review` (`[forge accept] dossier event <n>` keeps that it did). A piece the QA could not produce (the project did not run) is said under "Needs your attention" and never holds the ticket. A QA already running for the ticket refuses the gesture: wait for its verdict, then accept it.
 
 The pull request text is the program's, not the QA's: it keeps the QA's text and adds one fixed sentence, "A defect was accepted by the human despite the QA's refusal." It never says which defect. What is checked by code: that sentence is added as it is, a fixed text that no agent writes and that the program does not run through the pull request text checks (they are not copied into the control): the QA's own text passed them when the QA finished, and `forge ship` runs them again on the final text before it publishes; and a line of a security defect copied as it is in the title or the body of a text is removed (a transverse defect adds the sentence to the top sub-task of the stack; a sub-task with no QA text gets its title and the sentence alone). What stays prose: the rule of the QA's skill that no security finding goes in a pull request text; a paraphrase is not seen by any check. `forge ship` applies to a ticket in `human-review` or `pr-review`; on a last verdict that is a refusal nobody accepted it refuses and names the command; an acceptance of an earlier verdict does not cover a later one.
+### What the QA verified, pass after pass (T-148)
+
+After a refusal and a fix, the QA runs again, but only on **what changed**: the host compares the stack as the last QA tested it
+with the stack now, commit by commit, and the mission says the scope (a whole QA when the host cannot establish it, and why). So
+that you still know what was verified on the rest of the code you are about to merge, the QA hands in **one line per
+verification** at every pass, ok or refusal, and the orchestrator keeps the ticket's record:
+
+- `forge ticket <id>` (after the review report when there is one, or by itself), its `--json` form and the review report show
+  the whole record. Each line has its result, its commit, who established it (the QA, or the host for the CI command) and what it
+  covers. A line of an earlier pass that the host proved unchanged carries the mark **verified on an earlier commit, unchanged
+  since**; the QA never writes that mark.
+- A line whose zone changed, or that the host could not place, is not kept. It is listed apart, under **To re-verify, not
+  redone**, with the commit it was last verified on and why: nobody verified it again, so it is yours to weigh (the review
+  report also says it under "Needs your attention").
+- The record is what the agents declare and the host sorts, never a proof. What a line **covers** is the QA's own declaration (the host only checks its shape): read it next to the mark, and weigh a "unchanged since" line whose zone looks narrower than what it claims to have checked. It belongs to its ticket and is never given to another.
+- The dossier of the QA covers the whole ticket after a delta too: a piece the QA tells again unchanged keeps the commit where it
+  was written, shown as `(written at commit …)`.
+
+A ticket that never had lines (QA of before, older host) shows nothing of this.
 
 ### The CI command, branch by branch, before the QA (T-127)
 

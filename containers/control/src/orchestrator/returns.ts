@@ -106,6 +106,7 @@ import {
 import {
   dossierNote,
   dossierOf,
+  dossierWrittenOf,
   previousDossier,
   type DossierWritten,
   hasDossier,
@@ -113,6 +114,8 @@ import {
 import { DOSSIER_ORDER, type QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
 import { scopeNoteOf, writeRecord } from "./qa-record.ts";
 import { tourNote } from "../../../../shared/src/ticket/tour.ts";
+import { recordOf } from "../../../../shared/src/ticket/qa-record.ts";
+import { recordReading } from "../../../../shared/src/ticket/qa-record-reading.ts";
 import {
   addFix,
 } from "./fixes.ts";
@@ -661,7 +664,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments), dossierWritten: dossierWrittenOf(comments), record: recordReading(recordOf(comments, ticket)) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

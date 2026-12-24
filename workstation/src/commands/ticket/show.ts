@@ -11,6 +11,7 @@ import { selectHost } from "../../services/host/state.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { recordLinesText } from "../../../../shared/src/ticket/qa-record-reading.ts";
 import { ticketText } from "../../../../shared/src/ticket/dossier-text.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
@@ -109,6 +110,19 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   if (stored !== null) {
     ctx.out("");
     for (const l of p(stored).replace(/\n$/, "").split("\n")) ctx.out(l);
+  }
+  // T-148: what the QA verified, line by line, when the stored review report (which carries it) is not shown.
+  if (stored === null && reply.record != null) {
+    const t2 = recordLinesText(reply.record);
+    if (t2.verified.length > 0 || t2.toReverify.length > 0) {
+      ctx.out("");
+      ctx.out("What the QA verified:");
+      for (const l of t2.verified) ctx.out(`  ${p(l)}`);
+      if (t2.toReverify.length > 0) {
+        ctx.out("To re-verify, not redone:");
+        for (const l of t2.toReverify) ctx.out(`  ${p(l)}`);
+      }
+    }
   }
   ctx.out("");
   // T-147: a ticket that passed its QA shows the summary the QA wrote in place of the text drawn from its plan.

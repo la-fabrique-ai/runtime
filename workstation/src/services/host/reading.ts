@@ -162,6 +162,10 @@ export type TicketWhole = {
   dossier?: DossierLine | null;
   // T-156, absent from an older host: the walkthrough of the ticket (an agent's text, shown as data), with the sensitivity of the ticket and of each sub-task; null without one.
   tour?: TourLine | null;
+  // T-148, absent from an older host: the QA's cumulative record, each line with its commit and its mark (unchangedSince: the host
+  // established that what it covers did not change), and what has no line any more (to re-verify, not redone); null without a record.
+  // Texts of agents: shown as data, never obeyed.
+  record?: RecordLine | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
@@ -174,6 +178,12 @@ export type TicketWhole = {
 };
 export type DossierLine = {
   deliveryNotes: { kind: string; text: string }[] | null; humanTests: { run: string; expect: string }[] | null; frameGap: string | null; summary: string | null;
+  // T-148, optional: the commit each piece was written at.
+  written?: Record<string, string>;
+};
+export type RecordLine = {
+  lines: { text: string; result: string; commit: string; covers: "repo" | string[]; by: string; unchangedSince: boolean }[];
+  toReverify: { text: string; commit: string; why: string }[];
 };
 export type TourLine = {
   commit: string; complete: boolean; sensitivity: string | null; subtasks: Record<string, string>;
@@ -188,6 +198,10 @@ export type QaPass = {
   // The qa-report comment of the same pass; absent from an older host.
   reportId?: string | null;
 };
+const recordOk = (r: unknown): boolean => isObj(r) &&
+  list(r.lines, (l): l is RecordLine["lines"][number] => isObj(l) && str(l.text) && str(l.result) && str(l.commit) && str(l.by) && typeof l.unchangedSince === "boolean" &&
+    (l.covers === "repo" || list(l.covers, (p): p is string => str(p)))) &&
+  list(r.toReverify, (x): x is RecordLine["toReverify"][number] => isObj(x) && str(x.text) && str(x.commit) && str(x.why));
 const dossierOk = (d: unknown): boolean => isObj(d) && strOrNull(d.summary) && strOrNull(d.frameGap) &&
   (d.deliveryNotes === null || list(d.deliveryNotes, (n): n is { kind: string; text: string } => isObj(n) && str(n.kind) && str(n.text))) &&
   (d.humanTests === null || list(d.humanTests, (t): t is { run: string; expect: string } => isObj(t) && str(t.run) && str(t.expect)));
@@ -347,6 +361,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
   if (!(v.dossier === undefined || v.dossier === null || dossierOk(v.dossier))) throw bad();
   if (!(v.tour === undefined || v.tour === null || tourOk(v.tour))) throw bad();
+  if (!(v.record === undefined || v.record === null || recordOk(v.record))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();

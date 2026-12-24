@@ -77,6 +77,8 @@ export const ticketReadResult = z.looseObject({
   dossier: loose.nullable().optional(),
   // T-156, absent d'un hôte d'avant : la visite guidée (les étapes, leur sensibilité, la marque « pas complète »), ou null.
   tour: loose.nullable().optional(),
+  // T-148, absent d'un hôte d'avant : le relevé cumulé de ce que la QA a vérifié (lignes avec commit et marque, et « à revérifier »), ou null.
+  record: loose.nullable().optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),
