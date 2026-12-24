@@ -445,7 +445,7 @@ not announce the capability, or does not list the verb in `hello.verbs`, is sent
 `error.code = "host_outdated"` (update it with `forge update --host`), never a silent failure. The engine never runs the
 `forge` command for these verbs, never reads an exit code or an error text, and never starts the Pilot: they do not go
 through the gesture path that replays a request after starting a stopped Pilot, so a `pilot-not-told` warning is not acted
-on. A refusal of the host (`refused`, `usage`, `phase`, `not-found`) comes back as `failed` with the host's sentence; an
+on. A refusal of the host (`refused`, `usage`, `phase`, `not-found`) comes back as `failed` with the host's sentence (`stale` keeps its code); an
 unknown outcome (`timeout`…) is `outcome_unknown`: read the ticket or the set again before trying again. A set name
 (`set`) and a brief name (`brief`, a file or folder at the root of a set) are checked with the host's rules before anything
 is sent (`invalid_brief_set_name`), and the host checks them again; `briefs.sent` takes at most 5000 files, each a path of

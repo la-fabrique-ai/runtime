@@ -512,14 +512,14 @@ export interface Payloads {
   "briefs.sets": OnHost;
   "briefs.file": OnHost & { path: string };
   "briefs.tickets": OnHost;
-  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
-   *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
   /** Remove a set, or one brief at its root (`brief`) (briefs.remove, T-160; capability `briefs.protocol`): the host refuses the Studio's set and a set a ticket under way comes from. The screen asked first. */
   "briefs.remove": OnHost & { set: string; brief?: string };
   /** Tell the host which files the Pilot wrote were pulled to this machine (briefs.sent, T-160): at most 5000, each a path and its sha256. */
   "briefs.sent": OnHost & { set: string; files: { path: string; hash: string }[] };
   /** The number and the hashes of each brief of a set, as the host last sent them (briefs.versions, T-160). */
   "briefs.versions": OnHost & { set: string };
+  /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
+   *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
   "issues.list": OnHost;
   "issues.show": OnHost & { key: string };
@@ -641,13 +641,13 @@ export interface Results {
   "briefs.file": { host: string; path: string; bytes: number; text: string | null };
   /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
   "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
-  /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   /** `brief` absent: the whole set; `tickets`: the finished or cancelled ones a link led there. */
   "briefs.remove": { host: string; set: string; brief?: string; removed: true; tickets: string[] };
   /** How many files the host took as received. */
   "briefs.sent": { host: string; set: string; files: number };
   /** For each brief of the set: its number and the hash of each of its files. */
   "briefs.versions": { host: string; entries: Record<string, { version: number; files: Record<string, string> }> };
+  /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
   /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
   "notebook.read": {
