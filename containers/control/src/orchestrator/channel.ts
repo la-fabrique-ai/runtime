@@ -41,7 +41,7 @@ import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../sha
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
 import { activeSubtask, askedByLive, finished, RANK, RuleError, stacksToWatch } from "./rule.ts";
-import { DELIVERED, PASSED_QA, candidateBranch, stackedOn, waitsOf } from "./waits.ts";
+import { DELIVERED, PASSED_QA, candidateBranch, resumedFrom, stackedOn, waitsOf } from "./waits.ts";
 import { missionRank, planPass, type PassWork } from "./pass-plan.ts";
 import { passedTickets } from "../../../../shared/src/ticket/pass.ts";
 import { effectivePriorities } from "../../../../shared/src/ticket/effective-priority.ts";
@@ -51,6 +51,7 @@ import { stackOf } from "../../../../shared/src/ticket/model.ts";
 import { applyPlan, checkDiscard, discardWarning } from "./plan-apply.ts";
 import { changesStack, fatesOf, FatesError, replayPlan, type FatePlan } from "./plan-fates.ts";
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
+import { resumeCancelled, resumedView, ResumeError } from "./resume.ts";
 import { briefChangeOf, briefChangeText, isBriefChange } from "./brief-change.ts";
 import { COMMITS_MAX, commitsOf, mergedOf, mergedText } from "../../../../shared/src/ticket/merged.ts";
 import { ALIGN_LISTS_MAX, alignListText, alignListsOf, parseAlignList, type AlignList } from "../../../../shared/src/ticket/aligned.ts";
@@ -151,6 +152,8 @@ const HUMAN_VERBS: VerbSet = {
   "resume-ticket": { need: ["id"], may: ["by"] },
   // T-146 : l'humain retire sa demande de changement d'un ticket parti (les transitions reprennent). Réservé à l'humain, avec son auteur.
   "withdraw-change": { need: ["id"], may: ["by"] },
+  // T-146 : l'humain reprend un ticket annulé (`id`) : un nouveau ticket relié, parti des branches de l'ancien, spec et plan à approuver.
+  "resume-cancelled": { need: ["id", "gesture"], may: ["by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -715,6 +718,11 @@ function parse(line: string, verbs: VerbSet): { op: string; req: Obj } {
 }
 
 // La branche candidate d'un ticket qui n'attend qu'un ticket (T-23), ou null ; un ticket attendu illisible n'en donne pas.
+// Le lien d'un ticket repris : l'ancien et la branche d'où il part (null : la base de son dépôt) ; null d'un ticket qui n'en reprend pas.
+async function resumeLine(tickets: Connector, t: Ticket): Promise<{ ticket: string; branch: string | null } | null> {
+  return t.resumes === undefined ? null : { ticket: t.resumes, branch: await resumedFrom(tickets, t) };
+}
+
 async function candidateOf(tickets: Connector, ticket: Ticket): Promise<string | null> {
   const on = ticket.dependsOn ?? [];
   if (on.length !== 1) return null;
@@ -828,6 +836,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // La branche d'où part chaque ticket qui n'attend qu'un ticket (T-23), lue une fois par ticket.
       const fromOf = new Map<string, string | null>();
       const placedOf = new Map<string, boolean>();
+      const resumesOf = new Map<string, { ticket: string; branch: string | null } | null>();
+      await Promise.all(r.tickets.map(async (t) => { if (t.resumes !== undefined) resumesOf.set(t.id, await resumeLine(tickets, t)); }));
       await Promise.all(r.tickets.map(async (t, i) => {
         if ((t.dependsOn ?? []).length !== 1) return;
         const begun = more[i]!.subtasks.inDev > 0 || more[i]!.subtasks.done > 0 || (runsOf.get(t.id) ?? 0) > 0;
@@ -886,6 +896,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             parked: t.parked ?? null,
             // Le changement ouvert (T-146) : qui l'a demandé, quand, le fichier et sa version ; null sans changement, et d'un adaptateur qui ne le garde pas.
             changing: t.changing ?? null,
+            // Le lien d'un ticket repris (T-146) : l'ancien ticket annulé et la branche d'où il part ; `resumedBy` : les tickets qui reprennent celui-ci.
+            resumes: resumesOf.get(t.id) ?? null, resumedBy: r.tickets.filter((x) => x.resumes === t.id).map((x) => x.id),
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
             pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
@@ -919,6 +931,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const retained = (await stackedOn(tickets, ticket, begun)) === null && (isRetained(ticket, waits, begun) || mirrorWait !== null);
       return { ok: true, ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
         questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
+        resumes: await resumeLine(tickets, ticket), resumedBy: (await tickets.listTickets({})).tickets.filter((x) => x.resumes === id).map((x) => x.id),
         startsFrom: from === null ? null : { ticket: ticket.dependsOn![0]!, branch: from } };
     }
     case "mission":
@@ -1066,6 +1079,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return specRequest(d, ticketId(req.id), label(req.by, "spec-request"));
     case "request-change":
       return requestChange(d, ticketId(req.id), req);
+    case "resume-cancelled":
+      return resumeGesture(d, ticketId(req.id), gestureId(req.gesture, "resume-cancelled"), label(req.by, "resume-cancelled"));
     case "withdraw-change":
       return withdrawChange(d, ticketId(req.id), label(req.by, "withdraw-change"));
     case "decide-brief":
@@ -2389,6 +2404,22 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
   return gestureReply(tickets, id, { already: false, comment: written.id, changing: after.changing ?? null, wake: true });
 }
 
+// `resume-cancelled` (T-146), le geste de l'humain : un nouveau ticket depuis un ticket annulé (resume.ts). Le Pilote n'est pas réveillé :
+// la spec proposée attend l'humain ; une spec à écrire (l'ancien n'en avait aucune) réveille le Pilote.
+async function resumeGesture(d: ChannelDeps, id: string, gesture: string, by: string | null): Promise<ChannelReply> {
+  try {
+    const r = await resumeCancelled({
+      tickets: d.tickets, log: d.log,
+      briefPaths: (t) => linkPaths(d.briefs, t),
+      linkBriefs: (t, paths) => writeLinksBy(hostOf(d), t, paths.map((path) => ({ path, hash: null }))),
+    }, id, gesture, by);
+    return gestureReply(d.tickets, r.ticket, { ticket: r.ticket, already: r.already, resumes: id, from: r.from, spec: r.spec, plan: r.plan, ...(r.spec === "to-write" ? { wake: true } : {}) });
+  } catch (e) {
+    if (e instanceof ResumeError) throw new ChannelError(`resume-cancelled: ${e.message}`, e.code);
+    throw e;
+  }
+}
+
 // `withdraw-change` (T-146), le geste de l'humain : il retire sa demande, les transitions reprennent, rien d'autre ne change (aucune
 // mission n'a été arrêtée, aucune version n'est défaite : celles que le Pilote a déposées restent dans le ticket). Sans changement
 // ouvert : rejoué (`already`). Un adaptateur qui ne garde pas la marque n'a rien d'ouvert, et le geste y est sans objet.
@@ -2706,6 +2737,8 @@ async function inbox(d: ChannelDeps, id: string): Promise<ChannelReply> {
       // Le changement ouvert (T-146) : qui, quand, le fichier et la version ; le texte de la demande est dans `news.texts` (sa première ligne est celle de forge).
       changing: ticket.changing ?? null },
     preparation: now,
+    // Un ticket repris (T-146) : l'ancien ticket annulé (un texte d'agents, une donnée), la branche d'où il part et sa pile, pour proposer le plan.
+    resumes: await resumedView(tickets, ticket),
     // La pile du ticket (T-146), quand un changement est ouvert : ce dont la version du plan dit le sort (`subtask` et `fate` de ses items).
     ...(ticket.changing === undefined ? {} : { stack: (await tickets.listSubtasks({ ticket: id })).filter((x) => x.kind === "implementation").map((x) => ({ id: x.id, repository: x.repository, status: x.status, pr: x.pr, title: x.title, text: x.text })) }),
     details: comments.filter((c) => isHumanText(c) && c.kind === "detail").map(said),

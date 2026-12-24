@@ -17,7 +17,7 @@ import { refreshPilotClones } from "./pilot.ts";
 
 // Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
 // `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "withdraw-change", "decide-brief", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "depends-add", "depends-remove"] as const;
+export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "withdraw-change", "decide-brief", "resume-cancelled", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "depends-add", "depends-remove"] as const;
 export type GestureOp = (typeof GESTURE_OPS)[number];
 
 export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
@@ -69,7 +69,8 @@ export async function gesture(
   if (typeof req.request === "number") req.request = String(req.request);
   const reply = await humanCall(ctx, req);
   // La réponse de `new` porte l'id du ticket créé.
-  const id = op === "new" ? reply.ticket : fields.id;
+  // `new` et `resume-cancelled` créent un ticket : son id est dans la réponse.
+  const id = op === "new" || op === "resume-cancelled" ? reply.ticket : fields.id;
   if (!isTicketId(id)) throw new RpcError("control-unreachable", "the reserved channel answered something unreadable");
   const warnings: Warning[] = [];
   const after = opts.deadline === undefined ? ctx : within(ctx, opts.deadline - 5_000);

@@ -22,5 +22,7 @@ test("a ticket that is not finished offers the comment at every status; a finish
   for (const status of ["todo", "spec", "dev", "qa", "human-review", "pr-review"]) {
     assert.ok(actionsOf(reading(status)).some((a) => a.verb === "ticket.comment"), status);
   }
-  for (const status of ["done", "cancelled"]) assert.deepEqual(actionsOf(reading(status)), [], status);
+  assert.deepEqual(actionsOf(reading("done")), []);
+  // A cancelled ticket offers no comment, only the resume (T-146).
+  assert.deepEqual(actionsOf(reading("cancelled")), [{ verb: "ticket.resume-cancelled", params: {} }]);
 });

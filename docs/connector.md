@@ -147,6 +147,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
 | `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
 | `parked` | optional, `{by, at}`: the pause of the ticket ([pause a ticket](tickets.md#pause-a-ticket)), set by the human; `by` and `at` as for `chain`. Leave it out when the ticket is not paused, and always when your manager does not keep it. It is not the pause of an executor |
+| `resumes` | optional, a ticket id: the cancelled ticket this one resumes ([resume a cancelled ticket](tickets.md#resume-a-cancelled-ticket)). Left out by an adapter that does not know it |
 | `changing` | optional, `{by, at, file, revision}`: the open change of the ticket ([change after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)), set by the human: `by` and `at` as for `chain`, `file` `spec` or `split`, or `brief` when a changed brief opened it (then `revision` is the number of the change of the briefs), `revision` the version they saw (an integer from 1). Leave it out when no change is open, and always when your manager does not keep it |
 | `pass` | optional, `{by, at, interrupted?}`: the "pass now" mark of the ticket ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), set by the human; `by` and `at` as for `chain`, `interrupted` (optional) the mission the gesture stopped for it, `{ticket, subtask, mission}` (`subtask` a sub-task id or `null`, `mission` one of `dev`, `rebase`, `qa`, `recheck`). Leave it out when the ticket is not marked, and always when your manager does not keep it |
 | `chain` | optional, `{by, at}`: the "chain" option of the ticket ([tickets](queue-order.md#chaining-an-option-of-the-ticket)), set by the human; `by` one line of 64 bytes at most without control characters, `at` an ISO 8601 date. Leave it out when the option is not set, and always when your manager does not keep it |
@@ -311,6 +312,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `setTicketOptions` | `{id, options: {<option>: {by, at}}}` | the Ticket, whose `options` is now exactly that object (left out when it is empty) |
 | `setTicketParked` | `{id, parked: {by, at} \| null}` | the Ticket, with its new `parked` (left out when `parked` is `null`) |
 | `setSubtaskText` | `{id, title, text}` (optional) | the Subtask, with its new title and text |
+| `setTicketResumes` | `{id, resumes: id \| null}` (optional) | the Ticket, with its `resumes` (left out when `null`) |
 | `setTicketChanging` | `{id, changing: {by, at, file, revision} \| null}` | the Ticket, with its new `changing` (left out when `changing` is `null`) |
 | `setTicketPass` | `{id, pass: {by, at, interrupted?} \| null}` | the Ticket, with its new `pass` (left out when `pass` is `null`) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
@@ -415,6 +417,12 @@ its author; the Pilot and the executors have no verb that sets it.
 The operation is **optional for an adapter**. An adapter that does not know it leaves `changing` out of every Ticket and answers
 `unknown op "setTicketChanging"` to the write: no change is open, forge behaves as before, and the human's request for a change after
 the launch is **refused** with a message that says so, never ignored in silence. A changed brief on such an adapter only leaves its note (outcome `noted`): nothing is held.
+
+### The ticket a ticket resumes (optional, T-146)
+
+`setTicketResumes` `{id, resumes}` sets (`resumes` the number of another ticket) or removes (`null`) the link of a ticket that resumes a cancelled one, and returns the Ticket, which carries `resumes` or leaves it out. forge writes it once, when the human resumes a cancelled ticket ([tickets](tickets.md#resume-a-cancelled-ticket)): the ticket is created, linked, and its first sub-task starts from the top of the cancelled ticket's stack. It is not `dependsOn`: nothing waits for the old ticket.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `resumes` out of every Ticket and answers `unknown op "setTicketResumes"`: the gesture is **refused** before it creates anything, and every other behaviour is as before.
 
 ### Changing a ticket's priority (optional)
 

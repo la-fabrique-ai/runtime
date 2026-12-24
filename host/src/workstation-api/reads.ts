@@ -289,6 +289,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     preparation?: Preparation | null; questions?: Request[]; revisions?: Revision[];
     // Ce que le ticket attend (T-12) ; absents d'un contrôle d'avant.
     dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: { ticket: string; branch: string } | null;
+    // T-146 : le ticket annulé qu'il reprend, et les tickets qui reprennent celui-ci ; absents d'un contrôle d'avant.
+    resumes?: { ticket: string; branch: string | null } | null; resumedBy?: string[];
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -351,6 +353,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     // Le ticket dont il part (T-23), ou null.
     startsFrom: reply.startsFrom ?? null,
+    // Le lien d'un ticket repris (T-146) : l'ancien ticket annulé et la branche d'où il part, ou null ; `resumedBy` : ceux qui reprennent celui-ci.
+    resumes: reply.resumes ?? null, resumedBy: reply.resumedBy ?? [],
     // « Enchaîner » (T-134) : qui a posé l'option et quand, ou null ; absent d'un contrôle d'avant.
     chain: tk.chain ?? null,
     // « Faire passer maintenant » (T-134) : qui a posé la marque, quand, et la mission interrompue pour lui, ou null ; absent d'un contrôle d'avant.

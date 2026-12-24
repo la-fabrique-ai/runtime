@@ -118,5 +118,7 @@ export function actionsOf(t: Reading): Action[] {
   if (t.parked != null) out.push({ verb: "ticket.resume", params: {} });
   else if (open) out.push({ verb: "ticket.pause", params: {} });
   if (open) out.push({ verb: "ticket.cancel", params: {} });
+  // 8. Un ticket annulé se reprend en un nouveau ticket relié (T-146), le canal refuse s'il l'est déjà par un ticket vivant.
+  if (t.ticket.status === "cancelled") out.push({ verb: "ticket.resume-cancelled", params: {} });
   return out;
 }

@@ -308,6 +308,8 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       ...(fields.parked ? { parked: chainOf(fields.parked, path, "parked") } : {}),
       // Le changement ouvert (T-146) : `changing: {"by":"…","at":"…","file":"spec","revision":2}` ; absent, aucun.
       ...(fields.changing ? { changing: chainOf(fields.changing, path, "changing") } : {}),
+      // Le ticket annulé qu'il reprend (T-146) : `resumes: T-7` ; absent, il n'en reprend aucun.
+      ...(fields.resumes ? { resumes: fields.resumes } : {}),
       // Les options cochées (T-133) : `options: {"launch":{"by":"…","at":"…"}}` ; absent, aucune.
       ...(fields.options ? { options: optionsOf(fields.options, path) } : {}),
     }), id, path);
@@ -945,6 +947,16 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
       // Validé comme à la lecture.
       const stamp = changing === null ? null : parseTicket({ ...loadTicket(id), changing }).changing!;
       replaceFile(path, formatDocument({ ...keep, ...(stamp === null ? {} : { changing: JSON.stringify(stamp) }) }, current.body));
+      return loadTicket(id);
+    },
+    async setTicketResumes({ id, resumes }) {
+      loadTicket(id);
+      const path = join(ticketDir(id), "ticket.md");
+      const current = readDocument(path);
+      const { resumes: _old, ...keep } = current.fields;
+      // Validé comme à la lecture : un numéro de ticket, jamais le ticket lui-même.
+      if (resumes !== null && (resumes === id || !isTicketId(resumes))) throw new ConnectorError("resumes must be the number of another ticket");
+      replaceFile(path, formatDocument({ ...keep, ...(resumes === null ? {} : { resumes }) }, current.body));
       return loadTicket(id);
     },
     async setTicketPass({ id, pass }) {

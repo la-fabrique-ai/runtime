@@ -19,7 +19,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
-  "request-change": "ticket.request-change", "withdraw-change": "ticket.withdraw-change", "decide-brief": "ticket.decide-brief", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
+  "request-change": "ticket.request-change", "withdraw-change": "ticket.withdraw-change", "decide-brief": "ticket.decide-brief", "resume-cancelled": "ticket.resume-cancelled", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
   retry: "ticket.retry", "comment-ticket": "ticket.comment", "pause-ticket": "ticket.pause", "resume-ticket": "ticket.resume", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
@@ -90,6 +90,8 @@ test("every gesture's real answer from the channel, through the host's code, pas
   await play("decide-brief", { id: "T-1", decision: "continue" });
   await play("cancel-subtask", { id: "T-1", subtask: "T-1.1", reason: "Nothing to change.", confirm: true });
   await play("cancel", { id: "T-2" });
+  // T-146: a cancelled ticket is resumed as a new ticket.
+  await play("resume-cancelled", { id: "T-2", gesture: "g-resume" });
   // T-56: a ticket in review goes back to the QA path on the human's request.
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   await play("replace", { id: "T-1" });

@@ -169,9 +169,40 @@ export function candidateBranch(
   return top === undefined ? null : `agent/${top.id}`;
 }
 
+// La branche d'où part un ticket qui en reprend un autre, annulé (T-146) : le sommet de la pile que l'ancien a laissée, dans le miroir
+// d'équipe : la dernière sous-tâche vivante, non fusionnée, de la pile qui a une branche (`branch` n'est posée qu'à la publication). Ce
+// n'est pas `startsFrom` : l'ancien ticket ne livre rien, il n'est pas attendu, et ses commits deviennent ceux du ticket repris, que
+// `forge ship` signe avec les siens. Un seul dépôt (la même règle que `startsFrom`) ; null sinon, ou sans branche publiée : le ticket
+// part alors de la base de son dépôt. L'ancien n'est jamais modifié.
+export function resumedBranch(
+  ticket: Ticket, old: { ticket: Ticket; subtasks: Subtask[]; merged: Set<string> } | null,
+): string | null {
+  if (ticket.resumes === undefined || old === null || old.ticket.id !== ticket.resumes) return null;
+  if (ticket.repositories.length !== 1 || old.ticket.repositories.length !== 1) return null;
+  const repository = ticket.repositories[0]!.name;
+  if (old.ticket.repositories[0]!.name !== repository) return null;
+  const top = stackOf(old.subtasks, repository, old.merged).filter((s) => s.branch !== null).at(-1);
+  return top === undefined ? null : `agent/${top.id}`;
+}
+
+export async function resumedFrom(tickets: Connector, ticket: Ticket): Promise<string | null> {
+  if (ticket.resumes === undefined) return null;
+  try {
+    const old = await tickets.getTicket({ id: ticket.resumes });
+    const subtasks = await tickets.listSubtasks({ ticket: old.id });
+    const merged = mergedOf((await tickets.listComments({ ticket: old.id })).comments);
+    return resumedBranch(ticket, { ticket: old, subtasks, merged });
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+    return null;
+  }
+}
+
 // La branche d'où part le ticket (T-23, `startsFrom`) : le sommet de la pile du seul ticket qu'il
 // attend, ou null. Une base illisible est dite par le tour suivant ; ici, null (la retenue de T-12).
 export async function stackedOn(tickets: Connector, ticket: Ticket, begun: boolean): Promise<string | null> {
+  // Un ticket qui en reprend un autre part du sommet de sa pile (T-146), quel que soit le statut de l'ancien (annulé) et sans attente.
+  if (ticket.resumes !== undefined) return resumedFrom(tickets, ticket);
   const on = ticket.dependsOn ?? [];
   if (on.length !== 1) return null;
   try {

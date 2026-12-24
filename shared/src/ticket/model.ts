@@ -70,6 +70,10 @@ export type Ticket = {
   // retenues ; aucune mission n'est arrêtée. Facultatif : un gestionnaire qui ne la connaît pas ne la donne pas, aucun ticket n'y
   // a de changement ouvert, et la demande y est refusée (jamais ignorée en silence).
   changing?: ChangeStamp;
+  // Le ticket annulé que celui-ci reprend (T-146) : son lien vers l'ancien, qui reste annulé. Le ticket repris part du sommet de la pile de
+  // l'ancien (`stackedOn`, waits.ts) ; il n'en hérite aucune approbation. Facultatif : un gestionnaire qui ne le connaît pas ne le donne
+  // pas, aucun ticket n'y en reprend un, et le geste y est refusé avant de créer quoi que ce soit (jamais ignoré en silence).
+  resumes?: string;
   // Les options cochées par l'humain (T-133) : facultatif, un gestionnaire qui ne les connaît pas ne les donne pas,
   // et aucune option n'y est cochée. Une option absente est décochée.
   options?: TicketOptions;
@@ -293,7 +297,7 @@ export const isChangeStamp = (v: unknown): v is ChangeStamp => typeof v === "obj
 
 export function parseTicket(raw: unknown): Ticket {
   const repos = field(raw, "ticket", "repositories", Array.isArray) as unknown[];
-  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; options?: unknown };
+  const planning = raw as { sprint?: unknown; rank?: unknown; dependsOn?: unknown; chain?: unknown; pass?: unknown; parked?: unknown; changing?: unknown; resumes?: unknown; options?: unknown };
   return {
     id: field(raw, "ticket", "id", isTicketId),
     title: field(raw, "ticket", "title", isString),
@@ -311,6 +315,7 @@ export function parseTicket(raw: unknown): Ticket {
     ...(planning.pass !== undefined && { pass: field(raw, "ticket", "pass", isPassStamp) }),
     ...(planning.parked !== undefined && { parked: field(raw, "ticket", "parked", isChainStamp) }),
     ...(planning.changing !== undefined && { changing: field(raw, "ticket", "changing", isChangeStamp) }),
+    ...(planning.resumes !== undefined && { resumes: field(raw, "ticket", "resumes", isTicketId) }),
     ...(planning.options !== undefined && { options: parseOptions(planning.options) }),
   };
 }

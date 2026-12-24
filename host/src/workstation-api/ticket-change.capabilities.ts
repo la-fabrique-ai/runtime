@@ -13,4 +13,7 @@ export const CAPABILITIES: readonly string[] = [
   // changement, à toute étape, au lieu d'arrêter le ticket (`brief-changed` répond `held`). Un hôte sans elle arrête encore un ticket en
   // développement ou en QA par une demande ouverte.
   "ticket.brief-change",
+  // `ticket.resume-cancelled` : reprendre un ticket annulé en un nouveau ticket relié (`resumes` dans les lectures de `tickets.list` et de
+  // `ticket.read`, avec `resumedBy` sur l'ancien). Un hôte sans elle ne reprend aucun ticket annulé.
+  "ticket.resume-cancelled",
 ];

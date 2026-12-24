@@ -100,6 +100,7 @@ function projectRead(req: ReadRequest, reply: Record<string, unknown>): unknown 
         runs: isArray(reply.runs) ? reply.runs : [],
         preparation: reply.preparation ?? null, questions: reply.questions ?? [], revisions: reply.revisions ?? [],
         problems: reply.problems ?? [], dependsOn: reply.dependsOn ?? [], retained: reply.retained === true, startsFrom: reply.startsFrom ?? null,
+        resumes: reply.resumes ?? null, resumedBy: isArray(reply.resumedBy) ? reply.resumedBy : [],
       };
     }
     case "mission":
