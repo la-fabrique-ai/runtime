@@ -12,6 +12,7 @@ import { workspacesDir } from "../../services/config/paths.ts";
 import { deleteInstance, listInstances } from "../../services/incus/incus.ts";
 import { removeSecret } from "../../container-api/secrets.ts";
 import { projectMembers, TEAM_USAGE } from "../../services/project/project.ts";
+import { prepareMark } from "../../services/project/prepare-state.ts";
 
 export async function removeCommand(ctx: Context, p: ProjectConfig, name: string | undefined, force: boolean): Promise<number> {
   if (name === undefined) throw new ForgeError(`an executor is required.\n${TEAM_USAGE}`);
@@ -21,7 +22,11 @@ export async function removeCommand(ctx: Context, p: ProjectConfig, name: string
   // celui du projet (spec 5.1 : converge ne le convertit pas).
   const kind = p.executors.kind === "vm" ? "virtual-machine" : "container";
   const inConfig = projectMembers(p).some((m) => m.name === name && m.kind === "executor");
-  if (inConfig && (instance === undefined || instance.type === kind)) {
+  // Une exception : un exécuteur hors service (le script de préparation du projet a échoué sur lui) se retire même dans la config ;
+  // le converge suivant le recrée et rejoue le script. C'est la seule voie pour refaire un échec dont le script n'a pas changé.
+  const mark = instance === undefined ? null : prepareMark(instance.config);
+  const outOfService = mark !== null && mark !== "unreadable" && mark.state === "failed";
+  if (inConfig && !outOfService && (instance === undefined || instance.type === kind)) {
     throw new ForgeError(`${shown} is in the config: lower executors.count first (forge project, « change the size »), then forge team up.`);
   }
   if (instance === undefined || instance.config["user.forge.role"] !== "executor" || projectMembers(p).some((m) => m.name === name && m.kind !== "executor")) {

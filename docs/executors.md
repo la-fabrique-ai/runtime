@@ -405,7 +405,7 @@ without any secret, until it is redone, and redoing it deletes the instance and 
 started and **out of service**: no token, no instructions, no clone; its state key is `failed`; no mission and no CI check goes to
 it; the other executors are not held (the convergence goes on and says it did not fully succeed). The end of the output is in
 `forge team status` and the console; the whole output is read by `executor.prepare-output` ([reading](reading.md#the-preparation-script-of-the-executors-executorprepare-output)).
-You fix the script and send it again; a different folder redoes the executor. The same script, failed, is not tried again.
+You fix the script and send it again; a different folder redoes the executor. The same script, failed, is not tried again by itself: to retry it as it is (a transient network error, for instance), `forge team remove <executor>` (allowed for an out-of-service executor even though it is in the config) and then `forge team converge`.
 
 **The state.** Each executor says the fingerprint it played, when, and how long (`user.forge.prepare`, written by the host alone;
 an agent cannot): `prepared`, `failed` or `redo`. The duration is the figure to watch: if it becomes long, an image or a snapshot

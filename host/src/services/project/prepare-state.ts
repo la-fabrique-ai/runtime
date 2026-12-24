@@ -30,7 +30,7 @@ export function prepareRefusal(name: string, config: Record<string, string> | un
   if (mark.state === "prepared") return null;
   if (mark.state === "failed") {
     return `${name} is out of service: the project's preparation script failed on it (forge team status shows the end of its output). ` +
-      `Fix the script (forge project), or forge team remove ${name} and converge again`;
+      `Fix the script (forge project), or retry the same script: forge team remove ${name}, then forge team converge`;
   }
   return `${name} waits to be redone: the project's preparation script changed. The host redoes it as soon as it is free, ` +
     "and it takes no new mission until then";
