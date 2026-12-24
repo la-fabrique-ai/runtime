@@ -342,7 +342,8 @@ export async function waitReady(
       throw new ForgeError(
         `${name} did not finish booting (systemd state: ${answerText(state) || "unknown"}): ${answerText(r.stderr) || `exit code ${r.code}`}`);
     }
-    await new Promise((res) => setTimeout(res, delayMs));
+    // L'horloge du contexte (les tests la rendent immédiate), sinon un vrai délai.
+    await (ctx.sleep ? ctx.sleep(delayMs) : new Promise<void>((res) => setTimeout(res, delayMs)));
   }
 }
 
