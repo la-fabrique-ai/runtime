@@ -4,9 +4,10 @@
 // `forge team up`. Le playbook entier reste à forge install, qui apporte aussi
 // les mises à jour du système.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
+import { incusRefusal } from "../../../../shared/src/system/incus-version.ts";
 import { repoRoot } from "../../services/install/paths.ts";
 import { hostImages, imageDecision, imageName, runSetup } from "../../services/install/host-steps.ts";
-import { HostUnreachable } from "../../services/host/remote.ts";
+import { HostUnreachable, remoteExec } from "../../services/host/remote.ts";
 import { closeAdminConnections } from "../../services/host/admin-connection.ts";
 import { askHello, ownStamp, stampText } from "../../services/host/capability.ts";
 import { ensureConnection } from "../../services/host/connection.ts";
@@ -79,7 +80,8 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
   const host = await selectHost(ctx, opts.host);
   // Un hôte rattaché n'a ni inventaire ni compte d'admin sur ce poste : Ansible n'y tourne pas.
   if (host.attached) {
-    throw new ForgeError(`${host.name} was installed from another computer and attached here: update it from the computer that installed it (forge update there)`);
+    throw new ForgeError(`${host.name} was installed from another computer and attached here: update it from the computer that installed it (forge update there). ` +
+      "Only that computer does the change-over (the Incus version, forge setup): an attached computer does not.");
   }
   // Avant tout appel : un hôte à moitié installé se reprend par forge install.
   if (!INSTALL_STEPS.every((s) => host.done.includes(s))) {
@@ -97,7 +99,28 @@ export async function cmdUpdate(ctx: Context, opts: UpdateOptions = {}): Promise
   }
 }
 
+// What the host's Incus is, read with `incus query /1.0` (the call forge-host itself makes), before anything is
+// deployed: forge setup refuses an Incus too old for forge-proxy, and a deploy that ran first would leave the
+// host half changed. Only this call is made on a host still running the old forge: no new verb is needed.
+export async function requireIncusBeforeDeploy(ctx: Context, host: LaptopHost): Promise<void> {
+  const r = await remoteExec(ctx, host, ["incus", "query", "/1.0"]);
+  // 255: ssh did not reach the host (the caller turns it into "does not answer", exit 2).
+  if (r.code === 255) throw new HostUnreachable(`${host.name} does not answer: ssh ${host.name} failed (exit code 255)`);
+  let version = "unknown";
+  if (r.code === 0) {
+    try {
+      const v = (JSON.parse(r.stdout) as { environment?: { server_version?: unknown } }).environment?.server_version;
+      if (typeof v === "string") version = v;
+    } catch { /* unreadable: refused below */ }
+  }
+  const refusal = incusRefusal(version);
+  if (refusal !== null) {
+    throw new ForgeError(`${refusal} Nothing was deployed on ${host.name}.`);
+  }
+}
+
 async function update(ctx: Context, host: LaptopHost, checkout: string, now: Date, force: boolean): Promise<number> {
+  await requireIncusBeforeDeploy(ctx, host);
   // What the host runs: what it says (a second machine never deployed it), else what this machine deployed.
   const asked = await hostForgeCommit(ctx, host);
   const head = await checkoutHead(ctx, checkout);

@@ -69,18 +69,21 @@ reaches nothing.
   domain to add.
 - Docker in a strict container pulls through the proxy; builds and containers
   get no proxy unless you pass `HTTPS_PROXY` to them.
-- Strict mode needs Incus 7.0.2 or newer on the 7.0 LTS line, or 7.5.0 or
-  newer. Zabbly's lts-7.0 channel, which the playbook installs from, has
-  published 7.0.2 since October 2026, so a host provisioned now has it. On an
-  older host, `forge-host setup` prints a notice and skips the strict objects, and
-  a strict executor is refused:
+- forge-proxy is created in every project, so every project needs Incus 7.0.2
+  or newer on the 7.0 LTS line, or 7.5.0 or newer (older releases can leave a
+  NIC unfiltered when a filter update fails). `forge-host setup` reads the
+  version first and refuses an older Incus before it creates or changes
+  anything (the project, the bridge, the access rules and the profile), naming
+  the version found and what to do:
 
   ```
-  NOTICE: Incus 7.0.1 is too old for strict mode, which needs 7.0.2 or later on the 7.0 LTS line ...
+  forge needs Incus 7.0.2 or later on the 7.0 LTS line, or 7.5.0 or later ...
   ```
 
-  Re-run the playbook (see [Updating](updating.md#updating)) to upgrade Incus, then
-  `forge-host setup`.
+  On 7.0.0, 7.0.1 or 6.x, run `forge install` from the computer that installed
+  the host: Zabbly's lts-7.0 channel gives 7.0.2 or later. **On 7.1 to 7.4 no
+  forge command installs the right version** (the channel never reaches 7.5):
+  install 7.5.0 or later by hand, or use a host on the 7.0 line.
 
 ## Docker, Compose and the browser
 
