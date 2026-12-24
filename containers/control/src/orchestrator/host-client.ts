@@ -64,7 +64,26 @@ import type {
 const KINDS: readonly string[] = ["dev", "rebase", "qa", "recheck", "consolidate"];
 const STOP_REASONS: readonly string[] = ["cancelled", "paused", "changes", "priority"];
 
+// Ce que l'hôte répond à la demande d'une ligne au Pilote (T-161.2) : s'il l'a tapée, dans quel état il a trouvé la session
+// (`rest` : idle ou done ; `absent` : lancée si elle l'a pu, `failed` sinon), depuis quand elle est au repos (`restMs`) ou bloquée ou
+// illisible (`stuckMs`), et si la garde de 60 s après la ligne précédente a retenu la ligne (`settling`).
+export type PilotAsked = {
+  told: boolean; started: boolean; settling: boolean;
+  state: "rest" | "working" | "blocked" | "unknown" | "absent" | "failed";
+  restMs: number | null; stuckMs: number | null;
+};
+export type PilotAskRequest = { ticket: string | null; type: boolean; minRestMs: number; resetStuck?: boolean };
+const PILOT_STATES: readonly string[] = ["rest", "working", "blocked", "unknown", "absent", "failed"];
+function parsePilotAsked(r: Obj): PilotAsked {
+  const ms = (v: unknown): number | null => (v === null || v === undefined ? null : Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : (() => { throw new Error("durée invalide"); })());
+  if (typeof r.told !== "boolean" || !isStr(r.state) || !PILOT_STATES.includes(r.state)) throw new Error("réponse de ligne au Pilote invalide");
+  return { told: r.told, started: r.started === true, settling: r.settling === true, state: r.state as PilotAsked["state"], restMs: ms(r.restMs), stuckMs: ms(r.stuckMs) };
+}
+
 export interface HostApi {
+  // La ligne de demande du Pilote pour un ticket (T-161.2) : l'hôte décide « au repos ? » et tape un texte fixe, le ticket seul.
+  // Absent d'un hôte plus ancien : aucune ligne n'est demandée.
+  askPilot?(req: PilotAskRequest): Promise<PilotAsked>;
   status(): Promise<ExecutorStatus[]>;
   // Les verrous git orphelins que l'hôte a levés avant de préparer le clone (absent d'un hôte plus ancien).
   assign(to: string, mission: MissionSpec): Promise<{ cleared?: string[] } | void>;
@@ -662,5 +681,6 @@ export function socketHost(path: string, opts: { timeoutMs?: number; assignTimeo
     syncBrief: (set, path, text, expect) => run({ op: "brief-sync", set, path, text, expect }, parseSynced),
     notify: (to, what, ticket, subtasks = []) => run({ op: "tell", to, what, ticket, subtasks }, (r) => r.told === true),
     usage: (executor, since) => run({ op: "usage", executor, since }, (r) => parseUsage(r.usage)),
+    askPilot: (req) => run({ op: "tell", to: "pilot", what: "pilot-request", ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, ...(req.resetStuck && { resetStuck: true }), subtasks: [] }, parsePilotAsked),
   };
 }

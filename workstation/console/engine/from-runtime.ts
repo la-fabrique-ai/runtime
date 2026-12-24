@@ -26,8 +26,8 @@ const STAGE: Record<string, Stage> = { spec: "prepare", dev: "develop", qa: "tes
 const HOST_STAGE: Record<string, Stage> = {
   need: "prepare", spec: "prepare", plan: "prepare", ready: "prepare", development: "develop", qa: "test", review: "validate", "pull-request": "validate", done: "validate",
 };
-// The reasons of the state "you" that are an `awaits` word: the screen's `waits` is that word. The others (a review refused, a problem) are not one.
-const NOT_AWAITS = new Set(["refused-review", "problem"]);
+// The reasons of the state "you" that are an `awaits` word: the screen's `waits` is that word. The others (a review refused, a problem, a Pilot that gave up) are not one.
+const NOT_AWAITS = new Set(["refused-review", "problem", "pilot-silent", "pilot-stuck"]);
 
 /** What the host says of the stage and the state, kept only when its form is the one forge checks (the console does not go through `reading.ts`): else, as if it said nothing. */
 export function hostStageOf(line: { stage?: unknown; state?: unknown; stateReason?: unknown; stateSince?: unknown }): Pick<IssueSummary, "ticketStage" | "ticketState" | "stateReason" | "stateSince"> {

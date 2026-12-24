@@ -5,6 +5,7 @@ import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type { Connector } from "../tickets/connector.ts";
+import { pilotPass } from "./pilot-line.ts";
 import { ConnectorError, live } from "../../../../shared/src/ticket/model.ts";
 import type { Request, Run, RunKind, RunOutcome, Subtask, Ticket } from "../../../../shared/src/ticket/model.ts";
 import { asProblem, type Problem, type ProblemCode } from "./problems.ts";
@@ -666,8 +667,23 @@ export async function tick(d: TickDeps): Promise<TickReport> {
     // panne : le tour s'arrête là, la boucle (Task 5) relancera le suivant.
     say(report, codeOf(e), describe(e));
   }
+  // Les lignes au Pilote (T-161.2) : après le tour, à part de lui (un tour en échec ne retient pas la file) ; la règle est celle du
+  // geste de l'humain, qui l'appelle aussi tout de suite. Une panne de l'hôte ou de la base est reprise au tour suivant.
+  const at = (d.now ?? Date.now)();
+  if (d.host.askPilot !== undefined && at - (lastPilotPass.get(d.host) ?? Number.NEGATIVE_INFINITY) >= PILOT_PASS_EVERY_MS) {
+    lastPilotPass.set(d.host, at);
+    try {
+      await pilotPass(d.tickets, d.host);
+    } catch (e) {
+      if (!local(e) && !(e instanceof HostError)) say(report, codeOf(e), describe(e));
+      else say(report, "notice", `the Pilot's queue: ${message(e)}`);
+    }
+  }
   return report;
 }
+// Le tour de l'orchestrateur ne relit pas toute la base à chaque passage : une demande au Pilote se regarde au plus toutes les 10 s.
+const PILOT_PASS_EVERY_MS = 10_000;
+const lastPilotPass = new WeakMap<object, number>();
 
 async function run(d: TickDeps, report: TickReport): Promise<void> {
   const { tickets, host, cursor } = d;

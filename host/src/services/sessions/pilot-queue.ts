@@ -77,3 +77,37 @@ export function toldRecently(now: number): boolean {
     return false;
   }
 }
+
+// Depuis quand la session du Pilote est au repos (`rest`) ou bloquée ou illisible (`stuck`) SANS INTERRUPTION (T-161.2) : lu
+// de l'état de la session seul (jamais de ce que dit le Pilote), tenu ici (un fichier, il survit à un redémarrage de
+// l'orchestrateur comme de l'hôte). Chaque regard (la demande de ligne de l'orchestrateur, à chaque tour tant que des tickets
+// attendent) le prolonge ; un autre état, ou un trou entre deux regards plus long que WATCH_GAP_MS (la file était vide : rien ne
+// prouve la continuité), le fait repartir de zéro.
+const WATCH = "pilot-session-watch";
+export const WATCH_GAP_MS = 5 * 60_000;
+export type WatchKind = "rest" | "stuck";
+type Watch = { kind: WatchKind; since: number; seen: number };
+function readWatch(): Watch | null {
+  try {
+    const w = JSON.parse(readFileSync(file(WATCH), "utf8")) as Partial<Watch>;
+    if ((w.kind === "rest" || w.kind === "stuck") && Number.isFinite(w.since) && Number.isFinite(w.seen)) return w as Watch;
+  } catch { /* absent ou illisible : rien de continu */ }
+  return null;
+}
+// Un regard : rend la durée continue de l'état vu (0 au premier regard), ou null quand il n'y en a pas (`kind` null).
+export function watchSession(kind: WatchKind | null, now: number): number | null {
+  const w = readWatch();
+  if (kind === null) {
+    if (w !== null) rmSync(file(WATCH), { force: true });
+    return null;
+  }
+  const next: Watch = w !== null && w.kind === kind && now >= w.seen && now - w.seen <= WATCH_GAP_MS ? { ...w, seen: now } : { kind, since: now, seen: now };
+  mkdirSync(apiDataDir(), { recursive: true });
+  writeFileSync(file(WATCH), JSON.stringify(next));
+  return now - next.since;
+}
+// Le délai d'une session bloquée ou illisible repart de zéro (la tête de la file vient de passer « à vous »).
+export function restartStuckWatch(now: number): void {
+  const w = readWatch();
+  if (w !== null && w.kind === "stuck") writeFileSync(file(WATCH), JSON.stringify({ kind: "stuck", since: now, seen: now }));
+}
