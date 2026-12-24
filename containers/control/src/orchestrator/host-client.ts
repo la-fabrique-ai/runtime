@@ -290,7 +290,7 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour", "dossierOnly"];
 // La raison d'un défaut (T-143), optionnelle : une valeur hors de la liste fermée rend l'évènement invalide.
 function parseReason(v: unknown): { reason?: DefectReason } {
   if (v === undefined) return {};
@@ -330,6 +330,8 @@ function parseQa(v: unknown): QaReport {
     return { subtask: o.subtask as string, title: o.title as string, body: o.body as string };
   }) : bad();
   const out: QaReport = { verdict: r.verdict as "ok" | "ko", defects, ran, prs };
+  // T-155 : le rapport d'une mission courte, que l'hôte marque ; vrai ou absent.
+  if (r.dossierOnly !== undefined) out.dossierOnly = r.dossierOnly === true ? true : bad();
   if (r.review !== undefined) {
     if (!exact(r.review, ["commit", "findings", "notRead", "deduced"]) || !isStr(r.review.commit)) bad();
     const o = r.review as Obj;

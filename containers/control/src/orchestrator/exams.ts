@@ -44,6 +44,7 @@ import type {
   QaCandidate,
 } from "./rule.ts";
 import {
+  dossierInstruction,
   missionFiles,
   qaInstruction,
   recheckInstruction,
@@ -68,6 +69,8 @@ import {
   verdictsOf,
 } from "../../../../shared/src/ticket/verdicts.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
+import { acceptancesOf, awaitsDossier, defectsOfVerdict, stoppedOf } from "../../../../shared/src/ticket/accept.ts";
+import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   noObjectsOf,
   reviewOf,
@@ -448,17 +451,26 @@ export async function launchQa(
     const noObject = noObjectsOf(comments);
     const noCommit = noCommitsOf(comments);
     const ships = toShip(subtasks, mergedOf(comments));
+    // T-155 : un ticket que l'humain a accepté plus tôt attend son dossier : la mission courte, sans verdict ni relecture de replacement.
+    const accepted = awaitsDossier(q.ticket, comments) ? acceptancesOf(comments).findLast((a) => a.event === lastVerdict(comments)!.event) : undefined;
     // Ce que l'examen d'un ticket relu a relevé (T-56), cité : la QA le reçoit comme donnée.
     const finding = findingOf(comments);
     // T-118 : après un replacement d'un ticket dont la QA était réussie, la QA est à la mesure de ce qui a bougé ; à tout doute, entière.
-    const scope = await scopeOf({
+    const scope = accepted !== undefined ? { kind: "full" as const, why: "" } : await scopeOf({
       comments, runs: await tickets.listRuns({ ticket: q.ticket.id }),
       stack: q.stack.map((b, i) => ({ subtask: q.subtasks[i]!.id, branch: b.branch })),
       compare: (branch, before) => host.compare(q.stack.find((b) => b.branch === branch)!, before),
     });
     // T-142 : ce que l'hôte a établi de la commande de CI, lu dans les notes du ticket.
     const ci = await ciQaSection(host, q, comments);
-    if (scope.kind === "replacement") {
+    if (accepted !== undefined) {
+      const event = accepted.event;
+      mission = {
+        ...heldOf(q),
+        instruction: dossierInstruction(q, { files, briefs, ships, stopped: stoppedOf(comments, event), accepted: { by: accepted.by, defects: defectsOfVerdict(comments, event) ?? accepted.defects } }),
+        files, briefs, ships, dossierOnly: true as const,
+      };
+    } else if (scope.kind === "replacement") {
       const changed = new Set(changedSubtasks(scope));
       const started = replacementOpen(comments) ? null : replacementStartedText(q.ticket.id, scope);
       if (started !== null) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: started });

@@ -25,6 +25,8 @@ export type TicketLine = {
   // Why it is held, one field more (T-155): "three-refusals", or null; and the gestures the human is offered ("relaunch"). A value this forge
   // does not know is kept; absent from an older host.
   heldCause?: string | null; offered?: string[];
+  // T-155: "dossier" while the ticket waits for the short QA that produces the dossier of a refusal the human accepted early; null otherwise.
+  awaiting?: string | null;
   // How many fixes of a human review are deposited and not yet created (T-26); absent from an older host.
   pendingFixes?: number; pendingWait?: string | null;
   // How many reviews were refused and neither redeposited nor discarded (T-45); absent from an older host.
@@ -126,7 +128,7 @@ export type TicketWhole = {
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // As in the list (T-155); absent from an older host.
-  heldCause?: string | null; offered?: string[];
+  heldCause?: string | null; offered?: string[]; awaiting?: string | null;
   // What the human accepted of the last refusal of the QA (T-155): who, when, which verdict and defects; null: nothing; absent from an older host.
   accepted?: AcceptedLine | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.

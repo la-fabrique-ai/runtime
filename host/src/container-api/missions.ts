@@ -139,6 +139,8 @@ export const QA_SHIPS_KEY = "user.forge.qa-ships";
 export const QA_TOUR_RETURNS_KEY = "user.forge.qa-tour-returns";
 // T-155 : « ce passage de QA est le dernier avant l'humain » ; posée avec la mission, retirée avec elle.
 export const QA_LAST_TRY_KEY = "user.forge.qa-last-try";
+// T-155 : « cette QA est la mission courte d'un ticket accepté plus tôt : le dossier, sans verdict » ; posée avec la mission, retirée avec elle.
+export const QA_DOSSIER_ONLY_KEY = "user.forge.qa-dossier-only";
 // Ce que l'orchestrateur a donné à une consolidation (T-128) : le cadre contre lequel `done` vérifie son résultat, en JSON ;
 // posé à l'assign d'une mission `consolidate`, retiré avec la mission.
 export const CONSOLIDATION_KEY = "user.forge.consolidation";
@@ -307,7 +309,7 @@ function parseSeenBranches(v: unknown): { repository: string; branch: string }[]
 function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
   if (!isObj(v)) throw new ForgeError("assign: mission must be an object");
   // `files` et `briefs` ne sont pas des chaînes : ils sont lus à part.
-  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships", "lastTry", "consolidation"]);
+  unknownFields("assign: mission", v, [...MISSION_FIELDS, "files", "briefs", "ships", "lastTry", "dossierOnly", "consolidation"]);
   for (const k of MISSION_FIELDS) {
     if (typeof v[k] !== "string") throw new ForgeError(`assign: mission.${k} must be a string`);
   }
@@ -337,6 +339,7 @@ function parseMission(v: unknown, secrets: readonly string[]): MissionSpec {
     kind: m.kind as MissionKind, ticket: m.ticket, subtask: m.subtask, repository: m.repository, branch: m.branch, base: m.base, instruction: m.instruction,
     files: parseFiles(v.files, secrets), briefs: parseBriefs(v.briefs), ships: parseShips(v.ships, m.kind, m.ticket),
     ...(parseLastTry(v.lastTry, m.kind) ? { lastTry: true as const } : {}),
+    ...(parseDossierOnly(v.dossierOnly, m.kind, v.lastTry) ? { dossierOnly: true as const } : {}),
   };
 }
 
@@ -350,6 +353,7 @@ function parseConsolidate(v: Record<string, unknown>, m: Record<(typeof MISSION_
   if (!REPO_NAME.test(m.repository)) throw new ForgeError("assign: mission.repository is not a repository name");
   if (v.ships !== undefined) throw new ForgeError("assign: mission.ships goes with a QA mission only");
   if (v.lastTry !== undefined) throw new ForgeError("assign: mission.lastTry goes with a QA mission only");
+  if (v.dossierOnly !== undefined) throw new ForgeError("assign: mission.dossierOnly goes with a QA mission only");
   const files = parseFiles(v.files, secrets);
   if (files.spec !== null || files.answers !== null || files.split !== null || parseBriefs(v.briefs).length > 0) {
     throw new ForgeError("assign: a consolidate mission has no ticket files or briefs");
@@ -372,6 +376,16 @@ function parseLastTry(v: unknown, kind: string): boolean {
   if (v === undefined) return false;
   if (v !== true) throw new ForgeError("assign: mission.lastTry is true or absent");
   if (kind !== "qa") throw new ForgeError("assign: mission.lastTry goes with a QA mission only");
+  return true;
+}
+
+// T-155 : la marque « mission courte » (le dossier d'un ticket accepté plus tôt), vraie ou absente, pour une QA seulement, jamais
+// avec le dernier essai (celle-ci rend un verdict, l'autre n'en rend pas).
+function parseDossierOnly(v: unknown, kind: string, lastTry: unknown): boolean {
+  if (v === undefined) return false;
+  if (v !== true) throw new ForgeError("assign: mission.dossierOnly is true or absent");
+  if (kind !== "qa") throw new ForgeError("assign: mission.dossierOnly goes with a QA mission only");
+  if (lastTry !== undefined) throw new ForgeError("assign: mission.dossierOnly and mission.lastTry do not go together: one renders no verdict, the other renders one");
   return true;
 }
 
@@ -786,6 +800,31 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
     throw new ForgeError(`done: qa.defects: a ko report has 1 to ${QA_DEFECTS_MAX} defects (review findings count)`);
   }
   if (v.verdict === "ok" && found > 0) throw new ForgeError("done: qa: an ok report has no defect and no review finding");
+  return out;
+}
+
+// T-155 : le rapport de la mission courte d'un ticket accepté plus tôt : le dossier de la pile telle qu'elle est, sans verdict. Ni
+// verdict, ni défaut, ni relecture, ni observation : cette mission ne décide rien et ne compte ni pour un accord ni pour un refus.
+// Chaque pièce du dossier et chaque texte de pull request est facultatif (un trou se dit dans `attention`, il ne retient jamais le
+// ticket), contrôlé comme celui d'un ok. L'hôte pose lui-même `dossierOnly` : le rapport ne peut pas le dire.
+const DOSSIER_ONLY_REFUSED = ["verdict", "defects", "review", "required", "observations"] as const;
+export function parseDossierReport(v: unknown, ticket: string, secrets: readonly string[]): QaReport {
+  if (!isObj(v)) throw new ForgeError("done: qa must be an object");
+  unknownFields("done: qa", v, ["ticket", "ran", "prs", "attention", ...DOSSIER_ONLY_REFUSED, ...DOSSIER_FIELDS]);
+  const given = DOSSIER_ONLY_REFUSED.find((k) => v[k] !== undefined);
+  if (given !== undefined) throw new ForgeError(`done: qa.${given}: this QA is the short mission of a ticket the human accepted: it renders no verdict, no defect and no review, only the dossier (the qa skill)`);
+  if (v.ticket !== ticket) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
+  const rawRan = v.ran ?? [];
+  if (!Array.isArray(rawRan) || rawRan.length > QA_RAN_MAX) throw new ForgeError(`done: qa.ran must be a list of at most ${QA_RAN_MAX} one-line entries`);
+  const ran = rawRan.map((line, i) => {
+    if (typeof line !== "string" || line.trim() === "" || /[\r\n]/.test(line)) throw new ForgeError(`done: qa.ran[${i}] must be one line of text`);
+    checkText(line, QA_RAN_LINE_MAX, `qa.ran[${i}]`, secrets);
+    return line;
+  });
+  const prs = parsePrTexts(v.prs, "ok", ticket, secrets);
+  const out: QaReport = { verdict: "ok", defects: [], ran, ...(prs.length > 0 ? { prs } : {}), dossierOnly: true };
+  if (v.attention !== undefined) out.attention = oneLines(v.attention, "qa.attention", secrets);
+  Object.assign(out, parseDossier(v, "ko", secrets, true));
   return out;
 }
 
@@ -1575,6 +1614,13 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
         inTime(`recording the last try of ${to}`, INCUS_MS, configSet(ctx, to, QA_LAST_TRY_KEY, "1", { timeoutMs: INCUS_MS })));
     } else if ((await configRead(ctx, to, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS })) !== "") {
       await configUnset(ctx, to, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS });
+    }
+    // T-155 : la mission courte (le dossier sans verdict), posée avec la QA qui la porte, retirée sinon.
+    if (m.kind === "qa" && m.dossierOnly === true) {
+      await mustSucceed("record the dossier-only mission of the QA",
+        inTime(`recording the dossier-only mission of ${to}`, INCUS_MS, configSet(ctx, to, QA_DOSSIER_ONLY_KEY, "1", { timeoutMs: INCUS_MS })));
+    } else if ((await configRead(ctx, to, QA_DOSSIER_ONLY_KEY, { timeoutMs: INCUS_MS })) !== "") {
+      await configUnset(ctx, to, QA_DOSSIER_ONLY_KEY, { timeoutMs: INCUS_MS });
     }
     // Le cadre d'une consolidation : ce que `done` vérifiera ; retiré des autres missions.
     if (m.kind === "consolidate" && m.consolidation !== undefined) {
@@ -2923,10 +2969,12 @@ async function handBack(
     if (req.qa === null) throw new ForgeError("a QA mission ends with forge-team done --qa-report-file <file>");
     // Le dernier essai est une marque de la mission que l'hôte a posée ; la lire d'un rapport ne la donnerait jamais.
     const lastTry = (await configRead(d.ctx, caller.name, QA_LAST_TRY_KEY, { timeoutMs: INCUS_MS })) === "1";
-    qa = parseQaReport(req.qa, m.ticket, d.secrets, lastTry);
+    // T-155 : de même la mission courte (le dossier d'un ticket accepté plus tôt) : sans verdict, sans rien à couvrir ni à livrer d'obligatoire.
+    const dossierOnly = (await configRead(d.ctx, caller.name, QA_DOSSIER_ONLY_KEY, { timeoutMs: INCUS_MS })) === "1";
+    qa = dossierOnly ? parseDossierReport(req.qa, m.ticket, d.secrets) : parseQaReport(req.qa, m.ticket, d.secrets, lastTry);
     // Un ok sans le texte d'une sous-tâche de la pile est refusé ici, avec la sous-tâche nommée :
     // l'agent complète et redépose, sans que la QA soit rejouée.
-    if (qa.verdict === "ok") {
+    if (qa.verdict === "ok" && qa.dossierOnly !== true) {
       let ships: unknown;
       try { ships = JSON.parse(await configRead(d.ctx, caller.name, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { ships = null; }
       if (!Array.isArray(ships) || !ships.every((x) => typeof x === "string")) {
@@ -2942,9 +2990,9 @@ async function handBack(
     }
     // Un ok couvre le sommet de la pile : le miroir d'équipe le porte, l'hôte compare (T-52).
     const top = qa.verdict === "ok" ? await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`) : null;
-    if (qa.verdict === "ok") checkCovered(qa, top, m.branch);
+    if (qa.verdict === "ok" && qa.dossierOnly !== true) checkCovered(qa, top, m.branch);
     // T-156 : la visite guidée, contrôlée contre le dépôt par l'hôte ; elle revient à la QA deux fois au plus, puis elle est complétée.
-    if (qa.verdict === "ok") {
+    if (qa.verdict === "ok" && qa.dossierOnly !== true) {
       const tour = await checkedTour(d, caller.name, m, (req.qa as Record<string, unknown>).tour, top!);
       if (tour !== undefined) qa.tour = tour;
     }

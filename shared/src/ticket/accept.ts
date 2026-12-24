@@ -141,3 +141,50 @@ export function acceptedReviewNote(a: Acceptance): string {
     (sec.length === 0 ? "" : `\nSecurity, not named in any pull request:\n${sec.map((d) => `- ${line(d)}`).join("\n")}`) +
     (rest.length === 0 ? "" : `\nOthers:\n${rest.map((d) => `- ${line(d)}`).join("\n")}`);
 }
+
+// ── Accepter plus tôt (T-155) : après un premier ou un second refus, le ticket n'est pas « à vous » : ses correctifs sont en cours
+// (`dev`), ou finis et en attente de la QA (`qa`). L'humain accepte quand même ; les correctifs en cours sont arrêtés, leurs
+// sous-tâches rangées annulées, et une mission courte de QA produit le dossier sur le sommet accepté. Tant qu'elle ne l'a pas rendu,
+// le ticket reste en `qa` : il attend le dossier, il n'est pas « à vous ».
+
+// Le dernier verdict est un refus qui a créé des correctifs, et le ticket n'est pas encore à la revue.
+export function acceptableEarly(t: { status: string }, comments: Comment[]): boolean {
+  const last = lastVerdict(comments);
+  return last !== null && last.verdict === "ko" && last.outcome === "fixes" && (t.status === "dev" || t.status === "qa");
+}
+
+// Les correctifs arrêtés par l'acceptation : une note de l'orchestrateur, `[forge accept] stopped event <n>`, puis une ligne
+// `- <correctif> on <branche>` par correctif commencé. L'hôte a pu commiter, à l'arrêt, un commit d'attente
+// (WIP_COMMIT_MESSAGE) sur la branche de la sous-tâche corrigée : il fait partie du sommet accepté, la mission courte le nomme.
+export const WIP_COMMIT_MESSAGE = "chore: work in progress (mission stopped by forge)";
+const STOPPED_FIRST = /^\[forge accept\] stopped event ([1-9][0-9]{0,15})$/;
+export type StoppedFix = { fix: string; branch: string };
+export const stoppedNote = (event: number, fixes: StoppedFix[]): string =>
+  `[forge accept] stopped event ${event}${fixes.length === 0 ? "" : `\n\n${fixes.map((f) => `- ${f.fix} on ${f.branch}`).join("\n")}`}`;
+export function stoppedOf(comments: Comment[], event: number): StoppedFix[] {
+  const out: StoppedFix[] = [];
+  for (const c of comments) {
+    if (c.author !== VERDICT_AUTHOR || c.kind !== "note") continue;
+    const m = STOPPED_FIRST.exec(c.text.split("\n", 1)[0] ?? "");
+    if (!m || Number(m[1]) !== event) continue;
+    for (const l of c.text.split("\n").slice(2)) {
+      const f = /^- (\S+) on (\S+)$/.exec(l);
+      if (f) out.push({ fix: f[1]!, branch: f[2]! });
+    }
+  }
+  return out;
+}
+
+// Le dossier rendu : `[forge accept] dossier event <n>` puis le compte rendu de la mission courte, tel quel. Écrite avant la
+// revue ; rejouée, elle n'est pas écrite deux fois. Une mission courte ne rend aucun verdict : cette note n'en est pas un.
+const DOSSIER_FIRST = /^\[forge accept\] dossier event ([1-9][0-9]{0,15})$/;
+export const dossierDoneNote = (event: number, report: string): string => `[forge accept] dossier event ${event}\n\n${report}`;
+export const dossierDoneFor = (comments: Comment[], event: number): boolean =>
+  comments.some((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && Number(DOSSIER_FIRST.exec(c.text.split("\n", 1)[0] ?? "")?.[1]) === event);
+
+// Le ticket attend le dossier : le dernier refus est accepté plus tôt, le ticket est en `qa`, et la mission courte n'a pas rendu.
+export function awaitsDossier(t: { status: string }, comments: Comment[]): boolean {
+  const last = lastVerdict(comments);
+  return t.status === "qa" && last !== null && last.verdict === "ko" && last.outcome === "fixes"
+    && acceptancesOf(comments).some((a) => a.event === last.event) && !dossierDoneFor(comments, last.event);
+}

@@ -43,6 +43,10 @@ export type MissionSpec = {
   // à la création de la mission). L'hôte accepte alors, sur un refus, les pièces de revue d'un accord (textes de pull request, dossier),
   // sans les rendre obligatoires. Absent : un refus n'en porte aucune.
   lastTry?: true;
+  // Une QA seulement (T-155) : la mission courte d'un ticket que l'humain a accepté plus tôt (après un premier ou un second refus). Elle
+  // produit le dossier sur le sommet accepté, en lecture seule, sans rendre de verdict : l'hôte refuse alors tout verdict et tout défaut
+  // dans son rapport. Exclusive de `lastTry`. Absent : une QA ordinaire.
+  dossierOnly?: true;
   // Une consolidation seulement (T-128) : ce que l'orchestrateur a donné à l'agent (les observations en attente, les sujets
   // ouverts, retenus et écartés avec leur empreinte), que l'hôte garde pour vérifier le résultat au `done`. Absent des autres genres.
   consolidation?: ConsolidationFrame;
@@ -52,7 +56,7 @@ export type MissionSpec = {
 // `reports` (T-141, optionnel) : les comptes rendus d'avant du ticket, que l'hôte copie comme les trois autres ; absent : aucun.
 export type MissionFiles = { spec: string | null; answers: string | null; split: string | null; reports?: string | null };
 
-export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "lastTry" | "consolidation">;
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "lastTry" | "dossierOnly" | "consolidation">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
 // `error` : la session d'un agent qui tient une mission est arrêtée sur une erreur (statut `error` de hc) ;
@@ -104,6 +108,9 @@ export const OBSERVATION_FILE_MAX = 500;
 // T-147 : sur un ok, le dossier (qa-dossier.ts), quatre pièces optionnelles pour qui les lit.
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
+  // T-155 : le rapport d'une mission courte (`dossierOnly`) : l'hôte le pose, d'après la mission qu'il tient, jamais d'après le JSON de
+  // l'agent. Son `verdict` n'en est pas un (aucun défaut, rien n'est décidé) : l'orchestrateur ne le lit pas comme tel.
+  dossierOnly?: true;
   review?: QaReview; required?: QaRequired[]; attention?: string[]; observations?: QaObservation[];
   // T-156 : la visite guidée d'un ok, contrôlée et complétée par l'hôte (qa-tour.ts) ; absente d'un rapport d'avant.
   tour?: QaTour;
