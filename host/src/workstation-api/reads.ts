@@ -23,6 +23,7 @@ import { optionsList } from "../../../shared/src/ticket/approval.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
+import { dossierOf, dossierReading } from "../../../shared/src/ticket/dossier.ts";
 import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
 import { heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
@@ -372,6 +373,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // Le compte rendu de relecture de la dernière entrée en human-review, et la proposition de titre et de corps
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
     reviewReport: ((r) => (r === null ? null : { ...r, text: withCurrentFollowUp(r.text, proposal) }))(reviewOf(comments)),
+    // T-147 : le dossier de la QA, pièce après pièce dans l'ordre des lectures (notes de livraison, tests de l'humain,
+    // écart avec le cadre, résumé), avant les textes de pull request ; null pour un ticket qui n'en a pas.
+    dossier: dossierReading(dossierOf(comments)),
     prProposals: proposalsOf(comments),
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
     preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),

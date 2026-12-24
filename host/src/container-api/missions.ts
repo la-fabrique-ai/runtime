@@ -67,6 +67,7 @@ import type { ForgeConfig } from "../services/config/config.ts";
 import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { ciBusy, CI_KEY, ciResult, ciRun, ciSetting } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
+import { DOSSIER_FIELDS, parseDossier } from "./qa-dossier.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
@@ -707,7 +708,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
   // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
   if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations"]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", ...DOSSIER_FIELDS]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -749,6 +750,8 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets);
   const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
   parseStackReview(v, out, ticket, secrets);
+  // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun.
+  Object.assign(out, parseDossier(v, v.verdict, secrets));
   // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
   const found = allDefects(out).length;
   if (v.verdict === "ko" && (found === 0 || found > QA_DEFECTS_MAX)) {

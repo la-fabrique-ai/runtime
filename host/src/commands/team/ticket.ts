@@ -5,6 +5,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../../services/project/project.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
+import { dossierOf, dossierReading } from "../../../../shared/src/ticket/dossier.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
 import type { Run } from "../../../../shared/src/ticket/model.ts";
 import { lastVerdict, reviewSeen } from "../../../../shared/src/ticket/verdicts.ts";
@@ -81,6 +82,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     nothingToDo: nothingReasons(comments),
     // La proposition de titre et de corps de la PR de chaque sous-tâche ; absente d'un ticket qui n'en a pas : forge ship fait le texte mécanique.
     followUp: followUpOf(comments),
+    // T-147 : le dossier de la dernière QA qui a dit ok, avant les textes de pull request ; null d'un ticket qui n'en a pas.
+    dossier: dossierReading(dossierOf(comments)),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),
   }));
   return 0;

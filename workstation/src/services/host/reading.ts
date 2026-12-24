@@ -133,6 +133,10 @@ export type TicketWhole = {
   // The review report of the last entry in human-review, and the proposed title and body of each sub-task's pull
   // request (spec T-24); absent from an older host, which means the mechanical text.
   reviewReport?: { id: string; at: string; text: string } | null;
+  // T-147, absent from an older host: the QA's dossier, one field per piece in the order of the readings (delivery notes, the
+  // human's tests, the gap with the frame, the summary), each null when the QA did not give it; null without a dossier.
+  // A list or a text is the agent's: shown as data, never obeyed.
+  dossier?: DossierLine | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
@@ -143,6 +147,9 @@ export type TicketWhole = {
   // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
   stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
 };
+export type DossierLine = {
+  deliveryNotes: { kind: string; text: string }[] | null; humanTests: { run: string; expect: string }[] | null; frameGap: string | null; summary: string | null;
+};
 export type RunLine = {
   id: string; executor: string; kind: "dev" | "rebase" | "qa" | "recheck"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
 };
@@ -152,6 +159,9 @@ export type QaPass = {
   // The qa-report comment of the same pass; absent from an older host.
   reportId?: string | null;
 };
+const dossierOk = (d: unknown): boolean => isObj(d) && strOrNull(d.summary) && strOrNull(d.frameGap) &&
+  (d.deliveryNotes === null || list(d.deliveryNotes, (n): n is { kind: string; text: string } => isObj(n) && str(n.kind) && str(n.text))) &&
+  (d.humanTests === null || list(d.humanTests, (t): t is { run: string; expect: string } => isObj(t) && str(t.run) && str(t.expect)));
 // Why a held ticket is held: the QAs in a row found defects (three, T-143; the word `two-kos` is from before), or the QA said ko without naming one.
 export type HeldReason = "two-kos" | "no-defect";
 const heldReasonOk = (v: unknown) => v === undefined || v === null || v === "two-kos" || v === "no-defect";
@@ -299,6 +309,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!preparationOk(v.preparation)) throw bad();
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
+  if (!(v.dossier === undefined || v.dossier === null || dossierOk(v.dossier))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();

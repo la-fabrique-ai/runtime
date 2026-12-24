@@ -4,6 +4,7 @@ import type { ConsolidationResult } from "../../../../shared/src/ticket/subjects
 import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, DEFECT_REASONS, NOTEBOOK_KINDS, STOP_LOSSES, type DefectReason, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
+import { DELIVERY_KINDS, type DeliveryKind } from "../../../../shared/src/container-api/qa-dossier.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
@@ -287,7 +288,7 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap"];
 // La raison d'un défaut (T-143), optionnelle : une valeur hors de la liste fermée rend l'évènement invalide.
 function parseReason(v: unknown): { reason?: DefectReason } {
   if (v === undefined) return {};
@@ -334,6 +335,25 @@ function parseQa(v: unknown): QaReport {
     });
   }
   if (r.attention !== undefined) out.attention = parseStrings(r.attention);
+  // T-147 : les pièces du dossier d'un ok, optionnelles (un évènement d'avant n'en a pas) ; la forme seule, les bornes sont celles de l'hôte.
+  if (r.summary !== undefined) out.summary = isStr(r.summary) ? r.summary : bad();
+  if (r.frameGap !== undefined) out.frameGap = isStr(r.frameGap) ? r.frameGap : bad();
+  if (r.deliveryNotes !== undefined) {
+    if (!Array.isArray(r.deliveryNotes)) bad();
+    out.deliveryNotes = (r.deliveryNotes as unknown[]).map((x) => {
+      if (!exact(x, ["kind", "text"]) || !isStr(x.kind) || !(DELIVERY_KINDS as readonly string[]).includes(x.kind) || !isStr(x.text)) bad();
+      const o = x as Obj;
+      return { kind: o.kind as DeliveryKind, text: o.text as string };
+    });
+  }
+  if (r.humanTests !== undefined) {
+    if (!Array.isArray(r.humanTests)) bad();
+    out.humanTests = (r.humanTests as unknown[]).map((x) => {
+      if (!exact(x, ["run", "expect"]) || !isStr(x.run) || !isStr(x.expect)) bad();
+      const o = x as Obj;
+      return { run: o.run as string, expect: o.expect as string };
+    });
+  }
   // `followUp` d'un `done` journalisé avant T-113 : toléré et laissé de côté (la QA ne propose plus de suite).
   if (r.observations !== undefined) {
     if (!Array.isArray(r.observations)) bad();
