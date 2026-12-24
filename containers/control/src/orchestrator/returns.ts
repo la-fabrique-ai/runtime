@@ -1,6 +1,8 @@
 import type {
   Connector,
 } from "../tickets/connector.ts";
+import { acceptanceOfLast, acceptancesOf, acceptedReviewNote, awaitsDossier, defectsOfVerdict, dossierDoneFor, dossierDoneNote } from "../../../../shared/src/ticket/accept.ts";
+import { writeAcceptedPrTexts } from "./accept-texts.ts";
 import {
   live,
 } from "../../../../shared/src/ticket/model.ts";
@@ -74,6 +76,7 @@ import {
 import {
   decide,
   KO_LIMIT,
+  lastVerdict,
   qaPasses,
   VERDICT_AUTHOR,
   VERDICT_LINE,
@@ -430,6 +433,8 @@ export async function onQaDone(
   }
   const qa = ev.qa;
   const text = ev.report ?? `QA verdict: ${qa.verdict} (no report).`;
+  // T-155 : la mission courte d'un ticket accepté plus tôt ne rend aucun verdict : elle a son chemin, qui ne touche ni au compte ni aux verdicts.
+  if (qa.dossierOnly === true) return onDossierDone(tickets, host, ev, qa, text, report);
   // T-118 : une QA de replacement rend son verdict en première ligne, que le programme lit. « QA entière », une ligne
   // illisible ou absente, ou un verdict qui contredit le rapport : aucun verdict ne compte, la QA entière repart.
   const before = (await tickets.listComments({ ticket: ev.ticket })).comments;
@@ -554,6 +559,38 @@ export async function onQaDone(
   if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
 }
 
+// La fin de la mission courte d'un ticket accepté plus tôt (T-155) : le dossier et les textes de pull request qu'elle a produits sont
+// gardés, la phrase fixe est ajoutée par le programme aux pull requests des sous-tâches que les défauts acceptés touchent, puis le
+// ticket va à la revue de l'humain, ce que le trou nommé n'empêche jamais. Aucun verdict n'est écrit : ni un accord ni un refus, le
+// compte des refus ne bouge pas. Une mission qu'aucune acceptation n'attendait est laissée de côté (l'hôte pose la marque, mais le
+// ticket a pu changer). Dans cet ordre, chaque étape sans effet si on la rejoue : les textes, le dossier, la note de fin, la revue,
+// le statut ; l'émetteur est libéré en dernier.
+async function onDossierDone(tickets: Connector, host: HostApi, ev: DoneEvent, qa: QaReport, text: string, report: TickReport): Promise<void> {
+  const { comments } = await tickets.listComments({ ticket: ev.ticket });
+  const last = lastVerdict(comments);
+  const release = async () => {
+    await closeRuns(tickets, report, ev.ticket, { executor: ev.executor }, "done");
+    const holder = (await host.status()).find((e) => e.name === ev.executor);
+    if (holder?.mission?.kind === "qa" && holder.mission.ticket === ev.ticket) await host.release(ev.executor);
+  };
+  const acceptance = last === null ? undefined : acceptancesOf(comments).findLast((a) => a.event === last.event);
+  if (last === null || acceptance === undefined || !(awaitsDossier({ status: "qa" }, comments) || dossierDoneFor(comments, last.event))) {
+    say(report, "notice", `${ev.ticket}: event ${ev.id}: a dossier-only QA came back, but no acceptance of the last refusal waits for it: it is left aside`);
+    await release();
+    return;
+  }
+  const subs = await tickets.listSubtasks({ ticket: ev.ticket });
+  const pile = toShip(subs, mergedOf(comments));
+  await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], comments);
+  await writeAcceptedPrTexts(tickets, ev.ticket, defectsOfVerdict(comments, last.event) ?? acceptance.defects);
+  await writeDossier(tickets, ev.ticket, ev.id, qa);
+  if (!dossierDoneFor((await tickets.listComments({ ticket: ev.ticket })).comments, last.event)) {
+    await tickets.addComment({ ticket: ev.ticket, author: VERDICT_AUTHOR, kind: "note", subtask: ev.subtask, text: dossierDoneNote(last.event, text) });
+  }
+  await enterHumanReview(tickets, host, ev.ticket, { subtask: ev.subtask, text }, []);
+  await release();
+}
+
 // Une mission de développement ou de rebase démarrée après le dernier verdict de la QA.
 export function workSinceVerdict(comments: Comment[], runs: Run[]): boolean {
   const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
@@ -568,21 +605,30 @@ export function replacedSinceVerdict(comments: Comment[]): boolean {
   return comments.some((c, i) => i > verdict && (first(c).startsWith("[forge replay]") || first(c).startsWith("[forge rebase]")));
 }
 
+// T-155 : ce que l'humain a accepté du dernier refus, dit sous « Needs your attention » à l'entrée en revue (après une mission courte :
+// le geste n'a alors pas de compte rendu à compléter, il n'existe pas encore). Le geste sur un ticket déjà à la revue le complète lui-même.
+const acceptedNotes = (comments: Comment[]): string[] => {
+  const a = acceptanceOfLast(comments);
+  return a === null ? [] : [acceptedReviewNote(a)];
+};
+
 export const heldNote = (verdict: string): string => `The QA found defects ${KO_LIMIT} times in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
 
 // T-155 : un ticket « à vous » après trois refus doit porter les pièces de revue d'un accord ; ce que la QA n'a pas pu produire
 // est dit sous « Needs your attention », jamais une raison de retenir plus. Lu dans le ticket (les textes de pull request, les
 // pièces du dossier), donc le même quel que soit le chemin d'entrée en revue.
 export function missingPiecesNotes(subtasks: Subtask[], comments: Comment[]): string[] {
-  // Retenu avec des défauts nommés : trois refus (un ko sans défaut retenu n'est pas un dernier essai).
+  // Retenu avec des défauts nommés : trois refus (un ko sans défaut retenu n'est pas un dernier essai) ; ou accepté plus tôt, dont la
+  // mission courte a rendu son dossier.
   const hold = qaPasses(comments).at(-1);
-  if (hold === undefined || hold.outcome !== "held for the human" || hold.defects.length === 0) return [];
+  const early = hold !== undefined && hold.outcome === "fixes" && dossierDoneFor(comments, hold.event);
+  if (hold === undefined || (!early && (hold.outcome !== "held for the human" || hold.defects.length === 0))) return [];
   const gaps: string[] = [];
   const dossier = dossierOf(comments);
   for (const k of ["summary", "deliveryNotes", "humanTests", "frameGap"] as const) if (dossier?.[k] === undefined) gaps.push(`dossier piece ${k}`);
   const lacking = missingTexts(toShip(subtasks, mergedOf(comments)), proposalsOf(comments));
   if (lacking.length > 0) gaps.push(`the pull request text of ${lacking.join(", ")}`);
-  return gaps.length === 0 ? [] : [`The QA could not produce, at its last try: ${gaps.join("; ")}. Read its report for why: the ticket comes to you all the same.`];
+  return gaps.length === 0 ? [] : [`The QA could not produce, ${early ? "in its short mission" : "at its last try"}: ${gaps.join("; ")}. Read its report for why: the ticket comes to you all the same.`];
 }
 
 // L'entrée en `human-review`, par tous les chemins (verdict de la QA, ticket retenu avant T-115) :
@@ -597,7 +643,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...acceptedNotes(comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

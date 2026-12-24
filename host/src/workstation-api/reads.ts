@@ -27,7 +27,7 @@ import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
 import { tourOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading } from "../../../shared/src/ticket/dossier.ts";
 import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
-import { acceptanceOfLast } from "../../../shared/src/ticket/accept.ts";
+import { acceptableEarly, acceptanceOfLast, awaitsDossier } from "../../../shared/src/ticket/accept.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
@@ -348,7 +348,12 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
       ...(heldCause(tk, comments) === "three-refusals" ? ["relaunch"] : []),
       // « accepter malgré le refus » : un ticket « à vous » dont le dernier refus n'est pas encore accepté (T-155).
       ...(heldForHuman(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
+      // Accepter plus tôt (T-155) : un premier ou un second refus dont les correctifs sont en cours ou finis, pas encore accepté.
+      ...(acceptableEarly(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
     ],
+    // T-155 : le ticket attend le dossier que la mission courte de QA produit (le dernier refus est accepté plus tôt), « dossier » ; null
+    // sinon. Il n'est alors pas « à vous ». Absent d'un hôte d'avant.
+    awaiting: awaitsDossier(tk, comments) ? "dossier" : null,
     // Ce que l'humain a accepté du dernier refus (T-155) : qui, quand, les défauts ; null sinon ; absent d'un hôte d'avant.
     accepted: acceptanceOfLast(comments),
     // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.

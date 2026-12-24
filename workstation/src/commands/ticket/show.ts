@@ -70,6 +70,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   if (reply.heldCause === "three-refusals") {
     ctx.out(`held after ${KO_LIMIT} refusals of the QA in a row: ${(reply.offered ?? []).includes("relaunch") ? `forge ticket ${t.id} relaunch (your instruction on stdin) sends the remaining defects back to work with it` : "the defects stay in the ticket"}`);
   }
+  // T-155: a refusal accepted early: the ticket is not yours yet, it waits for the short QA that produces the dossier.
+  if (reply.awaiting === "dossier") ctx.out("waiting for the dossier: you accepted the QA's last refusal; a short QA (no verdict) produces the dossier, then the ticket comes to you");
   // T-155: what was accepted of the last refusal, by whom and when; or the gesture that accepts it.
   if (reply.accepted != null) {
     ctx.out(`accepted by ${p(reply.accepted.by)} at ${p(reply.accepted.at)} despite the QA's refusal (verdict ${reply.accepted.event}), ${reply.accepted.defects.length} defect${reply.accepted.defects.length === 1 ? "" : "s"}:`);

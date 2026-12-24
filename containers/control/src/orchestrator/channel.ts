@@ -51,11 +51,12 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { addFix, applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
-import { prOwner, proposalsOf, proposalText, REPORT_AUTHOR, reviewOf, toShip, withAttention } from "../../../../shared/src/ticket/review.ts";
+import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote } from "../../../../shared/src/ticket/relaunch.ts";
 import { fixesOf } from "./fix-groups.ts";
-import { acceptanceNote, acceptancesOf, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
+import { writeAcceptedPrTexts } from "./accept-texts.ts";
+import { acceptableEarly, awaitsDossier, acceptanceNote, acceptancesOf, stoppedNote, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
 import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
@@ -804,7 +805,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const runsOf = new Map<string, number>();
       const more = await Promise.all(r.tickets.map(async (t, i) => {
         const none = {
-          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, heldCause: null as ReturnType<typeof heldCause>, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
+          pendingFixes: 0, pendingWait: null as string | null, refusedFixes: 0, held: false, heldReason: null as ReturnType<typeof heldReason>, heldCause: null as ReturnType<typeof heldCause>, awaiting: null as "dossier" | null, lastQa: null as "ok" | "ko" | null, prs: [] as string[], subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 },
           stack: null as { repository: string; branch: string; base: string } | null, rebasing: false,
         };
         try {
@@ -825,7 +826,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const rebasing = subs.some((x) => x.reason === "rebase" && x.status !== "done" && x.status !== "cancelled");
           const wait = fixesWait(t.status, { rebasing, waiting: waiting[i]! });
           return {
-            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), lastQa: lastVerdict(comments)?.verdict ?? null,
+            pendingFixes: pendingFixCount(comments, wait), pendingWait: pendingReviews(comments).length > 0 ? wait : null, refusedFixes: wait === "closed" ? 0 : refusedReviews(comments).length, held: heldForHuman(t, comments), heldReason: heldReason(t, comments), heldCause: heldCause(t, comments), awaiting: awaitsDossier(t, comments) ? "dossier" as const : null, lastQa: lastVerdict(comments)?.verdict ?? null,
             prs: [...new Set(subs.map((x) => x.pr).filter((u): u is string => u !== null))],
             subtasks: { ready: count("ready"), inDev: count("in-dev"), done: count("done"), cancelled: count("cancelled") },
             stack: repo === undefined || bottom === undefined ? null : { repository: repo.name, branch: `agent/${bottom.id}`, base: repo.base },
@@ -1617,60 +1618,125 @@ async function relaunchGesture(d: ChannelDeps, id: string, req: Obj, by: string 
 
 // `accept-refusal` (T-155), le geste de l'humain seul « accepter malgré le refus de la QA ». Deux temps : sans `confirm`, une lecture
 // (l'évènement du dernier verdict et ses défauts, rien d'écrit) ; avec, et l'évènement lu, il refuse si ce n'est plus le dernier
-// verdict. Sur un oui : la trace sur le ticket (note de l'orchestrateur), les défauts au carnet (groupés par sous-tâche, identifiants
-// déterministes), le texte de la pull request de chaque sous-tâche touchée complété par le programme, la ligne du compte rendu de
-// relecture. Le ticket est déjà à la revue de l'humain, avec son dossier : le refus ne l'y a retenu qu'après avoir produit les pièces.
-// Rejoué après un arrêt au milieu, chaque étape se reprend sans rien écrire deux fois.
+// verdict. Deux états l'offrent : un ticket « à vous » après trois refus (le dossier est déjà là), et un ticket après un premier ou
+// un second refus, dont les correctifs sont en cours ou finis (accepter plus tôt, `acceptEarly`). Sur un oui : la trace sur le ticket
+// (note de l'orchestrateur), les défauts au carnet (groupés par sous-tâche, identifiants déterministes), le texte de la pull request
+// de chaque sous-tâche touchée complété par le programme, la ligne du compte rendu de relecture. Rejoué après un arrêt au milieu,
+// chaque étape se reprend sans rien écrire deux fois.
 async function acceptRefusal(d: ChannelDeps, id: string, req: Obj, by: string | null): Promise<ChannelReply> {
   const { tickets } = d;
   if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("accept-refusal: confirm is true or absent");
   const t = await tickets.getTicket({ id });
   const comments = (await tickets.listComments({ ticket: id })).comments;
   const last = lastVerdict(comments);
-  if (!heldForHuman(t, comments) || last === null) {
-    throw new ChannelError(`${id} is not held for you after a refusal of the QA: there is nothing to accept`, "phase");
+  const early = acceptableEarly(t, comments);
+  if (!early && (!heldForHuman(t, comments) || last === null)) {
+    throw new ChannelError(`${id} is not held for you after a refusal of the QA, and has no fix under way after one: there is nothing to accept`, "phase");
   }
-  const defects = defectsOfVerdict(comments, last.event) ?? [];
-  const prior = acceptancesOf(comments).findLast((a) => a.event === last.event);
+  const verdict = last!;
+  const defects = defectsOfVerdict(comments, verdict.event) ?? [];
+  const prior = acceptancesOf(comments).findLast((a) => a.event === verdict.event);
+  const subtasks = early ? await tickets.listSubtasks({ ticket: id }) : [];
+  // Les correctifs du dernier verdict que l'acceptation arrête : ceux qui ne sont pas finis.
+  const fixIds = new Set(qaPasses(comments).findLast((p) => p.event === verdict.event)?.fixes ?? []);
+  const stopping = subtasks.filter((x) => x.kind === "fix" && fixIds.has(x.id) && x.status !== "done" && x.status !== "cancelled");
+  // Un correctif déjà annulé par un essai interrompu garde peut-être son exécuteur : l'arrêt se redemande pour lui aussi.
+  const stopFor = subtasks.filter((x) => x.kind === "fix" && fixIds.has(x.id) && x.status !== "done");
   if (req.confirm !== true) {
-    return { ok: true, confirmed: false, already: prior !== undefined, event: last.event, defects: securityFirst(defects).map((x) => ({ subtask: x.subtask, reason: x.reason ?? null, security: x.security === true, text: (x.text.split("\n", 1)[0] ?? "").slice(0, 300) })), phase: null, wake: false };
+    return {
+      ok: true, confirmed: false, already: prior !== undefined, event: verdict.event,
+      defects: securityFirst(defects).map((x) => ({ subtask: x.subtask, reason: x.reason ?? null, security: x.security === true, text: (x.text.split("\n", 1)[0] ?? "").slice(0, 300) })),
+      ...(early ? { early: true, stopping: stopping.map((x) => x.id) } : {}), phase: null, wake: false,
+    };
   }
   if (typeof req.verdict !== "number" || !Number.isInteger(req.verdict)) throw new ChannelError("accept-refusal: verdict is the number of the verdict you read");
-  if (req.verdict !== last.event) {
-    throw new ChannelError(`accept-refusal: verdict ${req.verdict} is not the last verdict of ${id} (it is ${last.event}): read it again before you accept`, "stale");
+  if (req.verdict !== verdict.event) {
+    throw new ChannelError(`accept-refusal: verdict ${req.verdict} is not the last verdict of ${id} (it is ${verdict.event}): read it again before you accept`, "stale");
   }
   if (d.notebook === undefined) throw new ChannelError("accept-refusal: the notebook is not kept here, so the defects could not be kept", "refused");
+  let holders: string[] = [];
+  if (early) {
+    if (d.host === undefined || d.host === null) throw new ChannelError("the host does not answer", "refused");
+    // Tout est vérifié avant d'écrire : rien d'autre que ces correctifs ne doit rester à faire, sinon le ticket n'irait jamais en QA.
+    const left = live(subtasks).filter((x) => x.status !== "done" && !stopping.some((f) => f.id === x.id));
+    if (left.length > 0) throw new ChannelError(`${left.map((x) => x.id).join(", ")} ${left.length === 1 ? "is" : "are"} still to do and ${left.length === 1 ? "is" : "are"} not a fix of the last refusal: the ticket would not reach its QA; settle ${left.length === 1 ? "it" : "them"} first`, "refused");
+    let held: ExecutorStatus[];
+    try {
+      held = await d.host.status();
+    } catch (e) {
+      throw new ChannelError(`the host does not answer: ${e instanceof Error ? e.message : String(e)}`, "refused");
+    }
+    // Une QA qui tourne rendra son verdict : accepter celui d'avant n'aurait plus de sens.
+    if (held.some((e) => e.mission?.kind === "qa" && e.mission.ticket === id)) {
+      throw new ChannelError(`${id}'s QA is running: wait for its verdict, then accept it`, "refused");
+    }
+    holders = held.flatMap((e) => (e.mission?.ticket === id && e.mission.kind !== "consolidate" && stopFor.some((f) => f.id === e.mission!.subtask) ? [e.name] : []));
+  }
   const who = by ?? HUMAN_AUTHOR;
-  if (prior === undefined) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: acceptanceNote(last.event, who, defects) });
+  if (prior === undefined) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: acceptanceNote(verdict.event, who, defects) });
   const at = new Date().toISOString();
-  for (const e of acceptedObservations(id, last.event, who, defects)) {
-    const entry = entryFrom({ id: e.id, ticket: id, event: String(last.event), at, author: "qa" }, e.observation);
+  for (const e of acceptedObservations(id, verdict.event, who, defects)) {
+    const entry = entryFrom({ id: e.id, ticket: id, event: String(verdict.event), at, author: "qa" }, e.observation);
     if (entry !== null) d.notebook.add(entry);
   }
+  if (early) {
+    await stopFixes(d, id, verdict.event, stopping, holders, comments);
+    // Le dossier n'existe pas : la mission courte le produit ; le texte de chaque pull request sera complété à sa fin.
+    await tickets.setTicketStatus({ id, status: "qa" });
+    d.log(`accept-refusal ${id}: verdict ${verdict.event} accepted early by ${who}, ${stopping.length} fix${stopping.length === 1 ? "" : "es"} stopped, the ticket waits for the dossier`);
+    return {
+      ok: true, confirmed: true, already: prior !== undefined, early: true, event: verdict.event, by: prior?.by ?? who, at: prior?.at ?? at,
+      accepted: defects.length, stopped: stopping.map((x) => x.id), awaiting: "dossier", phase: await phaseOf(tickets, id), wake: false,
+    };
+  }
   // Le texte de la pull request de chaque sous-tâche qui porte un défaut accepté (un défaut transverse : le haut de la pile).
-  const subs = await tickets.listSubtasks({ ticket: id });
-  const pile = toShip(subs, mergedOf(comments));
-  const touched = new Set<string>();
-  for (const x of defects) {
-    const owner = x.subtask === null ? pile.at(-1) : prOwner(subs, x.subtask);
-    if (owner !== undefined && pile.includes(owner)) touched.add(owner);
-  }
-  for (const sub of touched) {
-    const stored = proposalsOf((await tickets.listComments({ ticket: id })).comments).find((p) => p.subtask === sub);
-    const next = acceptedPrText(stored === undefined ? null : { title: stored.title, body: stored.body }, subs.find((s) => s.id === sub)?.title ?? sub, defects);
-    if (stored === undefined || stored.title !== next.title || stored.body !== next.body) {
-      await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: proposalText(sub, next) });
-    }
-  }
+  await writeAcceptedPrTexts(tickets, id, defects);
   const after = (await tickets.listComments({ ticket: id })).comments;
   const stored = reviewOf(after);
-  const accepted = acceptancesOf(after).findLast((a) => a.event === last.event)!;
+  const accepted = acceptancesOf(after).findLast((a) => a.event === verdict.event)!;
   if (stored !== null) {
     const next = withAttention(stored.text, acceptedReviewNote(accepted));
     if (next !== stored.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: next });
   }
-  d.log(`accept-refusal ${id}: verdict ${last.event} accepted by ${who}, ${defects.length} defect${defects.length === 1 ? "" : "s"}`);
-  return { ok: true, confirmed: true, already: prior !== undefined, event: last.event, by: accepted.by, at: accepted.at, accepted: defects.length, phase: null, wake: false };
+  d.log(`accept-refusal ${id}: verdict ${verdict.event} accepted by ${who}, ${defects.length} defect${defects.length === 1 ? "" : "s"}`);
+  return { ok: true, confirmed: true, already: prior !== undefined, event: verdict.event, by: accepted.by, at: accepted.at, accepted: defects.length, phase: null, wake: false };
+}
+
+// Accepter plus tôt (T-155) : les correctifs du verdict accepté qui ne sont pas finis sont arrêtés (l'opération d'arrêt de T-132 :
+// 60 s pour commiter, l'hôte commite lui-même ce qui reste, `chore: work in progress`) et leurs sous-tâches rangées `cancelled`, ni
+// supprimées ni reprises ; les passages ouverts sont fermés. Les correctifs commencés sont notés (`[forge accept] stopped`) : la mission
+// courte nomme leur branche, dont le commit d'attente fait partie du sommet accepté. Chaque étape est sans effet si on la rejoue ;
+// la sous-tâche est annulée avant l'arrêt, pour que l'évènement `stopped` ne la remette pas à `ready`.
+async function stopFixes(d: ChannelDeps, id: string, event: number, stopping: Subtask[], holders: string[], comments: Comment[]): Promise<void> {
+  const { tickets } = d;
+  let asked = new Set<string>();
+  try {
+    asked = new Set((await tickets.listRuns({ ticket: id })).filter((r) => r.outcome === "asked" || r.outcome === "released").map((r) => r.subtask).filter((x): x is string => x !== null));
+  } catch (e) {
+    if (!(e instanceof ConnectorError)) throw e;
+  }
+  const started = stopping.filter((x) => x.status === "in-dev" || (x.status === "ready" && asked.has(x.id)));
+  if (started.length > 0 && !comments.some((c) => c.author === VERDICT_AUTHOR && c.text.startsWith(`[forge accept] stopped event ${event}`))) {
+    await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: stoppedNote(event, started.map((x) => ({ fix: x.id, branch: `agent/${x.fixes ?? x.id}` }))) });
+  }
+  for (const s of stopping) {
+    if (cancelledReasonOf(comments, s.id) === null) {
+      await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: s.id, text: cancelledText(s.id, `The human accepted the QA's refusal (verdict ${event}) before the third one: this fix is not made. Its commits stay on the branch it fixes.`) });
+    }
+    try {
+      for (const r of await tickets.listRuns({ ticket: id })) if (r.endedAt === null && r.subtask === s.id) await tickets.closeRun({ ticket: id, id: r.id, outcome: "released" });
+    } catch (e) {
+      if (!(e instanceof ConnectorError)) throw e;
+    }
+    await tickets.setSubtaskStatus({ id: s.id, status: "cancelled" });
+  }
+  for (const name of holders) {
+    try {
+      await d.host!.stop(name, "cancelled");
+    } catch (e) {
+      throw new ChannelError(`${id}: its fixes are cancelled, but ${name} was not stopped: ${e instanceof Error ? e.message : String(e)}; send the gesture again`, "refused");
+    }
+  }
 }
 
 // Les missions que le ticket tient, arrêtées (raison `paused`) : `{executor, subtask, mission}` de chacune. L'hôte laisse 60 s
