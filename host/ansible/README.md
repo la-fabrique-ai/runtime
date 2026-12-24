@@ -417,7 +417,7 @@ reload, which resets any counter, named or not.
 Replies (`established,related`) and the loopback pass first, so SSH from your
 machine is unaffected when conntrack tracks the session. A session from a
 private address that was opened before the table's first load, and whose
-source port is not the one the exception below names, is not (see "Observed"
+source port is neither 22 nor the SSH port, is not (see "Observed"
 at the end of this section). The rules apply to every
 account of the host. They do not stop the forge user, who is root-equivalent
 through Incus and can remove the rule; they stop what runs under an account
@@ -432,12 +432,13 @@ Exceptions in the template, each with its reason as a comment:
   without a lease, which SSH cannot repair. It relies on those source ports
   being privileged: a lowered `net.ipv4.ip_unprivileged_port_start`, or an
   account able to bind 68 or 546, could use them to reach a private address.
-- **The SSH server's own packets** (source port `forge_ssh_port`, new
-  connections, from a socket of root). Without it the first load of the table
+- **The SSH server's own packets** (source port `forge_ssh_port`, and 22 too
+  when sshd is moved off it, new connections, from a socket of root). Without it the first load of the table
   cut the SSH session that installs it (the first packet conntrack sees of a
-  session it never saw begin is the host's own answer, counted as new). The
-  mechanism is the best explanation of what was observed on a Lima VM, not
-  proven.
+  session it never saw begin is the host's own answer, counted as new). Port
+  22 is accepted as well because a session opened before the install moved
+  sshd keeps it as source port; the Incus VM of `vm-test.sh` stalled without
+  it and passed with it (see "Observed").
 - **The forge bridge** (`forgebr0`, by name): the host talks to all its
   instances. What stops an account of the host from abusing it is the
   instances' own ingress rules.
