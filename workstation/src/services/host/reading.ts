@@ -85,7 +85,7 @@ export type PreparationLine = {
   phase: string; since: string; openedBy: string | null; interviewEnded: boolean; pilot: PilotLine;
   questions: { id: string; text: string; context: string | null; type?: QuestionType | null; recommended: string | null; answer: string | null; revision: number;
     at: string; answeredAt: string | null; answeredBy: string | null }[];
-  spec: { revisions: VersionLine[]; text: string | null };
+  spec: { revisions: VersionLine[]; text: string | null; withoutQuestion?: true; notice?: string };
   split: { revisions: VersionLine[]; items: SplitItemLine[] | null };
 };
 export type RevisionReply = {

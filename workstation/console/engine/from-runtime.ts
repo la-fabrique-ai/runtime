@@ -342,7 +342,9 @@ export function missionOf(whole: TicketWhole, stage: Stage, seen: Seen, team: Me
   if (preparing !== null) {
     const spec = versionOf(preparing, "spec", whole.comments);
     if (spec !== undefined && preparing.spec.text !== null) {
-      detail.spec = { version: spec.version, note: spec.note, sections: sections(preparing.spec.text, "Pilot"), requests: [],
+      // T-152 : la ligne de forge (jamais celle du Pilote) dit que la spec est venue sans question ni demande.
+      const withoutQuestion = preparing.spec.withoutQuestion === true ? "Écrite sans aucune question et sans votre demande (note de forge). " : "";
+      detail.spec = { version: spec.version, note: `${withoutQuestion}${spec.note}`, sections: sections(preparing.spec.text, "Pilot"), requests: [],
         ...(spec.validated ? { validated: true } : {}), ...(spec.changeAsked !== undefined ? { changeAsked: spec.changeAsked } : {}) };
     }
     const split = versionOf(preparing, "split", whole.comments);

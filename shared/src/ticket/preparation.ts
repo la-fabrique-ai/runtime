@@ -11,6 +11,17 @@ export const HUMAN_KINDS = ["detail", "message", "change-request"] as const;
 export const isHumanText = (c: Comment): boolean =>
   c.author === HUMAN_AUTHOR && (HUMAN_KINDS as readonly string[]).includes(c.kind);
 
+// Deux traces que l'orchestrateur écrit lui-même, en notes sous son nom (jamais celui du Pilote, dont la note est « pilot ») :
+// `ask` en laisse une dès qu'il publie une question (une question ne s'efface pas de l'histoire du ticket, même retirée de la
+// liste) ; `propose-spec` en laisse une quand il reçoit une spec sans demande (T-152). Le Pilote n'a aucun verbe qui les
+// écrive sous ce nom, ni qui les retire.
+export const FORGE_NOTE_AUTHOR = "orchestrator";
+export const QUESTION_ASKED_MARK = "[forge asked]";
+export const SPEC_WITHOUT_QUESTION_MARK = "[forge spec-without-question]";
+export const SPEC_WITHOUT_QUESTION_NOTICE = "spec written without any question and without the human asking for it";
+export const hasForgeNote = (comments: Comment[], mark: string): boolean =>
+  comments.some((c) => c.author === FORGE_NOTE_AUTHOR && c.kind === "note" && c.subtask == null && c.text.split("\n", 1)[0] === mark);
+
 // La première ligne d'une demande de changement, que forge écrit.
 export const changeLine = (file: RevisionFile, revision: number): string => `[forge change] ${file} ${revision}`;
 
@@ -135,7 +146,11 @@ export function preparationReading(prep: Preparation, questions: Request[], revi
       id: q.id, text: q.text, context: q.context, type: q.type ?? null, recommended: q.recommended, answer: q.answer, revision: q.revision,
       at: q.at, answeredAt: q.answeredAt, answeredBy: q.answeredBy,
     })),
-    spec: { revisions: versions("spec"), text: lastRevision(revisions, "spec")?.text ?? null },
+    spec: {
+      revisions: versions("spec"), text: lastRevision(revisions, "spec")?.text ?? null,
+      // T-152 : la spec est venue sans question et sans demande de l'humain ; forge l'a noté, le Pilote ne le dit pas.
+      ...(hasForgeNote(comments, SPEC_WITHOUT_QUESTION_MARK) ? { withoutQuestion: true as const, notice: SPEC_WITHOUT_QUESTION_NOTICE } : {}),
+    },
     split: { revisions: versions("split"), items: lastRevision(revisions, "split")?.items ?? null },
   };
 }

@@ -411,7 +411,12 @@ loop of `forge`, or a button of a screen (each a verb of the protocol):
    at once, until the last, and each can be skipped (it stays open). An
    answer can be changed until you ask for the spec. Once the Pilot says it has no more questions, you ask
    for the spec (**Ask for the spec**). Your answers go into the ticket's
-   `answers.md`.
+   `answers.md`. When the Pilot asked **no question at all**, there is nothing
+   to fix: it ends the interview and deposits the spec in the same turn, and
+   the ticket goes straight to the spec review (a line of forge's, in the
+   ticket and the console, says the spec came without a question and without
+   your request; it stays yours to approve). Once a question has been asked,
+   answered or not, the spec is always asked for.
 2. **spec-writing**, then **spec-review**: the Pilot proposes a version of
    the spec, with a note on what it is written from. **Review the spec,
    version 1** shows it whole, then offers to approve it (it becomes

@@ -33,7 +33,21 @@ import type {
   Comment, OptionName, Preparation, PreparationPhase, Request, Revision, RevisionFile, SplitItem, Ticket, TicketOptions, TicketStatus,
 } from "../../../../shared/src/ticket/model.ts";
 import {
-  answersText, changeLine, HUMAN_AUTHOR, humanWrites, isHumanText, isReady, lastRevision, pilotState, questionsOf, splitText,
+  answersText,
+  changeLine,
+  FORGE_NOTE_AUTHOR,
+  hasForgeNote,
+  HUMAN_AUTHOR,
+  humanWrites,
+  isHumanText,
+  isReady,
+  lastRevision,
+  pilotState,
+  QUESTION_ASKED_MARK,
+  questionsOf,
+  SPEC_WITHOUT_QUESTION_MARK,
+  SPEC_WITHOUT_QUESTION_NOTICE,
+  splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
@@ -1119,12 +1133,19 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const id = ticketId(req.id);
       const body = text(req.text, "propose-spec: text", CHANNEL_FILE_MAX);
       const note = line(req.note, "propose-spec: note");
-      const { changing } = await preparedToDeposit(tickets, id, "propose-spec", ["spec-writing"], ["spec"]);
+      const { prep, changing } = await preparedToDeposit(tickets, id, "propose-spec", ["spec-writing", "interview"], ["spec"]);
+      // T-152 : en entretien, seulement clos, et si le ticket n'a jamais porté de question. L'orchestrateur le lit lui-même :
+      // aucune demande sans sous-tâche (répondue ou non), et aucune trace que `ask` a publié une question.
+      const withoutQuestion = !changing && prep.phase === "interview";
+      if (withoutQuestion) await mayDepositWithoutQuestion(tickets, id, prep);
       const v = await tickets.addRevision({ ticket: id, file: "spec", text: body, note });
       // Un changement ouvert (T-146) : la version est déposée, la préparation ne bouge pas et rien ne s'approuve seul.
       if (changing) {
         d.log(`propose-spec ${id}: revision ${v.revision} for the open change, ${Buffer.byteLength(body, "utf8")} bytes`);
         return { ok: true, revision: v.revision };
+      }
+      if (withoutQuestion) {
+        await tickets.addComment({ ticket: id, author: FORGE_NOTE_AUTHOR, kind: "note", text: `${SPEC_WITHOUT_QUESTION_MARK}\nThe ${SPEC_WITHOUT_QUESTION_NOTICE} (spec ${v.revision}).` });
       }
       await tickets.setPreparation({ ticket: id, phase: "spec-review", pilotWrote: true });
       d.log(`propose-spec ${id}: revision ${v.revision}, ${Buffer.byteLength(body, "utf8")} bytes`);
@@ -2277,6 +2298,18 @@ async function answerQuestion(d: ChannelDeps, id: string, q: Request, req: Obj, 
   return gestureReply(tickets, id, { already: false, request: { id: a.id, revision: a.revision } });
 }
 
+// T-152 : le dépôt de la spec en entretien clos. Refusé dès qu'une question a existé : une demande du ticket sans sous-tâche,
+// répondue ou non, ou la trace que `ask` laisse en publiant (la demande a pu disparaître de la liste).
+async function mayDepositWithoutQuestion(tickets: Connector, id: string, prep: Preparation): Promise<void> {
+  if (prep.interviewEndedAt === null) {
+    throw new ChannelError(`${id}: the interview is not ended: end it (end-interview) before the spec is proposed without a question`, "phase");
+  }
+  const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
+  if (questionsOf(requests).length > 0 || hasForgeNote(comments, QUESTION_ASKED_MARK)) {
+    throw new ChannelError(`${id} has had a question: the human asks for the spec once every question is answered, and the Pilot proposes it after (propose-spec goes only in spec-writing)`, "phase");
+  }
+}
+
 // `spec-request` : l'entretien fini et chaque question répondue, les réponses
 // vont dans le fichier `answers` ; la phase passe `spec-writing`. Plus tard : rejoué.
 async function specRequest(d: ChannelDeps, id: string, _by: string | null): Promise<ChannelReply> {
@@ -2781,6 +2814,10 @@ async function askQuestions(d: ChannelDeps, id: string, raw: unknown): Promise<C
   await prepared(tickets, id, "ask", ["interview"]);
   const open = questionsOf(await tickets.listRequests({ ticket: id, open: true }));
   const opened: string[] = [];
+  // T-152 : la trace d'une question, écrite par l'orchestrateur avant la première, une fois.
+  if (items.some((q) => !open.some((o) => o.text === q.text)) && !hasForgeNote((await tickets.listComments({ ticket: id })).comments, QUESTION_ASKED_MARK)) {
+    await tickets.addComment({ ticket: id, author: FORGE_NOTE_AUTHOR, kind: "note", text: `${QUESTION_ASKED_MARK}\nThe Pilot published a question on this ticket.` });
+  }
   for (const q of items) {
     if (open.some((o) => o.text === q.text)) continue;
     const r = await tickets.openRequest({ ticket: id, text: q.text, recommended: q.recommended, context: q.context, ...(q.type !== undefined ? { type: q.type } : {}) });

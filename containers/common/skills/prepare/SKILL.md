@@ -29,7 +29,10 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
    - `type` (optional): `functional` (what the product does for a user), `technical` (how it is built) or `security` (what a hostile actor gains or a secret exposes); nothing else is taken, and without it the question has no type. Leave it out rather than guess.
 3. Send first the questions nothing depends on; once answered, those the answers open. A list may be empty (`[]`): it says the news change nothing.
 4. A written answer is the answer. If it is unclear, ask a new question; never read it your way.
-5. When no question is left to ask, `forge-team end-interview <id>` (refused while one of yours has no answer). The human then asks for the spec on the screen.
+5. When no question is left to ask, `forge-team end-interview <id>` (refused while one of yours has no answer).
+   - **If you asked no question on this ticket, ever**, deposit the spec in the same turn: `end-interview`, then `propose-spec` (below). Forge reads the ticket itself and accepts the spec without the human's request only when no question was ever published, answered or not; the human then only approves it.
+   - **If you asked a question**, the human asks for the spec on the screen, and `propose-spec` is refused until then.
+   - Never end an interview to avoid a question you need. A question whose answer would change the spec is published with `ask`: what is said in the terminal is not recorded and is not a question of the ticket.
 
 ## Spec (phase `spec-writing`, then `spec-review`)
 
