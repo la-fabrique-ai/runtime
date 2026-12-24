@@ -31,6 +31,7 @@ import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/
 import { AGENT_PROFILE_KEY, clearMessages, hcArgv, interruptSession, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
 import { hostHasCredential, requireAgentCredential, requireCodexAuth, requireOpencodeAuth } from "../services/project/provision-parts.ts";
+import { closedListFor } from "../services/egress/effective-list.ts";
 import { allowlistReaches, codexHosts, DEFAULT_ALLOWLIST, opencodeHosts, parseAllowlist, readAllowlist } from "../services/egress/allowlist.ts";
 import { configRead, configSet, configUnset, execAsAgentArgv, INSTANCE_OUTPUT_MAX, instanceCall, listInstancesOrFail, writeForgeFile, waitAgent } from "../services/incus/incus.ts";
 import { RESTART_KEY } from "../services/incus/containers.ts";
@@ -1555,8 +1556,8 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
   const briefs = missionBriefs(p, m);
   const profile = resolveProfile(readAgentSettings(), roleOfMission(m.kind), m.ticket === "" ? null : m.ticket);
   requireAgentCredential(profile.agent);
-  if (profile.agent === "codex" && p.executors.strict) requireCodexEgress();
-  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model);
+  if (profile.agent === "codex" && p.executors.strict) requireCodexEgress(p);
+  if (profile.agent === "opencode" && p.executors.strict) requireOpencodeEgress(profile.model, p);
   // Une VM arrêtée ne démarre pas si la place manque (T-18) : seule la mémoire en place compte.
   if (target.type === "virtual-machine" && target.status === "Stopped") {
     const fit = await vmFit(ctx, cfg, instances, to, (e) => e.inPlace, hostMemory);
@@ -3206,28 +3207,31 @@ export async function copyToTeamMirror(ctx: Context, container: string, reposito
 // Un exécuteur strict ne sort que par la liste blanche : sans les hôtes de
 // Codex, sa session démarrerait sans pouvoir rien faire, l'exécuteur occupé.
 // La liste lue est celle du fichier ; forge setup l'applique au proxy.
-function requireCodexEgress(): void {
-  requireEgress("Codex", codexHosts(readLogin(requireCodexAuth())));
+function requireCodexEgress(p: ProjectConfig): void {
+  requireEgress("Codex", codexHosts(readLogin(requireCodexAuth())), p);
 }
 
 // De même pour OpenCode : les hôtes des fournisseurs de sa connexion que forge
 // connaît (allowlist.ts) ; un autre fournisseur n'est pas vérifié. Sans
 // connexion, ou avec un modèle opencode/… (les gratuits), opencode.ai.
-function requireOpencodeEgress(model: string | null): void {
+function requireOpencodeEgress(model: string | null, p: ProjectConfig): void {
   const hosts = hostHasCredential("opencode") ? opencodeHosts(readLogin(requireOpencodeAuth())) : [];
   if (!hostHasCredential("opencode") || model?.startsWith("opencode/")) hosts.push("opencode.ai");
-  requireEgress("OpenCode", [...new Set(hosts)]);
+  requireEgress("OpenCode", [...new Set(hosts)], p);
 }
 
 function readLogin(path: string): unknown {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-function requireEgress(tool: string, hosts: string[]): void {
-  const entries = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
+function requireEgress(tool: string, hosts: string[], project: ProjectConfig): void {
+  // What the proxy serves: the host's file, what forge adds for the tools (this tool included) and the project's list.
+  // A host the tool needs is therefore never refused here for being absent from the host's file.
+  const base = readAllowlist(allowlistPath()) ?? parseAllowlist("default allowlist", DEFAULT_ALLOWLIST);
+  const entries = closedListFor(base, project).entries;
   const missing = hosts.filter((h) => !allowlistReaches(entries, h));
   if (missing.length > 0) {
     throw new ForgeError(`the executors are strict and their allowlist does not reach ${tool} (${missing.join(", ")}): ` +
-      `add ${missing.length > 1 ? "them" : "it"} to ${allowlistPath()}, then run forge setup on the host, or set this role to claude (forge agents)`);
+      `add ${missing.length > 1 ? "them" : "it"} to the project's egress.allowlist in the host's config, then run forge setup on the host, or set this role to claude (forge agents)`);
   }
 }

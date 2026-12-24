@@ -110,7 +110,7 @@ without any key or key path (see [Reading the tickets from your machine](reading
 The guide writes the host's `~/.config/agent-forge/config.json`, next to the
 settings of [Configuration](#configuration), which stays the reference: the
 keys it does not ask about (an adapter, `specDir`, `plugins`, `env`, `lfs`,
-`strict`, `tickets`, `gitIdentity`) are yours to set there, and it keeps them.
+`strict`, `egress`, `tickets`, `gitIdentity`) are yours to set there, and it keeps them.
 A project written by hand looks like this:
 
 ```json
@@ -214,8 +214,11 @@ agent), and the **agents' mirror**, which holds the branches the executors
 hand back. Inside an executor, `origin` is the first and `team` the second,
 both read-only.
 
-Executor settings: `count` (1 to 16), `memory`, `cpu`, `strict` (their egress
-is [strict](executors.md#strict-egress-mode)), `plugins` (Claude Code plugins,
+Executor settings: `count` (1 to 16), `memory`, `cpu`, `strict` (which list the project's proxy serves: `true` the closed
+list, `false`, the default, every public name on ports 80 and 443; see
+[strict](executors.md#strict-egress-mode)), `egress.allowlist` (domains the
+project adds to the closed list, written by you in the host's config; see
+[the closed list](executors.md#strict-egress-mode)), `plugins` (Claude Code plugins,
 `<name>@claude-plugins-official`) and `env` (a [`.env`](#executors-have-a-env)
 file). A repository takes `lfs` (see [Large files](tickets.md#rules-for-getting-work-back))
 and `specDir` (see [The spec in the repository](tickets.md#the-spec-in-the-repository)).

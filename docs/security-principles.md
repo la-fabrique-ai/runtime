@@ -112,7 +112,13 @@ one of those places, it is said in the report and a human reviews it.
    new connection to the private ranges, the metadata service or (in local
    mode) its gateway, except named exceptions. Strict mode closes the
    internet too, except an allowlist. Every new rule carries its reason
-   in a comment, and nothing ever flushes the host's rule set.
+   in a comment, and nothing ever flushes the host's rule set. The list
+   served by a project's proxy is written by the human only (the host's
+   file, the project's `egress.allowlist` in the host's config) and by forge
+   for its own tools; nothing a container sends changes it. With the default
+   list (every public name on ports 80 and 443) the proxy still refuses an
+   address in digits, a private destination (a public name that resolves to
+   one included) and any other port.
    *Held by:* `host/src/services/incus/objects.ts`, `host/src/services/egress/`,
    `host/ansible/roles/firewall/`.
 
@@ -276,7 +282,16 @@ is said in the report.
   network is open. Forge adds no filter and no refusal: the only protection is
   the *test values only* warning where the values are typed
   ([preview](preview.md)).
-- DNS can carry data out, in both modes.
+- DNS can carry data out, in both modes. The proxy resolves the names it is
+  asked: with the closed list only a listed name, with the default list
+  every public name, so a name chosen by an agent reaches the resolver
+  through the proxy. Whether the proxy's destination check refuses a name
+  whose answers mix a public and a private address is not verified against
+  a real squid.
+- The proxy's journal (`forge-host egress log`) records, per connection, the
+  container's address, the name, the port, the decision and the size; never a
+  path, a parameter or a header. It is the proxy's own file: a container does
+  not read it.
 - Strict mode does not look inside TLS.
 - The Pilot's role memory crosses a restart. A session writes it
   (preferences of the human, a decision that holds beyond one ticket) and the

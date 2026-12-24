@@ -33,6 +33,9 @@ function writeConfig(config: unknown) {
   writeFileSync(join(xdg, "agent-forge", "config.json"), JSON.stringify(config));
 }
 
+// A project with the closed list (executors.strict true): the proxy then serves the allowlist's three layers.
+const strictProject = () => writeConfig({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1, strict: true } } });
+
 const opts = (over: Partial<SetupOptions> = {}): SetupOptions =>
   ({ proc: fakeProc(), ids: { uid: 501, gid: 20 }, interfaces: () => ({}), virt: () => "kvm", aptDelayMs: 0, waitDelayMs: 0, ...over });
 // Every mutating call: object create/edit, instance lifecycle, file push, config changes, and every exec
@@ -61,7 +64,7 @@ test("an empty Incus gives every creation, in order", async () => {
     "network acl forge-proxy: created",
     "network acl forge-egress-strict: created",
     "profile forge-proxy: created",
-    "allowlist: created (default list, 3 entries)",
+    "allowlist: every public name on ports 80 and 443 (executors.strict is false)",
     "instance forge-proxy: created",
     "network acl forge-relay: created",
     "profile forge-relay: created",
@@ -94,13 +97,14 @@ test("the relay container is made only on a host with a repository in contributo
 });
 
 test("a second run reports only unchanged and makes no mutating call", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   const before = writes(fake).length;
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
   assert.equal(writes(fake).length, before, writes(fake).slice(before).map((w) => w.argv.join(" ")).join("\n"));
-  assert.ok(c.out_lines.every((l) => l.endsWith(": unchanged") || l === "allowlist: 3 entries"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.every((l) => l.endsWith(": unchanged") || l === "allowlist: 3 entries (3 from the host's file)"), c.out_lines.join("\n"));
 });
 
 test("every object goes to Incus as JSON on stdin", async () => {
@@ -228,6 +232,7 @@ test("a container holding the proxy address stops setup before the proxy, naming
 });
 
 test("an edited allowlist gives one push and one reconfigure", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   writeFileSync(allowlistFile(), "api.anthropic.com\n.github.com\n");
@@ -235,19 +240,20 @@ test("an edited allowlist gives one push and one reconfigure", async () => {
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
   const calls = fake.calls.slice(n).map((x) => x.argv.join(" "));
-  assert.ok(c.out_lines.includes("allowlist: 2 entries"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: 4 entries (2 from the host's file)")), c.out_lines.join("\n"));
   assert.ok(c.out_lines.includes("instance forge-proxy: updated"));
   assert.equal(calls.filter((x) => x.includes("/etc/squid/allowlist") && x.includes(" push ")).length, 1);
   assert.equal(calls.filter((x) => x.includes("squid -k reconfigure")).length, 1);
 });
 
 test("an empty allowlist is applied and said", async () => {
+  strictProject();
   const fake = new FakeIncus();
   await cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts());
   writeFileSync(allowlistFile(), "");
   const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
   await cmdSetup(c, opts());
-  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: empty")), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.some((l) => l.startsWith("allowlist: 3 entries (0 from the host's file)")), c.out_lines.join("\n"));
   assert.ok(c.out_lines.includes("instance forge-proxy: updated"));
 });
 

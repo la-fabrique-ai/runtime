@@ -56,17 +56,50 @@ on your allowlist, through a filtering proxy (`forge-proxy`) that
 `forge-host setup` manages, and it fails closed: a program that ignores the proxy
 reaches nothing.
 
-- **The allowlist** is `~/.config/agent-forge/egress-allowlist` on the host,
-  one domain per line (`example.com`, or `.example.com` for its subdomains
+- **The list the proxy serves** is chosen by `project.executors.strict`; the
+  project has one proxy and one list. `true`: the closed list, below. `false`
+  (the default): every public name on ports 80 and 443, through the proxy,
+  never an address in digits, never a private destination (a public name
+  that resolves to a private address, 127/8 and 0/8 included, is refused). In
+  both cases squid resolves the names it is asked. The control and the
+  orchestrator follow the same setting as the executors; a project with VM
+  executors (strict is refused there) therefore has the "every public name"
+  list for its control and its orchestrator. Changing the setting changes the
+  proxy's configuration at the next `forge-host setup`: squid reloads it (a
+  few seconds without new connections), the proxy is not recreated.
+- **The closed list** has three layers, all added together: the host's file
+  `~/.config/agent-forge/egress-allowlist` (the base shared by every
+  project, one domain per line) (`example.com`, or `.example.com` for its subdomains
   too). `forge-host setup` creates it with Claude Code's own domains active and
   common ones (GitHub, npm, PyPI, Docker Hub) commented out, each with what
   it lets a hijacked agent do. Edit it, then run `forge-host setup` to apply it.
+  Second, the domains forge adds itself, each commented in the proxy's file: the
+  provider of every tool whose login the host holds (Claude Code always;
+  Codex and OpenCode with theirs) and the Studio the project is connected to.
+  A mission is not refused for a list that lacks them. Third, the project's
+  own domains, in the host's config, written by you only
+  (`~/.config/agent-forge/config.json`, `forge project` keeps the key):
+
+  ```json
+  "project": { "egress": { "allowlist": ["registry.npmjs.org", ".corp.example"] } }
+  ```
+
+  The entries follow the file's rules. No agent, no Pilot gesture and nothing a
+  container sends changes any of the three. The orchestrator's external
+  connector is a third-party executable whose domains forge does not know:
+  with the closed list, add them to the project's list.
 - `"strict": true` on `project.executors` makes the executors strict from
   their first boot.
 - `forge-host egress <owner/repo> strict` or `open` switches a stopped container
   (`forge-host stop` first); `forge-host egress` alone shows it.
-- `forge-host egress log` shows what was allowed and refused: use it to find the
-  domain to add.
+- `forge-host egress log [<owner/repo>]` shows what was allowed and refused: use it to find the
+  domain to add. The proxy's journal has one line per connection: the
+  container's address (named by the host when it reads), the name asked, the
+  port, the decision and the size, never a path, a parameter or a header. The
+  file is rotated at 10 MB (two old files kept, checked every hour), so its
+  size is bounded to that plus an hour's writing. The host reads it on
+  request (the filter by container runs before the last 200 lines are kept);
+  a container does not read it, and no screen shows it.
 - Docker in a strict container pulls through the proxy; builds and containers
   get no proxy unless you pass `HTTPS_PROXY` to them.
 - forge-proxy is created in every project, so every project needs Incus 7.0.2
