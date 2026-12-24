@@ -4,9 +4,8 @@ Ticket T-157, brief `reseau-constat-passerelle-dns-vm.md` (brief 1 of the design
 `reseau-et-proxy-design.md`, section 7). A findings document, no product code:
 nothing in the product changes here (not the proxy, not the access rules, not
 what is copied into an instance). The next network briefs are written on these
-answers. The document is written in three steps (three sub-tasks of the
-ticket); this version holds the questions 1 to 5 and 7. Questions 6 and 8 are marked
-**to come**.
+answers. The document was written in three steps (three sub-tasks of the
+ticket); this version holds the eight questions.
 
 No credential is written anywhere in this document: a header is quoted by its
 name, never by its value; every credential used or seen in a test was either a
@@ -21,9 +20,9 @@ Quick reading:
 | 3. The shortest request, outside the tool | Not tried, with a key (the executor has none) and with the subscription (the provider's documentation does not allow a program other than its own tool to carry it) | Not tried, reasons in section 3 |
 | 4. A long answer through a relay | A relay between Claude Code and the provider, on a real session of at least one hour, passed every answer as it came, without a cut. Only Claude Code could be tried with a real credential | Answered for Claude Code (section 4) |
 | 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` did not stop the bridge from answering (lines 1 and 2 of the table: a query for `example.com` and for the name of another instance both got an answer). One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
-| 6. A VM through the proxy | to come | — |
+| 6. A VM through the proxy | A VM with only "the proxy, the DHCP, the host API port" ran a current project: `apt`, `git clone`, `npm install` and the 1 285 tests of Express, a Docker pull, a Docker build, a container that reaches out, Maven, Gradle and Chrome. Each needed a setting that points it at the proxy; without it the command failed at once (no name service, no other way out). The Docker build and the containers need `proxies` in `~/.docker/config.json`, on top of the daemon's setting. Through the proxy a download ran at 36 to 58 MB/s in six of seven runs (one run: 0.68 MB/s, cause not found), against 52 to 251 MB/s direct from a container of the same bridge. Root in the VM tried other ports and hosts, UDP, ICMP, a second address, another MAC, the proxy as a gateway and Docker's host network: nothing got around the rule | Answered (section 6) |
 | 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: result: see the report | Answered for IPv4 (section 7) |
-| 8. What still ignores the proxy | to come | — |
+| 8. What still ignores the proxy | With the proxy variables only, `git`, `curl`, `apt` and `npm` go out; Node's own `fetch` needs `NODE_USE_ENV_PROXY=1` **and** a Node that reads it (not Ubuntu's Node 18; Node 24.24.0 does); Java, Maven and Gradle read none of the variables and need JVM properties (`JAVA_TOOL_OPTIONS`, or a file per tool); Docker needs its daemon setting and `~/.docker/config.json`; Chrome works with the lowercase variables or `--proxy-server`. Everything else stays closed: other ports, UDP, ICMP, ssh. Each failure is immediate | Answered (section 8) |
 
 ## What the executor had
 
@@ -295,7 +294,196 @@ afterwards). A newer Incus may have a typed key; not checked.
 
 ## 6. A VM through the proxy
 
-To come (sub-task 3 of the ticket).
+**Short answer.** A VM whose only way out is "the proxy, the DHCP, the host's
+API port" works for a current project: `apt`, `git clone`, `npm install` and
+its 1 285 tests, Docker pulls, a Docker build and a container that reaches
+out, Maven, Gradle and Chrome all ran, **each one after a setting that tells
+it where the proxy is** (section 8 lists the setting per tool). Without the
+setting the same command fails closed: the VM has no name service and no
+other way out. Root in the VM did not get around the rule (6.4). The proxy
+path carried 36 to 58 MB/s in six of seven timed downloads, against 100 to
+250 MB/s direct from a container of the same bridge (6.5).
+
+### 6.1 Setup
+
+Everything on a throwaway bridge `fbq6` (own subnet `10.99.77.0/24`, NAT on,
+no IPv6, `raw.dnsmasq=port=0` set after the creation, which is the section 5
+setting; creating the bridge with the line in the same command hung and the
+command had to be killed, so it is set afterwards). The project's networks,
+rules and instances were not touched. One proxy stand-in and one VM, removed
+at the end.
+
+- **The proxy stand-in** is a container `fbq6-proxy` (Ubuntu 24.04, squid
+  6.14 from the Ubuntu package) at `10.99.77.2:3128`, with open egress. Its
+  squid configuration is the lines of `squidConfig()` in
+  `host/src/services/egress/proxy.ts` (the ports `Safe_ports` 80 and 443,
+  `SSL_ports` 443, the refusals of `ftp`, of IP literals and of private
+  destinations) and, instead of the allowlist, the line the design's "any
+  public domain" choice gives: `http_access allow agents !privdst`. It is not
+  `forge-proxy`; no relay port, no log file of forge. The bridge has no DNS
+  (section 5), so the proxy got its resolver by hand: `resolvectl dns eth0
+  1.1.1.1`.
+- **The VM** `fbq6-vm` (Ubuntu 24.04 cloud image, 4 cpu, 4 GiB, 25 GiB disk,
+  secure boot off), with on its NIC
+  `security.acls=fbq6-vm`, `security.acls.default.egress.action=reject`,
+  `security.acls.default.ingress.action=reject`, `security.mac_filtering=true`,
+  `security.ipv4_filtering=true`, `ipv4.address=10.99.77.50`. The rule
+  `fbq6-vm` has three `allow` entries and nothing else (`incus network acl
+  show fbq6-vm`): `tcp` to `10.99.77.2/32` port 3128, `udp` to `10.99.77.1/32`
+  port 67, `tcp` to `10.99.77.1/32` port 7070 (the host API port; nothing
+  listens there in this test, so a connection is *refused*, not timed out).
+- `security.ipv6_filtering=true`, which the product puts on a VM
+  (`desiredVmProfile`, `host/src/services/incus/objects.ts`), made `incus
+  start` fail here: `security.ipv6_filtering requires bridge netfilter:
+  br_netfilter kernel module not loaded`. It was unset for the test (the
+  bridge has no IPv6 anyway). Whether the module is loaded on a forge host
+  was not looked at; see "What could not be verified".
+- The VM got its agent after about 4 minutes (`incus exec` answered at
+  01:56, start at 01:52). The VM was reached only through `incus exec`.
+- Settings put in the VM (what the design's 6.2 would push, written by hand
+  here): `/etc/apt/apt.conf.d/95forge-proxy` (the `aptConf` form),
+  `/etc/profile.d/forge-proxy.sh` exporting `HTTP_PROXY`, `HTTPS_PROXY`,
+  their lowercase forms, `NO_PROXY=127.0.0.1,localhost` and
+  `NODE_USE_ENV_PROXY=1` (the `proxyEnv` form), and the Docker daemon
+  drop-in (the `dockerDropIn` form). Nothing else, until a row below says so.
+
+Control, before any setting (`bash /root/v0.sh` in the VM):
+
+| Command in the VM, as root | Result |
+|---|---|
+| `curl -s -m 8 --noproxy '*' https://93.184.215.14` | no answer, exit 28 |
+| `getent hosts example.com` | exit 2 (no name) |
+| `curl -s -x http://10.99.77.2:3128 -o /dev/null -w '%{http_code}' https://example.com` | `200` |
+
+### 6.2 What was installed and run, through the proxy
+
+Each row ran with the proxy settings of 6.1 and nothing else, unless a
+"setting" is named. Times are wall-clock seconds in this nested VM.
+
+| What | Command (in the VM) | Result |
+|---|---|---|
+| Packages | `apt-get install -y git nodejs npm docker.io maven default-jdk-headless unzip` | installed (Docker 29.1.3, Node 18.19.1, Maven 3.8.7, OpenJDK 21, git 2.43.0). The downloads went through squid (`GET http://archive.ubuntu.com/…`). The command ran from 01:57 to after 02:21 (more than 20 minutes), nearly all of it `dpkg` unpacking: the process stayed in disk wait (`ps` state `D`, `/proc/pressure/io` `avg300` about 9), so that is this nested VM's disk, not the proxy |
+| A common project | `git clone --depth 1 https://github.com/expressjs/express.git` | exit 0 (HTTPS through `HTTPS_PROXY`) |
+| Its dependencies | `npm install --no-audit --no-fund` | `added 403 packages in 1m`; only the environment variables, no npm setting |
+| Its tests | `npm test` | `1285 passing (13s)`, `2 pending` |
+| A Docker pull (daemon without the drop-in) | `docker pull alpine:3.20` | fails: `lookup registry-1.docker.io on 127.0.0.53:53: server misbehaving` |
+| A Docker pull (daemon with the drop-in) | the same, after `systemctl restart docker` | `Downloaded newer image`, 5 s |
+| A Docker build, no Docker proxy setting | `docker build --no-cache -t t1 .` (`FROM alpine:3.20`, `RUN apk add --no-cache curl`, `RUN curl … https://example.com`) | fails at the first `RUN`: `WARNING: fetching https://dl-cdn.alpinelinux.org/alpine/v3.20/main: temporary error`, `curl (no such package)`; 12 s |
+| The same build, with `~/.docker/config.json` holding `{"proxies":{"default":{"httpProxy":…,"httpsProxy":…,"noProxy":"127.0.0.1,localhost"}}}` | the same | `build https 200`, `Successfully built`, 13 s |
+| A container that reaches out, same file | `docker run --rm t1 sh -c 'curl -sS -m 15 -o /dev/null -w "run https %{http_code}" https://example.com'` | `run https 200` (Docker injected `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and the lowercase forms into the container: `env` shows them) |
+| The same container, ignoring the variables | `curl --noproxy '*' https://example.com`, then `http://93.184.215.14/` | `Resolving timed out`, then `Connection timed out`: fails closed |
+| A container on the VM's own network | `docker run --rm --network host t1 …` direct by IP | `000`; through the proxy `200` |
+
+What the table says: the common project ran as it would on an open network,
+with only the variables for `git`, `npm` and `apt`. What broke without a
+setting is exactly what does not read the variables: the Docker daemon (pull)
+and the steps and containers of Docker (until `config.json` has `proxies`).
+The legacy builder was used because Ubuntu's `docker.io` has no `buildx`
+(`docker buildx version` fails; `docker build --progress` is unknown). BuildKit
+was not run (see "What could not be verified").
+
+Through the proxy during the whole session the VM made 1 634 requests and
+1.12 GB; the names it reached, from the proxy's log, were
+`registry.npmjs.org`, `archive.ubuntu.com`, `security.ubuntu.com`,
+`repo.maven.apache.org`, `nodejs.org`, `registry-1.docker.io`,
+`production.cloudfront.docker.com`, `dl-cdn.alpinelinux.org` (named by `apk` in
+its error message), `services.gradle.org`,
+`github.com`, `release-assets.githubusercontent.com`, `dl.google.com`,
+`motd.ubuntu.com`. This is the list a closed list would have to hold for this
+one project (design 6.2, "closed list").
+
+### 6.3 What the proxy refused
+
+From the VM, with `-x http://10.99.77.2:3128` (the proxy's `http_access`
+lines, `proxy.ts`). The proxy log shows each as `TCP_DENIED/403`.
+
+| Request | Result |
+|---|---|
+| `http://example.com:8080/` | `403` |
+| `https://example.com:8443/` (CONNECT) | `000` (tunnel refused) |
+| `https://93.184.215.14/` (IP literal) | `000` (tunnel refused) |
+| `http://10.99.77.1/` and `http://10.99.77.2/` (private) | `403` |
+| `ftp://ftp.debian.org/` | `403` |
+| `http://example.com/` | `200` |
+
+### 6.4 Does root in the VM get around the rule?
+
+Run as root in the VM (`bash /root/v5.sh`), with the proxy stand-in's
+`net.ipv4.ip_forward=1` for the gateway test, so that a forwarding hole would
+not be the proxy's closed door. Each line is one attempt; all of them stayed
+closed except the proxy port.
+
+| Attempt as root | Result |
+|---|---|
+| TCP to the proxy on 22 and 3129; to the bridge on 22 | timeout |
+| TCP to the bridge on 7070 | `ConnectionRefusedError` (the rule let it through; no listener) |
+| TCP to `1.1.1.1` on 443 and 80, to `93.184.215.14` on 443 | timeout |
+| UDP DNS query to `1.1.1.1` and to the bridge | no answer |
+| `ping 1.1.1.1`, `ping 10.99.77.2` | no reply |
+| `ip addr add 10.99.77.77/24`, connect to the proxy from that source | timeout (the address filter) |
+| bind to `10.99.77.2` (the proxy's address) from the VM | `OSError 99` (not an address of the VM) |
+| `ip link set enp5s0 address 02:00:00:aa:bb:cc` (down, change, up), then TCP to the proxy | `OSError 101` (network unreachable); with the MAC restored, `CONNECTED` |
+| `ip route replace default via 10.99.77.2`, TCP to `1.1.1.1:443` and `93.184.215.14:443` | timeout (the rule looks at the destination address, not the next hop) |
+| `docker run --network host` with `curl --noproxy '*'` to an outside address | `000` |
+| `ip link set enp5s0 down` then `up` | the proxy answers again (the rule is on the host side of the NIC) |
+
+The rule held on every attempt: nothing reached an address other than the
+proxy's port 3128, the bridge's port 67 and port 7070. No bypass was found, so
+there is no method to report. Not tried: IPv6 (the bridge has none, and
+`security.ipv6_filtering` was refused by this host's missing module); a
+packet sent with the VM's own address as source to the proxy's *other*
+ports (the rule only opens 3128: the rows above on 22 and 3129 are that
+case); the attempts of section 7 (address and MAC spoofing from root, with
+the filters on) are not repeated here.
+
+### 6.5 The throughput
+
+One file, `https://archive.ubuntu.com/ubuntu/dists/noble/Contents-amd64.gz`
+(51 301 092 bytes), then one other, `https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz`
+(32 331 820 bytes), downloaded to `/dev/null` with `curl -s -o /dev/null -w
+'%{speed_download}'`:
+
+| From | Path | File 1 (three runs) | File 2 (four runs) |
+|---|---|---|---|
+| the VM | `-x http://10.99.77.2:3128` (CONNECT) | 0.68, 37.3, 35.8 MB/s | 44.3, 58.4, 52.2, 54.2 MB/s |
+| the proxy container | direct, same bridge | 55.0, 51.5, 216.2 MB/s | 241.7, 251.0, 232.1, 103.6 MB/s |
+| the executor | direct | 242.1, 100.9 MB/s (a third run exceeded the 90 s limit of the command: not counted) | not run |
+
+Read as: through the proxy, the VM got 36 to 58 MB/s in six of seven runs;
+direct from a container on the same bridge, 52 to 251 MB/s in seven runs. The first run
+through the proxy took 75 s (0.68 MB/s) and the same file went at 36 to 37
+MB/s twice afterwards; its cause was not looked for (a cold path to the
+mirror, or the proxy's first connection to a new host, are guesses). The VM's
+**own direct** rate could not be measured: the rule forbids a direct path, so
+the comparison is "VM through the proxy" against "a container directly". Which
+part of the gap is the proxy and which is the VM's NIC (virtio, nested) is not
+separated: a test would need a server on the proxy's address on port 3128
+only, which was not set up.
+
+### 6.6 What this opens in the design (facts and costs; nothing chosen)
+
+- **Design 6.2, the Docker file.** Docker needs two settings, not one: the
+  daemon (a systemd drop-in with the environment; `applyStrictSettings`
+  already writes it, `strict.ts`) for pulls, and `proxies` in the Docker
+  client's `~/.docker/config.json` for `RUN` steps and for the containers a
+  project starts. The 18 December document had this second point as "not
+  verified"; it is verified here for the legacy builder of Docker 29.1.3
+  (Ubuntu's `docker.io`), not for BuildKit. A file in `~/.docker` is read by
+  the user's Docker client: another user, or a project that sets
+  `DOCKER_CONFIG`, does not get it (not tried). A container started with its
+  own `--env HTTPS_PROXY=` loses it, and then fails closed.
+- **Design 6.3, no DNS in the instance.** Nothing that resolves a name by
+  itself works: Node 18's `fetch` and `https` (`EAI_AGAIN`), `curl
+  --noproxy`, `git@` over ssh (name resolution fails before port 22 is even
+  tried), Java without properties. What the proxy resolves works. Each is a
+  failure at once, with a clear error, not a hang.
+- **Design 6.4, the VM.** The VM rule did not need a second exception beyond
+  7070. The `br_netfilter` refusal above means the VM profile as written may
+  not start on a host that lacks the module; see "What could not be verified".
+- **The time to a usable VM** in a nested executor was about 4 minutes for
+  the agent and, for a package install of that size, over 20 minutes of disk wait. A
+  mission that boots a VM per executor pays that in this kind of executor; on
+  a host with a normal disk it was not measured.
 
 ## 7. The address of an instance
 
@@ -340,8 +528,7 @@ filters. "Seen" means O recorded the frame.
   the address dnsmasq handed out (`10.99.77.2` in the test, in the `ip saddr !=`
   rule). A static one, as used in the other tests, is not required.
 - Boot of the VM: `RUNNING` at once, the lease after about 5 minutes, the
-  Incus agent answering `incus exec` after about 7 minutes (this run).
-  Sub-task 3 should plan for it.
+  Incus agent answering `incus exec` after about 7 minutes (this run; in section 6 the agent answered after about 4 minutes).
 
 ### 7.2 Reading another instance's traffic
 
@@ -393,7 +580,167 @@ any of them. IPv6 frames and ICMP between instances: result: see the report.
 
 ## 8. What still ignores the proxy
 
-To come (sub-task 3 of the ticket).
+The list of the 18 December findings
+(`2026-12-18-tout-le-trafic-par-forge-proxy.md`, section 2) is not redone:
+what it established is cited, and only what the design adds is measured. All
+measures ran in the VM of section 6, as root, with the rule of 6.1 (so a
+program that ignores the proxy fails, and is seen failing) and the proxy
+stand-in of 6.1. "Settings" are what the design's 6.2 would have to push;
+here they were written by hand, one at a time, to see which one is the one
+that matters.
+
+Quick reading of this section:
+
+| Program | Without a setting | What makes it go out through the proxy | Result with it |
+|---|---|---|---|
+| `git`, `curl`, `apt`, `npm` (Node 18) | the variables are read: they work | `HTTP_PROXY`, `HTTPS_PROXY` (and lowercase), `apt` file | works (6.2) |
+| Node 18.19.1 (Ubuntu package) `fetch` and `https` | fails: `EAI_AGAIN` | `NODE_USE_ENV_PROXY=1` is **not** read by this Node | still fails (below) |
+| Node 24.24.0 `fetch` and `https` | fails: `EAI_AGAIN` | `NODE_USE_ENV_PROXY=1` with the proxy variables | works |
+| Docker daemon (pulls) | fails | the daemon's environment (drop-in) | works |
+| Docker `RUN` steps and the containers Docker starts | fail | `proxies` in `~/.docker/config.json` | work |
+| A plain Java program | fails: `UnknownHostException` | `-Dhttps.proxyHost` / `-Dhttps.proxyPort` (or `JAVA_TOOL_OPTIONS`) | works |
+| Maven 3.8.7 | fails: plugin not resolved | `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS` or `~/.m2/settings.xml` `<proxies>` | works with each of the three |
+| Gradle 9.9.4 | fails: `Could not resolve junit:junit:4.13.2` | `JAVA_TOOL_OPTIONS` or `~/.gradle/gradle.properties` `systemProp.*` | works with each of the two |
+| Chrome 159 (headless) | fails: `ERR_NAME_NOT_RESOLVED` | the lowercase `http_proxy` / `https_proxy` variables, or `--proxy-server=` | works with each of the two |
+| ssh to a name (`git@github.com`) | fails at name resolution | nothing in the design | stays closed |
+| Any other TCP or UDP, ICMP | blocked by the rule | nothing | stays closed (6.4) |
+
+### 8.1 Node
+
+`node` 18.19.1 comes from Ubuntu's `nodejs` package, 24.24.0 from the tarball
+on `nodejs.org` (fetched through the proxy). The same program, with the proxy
+variables and `NODE_USE_ENV_PROXY=1` in the environment:
+
+    node -e 'fetch("https://example.com").then(r=>console.log("fetch status",r.status)).catch(e=>console.log("fetch error",e.cause&&e.cause.code||e.message))'
+    node -e 'require("https").get("https://example.com",r=>console.log("https.get status",r.statusCode)).on("error",e=>console.log("https.get error",e.code))'
+
+| Node | `NODE_USE_ENV_PROXY=1` | `fetch` | `https.get` |
+|---|---|---|---|
+| 18.19.1 | set | `EAI_AGAIN` | `EAI_AGAIN` |
+| 24.24.0 | set | `200` | `200` |
+| 24.24.0 | unset | `EAI_AGAIN` | not run |
+
+`npm install` in 6.2 worked with Node 18 because npm reads the proxy
+variables itself, not because of `NODE_USE_ENV_PROXY`. So the variable
+helps only the program that uses Node's own `fetch`, `http` or `https` on a
+Node that knows the variable; the version it starts with was not looked up
+here beyond these two (the Node changelog says 24.0 and a 22 release; not
+checked).
+
+### 8.2 Docker
+
+Rows of 6.2: the daemon needs the drop-in; the builds and containers need
+`proxies` in the client's `config.json`; a container that ignores the
+variables, `--network host`, and a container started with the variables
+emptied all fail closed. Docker adds the variables to a container as
+environment (`env` shows `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and the
+lowercase forms), so a program inside it is in the same case as one in the
+VM: `curl` works, a program that does not read them does not.
+
+### 8.3 Java, Maven, Gradle
+
+A one-file Java program (`java Get.java`, an `HttpURLConnection` to
+`https://example.com`):
+
+| Setting | Result |
+|---|---|
+| the proxy environment variables only | `java error UnknownHostException` |
+| `java -Dhttps.proxyHost=10.99.77.2 -Dhttps.proxyPort=3128 Get.java` | `java status 200` |
+| `JAVA_TOOL_OPTIONS="-Dhttp.proxyHost=… -Dhttp.proxyPort=… -Dhttps.proxyHost=… -Dhttps.proxyPort=… -Dhttp.nonProxyHosts=localhost|127.0.0.1"` | `java status 200` |
+
+Maven 3.8.7, `mvn -B -q dependency:get -Dartifact=junit:junit:4.13.2` with an
+empty `~/.m2/repository` each time:
+
+| Setting | Result | Time |
+|---|---|---|
+| the proxy environment variables only | `[ERROR] No plugin found for prefix 'dependency' …` | 15 s |
+| `MAVEN_OPTS` with the four `-D…proxy…` properties | exit 0 | 34 s |
+| `JAVA_TOOL_OPTIONS` with the same | exit 0 | 29 s |
+| `~/.m2/settings.xml` with an `http` and an `https` `<proxy>` | exit 0 | 29 s |
+
+Gradle 9.9.4 (the `current` version of `services.gradle.org` at the time, its
+135 MB zip fetched through the proxy in 3 s), a `build.gradle` with
+`repositories { mavenCentral() }` and one `implementation 'junit:junit:4.13.2'`,
+`gradle --no-daemon -q res` (a task that prints the number of resolved files),
+the module cache emptied each time:
+
+| Setting | Result | Time |
+|---|---|---|
+| the proxy environment variables only | `Could not resolve all files for configuration ':compileClasspath'` … `Could not resolve junit:junit:4.13.2`, exit 1 | 74 s |
+| `JAVA_TOOL_OPTIONS` with the four properties | `resolved 2 files`, exit 0 | 35 s |
+| `~/.gradle/gradle.properties` with `systemProp.http(s).proxyHost/Port` | `resolved 2 files`, exit 0 | 34 s |
+
+The Gradle wrapper (`gradlew`) downloads its distribution before it runs
+anything; it was **not** run (the distribution was fetched with `curl`), so
+its proxy path is not measured.
+
+### 8.4 Chrome
+
+Google Chrome 159.0.8154.112 (the `.deb` from `dl.google.com`, 152 MB,
+fetched in 4 s and installed in 273 s), run as root:
+
+    google-chrome --headless=new --no-sandbox --disable-gpu --virtual-time-budget=8000 --user-data-dir=<new> --dump-dom https://example.org/
+
+| Setting | Result |
+|---|---|
+| no variable, no flag | `ERR_NAME_NOT_RESOLVED` |
+| `--no-proxy-server` | `ERR_NAME_NOT_RESOLVED` |
+| `--proxy-server=http://10.99.77.2:3128` | the page (`Example Domain`) |
+| `http_proxy` and `https_proxy` (lowercase) set in the environment, no flag | the page |
+
+The proxy log showed `CONNECT example.org:443` for the last two only. A first
+run of the four cases that shared one `--user-data-dir` gave the page for
+every case, because Chrome joined the instance already running with that
+profile; it was discarded and the table above is from a run with one
+profile per case. The uppercase `HTTPS_PROXY` alone was not tried. The
+browser tool of an agent (`chrome-devtools-mcp`) was not run: this is Chrome
+itself, headless.
+
+### 8.5 What stays closed, and what the 18 December findings said
+
+Re-measured in the VM, with the proxy as `-x`: another HTTP port, another
+CONNECT port, an IP literal, a private destination and `ftp://` are refused
+(6.3); `git@github.com` over ssh fails at name resolution, and the TCP
+connections to ports 80 and 443 of an outside address time out when the
+program does not go through the proxy, as does port 22 of the proxy and of
+the bridge (6.4; port 22 of an outside address was not tried by itself); UDP and ICMP get no answer (6.4);
+`ssh.github.com:443` through a `CONNECT` to the proxy is established (a
+`TCP_TUNNEL/200` in the proxy's log; the handshake itself was not completed
+here), as the 18 December document found for the real configuration. Cited
+from that document, not redone: the `CONNECT` rules and `Safe_ports` of
+`squidConfig()`, the HTTP/3 fall-back to TCP (not verified there), the
+interception options and the ECH and fronting limits, the name-service log of
+the bridge (now stopped by section 5's setting).
+
+### 8.6 What this opens in the design (facts and costs; nothing chosen)
+
+- **The Node setting is conditional on the Node version.** 6.2 names
+  `NODE_USE_ENV_PROXY` for Node. On the Node 18 that an Ubuntu `nodejs`
+  package gives it does nothing and `fetch` fails at once. Paths that exist:
+  count on a recent Node and say so; push a loader or `undici` setting per
+  project (not tried); or leave a Node that cannot be set to fail closed,
+  which is what happens today. The first costs a requirement, the second
+  code in the project's tree (not measured), the third a failing test.
+- **Java, Maven and Gradle read none of the variables.** Two shapes work for
+  all three (8.3): one `JAVA_TOOL_OPTIONS` variable (one place, read by
+  every JVM including the Gradle daemon; the JVM prints a line to standard
+  error each time it starts, a documented behaviour that was not looked at
+  here, and a program that parses that stream is affected), or a file per tool
+  (`settings.xml`, `gradle.properties`: three places, each in the user's home,
+  and a project's own `settings.xml` or `gradle.properties` is read with it
+  and may override it; not tried).
+- **Docker needs the client file on top of the daemon's.** Written for a
+  rootful Docker here; the product's rootless daemon is a user unit, whose
+  drop-in exists (`dockerDropIn`), and the file `~/.docker/config.json` of
+  the same user is the one the client reads. A rootless daemon was not run.
+- **Chrome has two ways, and the lowercase variables are one.** The design
+  names the Chrome option. The lowercase variables, already pushed, were
+  enough here; the cost of the option is a flag in every command that starts
+  Chrome (the browser tool's own launch line was not looked at).
+- **A closed list is long for one project.** The names of 6.2 are thirteen for
+  an Express project, Docker, Maven, Gradle and Chrome; a project in
+  "closed list" would have to name each (or accept the failure). That is a
+  fact for the list's design, not a result of this section.
 
 ## What could not be verified
 
@@ -415,4 +762,30 @@ To come (sub-task 3 of the ticket).
   stub refused the upgrade and the tool fell back to `POST`).
 - Port isolation on a VM, the filters on a VM without a static address, and `security.ipv6_filtering`: not tried (the bridge had no IPv6 address).
 - A fixed address per instance without DHCP (question 5, second branch): not needed, so not measured.
-- Questions 6 and 8: to come.
+- Question 6: `security.ipv6_filtering=true` (set by the product for a VM)
+  made the VM refuse to start on this executor (`br_netfilter` not loaded);
+  the test ran without it. Needed: a host where the module is loaded, or the
+  same run with `modprobe br_netfilter` first (changes how the host treats
+  bridged traffic, so not done here). IPv6 was not tried at all (the bridge
+  has none).
+- Question 6: the proxy was a stand-in (squid 6.14 with the lines of
+  `squidConfig()` and one open-mode line), not `forge-proxy`; the allowlist,
+  the relay port and forge's own log were not there. Needed: the same run on a
+  host set up by `forge setup`.
+- Question 6: the VM's own direct throughput, and the split between the
+  proxy and the VM's NIC (section 6.5). Needed: a server reachable on the
+  proxy's port 3128 only, and a VM with the open rule.
+- Question 6: a rootless Docker, BuildKit/`buildx` builds and Docker CE
+  (this VM had Ubuntu's rootful `docker.io` 29.1.3 with the legacy builder).
+  Needed: install `docker-ce`, `docker-buildx-plugin` and the rootless extras
+  from Docker's repository, then the rows of 6.2.
+- Question 8: the Gradle wrapper's download; a Node other than 18.19.1 and
+  24.24.0 (which version starts reading `NODE_USE_ENV_PROXY` was not looked
+  up); an uppercase-only `HTTPS_PROXY` for Chrome; the browser tool's own
+  launch line; the effect of a project's own `settings.xml`,
+  `gradle.properties` or `DOCKER_CONFIG` on the settings; `pip`, `go`,
+  `cargo` and other package managers (not in the mission's list); the
+  "closed list" mode (every run had the open rule).
+- The instance type of the executor: the VM boot (4 minutes to the agent) and
+  the 20-minute package install were slow because of the nested disk; a host
+  with a direct disk was not measured.
