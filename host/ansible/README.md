@@ -386,6 +386,87 @@ there. It checks that the certificate is installed beside the key, that no `.new
   replacing older `github.com` entries, so the first clone never asks to trust
   a key. A failed fetch stops the run.
 
+## The egress chain
+
+The `firewall` role also fills the `output` chain of the `inet forge_host`
+table, so the host no longer joins the private network around it. The policy
+is `accept`: the public internet, Incus image downloads and apt pass. New
+connections are **rejected** (a `reject`, so a command fails at once instead
+of waiting) towards:
+
+- the cloud metadata service, `169.254.169.254` and `fd00:ec2::254`, with no
+  exception;
+- in local mode, the VM's gateway (the host's default route, read from the
+  facts, never written in the role: the Lima gateway reaches your machine);
+- the private ranges, `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16`,
+  `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`. The IPv4 list is the one
+  of the instances' access rules without multicast (`REJECTED_RANGES`,
+  `host/src/services/incus/objects.ts`); a test keeps them equal.
+
+Replies (`established,related`) and the loopback pass first, so SSH from your
+machine, even from a private address, is unaffected. The rules apply to every
+account of the host. They do not stop the forge user, who is root-equivalent
+through Incus and can remove the rule; they stop what runs under an account
+without rights. Nothing flushes the ruleset: the table is replaced in one
+reload.
+
+Exceptions in the template, each with its reason as a comment:
+
+- **DHCP, by ports alone** (68 to 67, 546 to 547), to any address. This
+  departs on purpose from "one address, one port": the lease is renewed by
+  unicast to the gateway, and a misread address would leave a remote host
+  without a lease, which SSH cannot repair. It relies on those source ports
+  being privileged: a lowered `net.ipv4.ip_unprivileged_port_start`, or an
+  account able to bind 68 or 546, could use them to reach a private address.
+- **The SSH server's own packets** (source port `forge_ssh_port`, new
+  connections, from a socket of root). Without it the first load of the table
+  cut the SSH session that installs it (the first packet conntrack sees of a
+  session it never saw begin is the host's own answer, counted as new). The
+  mechanism is the best explanation of what was observed on a Lima VM, not
+  proven.
+- **The forge bridge** (`forgebr0`, by name): the host talks to all its
+  instances. What stops an account of the host from abusing it is the
+  instances' own ingress rules.
+- **DNS**, to the resolvers the host really uses, read at install time from
+  `/run/systemd/resolve/resolv.conf` (never the loopback stub). A resolver
+  that changes later is rejected until the next `forge install`.
+
+### Adding an exception
+
+Declare it in the inventory (a host or group variable), one address, one port
+and one protocol each, with a one-line reason:
+
+```yaml
+firewall_output_exceptions:
+  - address: 192.0.2.53
+    port: 123
+    protocol: udp
+    comment: the provider's NTP
+```
+
+The role refuses a range, a set, a port outside 1-65535, a protocol other than
+`tcp` or `udp`, or a missing or multi-line comment, before it renders anything.
+`firewall_dns_servers` and `firewall_gateways` can also be given as lists. Then
+run `forge install`: `forge update` does not deploy this role; it says so in the
+summary and sends you to `forge install --host <name>`.
+
+### What it does not cover, and what was not checked
+
+IPv6 link-local (`fe80::/10`) and multicast stay open; global IPv6 addresses of
+a LAN are not listed (only `fc00::/7`); IPv4 ranges outside the list (for
+example Azure's `168.63.129.16`) stay open; DNS over TLS (port 853) to a private
+resolver is rejected.
+
+Verified: `vm-test.sh --lima` (a Lima VM, local mode), where the gateway is
+refused within 2 seconds, a public connection passes, the SSH session that
+loads the table survives, and Incus images download through the chain. **Not
+verified**, for lack of a host at a provider: whether cloud-init needs the
+metadata service at each boot, a private resolver or NTP or apt mirror at the
+provider, a host joined by its private address, a VPN in `100.64.0.0/10`. On
+such a host, check `cloud-init status --long`, `resolvectl status`,
+`chronyc sources`, the apt sources and `sudo nft list chain inet forge_host
+output`, and declare what it needs as an exception.
+
 ## Memory watchdog
 
 A container at its memory limit does not always get an OOM kill: the kernel

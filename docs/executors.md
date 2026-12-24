@@ -348,6 +348,7 @@ A stop asked twice is one stop. If the host or the orchestrator restarts during 
 |---|---|
 | An agent escapes its container | Unprivileged container, seccomp, capability drops, Incus' AppArmor profile. It lands in the host VM, not on your machine |
 | A container reaches your LAN, the cloud metadata service, the host or another container | The `forge-egress` network ACL rejects private, link-local, CGNAT and multicast ranges; IPv6 is off on the bridge |
+| An account of the host without rights reaches your LAN, the local VM's gateway or the metadata service | The host's egress chain (`output` in the `forge_host` table of the firewall role) rejects new connections from the host to the private ranges, the metadata service and, in local mode, the VM's gateway. Every exception is named and carries its reason ([the role's README](../host/ansible/README.md#the-egress-chain)). It applies to every account of the host, and is checked on a real Lima VM; a host at a cloud provider has not been checked |
 | An agent sends code or tokens out | Accepted in the default open mode. Strict mode limits egress to your allowlist |
 | An agent publishes to GitHub | No GitHub credential in containers, and `origin` is a read-only mirror; only `forge ship`, on your machine, pushes. An optional deploy key stays on the host, read-only, one repository per key |
 | An agent drives other agents' terminals | Each container has its own `hc` core; the host's `forge-host hc-exec` serves only the project's containers, from your SSH session, never from a container |
@@ -369,9 +370,26 @@ A stop asked twice is one stop. If the host or the orchestrator restarts during 
 
 Known limits:
 
-- **Local mode:** the Lima VM can reach your machine's localhost and your LAN
-  (containers cannot). An agent that escaped its container into the VM could
-  too.
+- **The host's egress chain is not a boundary against the forge user.** The
+  chain stops what starts on the host under an account without rights (a
+  program an agent got running there, a compromised service): new connections
+  to the private ranges, the metadata service and, in local mode, the VM's
+  gateway are rejected. An agent that escaped its container as the forge user
+  is root-equivalent through Incus and can remove the rule (or run in an
+  instance that goes around it): the chain does not stop it. Likewise it does
+  not cover IPv6 link-local and multicast traffic (left open on purpose),
+  global IPv6 addresses of a LAN (only `fc00::/7` is listed), IPv4 ranges
+  outside its list (for example `168.63.129.16`), or DNS over TLS to a private
+  resolver (only port 53 is an exception). DHCP is allowed by ports alone,
+  to any address.
+- **Local mode:** an account without rights on the Lima VM no longer reaches
+  your machine's localhost or your LAN through the VM's gateway or a private
+  address (the egress chain rejects them; containers were already stopped by
+  their own ACL). An agent that escaped its container into the VM as the forge
+  user could still remove the rule and reach them. The chain was verified on a
+  Lima VM only: on a host at a cloud provider, what the host needs on a private
+  address (the metadata service at boot, a private resolver or NTP) was **not
+  verified**; see the checks in the role's README.
 - **DNS:** a container can still tunnel data through DNS queries to the
   bridge, in both modes.
 - **Strict mode** does not inspect TLS: an allowed domain that accepts uploads
