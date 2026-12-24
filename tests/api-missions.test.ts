@@ -2636,3 +2636,34 @@ test("a folder that cannot be created refuses the assign and leaves the executor
   assert.equal(keys(E1)[MISSION_KEY], undefined);
   assert.ok(!joined().some((c) => c.includes("-- hc run ")));
 });
+
+// T-156 : la visite guidée d'un ok traverse `done` (le contrôle lui-même est dans qa-tour-control.test.ts, avec git pour de vrai) :
+// refusée deux fois au plus avec la liste exacte de ce qui manque, le compteur tenu par la clé de l'instance, jamais un refus au
+// troisième ; un ko n'en porte aucune.
+test("a QA walkthrough that covers nothing goes back twice, then the ok is accepted with the mark not complete", async () => {
+  hold(E1, held({ kind: "qa", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }));
+  keys(E1)[QA_SHIPS_KEY] = "[]";
+  const raw = ":100644 100644 aaa bbb M\0src/a.ts\0";
+  const patch = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-x\n+y\n";
+  setup([
+    { match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` },
+    { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"c".repeat(40)}\n` },
+    { match: "merge-base", stdout: `${"c".repeat(40)}\n` },
+    { match: "diff --raw", stdout: raw },
+    { match: "diff -U0", stdout: patch },
+    { match: "ls-tree", stdout: "100644 blob " + "d".repeat(40) + "\tsrc/a.ts\0" },
+  ]);
+  const tour = { commit: TOP, steps: [{ title: "Nothing here", text: "t", files: [{ path: "src/other.ts" }], sensitivity: "low", reason: "r" }] };
+  const ok = { ticket: "T-1", verdict: "ok", defects: [], ran: ["npm start"], prs: [], review: REVIEW, ...PIECES, tour };
+  refused(await call(E1, { op: "done", qa: ok }), /1 of 2.*src\/a\.ts lines 1-1/);
+  assert.equal(keys(E1)["user.forge.qa-tour-returns"], "1");
+  refused(await call(E1, { op: "done", qa: ok }), /2 of 2/);
+  assert.equal((await call(E1, { op: "done", qa: ok })).ok, true);
+  const qa = d.journal.entries().at(-1)!.qa!;
+  assert.equal(qa.tour?.complete, false);
+  assert.equal(qa.tour?.steps.at(-1)?.generated, true);
+  // A ko writes no walkthrough, and a report without one is the report of before.
+  assert.throws(() => parseQaReport({ ...KO, tour }, "T-1", []), /a ko report writes no walkthrough/);
+  assert.equal(parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES }, "T-1", []).tour, undefined);
+  assert.doesNotThrow(() => parseQaReport({ ticket: "T-1", verdict: "ok", defects: [], ran: ["x"], prs: PRS, review: REVIEW, ...PIECES, tour }, "T-1", []));
+});
