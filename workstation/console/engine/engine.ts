@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
+import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
 import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
@@ -170,6 +171,24 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       const [read, team] = await Promise.all([ticket(forge, id(key)), members(forge).catch(() => undefined)]);
       return missionOf_(key, read, team);
     };
+    // Un geste de l'humain sur un ticket ouvert, puis le ticket tel que l'hôte l'a. `done` dit, d'après la lecture, que le geste a eu lieu.
+    const ticketGesture = async (issueKey: unknown, verb: "ticket.pause" | "ticket.resume" | "ticket.comment", more: { text?: string; gesture?: string },
+      done: (raw: Awaited<ReturnType<typeof ticket>>) => boolean): Promise<{ data: MissionDetail; warnings?: Warning[] }> => {
+      const ticketKey = id(issueKey);
+      let warnings: Warning[] = [];
+      try {
+        warnings = (verb === "ticket.comment" ? await gesture(forge, verb, { id: ticketKey, text: more.text!, gesture: more.gesture! }) : await gesture(forge, verb, { id: ticketKey })).warnings;
+      } catch (error) {
+        const code = protocolCode(error), said = hostMessage(error);
+        if ((code === "refused" || code === "usage") && said) throw new CommandError(said);
+        if (!(error instanceof CommandError) || error.code !== "outcome_unknown") throw error;
+        const raw = await ticket(forge, ticketKey).catch(() => undefined);
+        if (raw === undefined || !done(raw)) throw new CommandError(UNKNOWN, "outcome_unknown");
+      }
+      const after = await show(ticketKey).catch(() => undefined);
+      if (after === undefined) throw new CommandError("Le geste est enregistré, mais le ticket ne se relit pas : la console le relit.", "outcome_unknown");
+      return { data: after, ...(warnings.length > 0 ? { warnings } : {}) };
+    };
     // Only what the protocol says decides: a refusal throws at once (a question no longer at the screen's revision:
     // `stale`); an unknown outcome reads the ticket back once.
     const answer = async (key: string, n: string, mode: "request" | "reply" | "validate", supplied?: string, revision?: number) => {
@@ -305,6 +324,16 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       "tickets.replace": async ({ issueKey }) => {
         const { warnings } = await gesture(forge, "ticket.replace", { id: id(issueKey) });
         return { data: null, ...(warnings.length > 0 ? { warnings } : {}) };
+      },
+      // La pause, la reprise et le commentaire (T-151), les gestes de l'humain, offerts par l'hôte à tout ticket ouvert. Un refus garde la
+      // phrase de l'hôte ; une issue inconnue relit le ticket une fois : la marque de pause, ou le commentaire de ce geste, y est ou non.
+      // Jamais `ticket.note` ni `ticket.tell` ; la pause ne rend pas l'avertissement « Pilote pas prévenu », le Pilote n'est donc jamais relancé pour elle.
+      "tickets.pause": ({ issueKey }) => ticketGesture(issueKey, "ticket.pause", {}, (raw) => raw.parked != null),
+      "tickets.resume": ({ issueKey }) => ticketGesture(issueKey, "ticket.resume", {}, (raw) => raw.parked == null),
+      "tickets.comment": ({ issueKey, text, gesture: said }) => {
+        if (typeof text !== "string" || text.trim() === "" || new TextEncoder().encode(text).length > 65_536) throw new CommandError("Commentaire vide ou trop long.");
+        if (typeof said !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(said)) throw new CommandError("Geste invalide.");
+        return ticketGesture(issueKey, "ticket.comment", { text, gesture: said }, (raw) => raw.comments.some((c) => c.gesture === said));
       },
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
