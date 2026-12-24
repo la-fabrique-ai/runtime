@@ -107,11 +107,12 @@ one of those places, it is said in the report and a human reviews it.
    *Held by:* `host/src/services/briefs/receive.ts`, `shared/src/workstation-api/`.
 
 9. **The network is closed by default towards what is private.** A
-   container reaches the internet, never the host, the LAN, another
-   container or the cloud's metadata service; the host itself starts no
-   new connection to the private ranges, the metadata service or (in local
-   mode) its gateway, except named exceptions. Strict mode closes the
-   internet too, except an allowlist. Every new rule carries its reason
+   container reaches the internet through the proxy alone, never the host,
+   the LAN, another container or the cloud's metadata service, and no
+   setting, option or command gives it a direct way out; the host itself
+   starts no new connection to the private ranges, the metadata service or
+   (in local mode) its gateway, except named exceptions. The closed list
+   narrows the proxy to an allowlist. Every new rule carries its reason
    in a comment, and nothing ever flushes the host's rule set. The list
    served by a project's proxy is written by the human only (the host's
    file, the project's `egress.allowlist` in the host's config) and by forge

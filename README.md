@@ -99,7 +99,7 @@ La documentation détaillée est en anglais.
 | [The order of the queue](docs/queue-order.md) | Quel travail passe en premier : les rangs, la priorité, le numéro |
 | [Commands and daily use](docs/commands.md) | Toutes les commandes, Herdr App, reprendre la main |
 | [Contributor mode](docs/contributor.md) | L'App GitHub, sa clé, le conteneur relais (en anglais) |
-| [Executors, egress and security](docs/executors.md) | Sortie réseau stricte, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |
+| [Executors, egress and security](docs/executors.md) | Sortie réseau par le proxy, Docker et le navigateur, l'image, les exécuteurs en VM, le modèle de sécurité |
 | [Updating and release notes](docs/updating.md) | `forge update` (il ne recule pas), ce qui a changé |
 | [When something goes wrong](docs/troubleshooting.md) | Dépannage |
 | [Reading tickets from your machine](docs/reading.md) | Le protocole (`forge rpc`) et la sortie `--json` de `forge tickets`, `ticket`, `init` et des autres |
