@@ -17,7 +17,7 @@ import { refreshPilotClones } from "./pilot.ts";
 
 // Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
 // `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "depends-add", "depends-remove"] as const;
+export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "depends-add", "depends-remove"] as const;
 export type GestureOp = (typeof GESTURE_OPS)[number];
 
 export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
@@ -77,6 +77,20 @@ export async function gesture(
   const warn = (w: Warning) => warnings.push(w);
   if (op === "prepare") await refreshPilotClones(after, Object.keys(p.repositories), warn);
   let pilot: "told" | "started" | "not told" | null = null;
+  // La pause et la reprise (T-151) : l'orchestrateur répond `wake: false`, et la ligne fixe vient de la logique de
+  // `pauseTicketCommand` : seulement quand le geste a posé quelque chose (`already: false`), seulement si la session du Pilote
+  // tourne, jamais de lancement. Un échec de la ligne ne défait rien et n'est pas un avertissement `pilot-not-told` : la
+  // console relance le Pilote sur celui-ci, et la pause ne le lance jamais.
+  if ((op === "pause-ticket" || op === "resume-ticket") && reply.already === false) {
+    try {
+      if (!PILOT_DOWN.includes(await sessionState(after, CONTROL))) {
+        await typeNotice(after, CONTROL, op === "pause-ticket" ? pausedLine(id) : resumedLine(id));
+        pilot = "told";
+      }
+    } catch {
+      pilot = "not told";
+    }
+  }
   if (reply.wake === true) {
     // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
     // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
