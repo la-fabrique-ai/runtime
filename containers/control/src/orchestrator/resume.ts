@@ -72,7 +72,10 @@ export async function resumeCancelled(d: ResumeDeps, oldId: string, gesture: str
     gesture, ...(by === null ? {} : { by }),
   });
   // Un geste d'un autre ticket repris ne se retrouve pas ici : le même geste vaut pour le même ancien ticket.
-  if (mine !== undefined && mine.resumes !== oldId) throw new ResumeError(`the gesture ${gesture} created ${mine.id}, which does not resume ${oldId}`);
+  // Un arrêt entre la création et le lien laisse un ticket de ce geste sans `resumes`, qui a le titre et le texte de l'ancien : le même
+  // geste le finit. Tout autre ticket qui porte ce geste n'est pas à nous.
+  const orphan = mine !== undefined && mine.resumes === undefined && mine.title === old.title && mine.description === old.description;
+  if (mine !== undefined && mine.resumes !== oldId && !orphan) throw new ResumeError(`the gesture ${gesture} created ${mine.id}, which does not resume ${oldId}`);
   const id = t.id;
   if (t.resumes === undefined) await tickets.setTicketResumes!({ id, resumes: oldId });
 

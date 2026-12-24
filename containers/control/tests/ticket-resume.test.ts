@@ -122,3 +122,15 @@ test("the link reads from both sides: resumes on the new ticket, resumedBy on th
   const inbox = await read("inbox", id);
   assert.equal((inbox.resumes as { ticket: string }).ticket, "T-2");
 });
+
+test("a gesture stopped between the creation and the link is finished by the same gesture; a ticket of another origin with that gesture is refused", async () => {
+  const { d, tickets } = await cancelled();
+  const old = await tickets.getTicket({ id: "T-2" });
+  // The first sending stopped after the creation, before the link.
+  const half = await tickets.createTicket({ title: old.title, description: old.description, repositories: old.repositories, gesture: "g-half" });
+  const r = await human(d, { op: "resume-cancelled", id: "T-2", gesture: "g-half" });
+  assert.equal(r.ticket, half.id);
+  assert.equal((await tickets.getTicket({ id: half.id })).resumes, "T-2");
+  await tickets.createTicket({ title: "Other", description: "x", repositories: old.repositories, gesture: "g-other" });
+  assert.equal((await human(d, { op: "resume-cancelled", id: "T-2", gesture: "g-other" })).ok, false);
+});
