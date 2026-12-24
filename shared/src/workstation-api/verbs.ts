@@ -100,7 +100,12 @@ export const VERBS = {
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
   "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
-  "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
+  // `discard` et `confirm` (T-146, capacité `ticket.plan-fates`) : après le départ, les sous-tâches à refaire qui repartent de leur base, et le oui qu'elles demandent.
+  "ticket.approve": write(30_000, z.strictObject({
+    id: ticketId, file, revision: seq,
+    discard: z.array(z.string().regex(/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}\.[A-Za-z0-9.-]{1,30}$/, "a sub-task such as T-12.3")).max(50).optional(),
+    confirm: z.literal(true).optional(),
+  }), r.gestureResult, GESTURE),
   // Lancer : crée les sous-tâches du plan approuvé et fait partir le ticket (T-133). Approuver le plan ne le fait pas.
   "ticket.launch": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   // Cocher ou décocher une option du ticket (T-133) : approuver la spec, approuver le plan, lancer. Seul l'humain le fait.

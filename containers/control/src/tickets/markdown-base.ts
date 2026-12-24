@@ -75,7 +75,11 @@ const unescapeItemText = (t: string): string => t.split("\n").map((l) => (/^\\+=
 
 function formatItems(items: SplitItem[]): string {
   return items.map((it, i) => {
-    const head = [`=== item ${i + 1}`, `repository: ${it.repository}`, `title: ${it.title}`, ...it.covers.map((c) => `cover: ${c}`)];
+    const head = [
+      `=== item ${i + 1}`, `repository: ${it.repository}`, `title: ${it.title}`, ...it.covers.map((c) => `cover: ${c}`),
+      // Le sort d'une sous-tâche dans une version du plan d'un ticket parti (T-146) ; absents d'une version d'avant.
+      ...(it.subtask === undefined ? [] : [`subtask: ${it.subtask}`, `fate: ${it.fate}`]),
+    ];
     // Chaque texte est suivi d'un saut de ligne que la lecture retire.
     return `${head.join("\n")}\n\n${escapeItemText(it.text)}\n`;
   }).join("");
@@ -108,7 +112,10 @@ function parseItems(body: string, path: string): unknown[] {
     // la coupure en lignes a mangé ; le dernier va jusqu'à la fin et perd le sien.
     let text = lines.slice(start, i).join("\n");
     if (i >= lines.length) text = text.replace(/\n$/, "");
-    out.push({ repository: fields.repository, title: fields.title, text: unescapeItemText(text), covers });
+    out.push({
+      repository: fields.repository, title: fields.title, text: unescapeItemText(text), covers,
+      ...(fields.subtask === undefined ? {} : { subtask: fields.subtask, fate: fields.fate }),
+    });
   }
   return out;
 }
@@ -1012,6 +1019,14 @@ export function openMarkdownBase(dir: string, opts: { prefix?: string; now?: () 
     },
     async setSubtaskStatus({ id, status, reason }) {
       return rewriteSubtask(id, { status, reason: reason ?? null });
+    },
+    async setSubtaskText({ id, title, text }) {
+      // Le texte d'une sous-tâche, refait par une version du plan (T-146) : validé comme à la lecture, l'en-tête et le corps réécrits.
+      const s = parseSubtask({ ...subtaskById(id), title, text });
+      const path = join(ticketDir(s.ticket), "subtasks", `${id.slice(id.indexOf(".") + 1)}.md`);
+      const current = readDocument(path);
+      replaceFile(path, formatDocument({ ...current.fields, title: s.title ?? "" }, s.text));
+      return subtaskById(id);
     },
     async setSubtaskLinks({ id, branch, pr }) {
       // Un lien omis est conservé tel quel (il ne s'efface pas).

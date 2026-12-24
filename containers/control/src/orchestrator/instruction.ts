@@ -131,10 +131,19 @@ function interimSection(interim: string | null | undefined, lost?: StopLoss | nu
   ];
 }
 
+// Une sous-tâche refaite par une version du plan que l'humain a approuvée (T-146) : le texte de la sous-tâche est le nouveau.
+const REDO_SECTION = [
+  "## This sub-task was redone",
+  "The human approved a new version of the plan after the launch, and it says this sub-task is to be redone: the text above is the new one. " +
+    "Your branch carries the commits of the work done for the earlier text. Read `git log` first, keep what still holds, and add commits on top; " +
+    "never rewrite the ones that are there.",
+  "",
+];
+
 export function devInstruction(
   c: Candidate,
   resumed: boolean | "error",
-  extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; interim?: string | null; lost?: StopLoss | null; ci?: CiCommand | null },
+  extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; interim?: string | null; lost?: StopLoss | null; redo?: boolean; ci?: CiCommand | null },
 ): string {
   const { ticket, subtask } = c;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
@@ -164,6 +173,7 @@ export function devInstruction(
       ...filesSection(extra.files),
       ...briefsSection(extra.briefs ?? []),
       ...interimSection(extra.interim, extra.lost),
+      ...(extra.redo === true ? REDO_SECTION : []),
       ...answersSection(blocks, dropped, marker),
       ...ciCommandSection(extra.ci),
       "## Branch",
