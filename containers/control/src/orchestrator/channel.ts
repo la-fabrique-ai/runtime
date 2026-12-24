@@ -2409,6 +2409,8 @@ async function requestChange(d: ChannelDeps, id: string, req: Obj): Promise<Chan
 // La première ligne de la note qui dit qu'un changement est retiré (forge l'écrit, jamais un agent) : un geste rejoué après le retrait
 // ne rouvre pas le changement.
 const CHANGE_WITHDRAWN = "[forge change] withdrawn";
+// Et celle de la note qui dit qu'un changement est réglé (la nouvelle version approuvée) : il ne se rouvre pas non plus.
+const CHANGE_SETTLED = "[forge change] settled";
 const NO_CHANGING = "the ticket base does not keep the open change of a ticket (its adapter does not know setTicketChanging): no change is opened";
 
 // `request-change` sur un ticket parti (T-146) : à toute étape de `dev` à `pr-review`, l'humain demande un changement de la spec
@@ -2424,8 +2426,8 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
   const first = comments.findIndex((x) => x.gesture === c.gesture);
   if (first >= 0) {
     const mine = comments[first]!;
-    const withdrawn = comments.slice(first + 1).some((x) => x.text.startsWith(CHANGE_WITHDRAWN));
-    if (t.changing === undefined && !withdrawn && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
+    const ended = comments.slice(first + 1).some((x) => x.text.startsWith(CHANGE_WITHDRAWN) || x.text.startsWith(CHANGE_SETTLED));
+    if (t.changing === undefined && !ended && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
       await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: mine.at, file: c.file, revision: c.revision } });
     }
     return gestureReply(tickets, id, { already: true, comment: mine.id, changing: (await tickets.getTicket({ id })).changing ?? null });

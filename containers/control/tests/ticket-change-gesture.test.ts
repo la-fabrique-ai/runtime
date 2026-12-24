@@ -164,3 +164,15 @@ test("the reads carry the open change: the mark, the state « you » with the re
   assert.deepEqual([t2.state, t2.stateReason, t2.stateSince, t2.waitingSince, t2.status], ["you", { code: "change" }, stamp.at, null, "dev"]);
   assert.equal(lines.find((l) => l.id === "T-1")!.changing, null);
 });
+
+test("the gesture sent again after the change was settled does not hold the ticket again", async () => {
+  const { tickets } = await setup();
+  await launched(tickets);
+  const d = channelOn(tickets);
+  await ask(d);
+  // Réglé : la marque levée et la note de forge écrite (ce que fait l'approbation de la nouvelle version).
+  await tickets.setTicketChanging!({ id: "T-2", changing: null });
+  await tickets.addComment({ ticket: "T-2", author: "forge", kind: "note", subtask: null, text: "[forge change] settled by alice: the spec of version 2 goes on" });
+  assert.equal((await ask(d)).already, true);
+  assert.equal((await tickets.getTicket({ id: "T-2" })).changing, undefined);
+});
