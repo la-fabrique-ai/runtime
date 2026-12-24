@@ -252,7 +252,7 @@ verify the active conversation, the code is `pilot-session-unverified`.
 | `stateReason` | `{code, id?}` or `null` | why it is in that state: a `code` of a closed list ([the reasons](stage-and-state.md#the-reasons)) and at most one `id`, of a ticket (`ticket`) or of an executor (`executor-paused`), never a text an agent wrote; `null` when `state` is `running` or `null`; absent from an older host. A station checks the form (a lowercase word, an `id` of a ticket or an executor) before showing it and refuses the answer otherwise; a code it does not know is shown as it is |
 | `stateSince` | string or `null` | since when, as `waitingSince` says it, when `state` is `you`; `null` otherwise and when nothing says it; absent from an older host |
 | `preparing` | string or `null` | the phase of a ticket prepared on a screen until its launch (`interview`, `spec-writing`, `spec-review`, `splitting`, `split-review`); `null` for a ticket never opened, and once launched |
-| `pilot` | `{state, on, since}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket never opened |
+| `pilot` | `{state, on, since, queued?, rank?}` or `null` | who owes the next step of a ticket prepared on a screen, as in `forge ticket --json` ([the preparation](#the-preparation)); `null` for a ticket never opened. A ticket that waits for a deposit of the Pilot says `queued: true` and its place `rank` in [the Pilot's queue](#the-pilots-queue); both are absent from an older host, and from a ticket that waits for no one |
 | `updatedAt` | string or `null` | the time of its last change, as its ticket manager says it (ISO 8601) |
 | `options` | list, possibly empty | the options the human ticked (T-133): `{option, by, at}` for each of `approve-spec`, `approve-plan`, `launch`; absent from an older host (capability `ticket.options`) |
 | `createdBy` | string or `null` | the name a screen gave when it created the ticket (`ticket.new`'s `by`); `null` for a ticket created otherwise, or without a name; absent from an older host |
@@ -592,6 +592,20 @@ that fails or has not ended.
 | | `BEHIND` | `behind` |
 | | `UNKNOWN`, or a value forge does not know | `unknown` |
 
+### The Pilot's queue
+
+What waits for a deposit of the Pilot is calculated from the tickets at each reading, never kept: a ticket
+prepared on a screen, not done, not cancelled and not paused, for which the Pilot owes questions, the spec, the
+split, or the new version of a spec or a split after a change you asked. The order is the ticket's own priority
+first (1 the most urgent, 0, none, the last), then the oldest of what it waits for, then its number; it comes
+from the tickets and never from what the Pilot says. `rank` 1 is the next one. The same calculation is in
+`forge-team tickets` and `forge tickets` ("waits for the Pilot, rank 2"), in `forge ticket <id>`, and in the
+console (the ticket's situation). `tickets` also gives it in the reading of the control (`queueRank` in `ticket`, `null`
+when the ticket is not in the queue). Reading the queue never marks a reading of the Pilot (`pilotReadAt`):
+only `forge-team inbox <id>`, refused outside its phase as before, does. This reading adds no verb and no
+capability: a station that does not know `queued` and `rank` ignores them. Whether a line was typed to the
+Pilot, and the repeats of a request that stays without a deposit, are the typing rule's (a later change).
+
 ### The preparation
 
 `preparation` in `forge ticket <id> --json`: `null` for a ticket prepared in
@@ -600,7 +614,7 @@ the terminal (absent from an older host's answer), else:
 ```json
 {"phase": "spec-review", "since": "2026-12-04T09:12:00.000Z", "openedBy": "Ada",
  "interviewEnded": true,
- "pilot": {"state": "waiting", "on": null, "since": "2026-12-04T09:12:00.000Z"},
+ "pilot": {"state": "waiting", "on": "spec", "since": "2026-12-04T09:12:00.000Z", "queued": true, "rank": 2},
  "questions": [{"id": "1", "text": "How many rows per page?", "context": "The brief names no size.", "type": "functional",
                 "recommended": "20", "answer": "20", "revision": 1, "at": "2026-12-04T08:50:00.000Z",
                 "answeredAt": "2026-12-04T09:00:00.000Z", "answeredBy": "Ada"}],
@@ -615,14 +629,21 @@ the terminal (absent from an older host's answer), else:
   name given with `ticket.prepare` (its `by`). `interviewEnded`: the Pilot said it has no
   more questions.
 - `pilot`: who owes the next step, computed from the ticket, never told by a
-  session. `state` is `working` when the Pilot owes it (the human wrote since
-  it last read, it read since it last wrote, or the phase is `spec-writing` or
-  `splitting`, or the interview goes on with no question waiting), `waiting`
-  when the human does, and once launched. `on`: `questions`, `spec` or
-  `split` while it works, else `null`. `since`: working, the later of the
-  human's last write and the phase's `since`; waiting, the later of the
-  Pilot's last write and the phase's `since`. A Pilot silent for a long time
-  is `working` with an old `since`: forge restarts nothing.
+  session. `state` is `waiting` today for every ticket and has no third value
+  (`working` is kept in the type for the one ticket whose line was given to a
+  Pilot at work; nothing in this reading says it yet). When the Pilot owes a
+  deposit (the human wrote since the older of the Pilot's last read and last
+  deposit, or the phase is `spec-writing` or `splitting`, or the interview goes
+  on with no question waiting, or a change asked after the launch has no new
+  version yet), `queued` is `true`, `on` is `questions`, `spec` or `split`,
+  `rank` is its place in [the queue](#the-pilots-queue) and `since` is the
+  oldest of those debts still open. A read of the Pilot (`inbox`) is not a
+  deposit: it does not take the ticket out of the queue, and it does not make
+  it `working` either. Otherwise (the human owes, or the ticket is launched,
+  paused, done) `on` is `null`, there is no `queued` or `rank`, and `since` is
+  the later of the Pilot's last write and the phase's `since`. An older
+  station ignores `queued` and `rank` and reads `waiting`: it shows the
+  ticket as waiting, never as "the Pilot works".
 - `questions`: the Pilot's questions, oldest first. `revision` counts the
   answers (0 without one); `answer` is replaced by a new one until the spec
   is asked for. A name is a label the screen gave, never checked.
