@@ -275,13 +275,15 @@ is said in the report.
 
 ## What is accepted, on purpose
 
-- In the open mode, an agent can send out what it can read: its code and
-  its token.
+- An agent can send out what it can read (its code and its token) to any
+  name the proxy's list lets through: with the closed list only a listed
+  name, with the default list every public name on ports 80 and 443.
 - The forge user on the host is root-equivalent through Incus: it can read the
   App's key in the relay container.
 - The code a preview runs (a commit of an agent's branch) can read the preview
-  variables of its repository and send them out when the preview container's
-  network is open. Forge adds no filter and no refusal: the only protection is
+  variables of its repository and send them out to any name the proxy's list
+  lets through, since the preview container goes out by the proxy like every
+  other. Forge adds no filter and no refusal: the only protection is
   the *test values only* warning where the values are typed
   ([preview](preview.md)).
 - DNS can carry data out, in both modes. The proxy resolves the names it is
