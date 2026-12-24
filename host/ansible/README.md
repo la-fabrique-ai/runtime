@@ -645,12 +645,17 @@ a LAN are not listed (only `fc00::/7`); IPv4 ranges outside the list (for
 example Azure's `168.63.129.16`) stay open; DNS over TLS (port 853) to a private
 resolver is rejected.
 
-Verified: `vm-test.sh` (see the report of the ticket for the target), where the
-gateway is refused within 2 seconds, a public connection passes, the SSH
-session that loads the table survives and each refusal carries its counter.
-Incus images were also seen downloading through the chain in that run (the
-memory-watchdog test launches containers), but no check of the test asserts
-it. **Not verified**, for lack of a host at a provider or a local network:
+Observed on the default `vm-test.sh` target (an Incus VM, administered from
+the bridge gateway `10.63.182.1`, a private address): the run did **not**
+pass. The SSH session opened before the table's first load, on the old port
+22, stalled when the table loaded (`ss` showed it established with unsent
+data, and the `@private_v4` refusal counter rose by 18 packets / 48 KB). The
+likely cause, not proven, is that the connection was not tracked before the
+first load, so its next packet is neither `established` nor the new-connection
+exception and is refused as private. A run from a public address, or the Lima
+target (the session reaches the VM through a loopback forward), does not meet
+it. The counters, the neighbor rule and the `nft list` format of both were
+read on that VM and show as rendered. **Not verified**, for lack of a host at a provider or a local network:
 everything in the try list above that needs one (cloud-init's behaviour at a
 boot without the metadata service, a private resolver or NTP or apt mirror at
 the provider, a host joined by its private address, the conntrack handling of
