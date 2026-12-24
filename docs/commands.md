@@ -407,7 +407,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | `forge-host list` | Every container: repository, kind (container or vm), egress, state, image build |
 | `forge-host stop [<owner/repo>] [--force]` | Stop a container; refused while a task has uncommitted changes, unless `--force`. Commits are not checked: fetch them first |
 | `forge-host delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
-| `forge-host egress [<owner/repo>] [strict]` | Show a container's egress (its eth0), or move a stopped container that still has the old direct rule behind the proxy. There is no `open`: no command gives a container a direct way out |
+| `forge-host egress [<owner/repo>] [strict]` | Show a container's egress (its eth0), or move a stopped container that still has the old direct rule behind the proxy. There is no `open`: no command gives a container a direct way out. `forge update` and `forge team converge` move every old container, one by one ([the passage](updating.md#every-container-goes-out-by-the-proxy-the-passage-of-a-forge-in-place)) |
 | `forge-host egress log [<owner/repo>]` | The egress proxy's recent requests |
 | `forge-host image build [--vm]` | Rebuild `agent-base`, or with `--vm` `agent-base-vm`, the image of VM executors (a host with VM support) |
 | `forge-host completion bash` | Bash completion (already installed on the host by Ansible) |

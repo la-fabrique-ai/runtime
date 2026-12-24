@@ -18,6 +18,7 @@ import type { ProjectConfig } from "../../../../shared/src/config/project-config
 import { migrateLaunch } from "../../services/project/launch.ts";
 import { executorsEnvNotice, convergeControl, convergeOrchestrator, convergeExecutor, provisionControl, provisionExecutor, requireVmRuntime } from "../../services/project/provision.ts";
 import { hostReserveBytes, memoryInputs, memoryWarning, planMemory, waitingLines } from "../../services/project/team-memory.ts";
+import { runPassage } from "../../services/egress/passage.ts";
 import { requireHostLfs } from "../../services/project/provision-parts.ts";
 
 // La mission que tient un exécuteur (MISSION_KEY), lue comme l'API la lit ;
@@ -42,7 +43,7 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
   // Une clé de déploiement absente ou ouverte arrête tout, avant le premier miroir.
   for (const r of Object.values(p.repositories)) if (r.deployKey !== null) checkDeployKey(hostPath(r.deployKey));
-  const existing = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
+  let existing = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
   const wanted = projectMembers(p);
   // Le genre des exécuteurs (spec 5.1) : converge ne convertit jamais, et
   // vérifie qu'il peut créer une VM avant de rien créer.
@@ -55,6 +56,11 @@ export async function converge(ctx: Context, p: ProjectConfig, cfg: ForgeConfig,
   }
   if (p.executors.kind === "vm" && wanted.some((m) => m.kind === "executor" && !existing.has(m.name))) await requireVmRuntime(ctx, opts.kvm);
   await ensureRepoMirrors(ctx, p);
+
+  // Le passage d'une forge en place (T-158.4) : chaque container qui a encore l'ancienne règle directe passe derrière le
+  // proxy, vérifié avant chaque changement ; un en mission attend la fin de sa mission, et la commande dit ce qui reste.
+  const passage = await runPassage(ctx, cfg, { uid: process.getuid!(), gid: process.getgid!() });
+  if (passage.passed.length > 0) existing = new Map((await listInstances(ctx)).map((i) => [i.name, i]));
 
   // La règle de la mémoire (T-18) : la somme des limites en place plus la réserve
   // ne passe jamais la RAM. Ce qui rétrécit passe d'abord ; ce qui ne tient pas

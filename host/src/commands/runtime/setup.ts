@@ -16,11 +16,12 @@ import {
 import { forgeProject, listInstances, vmSupport } from "../../services/incus/incus.ts";
 import { parseCidr, formatAddress, proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
-  ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
+  ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProject,
   desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, desiredRelayAcl, desiredRelayProfile, relayInstance, RELAY_PROFILE, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
   VM_ACL, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
+import { convergeAgentProfile } from "../../services/egress/agent-profile.ts";
 import { closedListFor } from "../../services/egress/effective-list.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
 import { asideName, convergeRelay } from "../../services/relay/relay.ts";
@@ -90,7 +91,7 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
       "agent's user holds no capabilities), and without limits.memory.swap=false: a container may swap at its " +
       "memory limit, which prolongs the slowdown before the memory watchdog acts.");
   }
-  report("profile", PROFILE, (await converge(ctx, "profile", PROFILE, desiredProfile(config, ids, { lowLevel }))).outcome);
+  // The agent profile follows the proxy's rule (step 4b), once the ACL exists and no container keeps the old card.
 
   // 3b. VM executors (#347): their ACL and profile, only on a host that can
   // start a VM. Elsewhere they are neither created nor touched.
@@ -110,6 +111,16 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
     const plan = proxyPlan(config.network.ipv4Address, names.slot);
     report("network acl", names.proxyAcl, (await converge(ctx, "network acl", names.proxyAcl, desiredProxyAcl(plan))).outcome);
     report("network acl", names.strictAcl, (await converge(ctx, "network acl", names.strictAcl, desiredStrictAcl(plan))).outcome);
+    // The profile's card changes last: while a container still has the old direct rule it inherits it, and a
+    // change would switch it at once, mission included. The passage (forge update) moves them one by one.
+    const agentProfile = await convergeAgentProfile(ctx, config, ids, { lowLevel });
+    report("profile", PROFILE, agentProfile.outcome);
+    if (agentProfile.waiting === null) {
+      ctx.err(`WARNING: the containers could not be listed: ${PROFILE} keeps its old card (forge update moves the containers, then changes it).`);
+    } else if (agentProfile.waiting.length > 0) {
+      ctx.err(`NOTICE: ${agentProfile.waiting.join(", ")} still ${agentProfile.waiting.length === 1 ? "has" : "have"} the old direct rule, so ${PROFILE} keeps it for now: ` +
+        "forge update moves them behind the proxy one by one, and changes the profile last.");
+    }
     const proxyProfile = desiredProxyProfile(config, names, { lowLevel });
     report("profile", PROXY_PROFILE, (await converge(ctx, "profile", PROXY_PROFILE, proxyProfile)).outcome);
 

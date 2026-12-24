@@ -58,8 +58,10 @@ program that ignores the proxy reaches nothing. No setting, option or command
 gives a container a direct way out; `project.executors.strict` only chooses
 the proxy's list. (VM executors keep their own rule: another brief.) A
 container made before this change keeps its old direct rule until it is moved
-behind the proxy: `forge-host egress <owner/repo>` shows it, and on the
-stopped container `forge-host egress <owner/repo> strict` moves it.
+behind the proxy: `forge update` (or `forge team converge`) moves them one by one,
+checked first and never during a mission ([the passage](updating.md#every-container-goes-out-by-the-proxy-the-passage-of-a-forge-in-place));
+`forge-host egress <owner/repo>` shows what a container has, and on the
+stopped container `forge-host egress <owner/repo> strict` moves it by hand.
 
 What forge writes in every container so that the tools use the proxy: the
 variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, both letter cases, and

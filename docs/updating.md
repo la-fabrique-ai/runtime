@@ -127,6 +127,46 @@ the executor: delete it (`incus --project agent-forge delete <executor> --force`
 is kept on the host), then run `forge team converge`, which creates it again from the image. A VM
 executor changes nothing: the agent is root there, the VM is the boundary.
 
+### Every container goes out by the proxy: the passage of a forge in place
+
+A forge made before every container went out by `forge-proxy` has containers with the old direct rule
+(the NAT, private ranges refused). `forge update` (and `forge team converge`, which it calls) moves them
+one by one; running it again finishes what was left. A container is "to move" because of its effective
+eth0 (the same one `forge-host egress <owner/repo>` shows), never a label.
+
+What the command says, before: which containers move, what restarts and what it costs. The orchestrator
+restarts (a few seconds). The control container restarts last, and **the Pilot's conversation ends**: it
+starts again on a new session, from its notes and the tickets, which already hold what counts. During the
+passage it prints `passed: <container>` or `left: <container>: <reason>` for each, and at the end what
+remains and "Run forge update again to finish".
+
+- **A container without a mission** changes rule at once (the change is made stopped; a running executor
+  is stopped, changed and started again, with the mission lock held so that no mission is assigned in
+  between). **A container on a mission is left** until the mission ends; run the command again then.
+- **Before any change, a check.** The proxy must answer and let through what that container needs: the
+  provider of its tool (the domains forge adds, plus the project's list) and, for the orchestrator, the
+  Studio when the project is connected to one. "Reach" means the proxy accepts the connection to the name
+  and port and the service answers (any code), with no credential sent; a refusal by the proxy itself is a
+  failure. A container on the old rule cannot reach the proxy (that rule refuses every private range, the
+  proxy's address included), so the check runs from a **probe**: a throwaway container of the base image,
+  launched on the proxy-and-DHCP rule only, with no credential, removed at once. One probe serves a kind
+  of container (executors, orchestrator, control, preview); a probe that cannot be launched is a failed
+  check. When a check fails nothing changes for that kind, the command names the domain that failed and
+  what you can do (add it to `project.egress.allowlist` and run `forge setup`, or look at the proxy with
+  `forge-host egress log`), and the others go on. It cannot check the domains of an external ticket
+  connector (a third-party program): with the closed list, add them to the project's list yourself.
+- **The orchestrator** changes between two of its turns: with the mission lock held, which every
+  assignment, release and return of a mission takes. **The control container** (the Pilot) goes last, and
+  only when the Pilot is not at work, not in a conversation with you, and no preparation turn is open (a
+  ticket where the Pilot owes a step). If the moment does not come, it is left, said, and the next run
+  tries again.
+- **The preview** keeps nothing: it is removed when it does not run and rebuilt behind the proxy at its
+  next use. A running preview is left.
+- **The `agent-forge` profile changes last**, when no container has the old card any more: until then it
+  keeps the old card, because a change would switch every container that inherits it at once, missions
+  included. `forge setup` says which containers it waits for. `forge image build` keeps its own direct
+  rule for the build instance (it holds no credential and installs from public repositories).
+
 ### Containers no longer have a mode
 
 An instance used to carry a "mode" (`supervised`): the file `~/.claude/forge-mode`, the Incus key

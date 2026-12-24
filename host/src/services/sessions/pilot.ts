@@ -237,6 +237,16 @@ async function inExchange(ctx: Context, pid: number | undefined, nowMs: number):
   }
 }
 
+// Where the Pilot's session stands for a change that stops it (the passage of the control container behind the
+// proxy): `absent` (nothing to cut), `rest` (idle, not told a moment ago, no exchange with the human), `talking`
+// (at rest but the human wrote lately, or the conversation cannot be read), `working`. One look, no wait.
+export async function pilotMoment(ctx: Context, now: () => number = Date.now): Promise<"absent" | "rest" | "working" | "talking"> {
+  const info = await sessionInfo(ctx, CONTROL, 7_000);
+  if (pilotSessionAbsent(info.state)) return "absent";
+  if (!((info.state === "idle" || info.state === "done") && !toldRecently(now()))) return "working";
+  return (await inExchange(ctx, info.pid, now())) ? "talking" : "rest";
+}
+
 export async function restartPilotForUpdate(
   ctx: Context, opts: { waitMs?: number; pollMs?: number; now?: () => number; changed?: boolean } = {},
 ): Promise<UpdateOutcome> {
