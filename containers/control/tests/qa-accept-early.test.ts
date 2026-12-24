@@ -146,6 +146,9 @@ test("the short mission carries the dossier-only mark, names the stopped fix and
   assert.match(mission.instruction, new RegExp(f.first.id.replace(".", "\\.")));
   assert.ok(mission.instruction.includes(WIP_COMMIT_MESSAGE));
   assert.ok(mission.instruction.includes(`agent/${f.first.fixes}`));
+  // The security defect is counted in the mission text, never named: the QA could copy it in a piece.
+  assert.ok(!mission.instruction.includes(SECRET_DEFECT));
+  assert.match(mission.instruction, /1 more with the security mark/);
   // The ticket still waits: not in review, and no verdict was written by launching.
   assert.equal((await f.tickets.getTicket({ id: "T-2" })).status, "qa");
   assert.equal(verdictsOf(await comments(f.tickets)).length, verdictsBefore);
