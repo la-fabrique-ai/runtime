@@ -165,6 +165,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
         const unapproved = v.approvedAt === null ? `, not approved${file === "spec" ? `: forge ticket ${t.id} --spec shows it` : ""}` : "";
         ctx.out(`  ${file} revision ${v.revision}${v.approvedAt === null ? "" : " (approved)"}: ${p(v.note)}${unapproved ? `  (${unapproved.slice(2)})` : ""}`);
         // How it was approved (T-133): a gesture, who and when; an option, the reserved name and who ticked it: a text no person read.
+        if (v.depositedInReview === true) ctx.out("    deposited by the Pilot during the review (a note of forge says so), not as an answer to a gesture");
         const a = v.approval;
         if (a?.kind === "gesture") ctx.out(`    approved by ${p(a.by ?? "the human")} at ${p(a.at)}`);
         if (a?.kind === "automatic") ctx.out(`    approved automatically (${p(a.by)}) by an option ticked by ${p(a.optionBy ?? "the human")} at ${p(a.at)}: an agent's text that no person read`);

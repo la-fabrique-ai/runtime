@@ -10382,6 +10382,11 @@ export default class Console extends View {
       .child(div().text_size(15.5).font_medium().text_color("#EAEDF1").child(text));
   }
 
+  /** T-162: the version shown arrived while the human was reviewing, deposited by the Pilot; nothing approved it. */
+  depositedNotice(): NativeElement {
+    return div().mt(10).text_size(12.5).font_semibold().text_color("#F1C25B").child("VERSION DÉPOSÉE PAR PILOT PENDANT LA RELECTURE · à relire avant d’approuver");
+  }
+
   specBody(detail: MissionDetail): NativeElement {
     const key = detail.issueKey;
     const spec = detail.spec;
@@ -10428,7 +10433,7 @@ export default class Console extends View {
       div().text_size(12).font_semibold().text_color("#B7B8FF").child(`LA SPEC, ÉCRITE PAR PILOT · VERSION ${spec.version}`),
       div().mt(6).text_size(26).font_semibold().text_color("#ffffff").child(detail.title),
       ...(pending ? [this.bubble(asked ?? "", "VOTRE DEMANDE DE CHANGEMENT"),
-        this.waiting("Pilot met la spec à jour", "Il vérifie ce que ça change ailleurs, puis réécrit ce qui doit l’être")] : spec.note ? [this.said(spec.note)] : []),
+        this.waiting("Pilot met la spec à jour", "Il vérifie ce que ça change ailleurs, puis réécrit ce qui doit l’être")] : spec.note ? [...(spec.depositedInReview === true && spec.validated !== true ? [this.depositedNotice()] : []), this.said(spec.note)] : []),
       document,
     ];
     // A ticket prepared on a screen: the agreement or a change is a gesture of this page, at the version shown. In the
@@ -10677,6 +10682,7 @@ export default class Console extends View {
         .child(div().mt(4).text_size(14).text_color(launched ? "#C0C6CF" : "#C0C6CF").truncate().child(
           launched ? "Le découpage est figé · la suite se passe dans Développement"
           : plan.changeAsked !== undefined ? "Pilot met le découpage à jour d’après votre demande"
+          : plan.depositedInReview === true && plan.validated !== true ? `Version déposée par Pilot pendant la relecture, à relire : ${plan.note ?? ""}`
           : ready ? (this.launchError || this.pageNotice() || "Le lancer est un geste à part : rien ne part avant « Lancer »")
           : splitWord ? (this.pageNotice() || (detail.launchable === true ? "Votre accord rend le ticket prêt ; un changement fait réécrire le découpage" : "Votre accord lance le ticket ; un changement le fait réécrire"))
           : "Votre accord ou un changement se disent à Pilot, dans son terminal")))
