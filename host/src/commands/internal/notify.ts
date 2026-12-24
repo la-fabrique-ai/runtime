@@ -20,7 +20,8 @@ import { Journal, journalPath } from "../../container-api/journal.ts";
 import { SUMMARY_ALLOWED } from "../../container-api/limits.ts";
 import { isLive, sessionState, typeNotice } from "../../services/sessions/hc-session.ts";
 import { configPath } from "../../services/config/paths.ts";
-import { tellPilot } from "../../services/sessions/pilot.ts";
+import { lineCount } from "../../services/sessions/pilot-lines.ts";
+import { queuePilotLine } from "../../services/sessions/pilot-notice.ts";
 import { CONTROL, projectMemberNamed } from "../../services/project/project.ts";
 import { validateContainerName } from "../../../../shared/src/safe-text/validate.ts";
 
@@ -66,12 +67,15 @@ function whatToDo(container: string): string {
     : "do not retry as is: make it smaller, or ask for more memory with forge-team ask";
 }
 
+// Pour le Pilote (T-161.3), la ligne ne porte que des nombres : le nom du processus vient du container, donc d'un agent, et aucun
+// texte d'agent n'entre dans une ligne qu'il lit. Un exécuteur garde le nom, nettoyé et tronqué.
 export function memoryKillNotice(pid: number, name: string, rssKib: number, f: Figures = { limitKib: null, peakKib: null }, container = ""): string {
-  return `[forge] memory: killed pid ${pid} (${cleanProcessName(name)}, ${size(rssKib)}): the container was stuck at its memory limit${figures(f)}; ${whatToDo(container)}`;
+  const what = container === CONTROL ? size(lineCount(rssKib)) : `${cleanProcessName(name)}, ${size(rssKib)}`;
+  return `[forge] memory: killed pid ${lineCount(pid)} (${what}): the container was stuck at its memory limit${figures(f)}; ${whatToDo(container)}`;
 }
 
 export function memoryOomNotice(count: number, f: Figures, container: string): string {
-  const what = count === 1 ? "a process" : `${count} processes`;
+  const what = count === 1 ? "a process" : `${lineCount(count)} processes`;
   return `[forge] memory: the kernel killed ${what} at the container's memory limit${figures(f)}; ${whatToDo(container)}`;
 }
 
@@ -101,9 +105,8 @@ export async function cmdNotify(
     ? memoryKillNotice(kill.pid, await (opts.stdin ?? readName)(), kill.rssKib, f, container)
     : memoryOomNotice(killed, f, container);
   if (container === CONTROL) {
-    const delivery = await tellPilot(ctx, notice);
-    if (delivery === "unconfirmed") throw new ForgeError("Pilot memory notice delivery unconfirmed");
-    if (delivery !== "told") return 0;
+    // Dans la file des lignes (T-161.3), tapée au repos : jamais dans un tour en cours.
+    if (queuePilotLine(notice) !== "told") return 0;
   } else await typeNotice(ctx, container, notice);
   Journal.open(journalPath()).append({
     caller: "forge", op: "notify", to: container, task: null, outcome: "ok", error: null, summary: notice, text: null,

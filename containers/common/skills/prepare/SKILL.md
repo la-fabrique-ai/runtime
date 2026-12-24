@@ -7,7 +7,7 @@ description: "Use on any ticket in preparation (a line `[forge] <ticket>: the hu
 
 Every ticket has this one preparation (`forge-team open <id>` starts it, when the human opened the ticket in this terminal; the console and `forge` start it too). The human reads your questions, your spec and your split on a screen, and answers there; the screen may show this terminal beside the ticket. Never count on the terminal to tell them what counts: everything that matters goes through the verbs below. The runtime holds the order of the steps: a verb outside its phase is refused, and the message names the phase.
 
-**Every turn opened by the `[forge]` line starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. You may hold several tickets at once: each line names its ticket, and the inbox holds everything you need, so a fresh session picks the ticket up from there.
+**Every turn opened by the `[forge]` line starts with `forge-team inbox <id>` and ends with exactly one writing verb** (`ask`, `end-interview`, `propose-spec`, `ack`, `propose-split`). Until one arrives, the screen shows you as working. One line, one ticket: forge types a line only when your turn is over, for a single ticket, and gives you the next ticket's line after you have deposited for this one. Finish the turn with its verb before you take anything else; the inbox holds everything you need, so a fresh session picks the ticket up from there. A line that stays without a deposit is given again, twice at most, then the ticket goes back to the human.
 
 ## A live talk
 

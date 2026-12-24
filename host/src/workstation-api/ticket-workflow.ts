@@ -4,7 +4,9 @@
 // session du Pilote lancée si elle est morte (ses clones d'abord), puis un passage immédiat de la règle de l'orchestrateur
 // (T-161.2) : la ligne fixe, le ticket seul (décision 90), n'est tapée que si la session est au repos.
 import type { Context } from "../../../shared/src/system/context.ts";
-import { sessionState, typeNotice, type SessionState } from "../services/sessions/hc-session.ts";
+import { lineTicket } from "../services/sessions/pilot-lines.ts";
+import { queuePilotLine } from "../services/sessions/pilot-notice.ts";
+import { sessionState, type SessionState } from "../services/sessions/hc-session.ts";
 import { ensurePilot } from "../services/sessions/pilot.ts";
 import { printableText } from "../../../shared/src/safe-text/printable.ts";
 import { CONTROL } from "../services/project/project.ts";
@@ -25,8 +27,8 @@ export type GestureOp = (typeof GESTURE_OPS)[number];
 // Le ticket seul y entre, jamais un texte d'agent ni de l'humain. Rien n'est lancé pour la dire : un Pilote arrêté la lit
 // dans sa boîte de réception (`forge-team inbox`, `parked`).
 export const pausedLine = (id: string) =>
-  `[forge] ${id}: the human paused this ticket; what you file is kept, nothing follows from it before the ticket resumes (forge-team inbox ${id})`;
-export const resumedLine = (id: string) => `[forge] ${id}: the human resumed this ticket (forge-team inbox ${id})`;
+  `[forge] ${lineTicket(id)}: the human paused this ticket; what you file is kept, nothing follows from it before the ticket resumes (forge-team inbox ${id})`;
+export const resumedLine = (id: string) => `[forge] ${lineTicket(id)}: the human resumed this ticket (forge-team inbox ${id})`;
 
 // La session du Pilote qui ne tourne pas : rien n'y est tapé, elle n'est pas lancée.
 export const PILOT_DOWN: readonly SessionState[] = ["none", "exited", "lost"];
@@ -84,8 +86,7 @@ export async function gesture<R = Result<"ticket.note">>(
   if ((op === "pause-ticket" || op === "resume-ticket") && reply.already === false) {
     try {
       if (!PILOT_DOWN.includes(await sessionState(after, CONTROL))) {
-        await typeNotice(after, CONTROL, op === "pause-ticket" ? pausedLine(id) : resumedLine(id));
-        pilot = "told";
+        pilot = queuePilotLine(op === "pause-ticket" ? pausedLine(id) : resumedLine(id)) === "told" ? "told" : "not told";
       }
     } catch {
       pilot = "not told";

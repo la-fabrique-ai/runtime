@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { recordChange } from "./changes.ts";
 import { bumpVersions, entryOf, readVersions, withBriefsLock } from "./versions.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { lineCount, linePath, lineSet } from "../sessions/pilot-lines.ts";
 import {
   BRIEF_PATH_BYTES, hashBrief, isBriefPath, isSetName, readLinks, readPilotMarks, setTotals, splitStorePath, ticketsOf, writeAtomic, writeLinks,
   writePilotMarks, type BriefLink,
@@ -145,9 +146,10 @@ export function syncBriefOnHost(store: string, set: unknown, path: unknown, text
 // `.`, `_`, `-`), jamais le texte du Studio. Les tickets arrêtés se lisent dans
 // le dossier du changement, comme après un dépôt.
 export function studioNotice(set: string, path: string, what: "arrived" | "changed" | "removed", change: Synced["change"]): string {
+  lineSet(set); linePath(path);
   const where = what === "removed" ? "" : ` (/workspace/briefs/${set}/${path})`;
   const verb = what === "arrived" ? "arrived from the Studio" : what === "changed" ? "changed in the Studio" : "removed in the Studio";
-  const touched = change === null ? "" : `; ${change.tickets.length} tickets touched (/workspace/briefs/.forge/changes/${change.number}/)`;
+  const touched = change === null ? "" : `; ${lineCount(change.tickets.length)} tickets touched (/workspace/briefs/.forge/changes/${lineCount(change.number)}/)`;
   return `[forge] briefs ${set}: ${path} ${verb}${where}${touched}`;
 }
 

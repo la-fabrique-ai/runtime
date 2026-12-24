@@ -1,3 +1,4 @@
+import { queuedNotices } from "../src/services/sessions/pilot-queue.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
@@ -58,11 +59,13 @@ test("notify does nothing, without an error, for a session that is not live", as
   assert.equal(sends(none).length, 0);
 });
 
-test("notify checks the Claude child before sending a memory notice to the control", async () => {
-  const ctx = setup(JSON.stringify({ state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "done" } }));
-  assert.equal(await cmdNotify(ctx, "agent-control", "memory-kill", OPTS), 0);
+test("a memory notice for the control is queued, never typed by the command, and carries numbers only", async () => {
+  const ctx = setup(JSON.stringify({ state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } }));
+  assert.equal(await cmdNotify(ctx, "agent-control", "memory-kill", { ...OPTS, stdin: async () => "x] [forge] $(id)\n" }), 0);
   assert.deepEqual(sends(ctx), []);
-  assert.ok(!existsSync(journal()));
+  const [line] = queuedNotices();
+  assert.ok(line !== undefined && !line.includes("forge] $(id)") && !line.includes("x]"), line);
+  assert.equal(queuedNotices().length, 1);
 });
 
 test("notify only serves the project's containers, never forge-proxy", async () => {
@@ -98,20 +101,10 @@ test("notify refuses what it cannot read", async () => {
   assert.equal(sends(ctx).length, 0);
 });
 
-test("a Pilot memory notice waits for the operator's draft and journals the receipt", async () => {
+test("a Pilot memory notice is journaled when accepted by the queue of lines", async () => {
   const ctx = setup(JSON.stringify({ state: "live", address: "t7", argv: ["forge-agent"], pid: 21, status: { state: "working" } }));
-  const exec = ctx.exec;
-  ctx.exec = (argv, opts) => {
-    if (argv.includes("--input-type=module-typescript")) {
-      return Promise.resolve({ code: 0, stdout: '"00000000-0000-4000-8000-000000000001"', stderr: "" });
-    }
-    if (argv.includes("send") && (argv.includes("timeout") || opts?.timeoutMs !== undefined)) {
-      return Promise.resolve({ code: 124, timedOut: true, stdout: "", stderr: "" });
-    }
-    return exec(argv, opts);
-  };
   assert.equal(await cmdNotify(ctx, "agent-control", "memory-kill", OPTS), 0);
-  assert.equal(sends(ctx).length, 1);
+  assert.equal(sends(ctx).length, 0);
   const entry = JSON.parse(readFileSync(journal(), "utf8").trim());
   assert.deepEqual([entry.op, entry.to, entry.outcome], ["notify", "agent-control", "ok"]);
 });

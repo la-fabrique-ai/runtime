@@ -54,7 +54,12 @@ async function pass(tickets: Connector, host: HostApi): Promise<PassResult> {
   if (typeof host.askPilot !== "function") return { ticket: null };
   const { lines } = await queueLines(tickets);
   const queue = pilotQueue(lines);
-  if (queue.length === 0) return { ticket: null };
+  // Aucune demande de dépôt n'attend : l'hôte peut taper un avis de sa file des lignes (T-161.3), un seul, au repos. Un passage
+  // sans avis en attente ne coûte rien à l'hôte (il ne lit pas la session).
+  if (queue.length === 0) {
+    await host.askPilot({ ticket: null, type: false, minRestMs: 0, drain: true });
+    return { ticket: null };
+  }
   const byId = new Map(lines.map((l) => [l.id, l]));
   const asksOf = (e: QueueEntry) => { const l = byId.get(e.ticket)!; return pilotAsks(l.comments, l.prep?.pilotWroteAt ?? null); };
   const counted = queue.map((e) => ({ e, count: asksOf(e).count }));

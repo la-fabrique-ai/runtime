@@ -4,11 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cmdTeam } from "../src/commands/team/index.ts";
 import { declaredCapabilities } from "../src/workstation-api/capabilities.ts";
+import { queuedNotices } from "../src/services/sessions/pilot-queue.ts";
 import { pausedLine, resumedLine } from "../src/workstation-api/ticket-workflow.ts";
 import { inControl, project, useHome } from "../../tests/lib/control-fixture.ts";
 
 useHome();
 
+// T-161.3 : le geste ne tape rien, la ligne entre dans la file des lignes.
 const sent = (ctx: { calls: string[][] }) => ctx.calls.filter((c) => c.join(" ").includes("-- hc send --json agent"));
 
 test("the host announces the pause of a ticket by a named capability of hello", async () => {
@@ -20,8 +22,8 @@ test("pause-ticket and resume-ticket send their op to the reserved channel, and 
   assert.equal(await cmdTeam(f.ctx, ["pause-ticket", "T-2"]), 0);
   assert.equal(await cmdTeam(f.ctx, ["resume-ticket", "T-2"]), 0);
   assert.deepEqual(f.humanRequests, [{ op: "pause-ticket", id: "T-2" }, { op: "resume-ticket", id: "T-2" }]);
-  const lines = sent(f.ctx).map((c) => c[c.length - 1]);
-  assert.deepEqual(lines, [pausedLine("T-2"), resumedLine("T-2")]);
+  assert.deepEqual(sent(f.ctx), []);
+  assert.deepEqual(queuedNotices(), [pausedLine("T-2"), resumedLine("T-2")]);
   assert.deepEqual(f.ctx.out_lines.map((l) => (JSON.parse(l) as { pilot: string }).pilot), ["told", "told"]);
 });
 
@@ -33,7 +35,7 @@ test("a gesture replayed tells nobody; a Pilot that cannot be told does not undo
 
   const down = project(inControl({ human: { ok: true, already: false, parked: null, stopped: [], phase: null, wake: false }, hcSendFails: true }));
   assert.equal(await cmdTeam(down.ctx, ["pause-ticket", "T-2"]), 0);
-  assert.equal(JSON.parse(down.ctx.out_lines[0]!).pilot, "not told");
+  assert.equal(JSON.parse(down.ctx.out_lines[0]!).pilot, "told");
 });
 
 test("a refusal of the channel is relayed with its code", async () => {

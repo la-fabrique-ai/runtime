@@ -51,7 +51,8 @@ import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from 
 import { ensurePilot, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
 import { pilotRequest } from "../services/sessions/pilot-request.ts";
 import { refreshPilotClones } from "../workstation-api/pilot.ts";
-import { queueNotice } from "../services/sessions/pilot-queue.ts";
+import { lineSubtask, lineTicket } from "../services/sessions/pilot-lines.ts";
+import { queueLiveLine } from "../services/sessions/pilot-notice.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
 import { checkPrText } from "../../../shared/src/safe-text/pr-check.ts";
@@ -223,7 +224,7 @@ export type MissionRequest =
   // La ligne de demande du Pilote (T-161.2) : l'hôte décide « au repos ? », tape le texte fixe du ticket, ou dit pourquoi non.
   // `ticket` null : une observation de la session sans ligne ; `type` faux : rien n'est tapé ni lancé ; `minRestMs` : le repos continu
   // exigé avant de taper ; `resetStuck` : le délai d'une session bloquée ou illisible repart de zéro.
-  | { op: "tell"; to: "pilot"; what: "pilot-request"; ticket: string | null; subtasks: string[]; type: boolean; minRestMs: number; resetStuck: boolean };
+  | { op: "tell"; to: "pilot"; what: "pilot-request"; ticket: string | null; subtasks: string[]; type: boolean; minRestMs: number; resetStuck: boolean; drain: boolean };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -237,7 +238,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
-  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck", "drain"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa", "recheck", "consolidate"] as const;
@@ -663,11 +664,11 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
       if (what === "pilot-request") {
         if (target !== "pilot") throw new ForgeError("tell: pilot-request goes to the pilot");
         if (ticket !== null && !isTicketId(ticket)) throw new ForgeError("tell: ticket must be a ticket id or null");
-        const { type, minRestMs, resetStuck } = json;
-        if (typeof type !== "boolean" || (resetStuck !== undefined && typeof resetStuck !== "boolean")) throw new ForgeError("tell: type and resetStuck must be booleans");
+        const { type, minRestMs, resetStuck, drain } = json;
+        if (typeof type !== "boolean" || (resetStuck !== undefined && typeof resetStuck !== "boolean") || (drain !== undefined && typeof drain !== "boolean")) throw new ForgeError("tell: type, resetStuck and drain must be booleans");
         if (!Number.isSafeInteger(minRestMs) || (minRestMs as number) < 0 || (minRestMs as number) > 86_400_000) throw new ForgeError("tell: minRestMs must be a number of milliseconds up to a day");
         if (ticket === null && type) throw new ForgeError("tell: a line goes with a ticket");
-        return { op: "tell", to: "pilot", what, ticket: ticket as string | null, subtasks: [], type, minRestMs: minRestMs as number, resetStuck: resetStuck === true };
+        return { op: "tell", to: "pilot", what, ticket: ticket as string | null, subtasks: [], type, minRestMs: minRestMs as number, resetStuck: resetStuck === true, drain: drain === true };
       }
       if (what !== "qa-stopped" && what !== "unreturned" && what !== "idle" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
         throw new ForgeError("tell: what must be qa-stopped, unreturned, idle, fixes-created, fixes-refused or returned");
@@ -1134,40 +1135,15 @@ function entryFields(
   };
 }
 
-// Les lignes au Pilote, une à la fois : deux briefs arrivés ensemble ne se
-// tapent pas l'un dans l'autre. Un Pilote absent ou occupé ne fait échouer rien.
-let pilotNotices: Promise<unknown> = Promise.resolve();
-// Rend l'issue réelle de la ligne (tapée, ou la raison pour laquelle elle ne l'est pas), jamais une promesse rejetée.
-type PilotOutcome = { told: true } | { told: false; why: string };
-// L'attente d'un `tell` vers le Pilote (file des lignes comprise) : sous les 30 s de l'orchestrateur, qui sinon
-// reçoit une erreur de l'hôte. Passé ce délai : réponse claire `told: false` (l'orchestrateur ne rejoue pas ces
-// réveils : ils sont au mieux). Une ligne encore dans la file est gardée (pilot-queue : tapée une fois à la
-// prochaine session trouvée) ; un envoi déjà parti est borné par le même instant, sans confirmation de frappe.
+// L'attente d'un `tell` vers le Pilote : sous les 30 s de l'orchestrateur, qui sinon reçoit une erreur de l'hôte. Elle borne la ligne de
+// demande de dépôt (pilot-request.ts) ; les autres lignes de forge n'attendent rien : elles entrent dans la file (T-161.3).
 export const TELL_PILOT_MS = 20_000;
-export const TELL_KEPT = "the Pilot did not finish in time: the line is not confirmed typed by this call (one still queued is kept and typed later, once)";
-type TellPilot = (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string>;
-function notifyPilot(ctx: Context, line: string, opts: { budgetMs?: number; tell?: TellPilot } = {}): Promise<PilotOutcome> {
-  const budgetMs = opts.budgetMs ?? PILOT_OPERATION_MS;
-  const tell: TellPilot = opts.tell ?? tellPilot;
-  const deadline = hostUptimeMs() + budgetMs;
-  const outcome = pilotNotices.then(async (): Promise<PilotOutcome> => {
-    // Arrivée trop tard dans la file : rien n'est tapé, l'appelant a déjà reçu « gardée ».
-    if (hostUptimeMs() >= deadline) {
-      queueNotice(line);
-      return { told: false, why: TELL_KEPT };
-    }
-    try {
-      const r = await tell(ctx, line, undefined, deadline);
-      return r === "told" ? { told: true } : { told: false, why: `the Pilot was not told (${r})` };
-    } catch (e) {
-      if (e instanceof PilotRefusal && e.code === "pilot_send_timeout") return { told: false, why: TELL_KEPT };
-      return { told: false, why: `the Pilot was not told: ${e instanceof ForgeError ? e.message : "internal error"}` };
-    }
-  });
-  pilotNotices = outcome;
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<PilotOutcome>((resolve) => { timer = setTimeout(() => resolve({ told: false, why: TELL_KEPT }), budgetMs); });
-  return Promise.race([outcome, late]).finally(() => clearTimeout(timer));
+// Une ligne de forge au Pilote qui n'est pas une demande de dépôt (un ticket revenu, des correctifs, le Studio) n'est jamais tapée
+// ici : elle entre dans la file des lignes (pilot-queue.ts, une seule), que l'hôte vide quand la session est au repos et qu'aucune
+// demande n'attend. `queued` dit qu'elle est acceptée ; elle n'est tapée qu'à son tour.
+async function notifyPilot(ctx: Context, line: string): Promise<{ queued: boolean; why: string }> {
+  const r = await queueLiveLine(ctx, line);
+  return { queued: r === "told", why: r === "not running" ? "the Pilot's session is not running: nothing is kept for it (it reads its inbox when it returns)" : "the line was refused by the queue of lines" };
 }
 
 // Les deux lignes de `tell` : écrites ici, à partir d'ids que l'hôte a validés.
@@ -1185,15 +1161,15 @@ export const idleNotice = (ticket: string): string =>
   "(one that reads input nobody gives it, such as cat > file without a heredoc), then finish your mission (hand it in with forge-team done, or forge-team ask if a doubt blocks you). " +
   "If you do not move, forge will release this executor.";
 export const fixesCreatedNotice = (ticket: string, subtasks: string[]): string =>
-  `[forge] review ${ticket}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.join(" ")}. ` +
+  `[forge] review ${lineTicket(ticket)}: forge created the fixes of the human's review: ${subtasks.length === 0 ? "none new" : subtasks.map(lineSubtask).join(" ")}. ` +
   "Tell the human what was created and how it is split; ask nothing more unless a precise point of the review is in doubt.";
 
 export const fixesRefusedNotice = (ticket: string): string =>
-  `[forge] review ${ticket}: forge refused a review of the human that was deposited but altered in the ticket base: nothing was created from it. ` +
+  `[forge] review ${lineTicket(ticket)}: forge refused a review of the human that was deposited but altered in the ticket base: nothing was created from it. ` +
   "Read it with forge-team ticket, tell the human why it was refused, then deposit it again (forge-team create-fixes) or discard it (forge-team discard-fixes).";
 
 export const returnedNotice = (ticket: string): string =>
-  `[forge] review ${ticket}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
+  `[forge] review ${lineTicket(ticket)}: the ticket is back in human-review after its QA. If the human gave you a review of it that you have not deposited yet, deposit it now ` +
   "(it is an order, the ticket is open to it); otherwise tell the human the ticket is ready for review. Never ask the human to wake you.";
 
 // `quiet` : une lecture du contrôle (status, events), qu'il fait toutes les
@@ -1262,7 +1238,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // La ligne de demande du Pilote (T-161.2) : l'hôte décide « au repos ? » (pilot-request.ts) ; la réponse dit pourquoi elle n'est pas tapée.
       if (req.what === "pilot-request") {
         const tell = d.tellPilot ?? tellPilot;
-        const reply = await pilotRequest(d.ctx, { ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, resetStuck: req.resetStuck }, {
+        const reply = await pilotRequest(d.ctx, { ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, resetStuck: req.resetStuck, drain: req.drain }, {
           now: () => d.now().getTime(),
           start: d.startPilot ?? (async () => {
             await refreshPilotClones(d.ctx, Object.keys(p.repositories));
@@ -1282,13 +1258,14 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
+      let queued = false;
       let why = "";
       try {
         if (req.what === "fixes-created" || req.what === "fixes-refused" || req.what === "returned") {
-          // L'issue réelle de la ligne : `told` n'est vrai que si elle a été tapée.
-          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks), { budgetMs: d.tellPilotMs ?? TELL_PILOT_MS, ...(d.tellPilot && { tell: d.tellPilot }) });
-          if (o.told) told = true;
-          else why = o.why;
+          // Jamais tapée ici : elle entre dans la file des lignes (T-161.3). `told` reste faux, `queued` dit qu'elle est acceptée.
+          const o = await notifyPilot(d.ctx, req.what === "returned" ? returnedNotice(req.ticket) : req.what === "fixes-refused" ? fixesRefusedNotice(req.ticket) : fixesCreatedNotice(req.ticket, req.subtasks));
+          queued = o.queued;
+          if (!queued) why = o.why;
         } else {
           requireExecutor(req.to);
           // Seule la session qui tient la QA de ce ticket est prévenue de son arrêt ; seule celle qui
@@ -1307,7 +1284,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       }
       // Journalisé comme les verbes qui agissent : il tape une ligne dans une session. Une ligne
       // qui n'a rien tapé n'est pas `ok` au journal : `refused`, avec la raison ; la réponse reste ok.
-      return { reply: () => ({ ok: true, told }), ...(told ? {} : { skipped: why }) };
+      return { reply: () => ({ ok: true, told, ...(queued ? { queued } : {}) }), ...(told || queued ? {} : { skipped: why }) };
     }
     case "usage": {
       requireExecutor(req.executor);
@@ -1451,7 +1428,7 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
       // la frappe dans sa session peut durer plus que l'attente de l'orchestrateur.
       if (r.outcome === "written") {
         const what = req.expect === null ? "arrived" : req.text === null ? "removed" : "changed";
-        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change));
+        void notifyPilot(d.ctx, studioNotice(req.set as string, req.path as string, what, r.change)).catch(() => undefined);
       }
       return { reply: () => ({ ok: true, ...r }) };
     }
