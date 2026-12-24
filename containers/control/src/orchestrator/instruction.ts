@@ -338,6 +338,7 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
         "run the project's checks, then exercise what the ticket changes. Then read the whole stack against the brief and the spec " +
         "with the stack-reviewer sub-agent, and run the reviews the repository requires on the final state, as the qa skill says: " +
         "a proven finding is a defect, what does not hold the ticket (something old, an improvement, an idea) goes to your observations, none when there is none, the rest to your attention lines. " +
+        "On an ok, the dossier also has a walkthrough piece of the ticket (`tour` in the structured report: the change in steps, in the order to read it, each with its files and a sensitivity), written with the tour-writer sub-agent as the qa skill says; the host checks it with git and may send it back to you twice. " +
         "Change no file and commit nothing. " +
         "Write your report as the qa skill says, then run: forge-team done --qa-report-file <file> --report-file <report>, and for an ok add --pr-texts-file <file>, " +
         "the title and description of each pull request of the stack (a ko leaves it out)",

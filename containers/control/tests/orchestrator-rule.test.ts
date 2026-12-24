@@ -239,6 +239,7 @@ test("qaInstruction : la pile de bas en haut, toutes les réponses, une descript
   const answered: Request[] = [{ id: "1", ticket: "T-1", subtask: "T-1.1", text: "Which limit?", recommended: null, answer: "50", at: "2026-12-03T10:00:00.000Z", context: null, revision: 1, answeredAt: null, answeredBy: null }];
   const text = qaInstruction(q, { answered, files: { spec: "# s", answers: null, split: null } });
   assert.match(text, /^\[forge\] mission qa T-1\n/);
+  assert.ok(text.includes("walkthrough") && text.includes("`tour`"), "the mission names the walkthrough");
   assert.ok(text.includes(description));
   const stack = text.slice(text.indexOf("## Stack"));
   assert.ok(stack.indexOf("T-1.1: Add the list") < stack.indexOf("T-1.2: Paginate it"), stack);

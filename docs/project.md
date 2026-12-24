@@ -680,7 +680,7 @@ sends it only to a host that has it, and an older host's `agents.read` simply la
 
 The reference kit's sub-agents (`scout`, `spec-reader`, `branch-reviewer`, `stack-reviewer`,
 the QA's `conformity-reader`, `security-reader` and `runner`, and the four pieces of its dossier,
-`summary-writer`, `delivery-reader`, `human-tests-writer` and `frame-reader`)
+`summary-writer`, `delivery-reader`, `human-tests-writer` and `frame-reader`, and `tour-writer`, which writes its walkthrough)
 are written once, in `containers/common/agents/<name>.md`, and rendered for each tool, in
 the place and the form that tool reads, at each converge. Each source says whether a bound
 (shell, write) is *required* or only *wished*: a sub-agent whose required bound a tool cannot
@@ -692,7 +692,7 @@ and no write (they read files; the QA gives them the diff as files outside the r
 and `runner` has a shell and no write. What each tool holds of them is the table below: under
 Claude Code and OpenCode the tool itself removes the write tools from all three and the shell
 from the two readers; under Codex neither bound is counted as held, the readers get
-`shell_tool = false` and their text says what they do not do. The four dossier sub-agents are the readers' kind: wished too, no shell and no write, held under Claude Code and OpenCode and written as `shell_tool = false` under Codex (they read the diff as files the QA gives them). Only the QA starts them. Another, `pilot-reader`,
+`shell_tool = false` and their text says what they do not do. The four dossier sub-agents are the readers' kind: wished too, no shell and no write, held under Claude Code and OpenCode and written as `shell_tool = false` under Codex (they read the diff as files the QA gives them). Only the QA starts them. `tour-writer` is of the QA's too, with a shell (to read git) and no write tool, wished like the others (held under Claude Code and OpenCode). Another, `pilot-reader`,
 is for the Pilot only (the control's `roles.json`, never the executors'): it has no shell and
 no write, both *required*, and takes the session's model. A tool that cannot hold both does not
 receive it: that is Codex today (see "What the Pilot does with them" below).
