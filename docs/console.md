@@ -410,16 +410,29 @@ do); this is the human's way to ask for the replacement anyway, and Pilot has no
 rank until it ends, and `interrupted` names the mission that was stopped for it. A host that does not announce the
 capability carries no `pass`, and the console shows nothing.
 
-**Pause a ticket.** The console has no screen for this gesture yet: it is `forge ticket <id> pause` and
-`resume` ([pause a ticket](tickets.md#pause-a-ticket)), capability `ticket.pause`. When `ticket.read` or the
-list carries `parked` (`{by, at}`), the ticket is paused: its state is `you` with the reason `paused`, and
-`waitingSince` is `null` (the time of the pause is `stateSince`). A host whose capabilities lack `ticket.pause`
-carries no `parked`, and the console shows nothing. It is not the pause of an executor (`paused`).
+**Pause a ticket.** **Mettre en pause**, in the header of an open ticket at any step (preparation, development, QA,
+review), only when the host offers `ticket.pause` in `actions` (the capability `ticket.pause`, with the verbs in
+`hello.verbs`; an older host offers nothing and the console shows no button). A first press asks (`Mettre T-7 en pause ?
+Les missions en cours sont arrêtées (60 s pour commiter), leur travail est gardé.`) and, on **Oui, mettre en pause**,
+sends `ticket.pause`; **Non** sends nothing. The engine action is `tickets.pause`. A paused ticket (`parked`: its state
+is `you` with the reason `paused`) says **En pause** on its page and in the list and the Inbox, and shows **Reprendre**
+when the host offers `ticket.resume`: it sends `ticket.resume` at once (the engine action `tickets.resume`; the resume
+starts nothing and is done again without harm). Launching a paused ticket lifts the pause on the host. The pause does
+not start the Pilot: its answer never carries the warning that makes the engine relaunch it. A refusal of the host (a ticket
+done or cancelled) is shown as the host said it; after an unknown outcome the engine reads the ticket once, and the pause
+mark decides. It is not the pause of an executor (`paused`). The console reads the offers (`ticketOffers` of the mission:
+`pause`, `resume`, `comment`) from `actions` of `ticket.read` for every open ticket, and tries no verb of its own.
 
-**Comment on a ticket.** The console has no screen for this gesture yet: it is **Comment on the ticket** in the
-loop of `forge`, or `forge call ticket.comment` ([comment at any stage](tickets.md#comment-at-any-stage)), capability
-`ticket.comment`. The text is kept on the ticket with its author and shows among its `comments`; it stops nothing and
-lifts no pause, a paused ticket included.
+**Comment on a ticket.** **Commentaires**, at the foot of an open ticket's page at any step: the thread of the ticket, then,
+only when the host offers `ticket.comment`, the field **Commenter**. **Commenter** sends `ticket.comment` (the engine
+action `tickets.comment`) with a gesture id made for this send: the console never sends `ticket.note` nor `ticket.tell`. The
+host keeps the text on the ticket as it is, stops nothing and lifts no pause; on a ticket in preparation it wakes the
+Pilot when it is its turn, and the console does nothing more. Done: the thread read back shows the comment and the field
+empties. Refused: the host's sentence is shown and the text stays. Unknown outcome: the text stays and the ticket is read
+again (sending it again replays the same gesture, which writes nothing twice). The thread (`comments` of the mission)
+lists, oldest first, the author, the date and the text of the comments of kind `detail`, `message`, `change-request` and the
+`note`s of peers (the last 100): not the QA's reports, the links nor the orchestrator's own notes. Each text is data: cleaned of
+control and invisible characters, bounded, drawn as plain text (no Markdown, no link), never obeyed.
 
 **Change a ticket's priority.** **Priority**, beside **Close** in an open ticket's header, shows
 `–` (none) and the words `urgente`, `haute`, `normale`, `basse` (1 to 4, 1 the most urgent), the current one lit; pressing another sends
