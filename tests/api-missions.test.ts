@@ -1429,7 +1429,7 @@ test("a QA done carrying the review fields reaches the orchestrator's client unc
   setup([{ match: "rev-parse --verify --quiet refs/heads/agent/T-1.2", stdout: `${TOP}\n` }]);
   assert.deepEqual(await call(E1, { op: "done", report: "r", qa }), { ok: true, id: 1 });
   const { ticket: _t, ...stored } = qa;
-  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, stored));
+  await withHost(async (host) => assert.deepEqual(((await host.events(0)).events[0] as { qa?: unknown }).qa, { ...stored, tourState: { state: "none", cause: "not-rendered" } }));
 });
 
 // T-113 (règle 2) : un rapport sans observation n'en porte pas le champ, pour un orchestrateur d'avant qui le refuserait.
@@ -2657,6 +2657,7 @@ test("a QA walkthrough that covers nothing goes back twice, then the ok is accep
     { match: "rev-parse --verify --quiet refs/heads/main", stdout: `${"c".repeat(40)}\n` },
     { match: "merge-base", stdout: `${"c".repeat(40)}\n` },
     { match: "diff --raw", stdout: raw },
+    { match: "diff --numstat", stdout: "1\t1\tsrc/a.ts\0" },
     { match: "diff -U0", stdout: patch },
     { match: "ls-tree", stdout: "100644 blob " + "d".repeat(40) + "\tsrc/a.ts\0" },
   ]);

@@ -1,5 +1,5 @@
 // Ce que le ticket change et qu'aucune étape de la visite ne couvre (T-156), calculé par morceau de diff et jamais d'après la QA.
-// Une fonction pure : l'hôte lui donne ce que git a dit (`git diff --raw -z --no-renames` et `git diff -U0 --no-renames`), elle rend
+// Des fonctions pures : l'hôte leur donne ce que git a dit (`git diff --raw -z`, `--numstat -z` et un `-U0` par fichier), elles rendent
 // ce qui reste. Aucun renommage n'y existe (`--no-renames`) : un renommé est une suppression plus un ajout, que deux chemins couvrent.
 //
 // La règle de couverture :
@@ -19,12 +19,12 @@ export type FileChange = { path: string; status: string; mode: string; binary: b
 // une suppression après une ligne (`removedAfter`, 0 : en tête de fichier).
 export type Missing = { path: string; whole?: true; lines?: TourRange; removedAfter?: number };
 
-const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-// `raw` : la sortie de `git diff --raw -z --no-renames` ; `patch` : celle de `git diff -U0 --no-renames --no-color` des mêmes commits.
-// Les sections du patch suivent l'ordre des fichiers du `--raw` (git trie les deux par chemin) : le nombre doit être le même, sinon
-// l'hôte ne sait pas lire le diff et le dit (jamais un diff deviné).
-export function parseDiff(raw: string, patch: string): FileChange[] {
+// `raw` : la sortie de `git diff --raw -z --no-renames` : les fichiers changés, lus par paires séparées par le caractère nul, sans
+// aucune ligne de contenu. Les morceaux de chaque fichier se lisent ensuite de SON patch (`readPatch`), jamais d'un patch commun
+// dont il faudrait compter les sections : le texte d'un fichier n'y décide de rien.
+export function parseRaw(raw: string): FileChange[] {
   const parts = raw.split("\0");
   const files: FileChange[] = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {
@@ -35,22 +35,55 @@ export function parseDiff(raw: string, patch: string): FileChange[] {
     files.push({ path, status, mode: status === "D" ? head[1]! : head[2]!, binary: false, hunks: [] });
   }
   if (parts.at(-1) !== "") throw new Error("git diff --raw does not end on a separator");
-  const sections = patch.split(/^diff --git /m).slice(1);
-  // Un changement de genre (T : un fichier ordinaire qui devient un lien, ou l'inverse) donne deux sections, la suppression de
-  // l'ancien puis l'ajout du nouveau : seule la seconde dit la version finale.
-  const expected = files.reduce((n, f) => n + (f.status === "T" ? 2 : 1), 0);
-  if (sections.length !== expected) throw new Error(`git diff gave ${sections.length} patches for ${files.length} files`);
-  let at = 0;
-  for (const f of files) {
-    if (f.status === "T") at++;
-    for (const line of sections[at++]!.split("\n")) {
-      if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) { f.binary = true; continue; }
-      const h = HUNK.exec(line);
-      if (h !== null) f.hunks.push({ newStart: Number(h[1]), newCount: h[2] === undefined ? 1 : Number(h[2]) });
-    }
-  }
   return files;
 }
+
+// Les comptes de git par fichier (`git diff --numstat -z --no-renames`) : lignes ajoutées et supprimées, ou « binary ». Un
+// changement de genre en donne un seul, les deux parties réunies.
+export type Counts = { added: number; deleted: number } | "binary";
+export function parseNumstat(out: string): Map<string, Counts> {
+  const by = new Map<string, Counts>();
+  const parts = out.split("\0");
+  if (parts.at(-1) !== "") throw new Error("git diff --numstat does not end on a separator");
+  for (const rec of parts.slice(0, -1)) {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(rec);
+    if (m === null || by.has(m[3]!)) throw new Error("a line of git diff --numstat is not readable");
+    by.set(m[3]!, m[1] === "-" || m[2] === "-" ? "binary" : { added: Number(m[1]), deleted: Number(m[2]) });
+  }
+  return by;
+}
+
+// Les morceaux d'un fichier, lus du patch (`-U0`) de ce seul fichier. Le patch n'est coupé que sur le saut de ligne : avec `-U0`,
+// une ligne de contenu commence toujours par `+`, `-` ou `\`, donc une ligne qui commence par `@@` est un en-tête de morceau de git.
+// Un changement de genre donne deux parties dans le même patch : la partie supprimée n'a aucune ligne dans la version finale, ses
+// morceaux sont écartés (mais comptés pour le recoupement). Le recoupement avec `--numstat` : les lignes ajoutées et supprimées des
+// morceaux valent les comptes de git, sinon le diff n'est pas lu.
+export function readPatch(change: FileChange, patch: string, counts: Counts | undefined): void {
+  if (counts === undefined) throw new Error(`git diff --numstat has no count for a changed file`);
+  let added = 0;
+  let deleted = 0;
+  let binary = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) { binary = true; continue; }
+    const h = HUNK.exec(line);
+    if (h === null) continue;
+    const oldCount = h[1] === undefined ? 1 : Number(h[1]);
+    const newCount = h[3] === undefined ? 1 : Number(h[3]);
+    added += newCount;
+    deleted += oldCount;
+    if (change.status === "T" && newCount === 0) continue;
+    change.hunks.push({ newStart: Number(h[2]), newCount });
+  }
+  change.binary = binary;
+  if (counts === "binary" ? !binary : binary || counts.added !== added || counts.deleted !== deleted) {
+    throw new Error("the hunks of a file do not add up to the counts of git");
+  }
+}
+
+// Un fichier dont git a des lignes à montrer : il faut son patch. Binaire, supprimé, mode seul, ajout vide, lien symbolique et
+// sous-module n'en ont pas (leur chemin seul les couvre).
+export const needsPatch = (change: FileChange, counts: Counts | undefined): boolean =>
+  change.status !== "D" && isRegularMode(change.mode) && counts !== "binary" && counts !== undefined && counts.added + counts.deleted > 0;
 
 // Un mode qui n'est pas un fichier ordinaire : un lien symbolique (120000) ou un sous-module (160000) ne se cite jamais.
 export const isRegularMode = (mode: string): boolean => mode === "100644" || mode === "100755";

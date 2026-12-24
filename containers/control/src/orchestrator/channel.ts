@@ -25,8 +25,8 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
-import { ticketSensitivity, type Sensitivity } from "../../../../shared/src/container-api/qa-tour.ts";
-import { tourOf } from "../../../../shared/src/ticket/tour.ts";
+import { readTicketSensitivity, type ReadSensitivity } from "../../../../shared/src/container-api/qa-tour.ts";
+import { tourOf, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
@@ -3170,8 +3170,7 @@ export async function serveChannel(
 }
 
 // T-156 : la sensibilité du ticket pour la liste des tickets : un champ optionnel, présent seulement quand une visite existe.
-const sensitivityOf = (comments: Comment[]): { sensitivity?: Sensitivity } => {
-  const tour = tourOf(comments);
-  const level = tour === null ? null : ticketSensitivity(tour);
+const sensitivityOf = (comments: Comment[]): { sensitivity?: ReadSensitivity } => {
+  const level = readTicketSensitivity(tourOf(comments), tourStateOf(comments));
   return level === null ? {} : { sensitivity: level };
 };

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { controlTour, type TourEnv, type TourOutcome } from "../host/src/container-api/qa-tour.ts";
 import { subtaskSensitivity, ticketSensitivity, tourReading, type QaTour } from "../shared/src/container-api/qa-tour.ts";
-import { describeMissing, parseDiff, uncovered, citationsOf } from "../shared/src/container-api/qa-tour-coverage.ts";
+import { describeMissing, parseRaw, readPatch, uncovered, citationsOf } from "../shared/src/container-api/qa-tour-coverage.ts";
 
 let dir: string;
 let base: string;
@@ -185,14 +185,31 @@ test("a git that does not answer never refuses the QA: the walkthrough is not ke
   assert.equal((await controlTour(undefined, env(), [], 0)).kind, "none");
 });
 
+// Reads a whole patch as the per-file patches the host asks for: the section of a file is the text from its header to the next one.
+function readEach(raw: string, patch: string) {
+  const changes = parseRaw(raw);
+  const sections = patch.split(/\n(?=diff --git )/);
+  let at = 0;
+  const counts = new Map<string, { added: number; deleted: number }>();
+  for (const c of changes) {
+    const mine = c.status === "T" ? sections.slice(at, at + 2) : sections.slice(at, at + 1);
+    at += mine.length;
+    const text = mine.join("\n");
+    let added = 0, deleted = 0;
+    for (const l of text.split("\n")) { const h = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l); if (h) { deleted += h[1] === undefined ? 1 : Number(h[1]); added += h[2] === undefined ? 1 : Number(h[2]); } }
+    counts.set(c.path, { added, deleted });
+    readPatch(c, text, counts.get(c.path));
+  }
+  return changes;
+}
+
 test("the hunk reader and the coverage rule, on a diff as git prints it", () => {
   const raw = ":100644 100644 aaa bbb M\0f.txt\0:000000 100644 000 ccc A\0n.txt\0";
   const patch = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -2,0 +3,2 @@\n+x\n+y\n@@ -9 +11 @@\n-a\n+b\ndiff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,3 @@\n+1\n+2\n+3\n";
-  const changes = parseDiff(raw, patch);
+  const changes = readEach(raw, patch);
   assert.deepEqual(changes.map((c) => c.hunks), [[{ newStart: 3, newCount: 2 }, { newStart: 11, newCount: 1 }], [{ newStart: 1, newCount: 3 }]]);
   const missing = uncovered(changes, citationsOf([{ path: "f.txt", ranges: [{ from: 3, to: 4 }] }]));
   assert.deepEqual(missing.map(describeMissing), ["f.txt lines 11-11", "n.txt lines 1-3"]);
-  assert.throws(() => parseDiff(raw, patch.replace(/diff --git a\/n[\s\S]*/, "")), /patches for 2 files/);
 });
 
 test("a file that becomes a symbolic link, and the reverse, is read as one changed file that only its path covers", () => {
@@ -217,7 +234,7 @@ test("a file that becomes a symbolic link, and the reverse, is read as one chang
     git("commit", "-q", "-m", "two");
     const raw = git("diff", "--raw", "-z", "--no-renames", "HEAD~1", "HEAD");
     const patch = git("diff", "-U0", "--no-renames", "--no-color", "HEAD~1", "HEAD");
-    const changes = parseDiff(raw, patch);
+    const changes = readEach(raw, patch);
     assert.deepEqual(changes.map((c) => [c.path, c.status, c.mode]), [["a", "T", "120000"], ["l", "T", "100644"]]);
     assert.deepEqual(changes[1]!.hunks, [{ newStart: 1, newCount: 2 }]);
     assert.deepEqual(uncovered(changes, citationsOf([])).map((m) => m.path), ["a", "l"]);

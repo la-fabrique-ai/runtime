@@ -8,9 +8,10 @@ import { followUpOf } from "../../../../shared/src/ticket/follow-up.ts";
 import { recordOf } from "../../../../shared/src/ticket/qa-record.ts";
 import { recordReading } from "../../../../shared/src/ticket/qa-record-reading.ts";
 import { tourReading } from "../../../../shared/src/container-api/qa-tour.ts";
-import { tourOf } from "../../../../shared/src/ticket/tour.ts";
+import { tourOf, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../../shared/src/ticket/dossier.ts";
 import { proposalsOf } from "../../../../shared/src/ticket/review.ts";
+import { mergedOf } from "../../../../shared/src/ticket/merged.ts";
 import type { Run } from "../../../../shared/src/ticket/model.ts";
 import { acceptanceOfLast } from "../../../../shared/src/ticket/accept.ts";
 import { lastVerdict, reviewSeen } from "../../../../shared/src/ticket/verdicts.ts";
@@ -94,7 +95,9 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
     // T-147 : le dossier de la dernière QA qui a dit ok, avant les textes de pull request ; null d'un ticket qui n'en a pas.
     dossier: dossierReading(dossierOf(comments), dossierWrittenOf(comments)),
     // T-156 : la visite guidée (les étapes, leur sensibilité, la marque « pas complète »), la sensibilité du ticket et celle de chaque sous-tâche ; null sans visite.
-    tour: tourReading(tourOf(comments)),
+    // T-166 : sans visite contrôlée, l'état et sa cause (une liste fermée) à côté ; la sensibilité du ticket y est « inconnue ».
+    tour: tourReading(tourOf(comments), tourStateOf(comments), subtasks.filter((x) => x.kind === "implementation" && x.status !== "cancelled" && !mergedOf(comments).has(x.id)).map((x) => x.id)),
+    tourState: tourStateOf(comments),
     // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque) et ce qui est à revérifier ; null sans relevé.
     record: recordReading(recordOf(comments, id)),
     prProposals: proposalsOf(comments).map(({ subtask, title, body }) => ({ subtask, title, body })),

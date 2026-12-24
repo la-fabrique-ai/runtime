@@ -68,7 +68,8 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { ciBusy, CI_KEY, ciResult, ciRun, ciSetting } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { DOSSIER_FIELDS, parseDossier } from "./qa-dossier.ts";
-import { controlTour, type TourGit } from "./qa-tour.ts";
+import { controlTour, TourUncheckedError, type TourGit } from "./qa-tour.ts";
+import type { TourState } from "../../../shared/src/container-api/qa-tour-state.ts";
 import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
 import { parseVerified } from "./qa-verified.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
@@ -3000,8 +3001,9 @@ async function handBack(
     if (qa.verdict === "ok" && qa.dossierOnly !== true) checkCovered(qa, top, m.branch);
     // T-156 : la visite guidée, contrôlée contre le dépôt par l'hôte ; elle revient à la QA deux fois au plus, puis elle est complétée.
     if (qa.verdict === "ok" && qa.dossierOnly !== true) {
-      const tour = await checkedTour(d, caller.name, m, (req.qa as Record<string, unknown>).tour, top!);
-      if (tour !== undefined) qa.tour = tour;
+      const kept = await checkedTour(d, caller.name, m, (req.qa as Record<string, unknown>).tour, top!);
+      if (kept.tour !== undefined) qa.tour = kept.tour;
+      if (kept.state !== undefined) qa.tourState = kept.state;
     }
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
@@ -3078,12 +3080,14 @@ async function handBack(
 }
 
 // T-156 : le contrôle de la visite guidée d'une QA qui dit ok, par git dans les miroirs de l'hôte (sans clone, la configuration de git
-// coupée, des chemins littéraux, la sortie bornée). Rend la visite à garder, ou rien : une visite que l'hôte ne peut pas lire n'est
-// pas gardée, jamais un refus. Un renvoi à la QA est une `ForgeError` (le `done` refusé) et compte dans la clé de l'instance.
+// coupée, des chemins littéraux, la sortie bornée). Rend la visite à garder et, quand elle n'est pas contrôlée ou absente, l'état et sa
+// cause (T-166, une liste fermée posée ici seulement) : une visite que l'hôte ne peut pas lire n'est pas gardée, jamais un refus de la
+// QA, mais l'humain le lit. Un renvoi à la QA est une `ForgeError` (le `done` refusé) et compte dans la clé de l'instance.
 const TOUR_OUTPUT_MAX = 8 * 1024 * 1024;
-async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: unknown, tip: string): Promise<QaTour | undefined> {
+type KeptTour = { tour?: QaTour; state?: TourState };
+async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: unknown, tip: string): Promise<KeptTour> {
   const { ctx } = d;
-  if (raw === undefined) return undefined;
+  if (raw === undefined) return { state: { state: "none", cause: "not-rendered" } };
   const team = repoTeamMirror(m.repository);
   const origin = repoOriginMirror(m.repository);
   const env = {
@@ -3092,23 +3096,29 @@ async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: un
   };
   const git: TourGit = async (label, ...args) => {
     const r = await ctx.exec(["git", `--git-dir=${team}`, ...args], { cwd: HOST_GIT_CWD, env, timeoutMs: GIT_MS, maxOutputBytes: TOUR_OUTPUT_MAX });
-    if (r.timedOut) throw new ForgeError(`git ${label} timed out after ${GIT_MS / 1000} s`);
-    if (r.tooLarge) throw new ForgeError(`git ${label} printed more than ${TOUR_OUTPUT_MAX} bytes`);
+    if (r.timedOut) throw new TourUncheckedError("timeout", `git ${label} timed out after ${GIT_MS / 1000} s`);
+    if (r.tooLarge) throw new TourUncheckedError("too-large", `git ${label} printed more than ${TOUR_OUTPUT_MAX} bytes`);
     return r;
   };
   // La pointe d'une base : `origin/<b>` se lit dans le miroir d'origine, `agent/<x>` dans celui de l'équipe.
   const baseTip = async (base: string): Promise<string | null> => base.startsWith("origin/")
     ? mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`) : mirrorTip(ctx, team, `refs/heads/${base}`);
   const ticketBase = await baseTip(m.base);
-  if (ticketBase === null) { ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${m.base} is not in a mirror of ${m.repository}`); return undefined; }
+  if (ticketBase === null) {
+    ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${m.base} is not in a mirror of ${m.repository}`);
+    return { state: { state: "unchecked", cause: "base-missing" } };
+  }
+  // Les sous-tâches à livrer : une liste illisible, ou une sous-tâche dont le miroir n'a pas la branche ou la base, ne se calcule pas ;
+  // l'étape ne dit alors plus quelle sous-tâche elle touche, et l'humain le lit (cause « sous-tâches non calculées »).
   let shipIds: unknown;
   try { shipIds = JSON.parse(await configRead(ctx, executor, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { shipIds = null; }
+  let shipsKnown = Array.isArray(shipIds) && shipIds.every((x) => typeof x === "string");
   const ships: { id: string; tip: string; baseTip: string }[] = [];
-  for (const id of Array.isArray(shipIds) ? shipIds.filter((x): x is string => typeof x === "string") : []) {
+  for (const id of shipsKnown ? (shipIds as string[]) : []) {
     const record = branchRecord(m.repository, `agent/${id}`);
     const at = await mirrorTip(ctx, team, `refs/heads/agent/${id}`);
     const from = record === null ? null : await baseTip(record.base);
-    if (at !== null && from !== null) ships.push({ id, tip: at, baseTip: from });
+    if (at !== null && from !== null) ships.push({ id, tip: at, baseTip: from }); else shipsKnown = false;
   }
   let returned = 0;
   try { returned = Number.parseInt(await configRead(ctx, executor, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS }) || "0", 10) || 0; } catch { returned = 0; }
@@ -3117,8 +3127,13 @@ async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: un
     await configSet(ctx, executor, QA_TOUR_RETURNS_KEY, String(returned + 1), { timeoutMs: INCUS_MS });
     throw new ForgeError(out.message);
   }
-  if (out.kind === "unchecked") { ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${out.why}`); return undefined; }
-  return out.kind === "checked" ? out.tour : undefined;
+  if (out.kind === "unchecked") {
+    ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${out.why}`);
+    return { state: { state: "unchecked", cause: out.cause } };
+  }
+  if (out.kind !== "checked") return {};
+  if (!shipsKnown) ctx.err(`WARNING: the sub-tasks to ship of ${m.ticket} could not be computed: the walkthrough names no sub-task`);
+  return shipsKnown ? { tour: out.tour } : { tour: out.tour, state: { state: "unchecked", cause: "subtasks-not-computed" } };
 }
 
 // T-144 : des questions rendues avec `done` : seulement un développement (jamais un correctif, un replacement, une QA, un

@@ -26,9 +26,9 @@ import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
 import { recordOf } from "../../../shared/src/ticket/qa-record.ts";
 import { recordReading } from "../../../shared/src/ticket/qa-record-reading.ts";
 import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
-import { tourOf } from "../../../shared/src/ticket/tour.ts";
+import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading, dossierWrittenOf } from "../../../shared/src/ticket/dossier.ts";
-import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
+import { proposalsOf, reviewOf, toShip, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
 import { acceptableEarly, acceptanceOfLast, awaitsDossier } from "../../../shared/src/ticket/accept.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
@@ -403,7 +403,9 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // écart avec le cadre, résumé), avant les textes de pull request ; null pour un ticket qui n'en a pas.
     dossier: dossierReading(dossierOf(comments), dossierWrittenOf(comments)),
     // T-156 : la visite guidée (les étapes, leur sensibilité, la marque « pas complète »), la sensibilité du ticket et celle de chaque sous-tâche ; null sans visite.
-    tour: tourReading(tourOf(comments)),
+    // T-166 : sans visite contrôlée, l'état et sa cause (une liste fermée) à côté ; la sensibilité du ticket y est « inconnue ».
+    tour: tourReading(tourOf(comments), tourStateOf(comments), toShip(reply.subtasks, mergedOf(comments))),
+    tourState: tourStateOf(comments),
     // T-148 : le relevé cumulé de ce que la QA a vérifié (chaque ligne avec son commit et sa marque) et ce qui est à revérifier ; null sans relevé.
     record: recordReading(recordOf(comments, tk.id)),
     prProposals: proposalsOf(comments),

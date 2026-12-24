@@ -21,6 +21,8 @@ import { AUTHOR_LINE, GITHUB_BODY_MAX, prLength } from "./pr-text.ts";
 
 export type TourSensitivity = "high" | "normal" | "low";
 const LEVELS: readonly string[] = ["high", "normal", "low"];
+// A level outside the closed list is held as the highest, never as normal: the block may over-warn, it never lowers a sensitivity.
+const levelOf = (l: string): TourSensitivity => (LEVELS.includes(l) ? (l as TourSensitivity) : "high");
 
 export type TourBlockStep = { title: string; sensitivity: TourSensitivity; files: string[] };
 // `testedCommit` : the top the QA tested, where the paths were checked. `complete: false`: the mark "not complete".
@@ -80,7 +82,7 @@ type Link = { commit: string; linkable: (path: string) => boolean } | null;
 function bodyLines(input: TourBlockInput, link: Link): string[] {
   const out: string[] = [];
   for (const step of input.steps) {
-    const level = LEVELS.includes(step.sensitivity) ? step.sensitivity : "normal";
+    const level = levelOf(step.sensitivity);
     out.push(`- **${level}** — ${inertTitle(step.title)}`);
     const paths = [...new Set(step.files)];
     for (const p of paths.slice(0, TOUR_FILES_SHOWN)) {
@@ -108,7 +110,7 @@ const RANK: Record<string, number> = { high: 2, normal: 1, low: 0 };
 function highestOf(steps: TourBlockStep[]): TourSensitivity | null {
   let best: TourSensitivity | null = null;
   for (const s of steps) {
-    const l = (LEVELS.includes(s.sensitivity) ? s.sensitivity : "normal") as TourSensitivity;
+    const l = levelOf(s.sensitivity);
     if (best === null || RANK[l]! > RANK[best]!) best = l;
   }
   return best;

@@ -86,6 +86,8 @@ export const ticketReadResult = z.looseObject({
   dossier: loose.nullable().optional(),
   // T-156, absent d'un hôte d'avant : la visite guidée (les étapes, leur sensibilité, la marque « pas complète »), ou null.
   tour: loose.nullable().optional(),
+  // T-166, absent d'un hôte d'avant : la visite que l'hôte n'a pas pu contrôler (`unchecked`) ou qu'aucune QA n'a rendue (`none`), avec sa cause d'une liste fermée ; null sinon.
+  tourState: loose.nullable().optional(),
   // T-148, absent d'un hôte d'avant : le relevé cumulé de ce que la QA a vérifié (lignes avec commit et marque, et « à revérifier »), ou null.
   record: loose.nullable().optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
@@ -247,7 +249,7 @@ export type StatusTicketLine = {
   paused?: PauseLine[];
   // L'étape et l'état (T-131), calculés une fois (shared/src/ticket/stage-state.ts) ; absents d'un hôte plus ancien. `stage` manque d'un statut inconnu ; `state` est null d'un ticket terminé, annulé ou pas ouvert.
   stage?: string; state?: string | null; stateReason?: { code: string; id?: string } | null; stateSince?: string | null;
-  // La sensibilité du ticket (T-156), la plus haute de ses étapes de visite ; absente sans visite, et d'un hôte plus ancien.
+  // La sensibilité du ticket (T-156), la plus haute de ses étapes de visite ; « unknown » sans visite contrôlée (T-166) ; absente d'un ticket sans QA ok, et d'un hôte plus ancien.
   sensitivity?: string;
 };
 // `pilotStale` : le Pilote tourne avec d'anciennes instructions (absent sinon, et d'un hôte plus ancien).
