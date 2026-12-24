@@ -1655,7 +1655,7 @@ test("stack: each branch against the tip of its base today, from the host's mirr
   recordBranch({ branch: "agent/T-1.2", repository: "web", ticket: "T-1", subtask: "T-1.2", base: "agent/T-1.1", executor: E2 });
   setBuiltOn("web", "agent/T-1.2", OLD);
   setup([tipRule(repoOriginMirror("web"), "refs/heads/main", SHA), tipRule(repoTeamMirror("web"), "refs/heads/agent/T-1.1", TEAM_TIP)]);
-  const read = (await call(CONTROL, { op: "stack", branches: STACK })) as { branches: { tip?: string }[] };
+  const read = (await call(CONTROL, { op: "stack", branches: STACK })) as unknown as { branches: { tip?: string }[] };
   assert.equal(read.branches[0]!.tip, TEAM_TIP);
   assert.deepEqual(bare(read), { ok: true, branches: [
     { branch: "agent/T-1.1", current: true, builtOn: SHA, behind: false },

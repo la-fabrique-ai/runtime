@@ -24,7 +24,8 @@ const subtasks = [
   { id: "T-1.1", kind: "implementation" as const, fixes: null }, { id: "T-1.2", kind: "implementation" as const, fixes: null },
   { id: "T-1.3", kind: "fix" as const, fixes: "T-1.1" },
 ];
-const known = (changed: StackComparison extends infer K ? (K extends { kind: "known" } ? K["changed"] : never) : never = [], reread: { old: string; new: string; subject: string; files: string[] }[] = []): StackComparison =>
+type Known = Extract<StackComparison, { kind: "known" }>;
+const known = (changed: Known["changed"] = [], reread: { old: string; new: string; subject: string; files: string[] }[] = []): StackComparison =>
   ({ kind: "known", before: 1, after: 1 + changed.length, identical: 1, changed, reread, shared: [] });
 const added = (files = ["src/a.ts"]) => ({ change: "added" as const, old: null, new: NEW1, subject: "fix: a", files });
 const input = (over: Partial<FixScopeInput> & { compare?: FixScopeInput["compare"] } = {}): FixScopeInput => ({
