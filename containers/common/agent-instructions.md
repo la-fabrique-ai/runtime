@@ -49,6 +49,7 @@ Dans le container de contrôle (le Pilote), `forge-team` parle au canal local de
 ## Navigateur
 - Un serveur MCP Chrome DevTools (`chrome-devtools-mcp`) est disponible pour piloter Chrome en headless — navigue vers ton dev server local, prends des captures d'écran, lis les logs console/réseau pour vérifier tes changements UI avant de dire que c'est fini
 - **Sortie réseau** : si `HTTPS_PROXY` pointe vers forge-proxy (`http://…:3128`), ton container ne sort que par ce proxy, jamais en direct : selon le réglage du projet, tout nom public sur les ports 80 et 443, ou seulement la liste de l'humain. Un `403` du proxy, ou une connexion qui expire, veut dire que la destination n'y est pas : ne cherche pas à contourner, nomme le domaine à l'humain et continue sans. Docker (builds et containers), Maven, Gradle et Chrome reçoivent le proxy de forge ; un programme qui ignore les variables n'atteint rien. Sans `HTTPS_PROXY`, ce paragraphe ne s'applique pas.
+- **Écran de la console** (`workstation/console/screen/`, un module de Herdr App) : pour tout travail dessus, lis d'abord `workstation/console/CLAUDE.md` (manuel, interdits, découpage, vérification par `pnpm run check:module`, et ce que le compte rendu dit d'un changement d'écran).
 
 ## Variables de ta session
 Certaines variables d'environnement de ta session peuvent venir de l'humain (un token, un réglage) : utilise-les, mais ne copie jamais leurs valeurs dans un message, un commit ou un fichier.

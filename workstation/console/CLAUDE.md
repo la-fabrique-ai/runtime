@@ -1,0 +1,32 @@
+# La console — Instructions pour l'agent qui touche l'écran
+
+Lis d'abord [../CLAUDE.md](../CLAUDE.md) (règles du projet) et [../../docs/console.md](../../docs/console.md) (ce que la console fait). Ce fichier ne dit que ce qui est propre à l'écran.
+
+## Ce qu'est l'écran
+`screen/` est un **module de Herdr App** : du TypeScript de ce dépôt, installé par `install.ts` en `.js` (types retirés, chaque fichier à sa place, imports relatifs `./x.ts` réécrits en `./x.js`) dans `mods/console/`. L'app ne charge jamais de TypeScript. `screen/bar/` est un autre mod (`console-bar`), `forge-bar/` encore un autre. Le **moteur** (`engine/`) est un processus à part, hors de l'app : l'écran lui parle par des fichiers.
+
+## Le manuel : dans l'installation, jamais copié
+Herdr App écrit son manuel dans son dossier d'installation à chaque démarrage : `AGENTS.md`, `herdr.d.ts`, `gpui-kit.d.ts` (le dossier de `HERDR_APP_HOME`, celui de la console séparée : `~/.mc1` par défaut, voir `launch.sh`). **Relis-le avant d'écrire ou de changer un écran** : c'est la source de vérité. Sans l'app sur ta machine, tu ne l'as pas : dis-le dans ton compte rendu. Ne copie ni le manuel ni d'autres types dans le dépôt. `herdr-types/` est une copie de typage pour `pnpm run check` ; elle peut être périmée, et ce qu'elle dit ne l'emporte jamais sur l'installation.
+
+## Ce que l'app interdit
+Établi par le mainteneur sur Herdr App 0.1.21, macOS (le dépôt ne le prouve pas : relis le manuel de ta version) : pas de **HTML**, pas de **CSS**, pas de **vue web**, pas d'**API de Node** (`node:fs`, `process`, …), pas de **`setTimeout`** (les temporisateurs viennent du contexte de l'app). Un module peut importer d'autres `.js` de son dossier, sous-dossiers compris ; un import cassé est refusé avec le fichier et l'import fautifs.
+
+## La règle de découpage (pour tout fichier neuf ou découpé)
+- **Un composant par fichier**, dans **un dossier par sujet** de l'écran.
+- **500 lignes au plus** par fichier neuf ou découpé (proposition de T-168 ; `main.ts` la dépasse et n'est pas encore découpé : ne le fais pas en passant, et ne l'allonge pas sans raison).
+- **Le moteur donne les données et nettoie les textes d'agents** ; l'écran dessine, il ne nettoie pas.
+- **Les mots de l'écran sont à un seul endroit.**
+- **Aucune valeur importée hors du dossier de l'écran** : un import de valeur vers `engine/`, `shared/` ou `../` casse l'installation (`workstation/tests/console-screen-imports.test.ts` le refuse, `import type` et `herdr`, `gpui-kit`, `gpui-base` exceptés). Ce que l'écran partage avec le moteur y est écrit deux fois, avec un test qui les compare.
+- Un import relatif s'écrit `./x.ts` dans la source (Node et `tsc` le résolvent) ; l'installation le réécrit.
+
+## Vérifier : `herdr-app check`
+`pnpm run check:module` (`check-module.sh`) installe l'écran et la barre dans un dossier jetable et lance `herdr-app check` sur chaque mod. Il charge le module une fois, sans fenêtre, et lance `init()` pour de bon : `init()` de l'écran commence par `if (checking()) return;`, **garde cette ligne** (et ne mets aucun effet de bord dans un initialiseur de champ ni au niveau du module).
+- **Sans `herdr-app`** il écrit « non lancée : herdr-app est absent » et sort avec 0 : ce n'est **pas** un succès, dis « non lancée » dans ton compte rendu. Un échec sort avec 1 et reprend la cause de l'app.
+- **Ne prouve pas** : la mise en page, les états suivants (après un clic, une réponse du moteur), l'aspect, un poste ou un thème autre.
+
+## Regarder : `herdr-app shot`
+`herdr-app shot <fichier.png>` enregistre la fenêtre de l'app **qui tourne** (même couverte). Il faut donc une app lancée avec ton écran installé, sur des données d'exemple, jamais sur la console de l'humain. Aucune commande du dépôt ne le fait encore (T-168, sous-tâche 2).
+- **Ne prouve pas** : un état autre que celui affiché, un autre poste, un autre thème ; une image n'est pas un test.
+
+## Ce que ton compte rendu dit d'un changement d'écran
+Dans « What was verified » : `check:module` **lancé ou non lancée** (et pourquoi : app absente), sur quel commit ; la **capture jointe ou non** et pourquoi (pas d'app, pas de chemin pour une image) ; ce que tu n'as pas pu voir (aspect, états suivants), dans « Needs your attention ». Ne dis jamais « vérifié » d'un aspect que personne n'a vu.
