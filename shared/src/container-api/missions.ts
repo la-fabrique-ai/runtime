@@ -39,6 +39,10 @@ export type MissionSpec = {
   // Une QA seulement (T-49) : les sous-tâches à livrer, dont elle dépose le texte de PR ; l'hôte
   // refuse au `done` un ok qui n'en nomme pas une. Absent : l'hôte ne vérifie pas la pile.
   ships?: string[];
+  // Une QA seulement (T-155) : ce passage est le dernier avant l'humain (le troisième refus de suite, compte fait par l'orchestrateur
+  // à la création de la mission). L'hôte accepte alors, sur un refus, les pièces de revue d'un accord (textes de pull request, dossier),
+  // sans les rendre obligatoires. Absent : un refus n'en porte aucune.
+  lastTry?: true;
   // Une consolidation seulement (T-128) : ce que l'orchestrateur a donné à l'agent (les observations en attente, les sujets
   // ouverts, retenus et écartés avec leur empreinte), que l'hôte garde pour vérifier le résultat au `done`. Absent des autres genres.
   consolidation?: ConsolidationFrame;
@@ -48,7 +52,7 @@ export type MissionSpec = {
 // `reports` (T-141, optionnel) : les comptes rendus d'avant du ticket, que l'hôte copie comme les trois autres ; absent : aucun.
 export type MissionFiles = { spec: string | null; answers: string | null; split: string | null; reports?: string | null };
 
-export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "consolidation">;
+export type HeldMission = Omit<MissionSpec, "instruction" | "files" | "briefs" | "ships" | "lastTry" | "consolidation">;
 
 // `blocked` : l'agent attend une réponse à son écran ; l'orchestrateur le signale.
 // `error` : la session d'un agent qui tient une mission est arrêtée sur une erreur (statut `error` de hc) ;
@@ -66,7 +70,8 @@ export const DEFECT_REASONS = ["unmet", "introduced", "aggravated"] as const;
 export type DefectReason = (typeof DEFECT_REASONS)[number];
 // Le compte rendu structuré d'une QA ; `subtask` null : un défaut transverse. `reason` (T-143) est optionnel :
 // un rapport d'avant, ou une lecture d'un hôte plus ancien, n'en a pas.
-export type QaDefect = { subtask: string | null; text: string; reason?: DefectReason };
+// `security` (T-155, optionnel) : la marque de sécurité, un booléen vrai ou absent ; elle ne change ni la raison ni le compte.
+export type QaDefect = { subtask: string | null; text: string; reason?: DefectReason; security?: true };
 // `ran` : ce que la QA a lancé et exercé, une ligne chacun (décision du
 // mainteneur après la recette des briefs : pas d'ok sans).
 //
@@ -81,7 +86,7 @@ export type PrText = { subtask: string; title: string; body: string };
 // le plus important d'abord ; `observations` ce que la QA voit et qui ne retient pas le
 // ticket (T-113) : des entrées du carnet, des textes d'agent que l'orchestrateur garde et que
 // l'humain lit, jamais du travail. Vide ou absent dans le cas normal.
-export type QaFinding = { subtask: string | null; file: string; line: number; text: string; reason?: DefectReason };
+export type QaFinding = { subtask: string | null; file: string; line: number; text: string; reason?: DefectReason; security?: true };
 export type QaReview = { commit: string; findings: QaFinding[]; notRead: string[]; deduced: string[] };
 export type QaRequired = { name: string; commit: string; verdict: "ok" | "ko"; findings: QaFinding[] };
 // Le genre d'une entrée du carnet : un défaut qui existait avant le ticket, une faille, une amélioration, une idée.
@@ -109,7 +114,7 @@ export type QaReport = {
 // titre qu'un test qui échoue : même chemin, même correctif.
 export function allDefects(qa: QaReport): QaDefect[] {
   const found = [...(qa.review?.findings ?? []), ...(qa.required ?? []).flatMap((r) => r.findings)];
-  return [...qa.defects, ...found.map((f) => ({ subtask: f.subtask, text: `${f.file}:${f.line}: ${f.text}`, ...(f.reason === undefined ? {} : { reason: f.reason }) }))];
+  return [...qa.defects, ...found.map((f) => ({ subtask: f.subtask, text: `${f.file}:${f.line}: ${f.text}`, ...(f.reason === undefined ? {} : { reason: f.reason }), ...(f.security === true ? { security: true as const } : {}) }))];
 }
 
 // `report` : le compte rendu final de l'agent, tel quel ; `mission` : le genre

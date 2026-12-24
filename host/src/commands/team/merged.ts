@@ -1,6 +1,7 @@
 // forge team merged <ticket> (hôte) : toutes les PR du ticket sont fusionnées, au canal réservé.
 import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
+import { RELAUNCH_MAX } from "../../../../shared/src/ticket/relaunch.ts";
 import { humanClient, humanGesture, requireTicketId } from "../../workstation-api/control.ts";
 import { PILOT_DOWN, pausedLine, resumedLine } from "../../workstation-api/ticket-workflow.ts";
 import { sessionState, typeNotice } from "../../services/sessions/hc-session.ts";
@@ -74,6 +75,19 @@ export async function mergeTicketCommand(ctx: Context, a: string | undefined, wo
   const id = requireTicketId(a);
   if (word !== undefined && word !== "confirm") throw new ForgeError(`forge team merge-ticket takes a ticket and, to do it, confirm: forge team merge-ticket ${id} confirm`);
   const r = await humanClient(ctx, { op: "merge-ticket", id, ...(word === "confirm" ? { confirm: true } : {}) }, MERGE_TICKET_MS);
+  if (r.code === 0) ctx.out(r.reply);
+  return r.code;
+}
+
+// forge team relaunch-ticket <ticket> (hôte, T-155) : « relancer avec une consigne » sur un ticket « à vous » après trois refus de la
+// QA, au canal réservé de l'humain, la consigne sur stdin. Ni le Pilote ni un exécuteur ne l'ont (le verbe n'est que dans le jeu de
+// l'humain) ; le canal vérifie l'état du ticket et refuse sinon, avec `phase`.
+export async function relaunchTicketCommand(ctx: Context, a: string | undefined, stdin: () => Promise<string>): Promise<number> {
+  const id = requireTicketId(a);
+  const text = (await stdin()).replace(/\n+$/, "");
+  if (text.trim() === "") throw new ForgeError(`forge team relaunch-ticket ${id} reads the instruction on stdin: say what you want to see tried`);
+  if (Buffer.byteLength(text, "utf8") > RELAUNCH_MAX) throw new ForgeError(`the instruction is longer than ${RELAUNCH_MAX} bytes`);
+  const r = await humanClient(ctx, { op: "relaunch-ticket", id, text });
   if (r.code === 0) ctx.out(r.reply);
   return r.code;
 }

@@ -6,6 +6,7 @@ import type { MissionFiles, StopLoss } from "../../../../shared/src/container-ap
 import { stripHidden } from "../../../../shared/src/safe-text/title.ts";
 import type { NotebookEntry } from "../../../../shared/src/ticket/notebook.ts";
 import { ciCommandSection, type CiCommand } from "./ci-mission.ts";
+import { KO_LIMIT } from "../../../../shared/src/ticket/verdicts.ts";
 import { DEFECT_LIST_MARK } from "./fix-groups.ts";
 import type { Candidate, QaCandidate } from "./rule.ts";
 
@@ -278,7 +279,7 @@ function notebookSection(entries: NotebookEntry[]): string[] {
 
 // Une mission de QA : le clone est sur le haut de la pile, l'agent teste le
 // ticket entier contre sa spec et rend un compte rendu, sans rien commiter.
-export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; noObject?: { subtask: string; reason: string }[]; noCommit?: { subtask: string; reason: string }[]; notebook?: NotebookEntry[]; finding?: string[]; ci?: string[] }): string {
+export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; files: MissionFiles; briefs?: string[]; noObject?: { subtask: string; reason: string }[]; noCommit?: { subtask: string; reason: string }[]; notebook?: NotebookEntry[]; finding?: string[]; ci?: string[]; lastTry?: boolean }): string {
   const { ticket } = q;
   const marker = `[cut: read the ticket ${ticket.id} in full]`;
   const blocks = answerBlocks(extra.answered);
@@ -333,6 +334,16 @@ export function qaInstruction(q: QaCandidate, extra: { answered: Request[]; file
       ...briefsSection(extra.briefs ?? []),
       ...answersSection(blocks, dropped, marker),
       ...(extra.ci ?? []),
+      // T-155 : la marque que l'hôte tient aussi ; sans elle, l'hôte refuse les pièces d'un refus.
+      ...(extra.lastTry !== true ? [] : [
+        "## This is the last try",
+        `This is the ${KO_LIMIT}rd QA in a row on this ticket: if you find a defect, no fix is created, and the ticket goes to the human, who reads what you give. ` +
+          "So give the human what an ok gives, even on a ko: with your ko report, the pull request text of each sub-task to ship (--pr-texts-file) " +
+          "and the dossier pieces (summary, deliveryNotes, humanTests, frameGap), as the qa skill says. The host accepts them on this ko only. " +
+          "If the project cannot run, or a piece cannot be written, say so in your report and in `attention`, and give the pieces you can: " +
+          "a missing piece is told to the human, it never holds the ticket longer.",
+        "",
+      ]),
       "## What to do",
       "Your clone is on the top of the stack: it holds the whole ticket. Test it against the spec, as a user would: " +
         "run the project's checks, then exercise what the ticket changes. Then read the whole stack against the brief and the spec " +

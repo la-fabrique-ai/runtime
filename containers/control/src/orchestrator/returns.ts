@@ -74,6 +74,7 @@ import {
 import {
   decide,
   KO_LIMIT,
+  qaPasses,
   VERDICT_AUTHOR,
   VERDICT_LINE,
   verdictsOf,
@@ -91,6 +92,7 @@ import {
   assembleReview,
   interimText,
   missingTexts,
+  proposalsOf,
   noObjectsOf,
   noObjectText,
   qaTextsToWrite,
@@ -523,9 +525,11 @@ export async function onQaDone(
   // Les textes de la pile, que seule une QA réussie écrit et qui remplacent les précédents ;
   // puis, à l'entrée en human-review, le compte rendu unique (rejoué, il n'est pas écrit deux fois).
   const subs = await tickets.listSubtasks({ ticket: ev.ticket });
-  if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
+  // T-155 : un refus retenu pour l'humain (le dernier essai) garde les pièces qu'il a produites, comme un ok ; l'hôte ne les accepte que là.
+  const pieces = qa.verdict === "ok" || outcome === "held for the human";
+  if (pieces) await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   // T-147 : le dossier d'un ok, gardé après le verdict (un ko postérieur l'écarte) ; un ok sans pièce (un rapport d'avant) n'en écrit pas.
-  if (qa.verdict === "ok") await writeDossier(tickets, ev.ticket, ev.id, qa);
+  if (pieces) await writeDossier(tickets, ev.ticket, ev.id, qa);
   // T-156 : la visite guidée, gardée de même ; après une QA du delta (T-148) elle est refaite en entier, la dernière vaut.
   if (qa.verdict === "ok") await writeTour(tickets, ev.ticket, ev.id, qa);
   let entered = false;
@@ -566,6 +570,21 @@ export function replacedSinceVerdict(comments: Comment[]): boolean {
 
 export const heldNote = (verdict: string): string => `The QA found defects ${KO_LIMIT} times in a row (or named none): no fix was created, the human decides with the Pilot. Verdict: ${verdict}.`;
 
+// T-155 : un ticket « à vous » après trois refus doit porter les pièces de revue d'un accord ; ce que la QA n'a pas pu produire
+// est dit sous « Needs your attention », jamais une raison de retenir plus. Lu dans le ticket (les textes de pull request, les
+// pièces du dossier), donc le même quel que soit le chemin d'entrée en revue.
+export function missingPiecesNotes(subtasks: Subtask[], comments: Comment[]): string[] {
+  // Retenu avec des défauts nommés : trois refus (un ko sans défaut retenu n'est pas un dernier essai).
+  const hold = qaPasses(comments).at(-1);
+  if (hold === undefined || hold.outcome !== "held for the human" || hold.defects.length === 0) return [];
+  const gaps: string[] = [];
+  const dossier = dossierOf(comments);
+  for (const k of ["summary", "deliveryNotes", "humanTests", "frameGap"] as const) if (dossier?.[k] === undefined) gaps.push(`dossier piece ${k}`);
+  const lacking = missingTexts(toShip(subtasks, mergedOf(comments)), proposalsOf(comments));
+  if (lacking.length > 0) gaps.push(`the pull request text of ${lacking.join(", ")}`);
+  return gaps.length === 0 ? [] : [`The QA could not produce, at its last try: ${gaps.join("; ")}. Read its report for why: the ticket comes to you all the same.`];
+}
+
 // L'entrée en `human-review`, par tous les chemins (verdict de la QA, ticket retenu avant T-115) :
 // le compte rendu de relecture (T-24), puis le statut. Rien n'est écrit deux fois
 // (un tour rejoué) ; le statut change en dernier.
@@ -578,7 +597,7 @@ export async function enterHumanReview(
   const shared = await sharedLine(tickets, host, ticket);
   // Une version qu'une option a approuvée (T-133) : un texte d'agent que personne n'a lu, dit à l'humain en tête.
   const approvals = (await tickets.listRevisions({ ticket })).flatMap((r) => (approvalOf(r)?.kind === "automatic" ? [approvalLine(r.file, r.revision, r)!] : []));
-  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
+  const body = assembleReview({ ticket, subtasks: subs, comments, qa, notes: [...notes, ...missingPiecesNotes(subs, comments), ...noCommitNotes(comments), ...(shared === null ? [] : [shared])], dropped: droppedPoints(comments), coverage: coverageOf(comments), ci: ciReviewOf(comments), approvals, dossier: dossierOf(comments) });
   if (reviewOf(comments)?.text !== body) await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text: body });
   await tickets.setTicketStatus({ id: ticket, status: "human-review" });
 }

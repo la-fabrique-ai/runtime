@@ -49,6 +49,7 @@ import { cmdTicketPriority } from "./commands/ticket/priority.ts";
 import { cmdTicketChain } from "./commands/ticket/chain.ts";
 import { cmdTicketPass } from "./commands/ticket/pass.ts";
 import { cmdTicketPause } from "./commands/ticket/pause.ts";
+import { cmdTicketRelaunch } from "./commands/ticket/relaunch.ts";
 import { cmdTicketMerged } from "./commands/ticket/merged.ts";
 import { cmdTicketLaunch } from "./commands/ticket/launch.ts";
 import { cmdTicketOption } from "./commands/ticket/option.ts";
@@ -187,6 +188,10 @@ async function dispatch(
       if (b === "pause" || b === "resume") {
         if (positionals.length !== 3) throw new UsageError(`forge ticket <id> ${b} [--host <name>]`);
         return cmdTicketPause(ctx, a, b === "pause", { host: laptop.host });
+      }
+      if (b === "relaunch") {
+        if (positionals.length !== 3) throw new UsageError("forge ticket <id> relaunch [--host <name>]   (the instruction on stdin)");
+        return cmdTicketRelaunch(ctx, a, { host: laptop.host });
       }
       if (b === "merged") {
         if (positionals.length !== 3) throw new UsageError("forge ticket <id> merged [--host <name>]");

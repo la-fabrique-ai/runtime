@@ -61,8 +61,11 @@ import {
   startedText as replacementStartedText,
 } from "./replacement-qa.ts";
 import {
+  KO_LIMIT,
+  koStreak,
   VERDICT_AUTHOR,
   VERDICT_LINE,
+  verdictsOf,
 } from "../../../../shared/src/ticket/verdicts.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
 import {
@@ -464,7 +467,9 @@ export async function launchQa(
     } else {
       // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
       if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });
-      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci }), files, briefs, ships };
+      // T-155 : le troisième refus de suite retient le ticket ; la QA qui a déjà deux refus derrière elle le sait (compte lu dans le ticket).
+      const lastTry = koStreak(verdictsOf(comments)) >= KO_LIMIT - 1;
+      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci, lastTry }), files, briefs, ships, ...(lastTry ? { lastTry: true as const } : {}) };
     }
   } catch (e) {
     if (!local(e)) throw e;
