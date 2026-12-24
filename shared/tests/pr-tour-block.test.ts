@@ -33,6 +33,17 @@ test("a link, a mention or a closing word written in a step title comes out iner
   for (const a of addresses(text)) assert.ok(a.startsWith(`https://github.com/${OR}/blob/${COMMIT}/`), a);
 });
 
+test("a bare address, a www address and an e-mail address in a step title are not links in the block, together or alone", () => {
+  const forms = ["https://evil.example/login", "http://evil.example/x", "www.evil.example", "a@b.example"];
+  for (const title of [`Check ${forms[0]} and ${forms[2]} and ${forms[3]} now`, ...forms.map((f) => `Check ${f} now`)]) {
+    const text = final(input({ steps: [{ title, sensitivity: "low", files: [] }] }), null);
+    // What GitHub would link: an address that stands outside a code element.
+    const outside = text.replace(/<code>.*?<\/code>/g, "");
+    assert.ok(!/https?:\/\/|www\.|\S@\S/i.test(outside), text);
+    assert.ok(text.includes("Check ") && text.includes(" now"), text);
+  }
+});
+
 test("every link of the block is the repository, the published commit and a path; none leaves the repository", () => {
   const text = final(input(), links(["src/a.ts", "docs/b.md"]));
   assert.deepEqual(addresses(text), [`https://github.com/${OR}/blob/${COMMIT}/src/a.ts`, `https://github.com/${OR}/blob/${COMMIT}/docs/b.md`]);

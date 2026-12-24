@@ -60,11 +60,17 @@ export function pathAddress(ownerRepo: string, commit: string, path: string): st
   return `https://github.com/${ownerRepo}/blob/${commit}/${encodePath(path)}`;
 }
 
+// What GitHub renders as a link without a Markdown link: an address with a scheme, one that starts with www., an e-mail address.
+const BARE_ADDRESS = /(?:https?:\/\/|www\.)[^\s<>]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gi;
+// Each bare address outside a `<code>` the checks wrote becomes code, which GitHub never links.
+const inertAddresses = (text: string): string =>
+  text.split(/(<code>.*?<\/code>)/g).map((part, i) => (i % 2 === 1 ? part : part.replace(BARE_ADDRESS, (a) => codeWrap(a)))).join("");
+
 // A step title as a pull request text, made inert; one line.
 function inertTitle(title: string): string {
   const one = title.replace(/\s+/g, " ").trim();
   const r = checkPrText({ title: "step", body: one });
-  const body = r.ok ? r.text.body.replace(/\s+/g, " ").trim() : "";
+  const body = r.ok ? inertAddresses(r.text.body.replace(/\s+/g, " ").trim()) : "";
   return body === "" ? "(no title)" : body;
 }
 
