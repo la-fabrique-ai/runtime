@@ -1,4 +1,4 @@
-# Light CI: the CLI's tests and type check, ansible-lint, a Betterleaks secret
+# Light CI: the tests (one job per project, in parallel, then `cli` to gather them), the type check, ansible-lint, a Betterleaks secret
 # scan of the commits being added, and the host
 # playbook's controller-only unit tests. The playbook's real test is
 # host/ansible/tests/vm-test.sh, run on a host with KVM (not in CI).
@@ -13,35 +13,85 @@ permissions:
   contents: read
 
 jobs:
-  cli:
+  tests-workstation:
+    name: tests-workstation
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      # jq: tests/test-pre-bash.sh.
-      - name: Install the test tools
-        run: sudo apt-get update && sudo apt-get install -y jq
-      - name: Install herdr (pinned, for the herdr contract tests)
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL -o "$HOME/.local/bin/herdr" https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
-          echo "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  $HOME/.local/bin/herdr" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/herdr"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: corepack enable pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-family.sh --project workstation unit contract bash
+
+  tests-host:
+    name: tests-host
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-family.sh --project host unit contract bash
+
+  tests-shared:
+    name: tests-shared
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-family.sh --project shared unit contract bash
+
+  tests-control:
+    name: tests-control
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-family.sh --project containers/control unit contract bash
+
+  tests-root:
+    name: tests-root
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-family.sh --project root unit contract bash
+
+  check:
+    name: check
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
       - run: pnpm run check
-      # The Console's gesture exploration draws at random from fixed seeds. `pnpm test` runs a
-      # short run of it (100 sequences, the test's default); the whole one (1500) runs here, on
-      # each push to main only (not on pull requests), so it always runs somewhere.
-      - name: Console gesture exploration, every seed (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+  # The Console's gesture exploration draws at random from fixed seeds. `pnpm test` runs a
+  # short run of it (100 sequences, the test's default); the whole one (1500) runs here, on
+  # each push to main only (not on pull requests), so it always runs somewhere.
+  console-exploration:
+    name: console-exploration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    env:
+      CONSOLE_GESTES: "1500"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-tests
+      - run: bash tests/lib/run-node-tests.sh workstation/tests/console-screen-gestes.test.ts
+
+  # The one name a branch protection may require ("cli", as before the jobs were split):
+  # green when every job above is green, red when one fails or is cancelled. A skipped
+  # job (the exploration, on a pull request) does not fail it.
+  cli:
+    name: cli
+    if: always()
+    needs: [tests-workstation, tests-host, tests-shared, tests-control, tests-root, check, console-exploration]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Every job passed
         env:
-          CONSOLE_GESTES: "1500"
-        run: bash tests/lib/run-node-tests.sh workstation/tests/console-screen-gestes.test.ts
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac
 
   ansible-lint:
     runs-on: ubuntu-26.04
