@@ -18,6 +18,7 @@
   - `src/services/project/agent-files.ts` — what forge puts into a container.
   - `src/services/incus/incus.ts` — the two doors by which the host writes into an instance (`writeForUser`, as the instance's user; `writeForgeFile`, as root, only under a root-owned parent), and the bounded reads.
   - `src/services/project/provision-parts.ts` — the Claude token and the tools' logins, written by `aiuser` from the host's file on stdin.
+  - `src/services/project/prepare-script.ts`, `prepare-run.ts`, `prepare-state.ts`, `prepare-redo.ts`, `src/commands/team/prepare.ts` — the project's preparation script (T-169): its folder on the host (0700, written by the human's command only), how it is pushed and played as root before any secret, its closed state per executor, and « redo ».
   - `src/services/project/preview-env.ts` — the preview's environment values on the host (mode 600): only the human's protocol and the preview container read them.
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).

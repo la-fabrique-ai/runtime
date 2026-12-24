@@ -894,6 +894,31 @@ Removing when the relay container is stopped: every repository goes back to deli
 never stays in contributor mode without a key), then forge starts the relay and erases the key. If the start or
 the erase fails, the repositories are already back and the key stays; run the removal again.
 
+### The preparation script of the executors (T-169)
+
+`executors.packages` installs `apt` packages in a VM; tools come in a thousand other ways (a vendor's script, an archive, a
+version manager). A project can therefore keep **one preparation script**, with the files it wants to join to it, that forge
+plays **as root, in each executor, when it is created**: after the packages, before the token, the instructions and the clones
+are put there, and before any agent. Only you write it.
+
+- **Where it is kept.** A folder next to `config.json` on the host, `~/.config/agent-forge/prepare/` (mode 0700, files 0600,
+  readable by the forge account alone). Not under the briefs, not in a repository, not in `config.json` (which gains no field:
+  the presence of the folder is the setting). It is mounted in no container. An older workstation does not read it, does not send
+  it, and its writing of the settings leaves it as it is.
+- **Its form.** `prepare.sh` at the root of the folder, and the files it uses beside it (200 files, 1 MiB each, 20 MiB in all,
+  paths of 400 bytes at most, made of `A-Za-z0-9._-`, none starting with a dot; a link, a device or a path that leaves is
+  refused). A folder out of these bounds is refused whole, and the folder kept stays. The **fingerprint** of the folder is the
+  sha256 of its sorted paths and contents.
+- **How it is sent.** The workstation sends the folder as an archive over SSH, read by the same strict reader as `forge briefs
+  push` with the lower bounds above: `forge-host team prepare-push` (read it with `prepare-read`, remove it with
+  `prepare-remove`; the capability `project.prepare` announces them). The `forge project` gesture and the console's follow the next
+  sub-task of the same ticket (see [commands](commands.md)). Sending the folder is your agreement: it applies at once, and
+  the command says what became of each executor.
+- **What it plays on.** See [the preparation script of the executors](executors.md#the-preparation-script-t-169): the order, what
+  the script can reach, a failure, and « redo » when it changes.
+- **Do not put a secret in it**: neither the script nor its files carry a token or a personal value, and **its output is readable
+  by you** (and shown by the status), so it must print no secret either.
+
 ### The working clone
 
 `forge ship`, `forge fetch <ticket>` and `forge comments` work in your clone of

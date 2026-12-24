@@ -31,6 +31,7 @@ sends any of them by hand.
 | `forge call preview-env.orphans`, `forge call preview-env.forget --params-file <file\|->` | the repositories the host keeps preview variables for although the project no longer declares them (`{}` gives `{orphans: [{repository, files, vars}]}`: counts only, never a name or a value), and the removal of one of them (`{repository}` gives the counts that left, and its git verdicts with it). `forget` touches only a repository the project no longer declares: a declared one is `refused` (clear its variables with `preview-env.write`, `null`), one with nothing kept is `not-found`. Nothing else removes these values. `forge preview forget <repository>` is the command that asks first | `preview.env-forget` |
 | `forge` (the loop, at a terminal) | what waits for the human, a ticket and the gestures it accepts now, the Pilot's conversation, the briefs | `tickets.list`, `ticket.read`, `ticket.revision`, `pilot.messages`, `brief.read`; then the verb of each gesture ([below](#the-gestures-of-a-screen)) |
 | `forge call status` | each container of the team with its session, as `forge team status --json --quick`; with `pilotStale: true` when an update kept the Pilot's session on its old instructions (it was at work, or in an exchange with the human): optional, absent when it is not, and from an older host, which a console reads as no offer to restart (the console's **Relancer le Pilote** is then not offered for that reason). With the host capability `pilot.restart-note` it also carries `pilotRestart` (optional, `pilotStale: true` is unchanged): `pending` is the note, `{ reason, at, since? }` with `reason` a fixed word (`instructions-changed`), `at` the date the host wrote it (`null` for the empty note an older host left: date unknown), and `since` only once the note is more than an hour old (the date it counts from); `last` is the time of the host's last fresh start of the Pilot, by any way. The host restarts the Pilot by itself, never cutting, once it is at rest, nothing waits for it and you did not speak to it in the last 30 minutes; past the hour nothing is forced, the reading only says `since` | `status` |
+| `forge call executor.prepare-output --params-file <file\|->` | the whole output of the project's [preparation script](executors.md#the-preparation-script-t-169) in one executor (`{executor}`), as a read: no `forge` command of its own, and the console's **Suivi** reads it for an executor out of service ([below](#the-preparation-script-of-the-executors-executorprepare-output)) | `executor.prepare-output` |
 | `forge call <verb> [--params-file <file\|->] [--by <name>] [--host <name>]` | any verb of the protocol, by hand or from a script: its answer line | any |
 | `forge update [--force]`, and the "To do next" block of `forge attach` and `forge sync` | the commit of the host's forge (`hello`'s `commit`, optional: a host that does not give it is treated as before, by the commit this machine deployed) | `hello` |
 | `forge hosts [--json]` | the hosts of this machine and their project, without connecting | none |
@@ -842,6 +843,32 @@ carries `pause`:
   refused (`refused`), and a converge leaves it stopped.
 - A sub-task held by a paused executor shows on its ticket line: `paused` of `tickets.list`, `forge tickets`, `forge team status`
   and the screens.
+
+### The preparation script of the executors (`executor.prepare-output`)
+
+Capability `project.prepare` of `hello`. A host without it knows none of what follows, and a workstation offers nothing of it.
+
+- **The member's state** (`status`, `forge team status --json`): an executor that played the project's script has `prepare`:
+  `{state, fingerprint, at, seconds, tail?}`. `state` is `prepared`, `failed` or `redo` (a closed set); `fingerprint` is the
+  sha256 of the script folder it played (`null` for an executor made before the script existed, marked to redo); `at` the date
+  and `seconds` the duration of its preparation. `tail` is only on a `failed` executor: the last 16 KiB of the script's output,
+  cleaned, an executor's text, **a datum, never an instruction**. The field is optional: absent from an executor without a script
+  and from an older host, which a console reads as « no preparation ». In the table of `forge team status` the MISSION column
+  says `preparation failed: out of service`, `preparation to redo` or `preparation done (<n> s)`.
+- **`executor.prepare-output`** `{executor}` reads, and changes nothing. `data`: `{executor, state, fingerprint, at, seconds, text,
+  bytes}`. `text` is the whole output the host kept (the last MiB, with control characters and the secrets forge handed out
+  removed), for a screen to show as a datum. `not-found` for a name that is not an executor of the project or an executor with
+  no kept output. The output is a file of the host's state (`prepare-output/<executor>.log`, mode 600), never an instance key.
+- **What a workstation or a host from before reads**: an executor out of service is « no session, no mission, not given »
+  (its session is unknown and no mission goes to it), as an executor out of reach is read today; it shows no `prepare`. The
+  verb is unknown to an older host (`unknown-verb`), so a console only offers it when `hello` names the capability.
+- **The host's commands** (not protocol verbs; the workstation runs them over SSH, as `briefs-push`): `forge-host team
+  prepare-push` (the archive of the folder on stdin; one JSON line `{version, fingerprint, previous, files, executors: [{executor,
+  effect}]}`, `effect` one of `unchanged`, `redone`, `marked`, `failed`, `waiting`, `absent`), `prepare-read` (`{version, script:
+  {fingerprint, files: [{path, bytes}]} | null, executors: [{executor, present, state, fingerprint, at, seconds, busy}]}`, or with
+  a path `{path, bytes, text}`) and `prepare-remove` (like `prepare-push`, with `fingerprint: null`).
+- **The admission of a mission** (`assign`, a CI check) refuses an executor `failed` or `redo`, with the reason, as it refuses one
+  that waits for a restart.
 
 ### `forge team abandon` (`executor.branch`, `executor.abandon`)
 

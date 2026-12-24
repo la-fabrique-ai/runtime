@@ -367,6 +367,68 @@ virtualisation): without it the playbook installs QEMU, but `forge project`
 does not offer VMs and `forge team up` refuses them. See "VM support" in
 `host/ansible/README.md`, also to take QEMU away.
 
+## The preparation script (T-169)
+
+A project can keep a script that prepares its executors ([how it is kept and sent](project.md#the-preparation-script-of-the-executors-t-169)).
+What forge does with it:
+
+**The order.** The same one in the three places that prepare an executor (its creation, `forge team converge`, and the
+application of a change): create it; (strict mode: set its egress); mount the workspace; the `apt` packages (a VM only);
+**the script**; and only then the clones, the git identity, the model token, Claude Code's trust, the instructions and the kits. A
+project without a script behaves as before. What moving the packages changes: they used to be installed after the token, the
+instructions and the clones, and are now installed before the clones and the token, in the creation and in the convergence of an
+existing executor. Without a script a packages failure keeps its issue (the instructions still go, then the failure is raised);
+with a script it stops before any secret, like a failing script. Containers have no packages: for them « after the packages » means
+« right after the creation ». On an executor already served, the application of a change installs the packages in place as before
+(the script is not replayed there, see « redo »).
+
+**How it is played.** The host pushes each file of the folder one by one, through the same door as every file it writes as root
+(`/etc`, `/usr`, `/opt` and `/var/lib/forge` only), under `/var/lib/forge/prepare/`; no archive is extracted in the instance and
+no content goes in an argument of a command. `prepare.sh` (mode 0700, the other files 0600, all root's) is run **by that fixed
+path, as root** (`incus exec` without `--user`), with its folder as working directory, under `timeout -k 30 900` **in the
+instance**, its input closed, its output and error bounded (the last MiB) and a last line with a nonce that carries the exit code
+and the duration, which must agree with the code of the call (otherwise there is no result, as the CI check does). **The
+delay is 15 minutes.** The folder stays in the instance afterwards.
+
+**What the script reaches.** The instance as root, its workspace (mounted read-write; old clones if the folder was reused), for a
+VM the read-only mirrors, and the network of the executor at that moment (a strict container: the project's allowlist through
+`forge-proxy`; a VM and a container in the open mode: the open egress outside the private ranges). It does **not** reach the
+model token, the instructions, the clones of the instance, the host, another network or one more mount. What it installs
+**stays on the machine**: it is code you choose to run beside your agents, and an installed tool sees what the agent sees.
+
+**A process left behind.** `timeout` stops the script and its process group; a process that left the group (`setsid`, a daemon)
+is not stopped by it and stays in the instance. The host's own delay (the `timeout` plus 30 s plus 2 min) cuts only the `incus`
+client: that it kills what remains in the instance is **not established**. An executor that failed is therefore left started,
+without any secret, until it is redone, and redoing it deletes the instance and everything in it.
+
+**A failure.** A script that exits with an error, runs over its delay, or whose packages failed before it, leaves the instance
+started and **out of service**: no token, no instructions, no clone; its state key is `failed`; no mission and no CI check goes to
+it; the other executors are not held (the convergence goes on and says it did not fully succeed). The end of the output is in
+`forge team status` and the console; the whole output is read by `executor.prepare-output` ([reading](reading.md#the-preparation-script-of-the-executors-executorprepare-output)).
+You fix the script and send it again; a different folder redoes the executor. The same script, failed, is not tried again.
+
+**The state.** Each executor says the fingerprint it played, when, and how long (`user.forge.prepare`, written by the host alone;
+an agent cannot): `prepared`, `failed` or `redo`. The duration is the figure to watch: if it becomes long, an image or a snapshot
+per version is a ticket of its own. **No image and no snapshot per version is made here**: the script is replayed at each
+creation, a few minutes on top of a VM's ≈ 3 minutes; publishing or snapshotting a derived VM executor is established nowhere
+(size, time, a launch from a local image, the stamp `user.forge.image_commit`, the rebuild of the base image), and an image kept
+per version would keep a prepared state before the token in a way this ticket does not prove.
+
+**Redo, never replay.** Playing a script again on a machine that is served would break « before the secrets » (the token, the
+instructions and the clones are there). So a changed script (sent, removed, or one this executor never played) **redoes** the
+executors: a **free** one is removed (its workspace on the host stays, and the next one of the name takes it up) and created again
+by the convergence with the new script; one that **holds a mission, runs a CI check or is paused is only marked** `redo`, takes no
+new mission, and the host redoes it as soon as it is free, with a timer (the retry of the executors waiting for memory). **Never
+during a mission.** « Free » is read and the removal is done under the mission lock, in one go: no mission is written between. (The
+« free » branch of `forge team apply` did not take the lock; this one does.) What is lost: what was only in the instance (an
+installed tool, a file outside `/workspace`); the work in `/workspace` stays. Sending the folder is the human's agreement.
+
+**The missions know.** The « Où tu es » section of an executor's instructions gains one line: prepared by the project's script,
+its fingerprint and its date. The Pilot's instructions do not change (the Pilot is not marked to restart).
+
+**An older workstation or host.** The state is optional in the reads: an older workstation reads an executor out of service as it
+reads one that is out of reach (session unknown, no mission), and keeps the script on the host when it writes the settings.
+
 ## The CI check (T-127)
 
 A repository with a [`ci` setting](project.md) can have its CI command run by the program, with no agent, on the tip of
@@ -470,6 +532,7 @@ A stop asked twice is one stop. If the host or the orchestrator restarts during 
 | An agent that is root in its VM executor escapes it | The VM is the boundary: its own kernel under QEMU and KVM, no privileged device, nothing of the host's but its shares. It lands in the host VM, not on your machine |
 | A VM executor reaches your LAN, the metadata service, the host or another instance | The `forge-egress-vm` ACL rejects the private, link-local, CGNAT and multicast ranges, and of the bridge's address lets through one TCP port only, the API's. The NIC filters MAC, IPv4 and IPv6 addresses: a VM cannot take another instance's. The host's firewall must hold on its own: its input chain drops by default, every protocol, and from the bridge accepts DHCP, DNS and, with VM support, that one TCP port to an address of the bridge itself |
 | A VM executor speaks for another executor | Each VM sends a secret of its own, created by the host with the instance, kept in a private file on the host, removed with it; the secret is the caller. No check on the host trusts a source address on the bridge |
+| An agent writes the preparation script, and gets root in the next executors | The script is a folder of the host's configuration (0700), written by `forge-host team prepare-push` from the human's workstation only, never read from a repository, a branch, a brief or an agent's text; no verb of an executor, of the control or of the Pilot writes it, removes it or plays it, and no container mounts it. It runs before any secret, as root, and what it installs stays: **it is the human's code, run beside the agents** |
 | An agent that is root in its VM turns forge's own files or answers against the host | The host believes nothing inside a VM: what it writes there configures only that VM's agent; what it reads back is bounded in time and size and parsed into a fixed shape. The branches are read by the host's bare mirrors, and the base a branch was built on is read from them, never from the VM |
 | An agent writes the shared mirrors from its VM | The mirrors are shared read-only by the host; root in the VM cannot write them, even after remounting them |
 | SSH brute force on the host | Keys only, fail2ban (not in local mode), a connection rate limit (`public`), an optional source restriction |
