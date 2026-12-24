@@ -119,6 +119,9 @@ Work
   ticket <id> pause | resume [--host <name>]
                                     Pause a ticket ("not now"): nothing is handed out for it and its running
                                     missions are stopped (nothing lost); resume it, or launch it, to go on
+  ticket <id> accept [--host <name>]
+                                    A ticket held for you after a refusal of the QA: accept it despite the refusal
+                                    (names the defects, asks first; the defects go to the notebook)
   ticket <id> relaunch [--host <name>]
                                     A ticket held after three refusals of the QA: send its remaining defects back
                                     to work with your instruction (read on stdin); the refusals count restarts

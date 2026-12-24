@@ -131,6 +131,7 @@ export const TEAM_USAGE = `Usage: forge team converge
        forge team chain-ticket <ticket> on|off [confirm]   (the human's "chain" option: starts from the ticket it waits for as soon as its QA passes; without confirm it only says what it would change)
        forge team pass-ticket <ticket> on|off [confirm]   (the human's "pass now": the ticket goes before every rank of the queue; without confirm it only says which mission it would stop, or that it waits)
        forge team pause-ticket <ticket> | resume-ticket <ticket>   (the human's pause of a whole ticket, and its resumption; not the pause of an executor)
+       forge team accept-ticket <ticket> [<verdict> confirm]   (the human's "accept despite the QA's refusal" on a ticket held for them: without confirm it reads the verdict and its defects; with the verdict read and confirm it accepts)
        forge team relaunch-ticket <ticket>   (the human's "relaunch with an instruction" on a ticket held after three refusals of the QA; the instruction on stdin)
        forge team ticket <ticket> | shipped <ticket> | merged <ticket> | peer-comments <ticket>
          (read by forge fetch, forge ship and forge comments; shipped and peer-comments read a JSON array on stdin)

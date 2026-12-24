@@ -79,6 +79,24 @@ export async function mergeTicketCommand(ctx: Context, a: string | undefined, wo
   return r.code;
 }
 
+// forge team accept-ticket <ticket> [<verdict> confirm] (hôte, T-155) : « accepter malgré le refus de la QA », au canal réservé de
+// l'humain. Sans `confirm`, une lecture : l'évènement du dernier verdict et ses défauts. Avec, et le verdict lu, il accepte ; le
+// canal refuse (`stale`) si ce n'est plus le dernier verdict. Ni le Pilote ni un exécuteur ne l'ont (le verbe n'est que dans le jeu de l'humain).
+export async function acceptTicketCommand(ctx: Context, a: string | undefined, verdict: string | undefined, word: string | undefined): Promise<number> {
+  const id = requireTicketId(a);
+  if (verdict === undefined && word === undefined) {
+    const r = await humanClient(ctx, { op: "accept-refusal", id });
+    if (r.code === 0) ctx.out(r.reply);
+    return r.code;
+  }
+  if (word !== "confirm" || verdict === undefined || !/^[1-9][0-9]{0,15}$/.test(verdict)) {
+    throw new ForgeError(`forge team accept-ticket takes a ticket and, to accept, the verdict you read and confirm: forge team accept-ticket ${id} <verdict> confirm`);
+  }
+  const r = await humanClient(ctx, { op: "accept-refusal", id, verdict: Number(verdict), confirm: true });
+  if (r.code === 0) ctx.out(r.reply);
+  return r.code;
+}
+
 // forge team relaunch-ticket <ticket> (hôte, T-155) : « relancer avec une consigne » sur un ticket « à vous » après trois refus de la
 // QA, au canal réservé de l'humain, la consigne sur stdin. Ni le Pilote ni un exécuteur ne l'ont (le verbe n'est que dans le jeu de
 // l'humain) ; le canal vérifie l'état du ticket et refuse sinon, avec `phase`.

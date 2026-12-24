@@ -37,10 +37,11 @@ import {
 } from "../../../../shared/src/ticket/preparation.ts";
 import { addFix, applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
-import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
+import { prOwner, proposalsOf, proposalText, REPORT_AUTHOR, reviewOf, toShip, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote } from "../../../../shared/src/ticket/relaunch.ts";
 import { fixesOf } from "./fix-groups.ts";
+import { acceptanceNote, acceptancesOf, acceptedObservations, acceptedPrText, acceptedReviewNote, defectsOfVerdict, securityFirst } from "../../../../shared/src/ticket/accept.ts";
 import { chainOfBriefs, optionEntriesOf, optionsOfBriefs } from "../../../../shared/src/ticket/brief-options.ts";
 import { AUTO_APPROVER, approvalOf, approvalOption, optionsList } from "../../../../shared/src/ticket/approval.ts";
 import { awaitsAndSince, awaitsOf, FORGE_ANSWERER, fromDeveloper, lastStep, shipText, waitingSince } from "../../../../shared/src/ticket/waiting.ts";
@@ -161,6 +162,10 @@ const HUMAN_VERBS: VerbSet = {
   // T-155 : « relancer avec une consigne », sur un ticket « à vous » après trois refus de la QA. Réservé à l'humain, avec son
   // auteur : ni le Pilote, ni un exécuteur, ni la QA, ni une option n'ont ce verbe (le jeu `VERBS` ne le porte pas).
   "relaunch-ticket": { need: ["id", "text"], may: ["by"] },
+  // T-155 : « accepter malgré le refus », sur un ticket « à vous » dont la QA a refusé. Réservé à l'humain, avec son auteur : ni le
+  // Pilote, ni un exécuteur, ni la QA, ni une option n'ont ce verbe. Sans `confirm`, une lecture (le verdict et les défauts) ;
+  // avec, `verdict` (l'évènement accepté, qui doit être le dernier) est exigé.
+  "accept-refusal": { need: ["id"], may: ["verdict", "confirm", "by"] },
   // T-48 : l'humain annule une sous-tâche, en cours ou non, avec sa raison ; `confirm` quand d'autres sont posées dessus.
   "cancel-subtask": { need: ["id", "subtask", "reason"], may: ["confirm", "by"] },
   // T-56 : l'humain demande le replacement d'un ticket relu en retard (replacement, puis QA).
@@ -1192,6 +1197,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return pauseGesture(d, op === "pause-ticket", ticketId(req.id), label(req.by, op));
     case "relaunch-ticket":
       return relaunchGesture(d, ticketId(req.id), req, label(req.by, op));
+    case "accept-refusal":
+      return acceptRefusal(d, ticketId(req.id), req, label(req.by, op));
     case "retry": {
       const id = ticketId(req.id);
       if (!d.retry) throw new ChannelError("retry: the orchestrator keeps no waits here");
@@ -1585,6 +1592,64 @@ async function relaunchGesture(d: ChannelDeps, id: string, req: Obj, by: string 
   await tickets.setTicketStatus({ id, status: "dev" });
   d.log(`relaunch-ticket ${id}: ${ids.length} fixes from the verdict ${verdict.event}, ticket to dev`);
   return gestureReply(tickets, id, { already: false, fixes: ids });
+}
+
+// `accept-refusal` (T-155), le geste de l'humain seul « accepter malgré le refus de la QA ». Deux temps : sans `confirm`, une lecture
+// (l'évènement du dernier verdict et ses défauts, rien d'écrit) ; avec, et l'évènement lu, il refuse si ce n'est plus le dernier
+// verdict. Sur un oui : la trace sur le ticket (note de l'orchestrateur), les défauts au carnet (groupés par sous-tâche, identifiants
+// déterministes), le texte de la pull request de chaque sous-tâche touchée complété par le programme, la ligne du compte rendu de
+// relecture. Le ticket est déjà à la revue de l'humain, avec son dossier : le refus ne l'y a retenu qu'après avoir produit les pièces.
+// Rejoué après un arrêt au milieu, chaque étape se reprend sans rien écrire deux fois.
+async function acceptRefusal(d: ChannelDeps, id: string, req: Obj, by: string | null): Promise<ChannelReply> {
+  const { tickets } = d;
+  if (req.confirm !== undefined && req.confirm !== true) throw new ChannelError("accept-refusal: confirm is true or absent");
+  const t = await tickets.getTicket({ id });
+  const comments = (await tickets.listComments({ ticket: id })).comments;
+  const last = lastVerdict(comments);
+  if (!heldForHuman(t, comments) || last === null) {
+    throw new ChannelError(`${id} is not held for you after a refusal of the QA: there is nothing to accept`, "phase");
+  }
+  const defects = defectsOfVerdict(comments, last.event) ?? [];
+  const prior = acceptancesOf(comments).findLast((a) => a.event === last.event);
+  if (req.confirm !== true) {
+    return { ok: true, confirmed: false, already: prior !== undefined, event: last.event, defects: securityFirst(defects).map((x) => ({ subtask: x.subtask, reason: x.reason ?? null, security: x.security === true, text: (x.text.split("\n", 1)[0] ?? "").slice(0, 300) })), phase: null, wake: false };
+  }
+  if (typeof req.verdict !== "number" || !Number.isInteger(req.verdict)) throw new ChannelError("accept-refusal: verdict is the number of the verdict you read");
+  if (req.verdict !== last.event) {
+    throw new ChannelError(`accept-refusal: verdict ${req.verdict} is not the last verdict of ${id} (it is ${last.event}): read it again before you accept`, "stale");
+  }
+  if (d.notebook === undefined) throw new ChannelError("accept-refusal: the notebook is not kept here, so the defects could not be kept", "refused");
+  const who = by ?? HUMAN_AUTHOR;
+  if (prior === undefined) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: acceptanceNote(last.event, who, defects) });
+  const at = new Date().toISOString();
+  for (const e of acceptedObservations(id, last.event, who, defects)) {
+    const entry = entryFrom({ id: e.id, ticket: id, event: String(last.event), at, author: "qa" }, e.observation);
+    if (entry !== null) d.notebook.add(entry);
+  }
+  // Le texte de la pull request de chaque sous-tâche qui porte un défaut accepté (un défaut transverse : le haut de la pile).
+  const subs = await tickets.listSubtasks({ ticket: id });
+  const pile = toShip(subs, mergedOf(comments));
+  const touched = new Set<string>();
+  for (const x of defects) {
+    const owner = x.subtask === null ? pile.at(-1) : prOwner(subs, x.subtask);
+    if (owner !== undefined && pile.includes(owner)) touched.add(owner);
+  }
+  for (const sub of touched) {
+    const stored = proposalsOf((await tickets.listComments({ ticket: id })).comments).find((p) => p.subtask === sub);
+    const next = acceptedPrText(stored === undefined ? null : { title: stored.title, body: stored.body }, subs.find((s) => s.id === sub)?.title ?? sub, defects);
+    if (stored === undefined || stored.title !== next.title || stored.body !== next.body) {
+      await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: proposalText(sub, next) });
+    }
+  }
+  const after = (await tickets.listComments({ ticket: id })).comments;
+  const stored = reviewOf(after);
+  const accepted = acceptancesOf(after).findLast((a) => a.event === last.event)!;
+  if (stored !== null) {
+    const next = withAttention(stored.text, acceptedReviewNote(accepted));
+    if (next !== stored.text) await tickets.addComment({ ticket: id, author: REPORT_AUTHOR, kind: "note", text: next });
+  }
+  d.log(`accept-refusal ${id}: verdict ${last.event} accepted by ${who}, ${defects.length} defect${defects.length === 1 ? "" : "s"}`);
+  return { ok: true, confirmed: true, already: prior !== undefined, event: last.event, by: accepted.by, at: accepted.at, accepted: defects.length, phase: null, wake: false };
 }
 
 // Les missions que le ticket tient, arrêtées (raison `paused`) : `{executor, subtask, mission}` de chacune. L'hôte laisse 60 s

@@ -27,6 +27,7 @@ import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
 import { tourOf } from "../../../shared/src/ticket/tour.ts";
 import { dossierOf, dossierReading } from "../../../shared/src/ticket/dossier.ts";
 import { proposalsOf, reviewOf, withCurrentFollowUp } from "../../../shared/src/ticket/review.ts";
+import { acceptanceOfLast } from "../../../shared/src/ticket/accept.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses } from "../../../shared/src/ticket/verdicts.ts";
 import type { WaitLine } from "../../../shared/src/ticket/depends.ts";
 import { awaitsAndSince } from "../../../shared/src/ticket/waiting.ts";
@@ -343,7 +344,13 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     // T-155 : « three-refusals » quand la QA a refusé trois fois de suite en nommant des défauts (champ de plus : `heldReason` garde
     // ses valeurs) ; `offered` : les gestes de l'humain que cet état offre. Absents d'un hôte d'avant.
     heldCause: heldCause(tk, comments),
-    offered: heldCause(tk, comments) === "three-refusals" ? ["relaunch"] : [],
+    offered: [
+      ...(heldCause(tk, comments) === "three-refusals" ? ["relaunch"] : []),
+      // « accepter malgré le refus » : un ticket « à vous » dont le dernier refus n'est pas encore accepté (T-155).
+      ...(heldForHuman(tk, comments) && acceptanceOfLast(comments) === null ? ["accept"] : []),
+    ],
+    // Ce que l'humain a accepté du dernier refus (T-155) : qui, quand, les défauts ; null sinon ; absent d'un hôte d'avant.
+    accepted: acceptanceOfLast(comments),
     // Les correctifs d'une revue déposés, pas encore créés (T-26) : par revue, ce qu'ils sont.
     pendingFixes: pendingReviews(comments).map((r) => ({ review: r.id, wait: pendingWait, fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     // Les revues refusées que l'humain n'a ni redéposées ni écartées (T-45), avec la raison du refus.
