@@ -296,6 +296,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     dependsOn?: WaitLine[]; retained?: boolean; startsFrom?: { ticket: string; branch: string } | null;
     // T-146 : le ticket annulé qu'il reprend, et les tickets qui reprennent celui-ci ; absents d'un contrôle d'avant.
     resumes?: { ticket: string; branch: string | null } | null; resumedBy?: string[];
+    // T-161.1 : sa place dans la file du Pilote, ou null ; absent d'un contrôle d'avant.
+    queueRank?: number | null;
   };
   const mission = m as { spec: string | null; answers: string | null; split: string | null };
   const prep = reply.preparation ?? null;
@@ -408,7 +410,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     record: recordReading(recordOf(comments, tk.id)),
     prProposals: proposalsOf(comments),
     // Lot 4 : la préparation d'un ticket préparé sur un écran, null pour un ticket du terminal.
-    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments),
+    preparation: prep === null ? null : preparationReading(prep, questions, revisions, comments, { changing: tk.changing ?? null, rank: reply.queueRank ?? null }),
   };
 }
 

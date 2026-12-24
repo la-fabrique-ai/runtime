@@ -50,6 +50,11 @@ import {
   splitText,
 } from "../../../../shared/src/ticket/preparation.ts";
 import { addFix, applyReview, noteUnmarked, replayMarks, resolveFixed } from "./fixes.ts";
+import {
+  pilotOwes,
+  pilotWithRank,
+} from "../../../../shared/src/ticket/preparation.ts";
+import { pilotQueue, rankOf } from "../../../../shared/src/ticket/pilot-queue.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -876,6 +881,11 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       const mirrorWaitOf = (t: { id: string; status: string }, i: number): string | null =>
         t.status === "dev" && !beganOf(t, i) ? (d.mirrorWaits?.().get(t.id) ?? null) : null;
       const own = (id: string) => now.filter((p) => p.ticket === id).map((p) => ({ code: p.code, text: p.text, retryAt: p.retryAt }));
+      // La file du Pilote (T-161.1) : calculée de ces mêmes tickets, rien n'en est gardé ; chacun y lit son rang.
+      const ranks = rankOf(pilotQueue(r.tickets.map((t, i) => ({
+        id: t.id, status: t.status, priority: t.priority, parked: t.parked, changing: t.changing ?? null,
+        prep: prepOf[i]?.prep ?? null, requests: prepOf[i]?.requests ?? [], comments: commentsOf.get(t.id) ?? [], revisions: prepOf[i]?.revisions ?? [],
+      }))));
       return {
         ok: true,
         // `repositories` : ses dépôts, que forge project lit avant d'en retirer un.
@@ -929,7 +939,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
             resumes: resumesOf.get(t.id) ?? null, resumedBy: r.tickets.filter((x) => x.resumes === t.id).map((x) => x.id),
             // `preparing` : sa phase jusqu'au lancement ; `pilot` : qui doit l'étape suivante (décision 92).
             preparing: p !== null && p.prep.phase !== "launched" ? p.prep.phase : null,
-            pilot: p === null ? null : pilotState(p.prep, questionsOf(p.requests), comments),
+            pilot: p === null ? null : pilotWithRank(pilotState(p.prep, questionsOf(p.requests), comments, { changing: t.changing ?? null, revisions: p.revisions }), ranks.get(t.id) ?? null),
           };
         }),
         problems: [...now.map(problemText), ...problems],
@@ -961,6 +971,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       return { ok: true, ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
         questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
         resumes: await resumeLine(tickets, ticket), resumedBy: (await tickets.listTickets({})).tickets.filter((x) => x.resumes === id).map((x) => x.id),
+        // Sa place dans la file du Pilote (T-161.1), ou null quand il n'attend pas de dépôt de lui.
+        queueRank: (await pilotRanks(tickets)).get(id) ?? null,
         startsFrom: from === null ? null : { ticket: ticket.dependsOn![0]!, branch: from } };
     }
     case "mission":
@@ -2289,6 +2301,19 @@ async function preparedToDeposit(
   return { ...(await prepared(tickets, id, verb, phases)), changing: false };
 }
 
+// La file du Pilote de tous les tickets (T-161.1) : le rang de chacun de ceux qui attendent un dépôt de lui. Un ticket fini
+// ou annulé, ou sans préparation ouverte ni changement ouvert, n'est pas lu.
+async function pilotRanks(tickets: Connector): Promise<Map<string, number>> {
+  const all = (await tickets.listTickets({})).tickets.filter((t) => t.status !== "done" && t.status !== "cancelled");
+  const lines = await Promise.all(all.map(async (t) => {
+    const prep = await tickets.getPreparation({ ticket: t.id });
+    if (prep === null || (prep.phase === "launched" && (t.changing === undefined || t.changing.file === "brief"))) return null;
+    const [requests, { comments }, revisions] = await Promise.all([tickets.listRequests({ ticket: t.id }), tickets.listComments({ ticket: t.id }), tickets.listRevisions({ ticket: t.id })]);
+    return { id: t.id, status: t.status, priority: t.priority, parked: t.parked, changing: t.changing ?? null, prep, requests, comments, revisions };
+  }));
+  return rankOf(pilotQueue(lines.flatMap((l) => (l === null ? [] : [l]))));
+}
+
 // La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
 // l'étape suivante (décision 92), ce qui fait écrire la ligne qui le réveille
 // (décision 90, la commande de l'hôte).
@@ -2297,7 +2322,7 @@ async function gestureReply(tickets: Connector, id: string, extra: Record<string
   let wake = false;
   if (prep !== null) {
     const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
-    wake = pilotState(prep, questionsOf(requests), comments).state === "working";
+    wake = pilotOwes(prep, questionsOf(requests), comments) !== null;
   }
   // `extra.wake` : un geste qui doit le Pilote même quand la préparation ne le dit pas (un changement après le départ, T-146).
   return { ok: true, ...extra, phase: prep?.phase ?? null, wake: extra.wake === true || wake };
