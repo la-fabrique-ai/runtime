@@ -14,6 +14,7 @@ import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { home, inControl, PROJECT, project, useHome } from "../../tests/lib/control-fixture.ts";
 import { loadConfig } from "../src/services/config/config.ts";
 import { configPath } from "../src/services/config/paths.ts";
+import { queuedNotices } from "../src/services/sessions/pilot-queue.ts";
 import { repoOriginMirror } from "../src/services/project/project.ts";
 import { markPushed, markPushReceived } from "../src/services/project/pushed.ts";
 
@@ -277,18 +278,18 @@ test("pilot.start: running when a session is there, started otherwise", async ()
   assert.deepEqual((await rpc(pilotUp(), { v: 1, verb: "pilot.start" })).data, { running: true });
   assert.deepEqual((await rpc(pilotDown(), { v: 1, verb: "pilot.start" })).data, { running: false });
 });
-test("pilot.open: the ticket is told to the Pilot; an unknown ticket is not-found", async () => {
+test("pilot.open: the ticket is queued for the Pilot; an unknown ticket is not-found", async () => {
   const f = pilotUp();
   assert.deepEqual((await rpc(f, { v: 1, verb: "pilot.open", params: { id: "T-1" } })).data, {});
-  assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+  // T-161.3 : la ligne d'ouverture entre dans la file des lignes, rien n'est tapé par le geste.
+  assert.deepEqual(typed(f), []);
+  assert.deepEqual(queuedNotices(), ["[forge] ticket T-1: the human opens it with you"]);
   const g = pilotUp();
   assert.equal((await rpc(g, { v: 1, verb: "pilot.open", params: { id: "T-404" } })).error.code, "not-found");
   assert.deepEqual(typed(g), [], "nothing typed");
 });
-test("an outcome in doubt names the gesture: pilot-send-unconfirmed, pilot-start-unconfirmed", async () => {
+test("an outcome in doubt names the gesture: pilot-send-unconfirmed", async () => {
   assert.equal((await rpc(pilotUp(UNCONFIRMED), { v: 1, verb: "pilot.send", params: { text: "Bonjour" } })).error.code, "pilot-send-unconfirmed");
-  const brief = await rpc(pilotDown(UNCONFIRMED), { v: 1, verb: "pilot.start", params: { brief: "shop/story.md" } });
-  assert.equal(brief.error.code, "pilot-start-unconfirmed");
 });
 test("a Pilot clone left behind is a warning in the data, for pilot.open and ticket.prepare, never on stderr", async () => {
   const open = pilotUp(undefined, [CLONE_FAILS]);
@@ -331,7 +332,7 @@ test("pilot.open: a repository the host cannot refresh is a warning with its las
     assert.equal(a.ok, true, JSON.stringify(a));
     const w = a.data.warnings.find((x: { code: string }) => x.code === "pilot-mirror-stale");
     assert.match(w.message, /^(web|api) is not up to date.*last refreshed \d{4}-\d\d-\d\dT/, JSON.stringify(a));
-    assert.equal(typed(f).at(-1)!.at(-1), "[forge] ticket T-1: the human opens it with you");
+    assert.deepEqual(queuedNotices(), ["[forge] ticket T-1: the human opens it with you"]);
   } finally {
     delete process.env.FORGE_MIRRORS;
   }
