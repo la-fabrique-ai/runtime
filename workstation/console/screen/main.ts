@@ -3116,7 +3116,7 @@ const BRIEF_PUSH = 180_000 + READ;
 const MARGIN = 15_000;
 
 /** The human's word on the spec or the split of a ticket prepared on a screen: approve it, or ask a change, at a version. */
-const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "plan.launch", "plan.start", "plan.option", "plan.change", "notebook.consolidate"];
+const PREPARATION_ACTIONS: readonly Action[] = ["spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change", "notebook.consolidate"];
 export function preparationAction(file: PreparedFile, mode: "approve" | "change"): "spec.validate" | "spec.change" | "plan.launch" | "plan.change" {
   return file === "spec" ? (mode === "approve" ? "spec.validate" : "spec.change") : (mode === "approve" ? "plan.launch" : "plan.change");
 }
@@ -3177,7 +3177,7 @@ export function timedOut(reply: Reply<Action>): boolean {
 }
 
 /** The screen's writes: a reply the engine did not give in a readable form leaves their result unknown, never refused. */
-const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "plan.launch", "plan.start", "plan.option", "plan.change"];
+const WRITES: readonly Action[] = ["pilot.send", "requests.answer", "questions.validate", "questions.reply", "missions.create", "briefs.push", "tickets.retry", "tickets.cancel", "tickets.replace", "tickets.cancelSubtask", "tickets.depend", "tickets.undepend", "tickets.priority", "agents.set", "agents.restartPilot", "spec.validate", "spec.change", "spec.request", "plan.launch", "plan.start", "plan.option", "plan.change"];
 
 /** What the screen says when the engine's reply to a write cannot be read (none, not JSON, not a reply). */
 export const UNREADABLE_WRITE = "Le moteur n’a pas rendu de réponse lisible : le résultat n’est pas connu.";
@@ -3716,6 +3716,9 @@ export default class Console extends View {
   /** The launch of a ready ticket (T-136): asked once more before it goes (launching cannot be undone); one at a time. */
   launching: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
   launchError = "";
+  /** « Demander la spec » (T-150): asked once more before it goes (the answers are then fixed); one at a time. */
+  specAsking: { key: string; host: string | undefined; phase: "confirm" | "sending" } | null = null;
+  specError = "";
   /** The ticket of a new conversation waiting for the operator's confirmation in the "+" menu, and the host it was chosen on. */
   confirmFresh = "";
   /** What the Pilot field last held as this copy knows it (typed, or put back by the screen); undefined: not known. */
@@ -4738,6 +4741,8 @@ export default class Console extends View {
     this.closeError = "";
     this.launching = null;
     this.launchError = "";
+    this.specAsking = null;
+    this.specError = "";
     this.replacing = null;
     this.replaceError = "";
     this.cancelSub = null;
@@ -9192,6 +9197,52 @@ export default class Console extends View {
   }
 
   /**
+   * « Demander la spec » on a ticket whose interview is closed and every question answered (ticket.spec-request, the
+   * human's gesture, drawn only on the host's offer): a first press asks, "Oui, demander" sends, "Non" does nothing.
+   */
+  specRequestControl(key: string, host: string | undefined): NativeElement {
+    const mine = this.specAsking !== null && this.specAsking.key === key && this.specAsking.host === host ? this.specAsking : null;
+    if (mine?.phase === "sending") return this.offButton("Demande…");
+    if (mine?.phase === "confirm") {
+      return h_flex().flex_none().items_center().gap(8)
+        .child(div().text_size(13).text_color("#C0C6CF").child("Demander la spec ? Vos réponses sont alors figées."))
+        .child(this.prepButton("spec-request-yes", "Oui, demander", true, true, (cx) => this.requestSpec(key, host, cx)))
+        .child(this.prepButton("spec-request-no", "Non", false, true, (cx) => { this.specAsking = null; cx.notify(); }));
+    }
+    return this.prepButton("spec-request", "Demander la spec", true, this.specAsking === null && this.prepSending === null, (cx) => {
+      this.specAsking = { key, host, phase: "confirm" };
+      this.specError = "";
+      cx.notify();
+    });
+  }
+
+  /** The confirmed request: spec.request, then the mission it gives back is shown when the ticket is still on screen. */
+  requestSpec(key: string, host: string | undefined, cx: Context) {
+    if (this.specAsking?.key !== key || this.specAsking.host !== host || this.specAsking.phase !== "confirm") return void cx.notify();
+    this.specAsking = { key, host, phase: "sending" };
+    this.specError = "";
+    cx.notify();
+    const turn = this.opens;
+    cx.spawn(async (cx) => {
+      const reply = await call("spec.request", { issueKey: key, ...(host ? { host } : {}) });
+      this.specAsking = null;
+      if ("data" in reply) {
+        const mission = reply.data as MissionDetail;
+        if (turn === this.opens && this.page === "request" && this.requested === key && this.detail && isOnScreen(this.detail, key, host)) {
+          this.staged(mission, ++this.clock);
+          this.read(mission);
+          this.tab = ""; // the page follows the step the ticket is at now
+        }
+      } else {
+        this.specError = reply.error.message;
+        if (turn === this.opens) this.follow(cx); // refused or unknown: the ticket is read again, and the button follows its offer
+      }
+      this.relist(cx);
+      cx.notify();
+    });
+  }
+
+  /**
    * The options ticked on a ticket in preparation (T-133): who ticked each and when, and a button to tick or untick it.
    * An approval option says what it lets through: an agent's text nobody has read. « Enchaîner » (T-134) is shown, not
    * changed from here: the protocol has no verb for it.
@@ -9992,6 +10043,9 @@ export default class Console extends View {
     const busy = detail.pilotBusy === "questions";
     // Once the spec is written, the answers it is written from no longer change here: a change is told to Pilot.
     const settled = Boolean(detail.spec) || detail.pilotBusy === "spec";
+    // The host offers « Demander la spec » only with the interview closed and no question open: the button replaces the dead one.
+    const askSpec = detail.offers?.specRequest === true && !settled ? this.specRequestControl(key, detail.host) : null;
+    const askHint = (hint: string) => this.specError || hint;
     const settledLabel = detail.spec ? "Spec écrite" : "Pilot écrit la spec…";
     const settledHint = detail.spec?.validated ? "la spec validée est écrite d’après vos réponses"
       : detail.spec ? "la spec est écrite d’après vos réponses · elle se relit à l’étape Spec" : "Pilot écrit la spec d’après vos réponses";
@@ -10010,7 +10064,7 @@ export default class Console extends View {
             : "Le terminal de Pilot n’est pas encore connu : il apparaît ici dès que sa machine de contrôle tourne.")
           .when(where !== undefined, (el) => el.child(h_flex().child(this.pilotButton(detail, "open-pilot-card")))),
       ], settled ? this.footer(settledHint, this.offButton(settledLabel))
-        : this.footer("Vous écrivez directement à Pilot, dans son terminal · vous pouvez quitter, il garde la conversation", this.offButton("Spec après vos réponses")),
+        : this.footer(askHint("Vous écrivez directement à Pilot, dans son terminal · vous pouvez quitter, il garde la conversation"), askSpec ?? this.offButton("Spec après vos réponses")),
       side("Dans sa conversation", "Pilot ne publie pas encore ses questions ici : elles sont dans son terminal.",
         [this.line("…", "Les questions", busy ? "en cours dans la conversation" : "dans la conversation", "pending")]));
     }
@@ -10021,7 +10075,7 @@ export default class Console extends View {
         v_flex().mt(18).children(questions.map((question, index) => this.line(this.badge(question, index), question.text, question.answer, this.tone(question)))),
         ...(busy ? [this.waiting("Pilot vérifie s’il lui reste une question")] : []),
       ], settled ? this.footer(settledHint, this.offButton(settledLabel))
-        : this.footer("vos réponses sont notées · la suite se dit à Pilot, dans son terminal", this.pilotButton(detail)),
+        : this.footer(askHint("vos réponses sont notées · la suite se dit à Pilot, dans son terminal"), askSpec ?? this.pilotButton(detail)),
       side(`${total} réponses sur ${total}`, "Une question par page. Un clic pour revenir sur une réponse.", rows()));
     }
 
@@ -10056,7 +10110,7 @@ export default class Console extends View {
     // Nothing can be sent once the spec is written, once the question has its answer (the runtime takes no second one),
     // nor while Pilot reformulates: no field then.
     const prompt = settled ? this.footer(settledHint, this.offButton(settledLabel))
-      : current.answer !== undefined ? this.footer("votre réponse est envoyée · Pilot n’en prend pas une seconde", null)
+      : current.answer !== undefined ? this.footer(askHint("votre réponse est envoyée · Pilot n’en prend pas une seconde"), askSpec)
       : pending ? this.footer("Pilot reformule votre réponse", this.offButton("Pilot reformule…"))
       : this.prompt(field, { ticket: this.here(), kind: "question", id: current.id }, reply);
     return page(content, prompt, side(`${done} sur ${total}`, "Une question par page. Un clic pour revenir sur une réponse.", rows()));

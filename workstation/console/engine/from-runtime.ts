@@ -283,6 +283,7 @@ function offersOf(actions: TicketWhole["actions"]): NonNullable<MissionDetail["o
   const offers: NonNullable<MissionDetail["offers"]> = { approve: {}, change: {} };
   for (const action of actions ?? []) {
     if (action?.verb === "ticket.launch") offers.launch = true;
+    if (action?.verb === "ticket.spec-request") offers.specRequest = true;
     const { file, revision } = (action?.params ?? {}) as { file?: unknown; revision?: unknown };
     if ((file !== "spec" && file !== "split") || !Number.isSafeInteger(revision) || (revision as number) < 1) continue;
     if (action.verb === "ticket.approve") offers.approve[file] = revision as number;
