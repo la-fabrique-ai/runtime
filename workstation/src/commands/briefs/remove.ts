@@ -7,7 +7,9 @@ import { ForgeError, type Context } from "../../../../shared/src/system/context.
 import { isBriefPath, isSetName } from "../../../../shared/src/ticket/brief-links.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { remoteExec } from "../../services/host/remote.ts";
-import { selectHost } from "../../services/host/state.ts";
+import { selectHost, type LaptopHost } from "../../services/host/state.ts";
+import { HostAnswered, request } from "../../services/host/answered.ts";
+import { hostHasBriefsVerb } from "../../services/briefs/protocol.ts";
 import { recordPath, type BriefsOptions } from "../../services/briefs/local.ts";
 import { readSets } from "./list.ts";
 import { readTickets, Unreachable } from "../../services/host/reading.ts";
@@ -25,6 +27,22 @@ function recordedFiles(host: string, set: string): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+// The removal, once the human said yes: the verb `briefs.remove` when the host lists it (T-160), else `forge-host team briefs-remove`
+// over SSH. The host's refusals (the Studio's set, tickets under way) are its own, the same on both paths.
+async function removeOnHost(ctx: Context, host: LaptopHost, set: string, brief?: string): Promise<void> {
+  if (await hostHasBriefsVerb(ctx, host, "briefs.remove")) {
+    try {
+      await request(ctx, host, "briefs.remove", { set, ...(brief === undefined ? {} : { brief }) });
+    } catch (e) {
+      if (e instanceof HostAnswered) throw new ForgeError(`${host.name}: ${printable(e.message)}`);
+      throw e;
+    }
+    return;
+  }
+  const r = await remoteExec(ctx, host, ["forge-host", "team", "briefs-remove", brief === undefined ? set : `${set}/${brief}`]);
+  if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
 }
 
 // `forge briefs remove <set>/<brief>` (T-41): one brief of the set, the only way a brief leaves the host (a push never
@@ -58,8 +76,7 @@ async function removeBrief(ctx: Context, set: string, brief: string, opts: Brief
     ctx.out("Nothing removed.");
     return 1;
   }
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "briefs-remove", `${set}/${brief}`]);
-  if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  await removeOnHost(ctx, host, set, brief);
   ctx.out(`Removed ${set}/${printable(brief)} from ${host.name}.`);
   return 0;
 }
@@ -80,8 +97,7 @@ export async function remove(ctx: Context, set: string, opts: BriefsOptions): Pr
     ctx.out("Nothing removed.");
     return 1;
   }
-  const r = await remoteExec(ctx, host, ["forge-host", "team", "briefs-remove", set]);
-  if (r.code !== 0) throw new ForgeError(`${host.name}: ${r.stderr.trim() || `exit code ${r.code}`}`);
+  await removeOnHost(ctx, host, set);
   // What the last push sent: a push of that name later starts afresh.
   rmSync(recordPath(host.name, set), { force: true });
   ctx.out(`Removed ${set} from ${host.name}.`);

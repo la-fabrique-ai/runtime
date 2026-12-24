@@ -471,7 +471,11 @@ export function readBrief(p: ProjectConfig, params: Params<"brief.read">): Resul
 }
 
 // briefs.list : ce que `forge team briefs-list` sait, en valeurs.
-export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({ sets: listSets(briefsDir(p)) });
+// T-160 : le retrait est offert sur chaque jeu sauf celui que le Studio tient à son pas (l'hôte le refuserait) ; les tickets en cours
+// qui en viennent, il les relit au retrait.
+export const readBriefSets = (p: ProjectConfig): Result<"briefs.list"> => ({
+  sets: listSets(briefsDir(p)).map((s) => ({ ...s, actions: p.briefs.studio?.set === s.set ? [] : [{ verb: "briefs.remove" as const, params: { set: s.set } }] })),
+});
 
 // project.read : ce que `forge team project-read` rend, moins ce que la console n'a pas à voir : `kept`, `publicKeys`
 // (jamais une clé de déploiement, pas même sa moitié publique) et `version`. Par liste blanche, pour qu'un champ

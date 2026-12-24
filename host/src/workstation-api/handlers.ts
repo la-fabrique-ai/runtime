@@ -21,6 +21,7 @@ const previewEnv = () => import("./preview-env.ts");
 const launch = () => import("./launch.ts");
 const executors = () => import("./executors.ts");
 const actions = () => import("./actions.ts");
+const briefs = () => import("./briefs.ts");
 const contributor = () => import("./contributor.ts");
 const expiresAt = async (deadline: number) =>
   (await import("../services/sessions/pilot-deadline.ts")).hostUptimeMs() + (deadline - Date.now()) - 5_000;
@@ -37,6 +38,10 @@ export const HANDLERS: Handlers = {
   "ticket.revision": async (ctx, _p, params) => (await reads()).readRevision(ctx, params),
   "brief.read": async (_ctx, p, params) => (await reads()).readBrief(p, params),
   "briefs.list": async (_ctx, p) => (await reads()).readBriefSets(p),
+  // T-160 : le retrait d'un brief, l'accusé de réception et la lecture des numéros. L'envoi et la réception d'un jeu restent par SSH.
+  "briefs.remove": async (ctx, p, params) => (await briefs()).removeBrief(ctx, p, params),
+  "briefs.sent": async (_ctx, p, params) => (await briefs()).confirmSentVerb(p, params),
+  "briefs.versions": async (_ctx, p, params) => (await briefs()).readVersions(p, params),
   // Le carnet : lu par le canal de l'humain (le contenu d'une entrée ne sort que par là).
   "notebook.read": async (ctx) => (await reads()).readNotebook(ctx),
   "notebook.consolidate": async (ctx) => (await reads()).consolidateNotebook(ctx),
