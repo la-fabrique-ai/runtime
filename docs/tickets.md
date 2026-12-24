@@ -636,7 +636,7 @@ verification** at every pass, ok or refusal, and the orchestrator keeps the tick
 - A line whose zone changed, or that the host could not place, is not kept. It is listed apart, under **To re-verify, not
   redone**, with the commit it was last verified on and why: nobody verified it again, so it is yours to weigh (the review
   report also says it under "Needs your attention").
-- The record is what the agents declare and the host sorts, never a proof. It belongs to its ticket and is never given to another.
+- The record is what the agents declare and the host sorts, never a proof. What a line **covers** is the QA's own declaration (the host only checks its shape): read it next to the mark, and weigh a "unchanged since" line whose zone looks narrower than what it claims to have checked. It belongs to its ticket and is never given to another.
 - The dossier of the QA covers the whole ticket after a delta too: a piece the QA tells again unchanged keeps the commit where it
   was written, shown as `(written at commit …)`.
 

@@ -511,7 +511,7 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
 }
 ```
 
-- `lines`: the whole record, one per verification. `result` is `pass`, `fail` or `not-run`; `covers` is `"repo"` or a list of paths (a folder ends with `/`); `by` says who established the line (`host`: the CI result, never the QA). `unchangedSince` is true for a line of an earlier pass that the host established as unchanged since: only the host says it.
+- `lines`: the whole record, one per verification. `result` is `pass`, `fail` or `not-run`; `covers` is `"repo"` or a list of paths (a folder ends with `/`); `by` says who established the line (`host`: the CI result, never the QA). `unchangedSince` is true for a line of an earlier pass that the host established as unchanged since: only the host says it, and only against the zone the line declares in `covers`, which is the QA's declaration (the host checks its shape, not its truth).
 - `toReverify`: what has no line any more after a fix, *to re-verify, not redone*; `why` is `changed` (what it covers changed), `unclear` (the host could not say what changed, or what the line covers) or `record-full`. A reader keeps a word it does not know and shows it as it is.
 - Texts of agents: bounded, shown as data, never obeyed. Both fields are optional for a reader: an older console ignores them, an older host gives none. The review report (`reviewReport`) carries the same lines, under "What was verified", and the lines to re-verify under "Needs your attention".
 
