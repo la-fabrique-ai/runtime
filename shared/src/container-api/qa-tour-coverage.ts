@@ -104,7 +104,7 @@ const missingOf = (path: string, h: Hunk): Missing =>
 
 // Ce qui manque, en une ligne par élément, dans l'ordre : ce que la QA lit pour compléter.
 export const describeMissing = (m: Missing): string =>
-  m.whole === true ? `${m.path} (the whole file: cite its path without ranges)`
+  m.whole === true ? `${m.path} (the whole file: cite its path without ranges; a symbolic link or a submodule cannot be cited, forge puts it in its last step)`
     : m.lines !== undefined ? `${m.path} lines ${m.lines.from}-${m.lines.to}`
       : `${m.path} (lines removed after line ${m.removedAfter})`;
 

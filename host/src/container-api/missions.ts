@@ -3000,7 +3000,7 @@ async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: un
   const team = repoTeamMirror(m.repository);
   const origin = repoOriginMirror(m.repository);
   const env = {
-    GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ALTERNATE_OBJECT_DIRECTORIES: join(origin, "objects"),
   };
   const git: TourGit = async (label, ...args) => {

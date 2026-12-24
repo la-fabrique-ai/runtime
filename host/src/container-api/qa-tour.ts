@@ -240,7 +240,8 @@ export async function controlTour(raw: unknown, env: TourEnv, secrets: readonly 
   }
   const out: TourStep[] = [...steps];
   if (missing.length > 0) {
-    const files = filesOfMissing(missing);
+    // The paths come from the diff, not from the QA, but they are a developer's file names: one that cannot be shown safely (control character, backslash, too long) is counted, never listed.
+    const files = filesOfMissing(missing).filter((f) => pathProblem(f.path) === null);
     const listed = files.slice(0, GENERATED_FILES_MAX);
     out.push({
       title: "Not covered by the walkthrough",
