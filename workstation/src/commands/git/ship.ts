@@ -168,7 +168,6 @@ export async function cmdShip(
   await confirmRewrites(ctx, root, steps.map((s) => s.plan));
   // The proposed texts of the pull requests, shown before anything is signed.
   const texts = await confirmTexts(ctx, await textItems(ctx, root, ownerRepo, t, steps, specCommit));
-
   // Said before the question: what is already on GitHub as the team's branch is not touched (spec T-74, point 4).
   for (const [i, { plan }] of steps.entries()) {
     if (plan.shipped && !plan.rewrite && plan.commits.length === 0 && !(specCommit && i === steps.length - 1)) {

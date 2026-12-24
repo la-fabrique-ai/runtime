@@ -70,8 +70,6 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
       if (checked.ok && (checked.text.title !== source.title || checked.text.body !== source.body)) {
         ctx.out("  links show their address, and mentions, closing words and remote images are made inert: this is the text as it will leave");
       }
-      // Not refused, but never silent: merging the pull request closes these issues (read on the text that is published;
-      // the team's closing words are inert, so this is the human's own text).
       // The summary of the walkthrough, composed by the program after the checks: shown whole, as it will leave but for the
       // commit, which only signing makes known.
       const block = item.tour !== undefined && checked.ok ? tourBlockPreview(item.tour, tourBlockRoom([...ownBody(text.body)].length)) : "";
@@ -83,6 +81,8 @@ export async function confirmTexts(ctx: Context, items: TextItem[]): Promise<Map
           ctx.out(`  its links go to the files at the commit that signing makes known (${TOUR_PLACEHOLDER_COMMIT.slice(0, 7)}… here); a file that commit does not hold as it was tested is shown without a link, and with no identical tree there is no link`);
         }
       }
+      // Not refused, but never silent: merging the pull request closes these issues (read on the text that is published;
+      // the team's closing words are inert, so this is the human's own text).
       const closes = closedIssues(text);
       if (closes.length > 0) ctx.out(`  this text closes ${closes.join(", ")}: merging the pull request closes ${closes.length === 1 ? "that issue" : "those issues"}`);
       // Nothing is published that was not shown whole.
