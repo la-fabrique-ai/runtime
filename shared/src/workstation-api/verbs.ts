@@ -92,6 +92,10 @@ export const VERBS = {
   "ticket.tell": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
   // Le commentaire de l'humain à toute étape (T-145, capacité `ticket.comment`) : il remplace note et tell, qui restent reçus.
   "ticket.comment": write(30_000, z.strictObject({ id: ticketId, text, gesture }), r.gestureResult, GESTURE),
+  // La pause d'un ticket et sa reprise (T-151, capacité `ticket.pause`) : le chemin de `forge-host team pause-ticket` et `resume-ticket`,
+  // par le canal de l'humain. Rejoués, ils ne posent rien de plus (`already`). La pause est refusée pour un ticket fini ou annulé (`phase`).
+  "ticket.pause": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  "ticket.resume": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),

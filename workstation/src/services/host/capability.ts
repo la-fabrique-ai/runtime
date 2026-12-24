@@ -20,13 +20,15 @@ export type HostCapabilities = Stamp & {
   host: string;
   /** Vide pour un hôte qui n'en rend pas. */
   capabilities: readonly string[];
+  /** Les verbes que l'hôte a rendus dans hello (T-151) : absent pour un hôte ancien ou d'avant hello. */
+  verbs?: readonly string[];
   /** Vrai quand l'hôte a répondu à hello ; faux : un hôte d'avant le protocole ou de forme inconnue. */
   answered: boolean;
 };
 
 // Ce que hello a donné : l'hôte a répondu, est ancien (d'avant hello, ou une autre forme), ou n'a pas répondu.
 export type HelloRead =
-  | { state: "answered"; stamp: Stamp; capabilities: readonly string[] }
+  | { state: "answered"; stamp: Stamp; capabilities: readonly string[]; verbs: readonly string[] }
   | { state: "old" }
   | { state: "silent"; message: string };
 
@@ -65,8 +67,8 @@ export async function askHello(ctx: Context, host: LaptopHost): Promise<HelloRea
     if (!a.ok) return a.error.code === "unknown-verb" || a.error.code === "version" ? { state: "old" } : { state: "silent", message: printableText(a.error.message) };
     const hello = VERBS.hello.result.safeParse(a.data);
     if (!hello.success) return { state: "old" };
-    const { commit, commitDate, capabilities } = hello.data;
-    return { state: "answered", stamp: { commit, date: commitDate ?? null }, capabilities: capabilities ?? [] };
+    const { commit, commitDate, capabilities, verbs } = hello.data;
+    return { state: "answered", stamp: { commit, date: commitDate ?? null }, capabilities: capabilities ?? [], verbs };
   }
   // 127 : le shell n'a pas trouvé forge-host ; 1 et « unknown command rpc » : un forge d'avant le protocole.
   if (r.code === 127 || (r.code === 1 && /unknown command ['"]rpc['"]/.test(r.stderr))) return { state: "old" };
@@ -79,11 +81,14 @@ export async function readCapabilities(ctx: Context, host: LaptopHost): Promise<
   const read = await askHello(ctx, host);
   if (read.state === "silent") throw new ForgeError(read.message);
   if (read.state === "old") return { host: host.name, commit: null, date: null, capabilities: [], answered: false };
-  return { host: host.name, ...read.stamp, capabilities: read.capabilities, answered: true };
+  return { host: host.name, ...read.stamp, capabilities: read.capabilities, verbs: read.verbs, answered: true };
 }
 
 /** Le contrôle : l'hôte a-t-il cette capacité ? */
 export const hostHas = (h: Pick<HostCapabilities, "capabilities">, capability: string): boolean => h.capabilities.includes(capability);
+
+/** Le contrôle des verbes : l'hôte a-t-il rendu ce verbe dans hello ? Un hôte ancien n'en rend aucun. */
+export const hostHasVerb = (h: Pick<HostCapabilities, "verbs">, verb: string): boolean => h.verbs?.includes(verb) ?? false;
 
 /** Le refus à un seul message : ce qui manque à l'hôte, son commit et sa date, et forge update. */
 export function lacking(h: Stamp & { host: string }, what: string): string {

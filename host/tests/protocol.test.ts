@@ -22,8 +22,8 @@ import { markPushed, markPushReceived } from "../src/services/project/pushed.ts"
 test("every verb of the spec is in the table, and no other", () => {
   assert.deepEqual(Object.keys(VERBS).sort(), [
     "agents.read", "agents.write", "brief.read", "briefs.list", "contributor.check", "contributor.key", "contributor.link", "contributor.remove", "contributor.set", "contributor.state", "executor.abandon", "executor.branch", "hello", "launch.read", "launch.write", "notebook.consolidate", "notebook.read", "pilot.messages", "pilot.open", "pilot.send", "pilot.start", "preview-env.forget", "preview-env.orphans", "preview-env.read", "preview-env.write", "project.read", "request.answer", "status",
-    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.comment", "ticket.depends-add", "ticket.depends-remove", "ticket.launch", "ticket.new", "ticket.note", "ticket.option", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.replace", "ticket.request-change",
-    "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
+    "ticket.approve", "ticket.cancel", "ticket.cancel-subtask", "ticket.comment", "ticket.depends-add", "ticket.depends-remove", "ticket.launch", "ticket.new", "ticket.note", "ticket.option", "ticket.pause", "ticket.prepare", "ticket.priority", "ticket.read", "ticket.replace", "ticket.request-change",
+    "ticket.resume", "ticket.retry", "ticket.revision", "ticket.spec-request", "ticket.tell", "tickets.list",
   ]);
 });
 test("no verb of the reserved channel that belongs to ship, comments, sync or the brief deposit", () => {

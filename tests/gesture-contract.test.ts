@@ -20,7 +20,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
   "request-change": "ticket.request-change", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
-  retry: "ticket.retry", "comment-ticket": "ticket.comment", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
+  retry: "ticket.retry", "comment-ticket": "ticket.comment", "pause-ticket": "ticket.pause", "resume-ticket": "ticket.resume", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
 const QUESTIONS = [{ text: "How many rows?", context: "None in the brief.", recommended: "20" }];
@@ -87,6 +87,11 @@ test("every gesture's real answer from the channel, through the host's code, pas
   // T-56: a ticket in review goes back to the QA path on the human's request.
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
   await play("replace", { id: "T-1" });
+  // T-151: the pause and the resume, the second time of each already done.
+  assert.equal(((await play("pause-ticket", { id: "T-1" })) as { already: boolean }).already, false);
+  assert.equal(((await play("pause-ticket", { id: "T-1" })) as { already: boolean }).already, true);
+  assert.equal(((await play("resume-ticket", { id: "T-1" })) as { already: boolean }).already, false);
+  assert.equal(((await play("resume-ticket", { id: "T-1" })) as { already: boolean }).already, true);
 
   assert.deepEqual([...seen].sort(), [...GESTURE_OPS].sort());
 });

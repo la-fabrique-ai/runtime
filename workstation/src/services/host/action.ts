@@ -20,6 +20,8 @@ const LABELS: Record<string, string> = {
   "ticket.note": "Add a note",
   "ticket.tell": "Tell the Pilot something",
   "ticket.comment": "Comment on the ticket",
+  "ticket.pause": "Pause the ticket: its missions stop (60 seconds to commit), nothing is lost",
+  "ticket.resume": "Resume the ticket: it goes back to its rank",
   "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
@@ -29,7 +31,7 @@ const LABELS: Record<string, string> = {
   "ticket.cancel-subtask": "Cancel sub-task {subtask}, its executor is released and the ticket goes on",
   "ticket.retry": "Retry what is stuck",
 };
-const NO_CONFIRMATION = new Set(["ticket.retry"]);
+const NO_CONFIRMATION = new Set(["ticket.resume", "ticket.retry"]);
 // Asked a yes even though a text (its reason) is asked first: it stops work under way.
 const ALWAYS_CONFIRM = new Set(["ticket.cancel-subtask"]);
 // Ce que la boucle remplit elle-même : le ticket, et un identifiant de geste neuf.

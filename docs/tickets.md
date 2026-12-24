@@ -143,7 +143,7 @@ forge briefs show shop         # a brief set's files; shop/<path> prints a text 
 
 ### Pause a ticket
 
-"This ticket, not now": the human pauses a ticket at any stage (not one that is done or cancelled), by a gesture of the reserved channel (`pause-ticket`, with its author; the host command is `forge team pause-ticket <ticket>`), and lifts the pause by another (`resume-ticket`). It is not the pause of an executor ([the difference](executors.md#pausing-an-executor-is-not-pausing-a-ticket)) and it is not a cancellation: the ticket keeps everything.
+"This ticket, not now": the human pauses a ticket at any stage (not one that is done or cancelled), by a gesture of the reserved channel (`pause-ticket`, with its author; the protocol verb is `ticket.pause`, the host command `forge team pause-ticket <ticket>`), and lifts the pause by another (`resume-ticket`, the verb `ticket.resume`). It is not the pause of an executor ([the difference](executors.md#pausing-an-executor-is-not-pausing-a-ticket)) and it is not a cancellation: the ticket keeps everything.
 
 - The ticket carries a mark with its author and its time (a `parked` line of `ticket.md`; an optional operation of the connector, `setTicketParked`, see [the connector](connector.md)). An adapter that does not keep it refuses the gesture: no ticket is paused there.
 - Nothing is handed out for it any more, at any place of the turn: no development, no fix, no QA, no replacement (by an agent, or by the program, which rewrites a branch with no agent), no examination of what arrived on its base, no check of the CI command, no alignment of delivered branches. Nothing automatic plays either: neither an approval option nor the launch option. A ticket whose sub-tasks are all done does not go to QA by itself.
@@ -155,7 +155,7 @@ forge briefs show shop         # a brief set's files; shop/<path> prints a text 
 - **Resuming**: the mark falls and the ticket is back in the queue at its rank (no new rank is given). A new mission starts from the commits and the interim report of the one that was stopped, as after any stop.
 - **What the Pilot learns**: a fixed line in its terminal when its session runs (the ticket only, never a text an agent or you wrote); a Pilot that is stopped reads the mark in `forge-team inbox`.
 
-From a laptop: `forge ticket <id> pause` and `forge ticket <id> resume` (capability `ticket.pause`, [commands](commands.md)); on the host, `forge team pause-ticket <ticket>` and `forge team resume-ticket <ticket>`.
+From a laptop: `forge ticket <id> pause` and `forge ticket <id> resume` (capability `ticket.pause`, [commands](commands.md); the command sends the verbs `ticket.pause` and `ticket.resume` when the host lists them, and the host's command otherwise); on the host, `forge team pause-ticket <ticket>` and `forge team resume-ticket <ticket>`.
 
 ### Comment at any stage
 

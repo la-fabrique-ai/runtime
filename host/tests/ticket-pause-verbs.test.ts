@@ -6,7 +6,7 @@ import { parseMissionRequest } from "../src/container-api/missions.ts";
 
 test("neither the control nor an executor can pause or resume a ticket", () => {
   for (const kind of ["control", "executor"] as const) {
-    for (const op of ["pause-ticket", "resume-ticket", "ticket-pause", "pause", "resume"]) {
+    for (const op of ["pause-ticket", "resume-ticket", "ticket-pause", "pause", "resume", "ticket.pause", "ticket.resume"]) {
       assert.throws(() => parseMissionRequest(JSON.stringify({ op, id: "T-1" }), kind, []), /is not a verb/, `${kind} ${op}`);
     }
   }

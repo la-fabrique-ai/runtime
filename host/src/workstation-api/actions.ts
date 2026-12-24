@@ -9,6 +9,7 @@ export type Action = { verb: VerbName; params: Record<string, unknown> };
 type Question = { id: string; answer: string | null; revision: number };
 type Reading = {
   ticket: { status: string };
+  parked?: unknown;
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
@@ -85,6 +86,12 @@ export function actionsOf(t: Reading): Action[] {
   if (t.ticket.status === "human-review" || t.ticket.status === "pr-review") out.push({ verb: "ticket.replace", params: {} });
   // 7. Tout ticket ni fini ni annulé.
   // Le commentaire vaut à toute étape (T-145) : il remplace note et tell, que l'hôte offre encore à un poste ancien.
-  if (t.ticket.status !== "done" && t.ticket.status !== "cancelled") out.push({ verb: "ticket.comment", params: {} }, { verb: "ticket.cancel", params: {} });
+  const open = t.ticket.status !== "done" && t.ticket.status !== "cancelled";
+  if (open) out.push({ verb: "ticket.comment", params: {} });
+  // La pause (T-151) : tout ticket ouvert qui n'est pas déjà en pause ; la reprise, pour un ticket en pause (la marque `parked`
+  // de la lecture), le canal la laisse à tout statut.
+  if (t.parked != null) out.push({ verb: "ticket.resume", params: {} });
+  else if (open) out.push({ verb: "ticket.pause", params: {} });
+  if (open) out.push({ verb: "ticket.cancel", params: {} });
   return out;
 }
