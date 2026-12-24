@@ -6,11 +6,15 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { runtime, subtask, whole } from "./console-fixture.ts";
 import { sections } from "../console/engine/from-runtime.ts";
 import { missingDependencies } from "../console/engine/deps.ts";
 
+// Each test of this file runs its own engine process against its own fake host in its own folder (tests/console-fixture.ts),
+// and none shares a file or a variable with another: they run four at a time. The process per gesture is the test (the
+// engine's cold start, about 1.5 s, is paid by each); it is the wait for it, one test after the other, that this removes.
+describe("console engine on the protocol", { concurrency: 4 }, () => {
 const line = (id: string, status: string) => ({ id, title: "Ticket " + id, status, priority: 0, waiting: 0, held: false, lastQa: null, prs: [], problems: [],
   subtasks: { ready: 0, inDev: 0, done: 0, cancelled: 0 } });
 const refusal = (code: string, message = "m") => ({ v: 1, ok: false, error: { code, message } });
@@ -882,3 +886,4 @@ test("the notebook reaches the screen urgent first then the most recent, its age
   assert.equal(shown.files.length, 10);
   assert.ok(shown.files.every((f: string) => !f.includes("\u001b")));
 });
+}); // describe
