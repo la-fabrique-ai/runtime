@@ -1618,10 +1618,13 @@ test("a rebase done must stand on its base's tip, with a commit beyond it: refus
   setup([{ match: "rev-list --count", stdout: "0\n" }]);
   refused(await call(E1, { op: "done", report: "r" }), /nothing committed on agent\/T-1\.2 beyond agent\/T-1\.1.*no-object/);
   assert.ok(!ctx.calls.some((c) => c[0] === "git" && c.includes("fetch") && c.includes("src")));
-  setup([{ match: "rev-list --count", stdout: "1\n" }]);
+  // T-154 : le rendu entre sous une réf d'attente, est jugé, puis la branche avance sur ce commit (host/tests/replacement-done.test.ts).
+  setup([{ match: "rev-list --count", stdout: "1\n" }, { match: "rev-parse --verify --quiet refs/forge/candidate/agent/T-1.2", stdout: `${"c".repeat(40)}\n` }]);
+  d.replacementCheck = async () => ({ kind: "checked", replayed: 1, onTop: 0 });
   // Les refus d'avant ont pris les ids 1 et 2 du journal.
   assert.deepEqual(await call(E1, { op: "done", report: "no conflict" }), { ok: true, id: 3 });
-  assert.ok(ctx.calls.some((c) => c[0] === "git" && c.at(-1) === "+refs/heads/agent/T-1.2:refs/heads/agent/T-1.2"));
+  assert.ok(ctx.calls.some((c) => c[0] === "git" && c.at(-1) === "+refs/heads/agent/T-1.2:refs/forge/candidate/agent/T-1.2"));
+  assert.ok(ctx.calls.some((c) => c.includes("update-ref") && c.includes("refs/heads/agent/T-1.2") && c.includes("c".repeat(40))));
   const ev = await call(CONTROL, { op: "events", after: 0 }) as unknown as { events: { mission: string }[] };
   assert.equal(ev.events[0].mission, "rebase");
 });

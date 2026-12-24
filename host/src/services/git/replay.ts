@@ -77,9 +77,9 @@ export function gitIn(ctx: Context, mirror: string) {
 
 // Un commit lu : ses parents, son arbre, son auteur, son committer, son message
 // exact. null : un commit que le programme ne rejoue pas tel quel.
-type Commit = { tree: string; parents: string[]; author: RegExpExecArray; committer: RegExpExecArray; message: string };
+export type Commit = { tree: string; parents: string[]; author: RegExpExecArray; committer: RegExpExecArray; message: string };
 
-function parseCommit(text: string): Commit | "encoding" | null {
+export function parseCommit(text: string): Commit | "encoding" | null {
   const cut = text.indexOf("\n\n");
   if (cut < 0) return null;
   const head = text.slice(0, cut).split("\n");

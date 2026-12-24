@@ -144,6 +144,10 @@ export type DoneEvent = {
   noCommit?: true;
   // T-144, optionnel : les questions que la mission rend avec `done` (forme vérifiée, `shared/src/ticket/research-questions.ts`).
   questions?: ResearchQuestion[];
+  // T-154, optionnel : le `done` d'un replacement, comparé par l'hôte aux commits d'avant : le nombre de commits que la mission a
+  // posés par-dessus ceux qu'elle a rejoués (0 : aucun). Absent : rien n'a été comparé (un hôte d'avant, ou une branche d'avant
+  // que l'hôte ne sait pas rejouer).
+  onTop?: number;
 };
 // Une question pour l'humain (décision 35) : le développeur a rendu son travail
 // en cours ; `recommended` est la réponse qu'il recommanderait, ou null ;

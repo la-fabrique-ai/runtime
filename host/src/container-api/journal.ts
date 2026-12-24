@@ -47,6 +47,8 @@ export type Entry = {
   noCommit?: true;
   // Les questions vérifiées d'un `done` de recherche (T-144).
   questions?: ResearchQuestion[];
+  // T-154 : le `done` d'un replacement dont l'hôte a comparé les commits à ceux d'avant : combien de commits par-dessus la pile.
+  onTop?: number;
 };
 
 export type NewEntry = Omit<Entry, "id" | "time">;

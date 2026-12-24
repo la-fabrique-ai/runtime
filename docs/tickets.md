@@ -742,6 +742,36 @@ branch below that was rewritten is replaced as before):
    released: nothing is lost (that mission committed nothing), its notes stay, and the ticket goes on through this path.
 3. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA runs.
 
+### What a replacement mission may change, and what the host checks (T-154)
+
+A replacement mission replays the commits of its sub-task and nothing else, except a **commit on top**:
+
+- **A conflict of lines is solved inside the replayed commit**, which then carries that resolution only.
+- **Anything beyond** (a call to adapt, a test to fix because the base changed a contract) is a **new commit on top of the
+  stack**, never folded into a replayed commit, and the split is not redone.
+- **One mission, one branch.** The mission writes on its own branch, `agent/<sub-task>`, and on no other: the commit on top
+  goes on that branch, so it can only be written when the branch is the top of the ticket's stack (the case where the base moved
+  on files of the stack, where the program replays the stack first and the top goes to the agent). On a branch with another
+  sub-task standing on it (a conflict in the middle of the stack) the mission resolves the conflict only, and says in its
+  report what the move of the base asks for; the host refuses a commit on top there.
+- **The check at `done`.** The host copies the agent's branch under a waiting reference, then replays each commit of the earlier
+  branch itself (`merge-tree`, no work tree, no file extracted) onto the commit the agent put before it, and compares trees. A
+  replayed commit must equal that replay, except in the files git says are in conflict (the resolution). A file that differs
+  anywhere else, a commit of the earlier branch left out (unless it became empty), a changed author or message, a merge commit,
+  or a commit on top where another sub-task stands on the branch is **refused, with the reason**: the agent fixes its branch and
+  reports again, and the team mirror keeps the earlier branch until then. The check goes in no agent's hands: it reads no message,
+  branch name or report as proof.
+- **What it does not see.** The content of a resolution inside the files in conflict (the review and the CI judge it); the content
+  of a commit on top (its own pull request is read by the QA and by you); a conflict of renaming whose resolution touches
+  paths other than those git names (refused, possibly wrongly); and a branch it cannot replay (no record of the base it was built
+  on, more than 100 commits of its own, a merge commit or an unusual header in the earlier branch), which it then accepts as
+  before, without comparing, and says so in its journal line.
+- **Without a commit on top**, the end is the normal one: `done` with the report. The event of `done` carries `onTop`, the
+  number of commits on top the host found (absent when nothing was compared), so that the resolution sub-task (a later change)
+  has a branch only when there is one. `done --no-commit` stays closed to a replacement.
+- The agent creates no sub-task and reaches no pile but its ticket's: the verbs of an executor are `done`, `status`, `ask`,
+  `no-object` and `interim`, and the host copies one branch, the one of the mission.
+
 ### After a replacement, the QA is the size of what moved (T-118)
 
 After a replacement the host compares the stack before and after, commit by commit, on its mirrors, without an agent. A

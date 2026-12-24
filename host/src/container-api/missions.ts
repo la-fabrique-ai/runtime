@@ -26,7 +26,7 @@ import { dirname, join } from "node:path";
 import { isQuestionType, QUESTION_TYPES, type QuestionType } from "../../../shared/src/ticket/model.ts";
 import type { Context, ExecResult } from "../../../shared/src/system/context.ts";
 import { ForgeError, inTime, mustSucceed } from "../../../shared/src/system/context.ts";
-import { branchRecord, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
+import { branchRecord, readBranchRecords, recordBranch, setBase, setBuiltOn, setClean } from "../services/git/branch-records.ts";
 import { createMissionTmp, removeMissionTmp, sweepLeftovers } from "../services/sessions/mission-tmp.ts";
 import { AGENT_PROFILE_KEY, clearMessages, hcArgv, interruptSession, PILOT_OPERATION_MS, sessionInfo, startSession, SESSION, stopSession, typeNotice } from "../services/sessions/hc-session.ts";
 import { readAgentSettings, resolveProfile, roleOfMission } from "../services/project/agents.ts";
@@ -61,6 +61,7 @@ import { checkPrText } from "../../../shared/src/safe-text/pr-check.ts";
 import { cleanPrText, eatenWordSign, prLength, PR_BODY_MAX, PR_TITLE_MAX } from "../../../shared/src/safe-text/pr-text.ts";
 import { parseResearchQuestions, researchTexts, type ResearchQuestion } from "../../../shared/src/ticket/research-questions.ts";
 import { NO_COMMIT_TITLE, noCommitReasonOf } from "../../../shared/src/ticket/no-commit.ts";
+import { checkReplacement, type ReplacementCheck } from "../services/git/replay-check.ts";
 import { briefFile } from "../../../shared/src/ticket/brief-links.ts";
 import { ensureRunning } from "../services/incus/session.ts";
 import { missingMessage, vmFit } from "../services/project/team-memory.ts";
@@ -102,7 +103,9 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
   tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string>;
   // T-161.2 : le lancement de la session du Pilote absente (ses clones d'abord) pour la ligne de demande ; les tests le remplacent.
-  startPilot?: () => Promise<void> };
+  startPilot?: () => Promise<void>;
+  // T-154 : le contrôle de la fin d'une mission de replacement (replay-check.ts) ; les tests de l'enchaînement le remplacent.
+  replacementCheck?: typeof checkReplacement };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
 // sans lire la phrase. `base-not-merged` : le replacement est refusé parce que la branche du dessous n'est pas encore
 // prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
@@ -1116,6 +1119,7 @@ const linksSummary = (r: { ticket: unknown; briefs: unknown }): string | null =>
 
 function entryFields(
   caller: ProjectMember, req: MissionRequest | null, outcome: Entry["outcome"], error: string | null, held?: HeldMission, qa?: QaReport, consolidation?: ConsolidationResult,
+  replacement?: ReplacementCheck,
 ): NewEntry {
   const mission = req?.op === "assign" ? heldOf(req.mission) : held;
   return {
@@ -1137,6 +1141,9 @@ function entryFields(
     ...(consolidation === undefined ? {} : { consolidation }),
     ...(req?.op === "done" && req.noCommit === true ? { noCommit: true as const } : {}),
     ...(req?.op === "done" && req.questions !== undefined ? { questions: req.questions } : {}),
+    // T-154 : ce que le contrôle d'un replacement a trouvé ; sans comparaison possible, la raison reste au journal.
+    ...(replacement?.kind === "checked" ? { onTop: replacement.onTop } : {}),
+    ...(replacement?.kind === "unchecked" ? { summary: `replacement not compared with the earlier branch: ${replacement.why}` } : {}),
   };
 }
 
@@ -2951,7 +2958,7 @@ function events(d: ApiDeps, after: number): Outcome {
       }
       if (e.op === "no-object") return { ...base, kind: "no-object", text: e.text ?? "", mission };
       if (e.op === "ask") return { ...base, kind: "ask", text: e.text ?? "", recommended: e.recommended ?? null, ...(e.type === undefined ? {} : { type: e.type }), mission };
-      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }), ...(e.noCommit === true ? { noCommit: true } : {}), ...(e.questions === undefined ? {} : { questions: e.questions }) };
+      return { ...base, kind: "done", branch: e.mission!.branch, report: e.text ?? null, mission, qa: e.qa ?? null, ...(e.consolidation === undefined ? {} : { consolidation: e.consolidation }), ...(e.noCommit === true ? { noCommit: true } : {}), ...(e.questions === undefined ? {} : { questions: e.questions }), ...(e.onTop === undefined ? {} : { onTop: e.onTop }) };
     });
   return { reply: () => ({ ok: true, events: list, last }), quiet: true };
 }
@@ -3073,6 +3080,8 @@ async function handBack(
     return { entry, reply: (id) => ({ ok: true, id }) };
   }
   if (!ahead && req.op === "done") throw new ForgeError(`nothing committed on ${m.branch} beyond ${m.base}: if the sub-task has nothing to change, return it with forge-team no-object (the reason on stdin)`);
+  let published = false;
+  let replacement: ReplacementCheck | undefined;
   if (m.kind === "rebase" && req.op === "done") {
     // Un rebase garde au moins un commit au-delà de sa base (plus haut) ; il
     // doit être posé sur la pointe de sa base, et la branche réécrite est
@@ -3082,6 +3091,10 @@ async function handBack(
       throw new ForgeError(`${m.branch} does not stand on ${m.base}: rebase it, then ${again}`);
     }
     ahead = true;
+    // T-154 : le rendu est jugé avant d'entrer dans le miroir d'équipe : les commits rejoués sont ceux d'avant, et rien
+    // d'autre n'entre que des commits par-dessus, sur le sommet de la pile. Un refus laisse la branche d'avant.
+    replacement = await publishReplacement(d, caller.name, m);
+    published = true;
   } else if (m.kind === "dev" && req.op === "done" && m.branch !== `agent/${m.subtask}`) {
     // Un correctif travaille sur la branche de la sous-tâche qu'il corrige, qui
     // porte déjà ses commits : il doit en ajouter au-delà de ce que le miroir
@@ -3095,11 +3108,49 @@ async function handBack(
     }
   }
   if (ahead) {
-    await copyToTeamMirror(ctx, caller.name, m.repository, m.branch);
+    if (!published) await copyToTeamMirror(ctx, caller.name, m.repository, m.branch);
     await recordPublished(ctx, git, m);
   }
-  const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
+  const entry = d.journal.append(entryFields(caller, req, "ok", null, m, undefined, undefined, replacement), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+// T-154 : la fin d'une mission de replacement. Le rendu de l'agent est copié sous une réf d'attente du miroir d'équipe,
+// jugé par `checkReplacement` (les commits rejoués sont ceux d'avant ; un commit par-dessus n'entre que sur le sommet de la
+// pile du ticket), puis la branche avance sur CE commit-là, jamais sur ce que le clone dirait ensuite. Un refus, ou un
+// échec, laisse la branche d'avant : le miroir d'équipe ne reçoit rien. La copie ne prend que la branche de la mission.
+const CANDIDATE = "refs/forge/candidate";
+async function publishReplacement(d: ApiDeps, executor: string, m: HeldMission): Promise<ReplacementCheck> {
+  const { ctx } = d;
+  const team = repoTeamMirror(m.repository);
+  const stacked = m.base.startsWith("agent/");
+  const onto = stacked
+    ? await mirrorTip(ctx, team, `refs/heads/${m.base}`)
+    : await mirrorTip(ctx, repoOriginMirror(m.repository), `refs/heads/${m.base.slice("origin/".length)}`);
+  const oldTip = await mirrorTip(ctx, team, `refs/heads/${m.branch}`);
+  const builtOn = branchRecord(m.repository, m.branch)?.builtOn ?? null;
+  const ref = `${CANDIDATE}/${m.branch}`;
+  const refGit = (timeoutMs: number, args: string[]) =>
+    ctx.exec(["git", `--git-dir=${team}`, "-c", "core.hooksPath=/dev/null", ...args], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs });
+  await copyToTeamMirror(ctx, executor, m.repository, m.branch, ref);
+  try {
+    const candidate = await mirrorTip(ctx, team, ref);
+    if (candidate === null || !SHA.test(candidate)) throw new ForgeError(`${m.branch} could not be read in the team mirror after the copy: report done again`);
+    // Une branche de ce ticket posée sur celle-ci (publiée dans le miroir d'équipe) : elle n'est pas le sommet.
+    let above: string | null = null;
+    for (const r of readBranchRecords()) {
+      if (r.repository !== m.repository || r.ticket !== m.ticket || r.base !== m.branch || r.branch === m.branch) continue;
+      if ((await mirrorTip(ctx, team, `refs/heads/${r.branch}`)) !== null) { above = r.branch; break; }
+    }
+    const check = await (d.replacementCheck ?? checkReplacement)(ctx, {
+      repository: m.repository, branch: m.branch, candidate, onto: onto ?? "", oldTip, builtOn, topAllowed: above === null, above,
+    });
+    const moved = await refGit(GIT_MS, ["update-ref", `refs/heads/${m.branch}`, candidate]);
+    if (moved.timedOut || moved.code !== 0) throw new ForgeError(`${m.branch} could not be moved in the team mirror: ${moved.stderr.trim().split("\n")[0] || "timed out"}`);
+    return check;
+  } finally {
+    await refGit(GIT_MS, ["update-ref", "-d", ref]).catch(() => undefined);
+  }
 }
 
 // T-156 : le contrôle de la visite guidée d'une QA qui dit ok, par git dans les miroirs de l'hôte (sans clone, la configuration de git
@@ -3226,14 +3277,15 @@ async function recordPublished(ctx: Context, git: ReturnType<typeof gitIn>, m: H
 // vérifie chaque objet reçu (fetch.fsckObjects), et ne prend que la branche de
 // la mission (forcée : une branche réécrite remplace l'ancienne) ; le container répond par `forge upload-pack`, qui sert le clone
 // nommé par l'URL du remote, /workspace/<dépôt>.
-export async function copyToTeamMirror(ctx: Context, container: string, repository: string, branch: string): Promise<void> {
+// `into` (T-154) : une autre réf du miroir que la branche elle-même, pour y poser un rendu avant de le juger.
+export async function copyToTeamMirror(ctx: Context, container: string, repository: string, branch: string, into = `refs/heads/${branch}`): Promise<void> {
   const mirror = repoTeamMirror(repository);
   await ensureBareTeamMirror(ctx, mirror);
   const uploadpack = `${shellQuote(forgeCommand())} upload-pack ${container}`;
   const r = await ctx.exec([
     "git", `--git-dir=${mirror}`, "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
     "-c", `remote.src.url=${cloneDir(repository)}`, "-c", `remote.src.uploadpack=${uploadpack}`,
-    "fetch", "--no-tags", "src", `+refs/heads/${branch}:refs/heads/${branch}`,
+    "fetch", "--no-tags", "src", `+refs/heads/${branch}:${into}`,
   ], { cwd: HOST_GIT_CWD, env: { GIT_TERMINAL_PROMPT: "0", [FROM_HOST_ENV]: "1" }, timeoutMs: MIRROR_MS });
   if (r.timedOut) throw new ForgeError(`copying ${branch} to the team mirror timed out after ${MIRROR_MS / 1000} s`);
   if (r.code !== 0) {

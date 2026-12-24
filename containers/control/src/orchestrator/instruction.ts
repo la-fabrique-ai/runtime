@@ -273,6 +273,12 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       rebase,
       "Solve a conflict as the sub-task's text and the mission files say. If they do not settle it, run git rebase --abort, " +
         "then ask as in any mission. If there is no conflict (the stack is already replayed), the rebase line is a no-op: read, as the section above says. " +
+        "A conflict of lines is solved inside the replayed commit, which then carries that resolution and nothing else: the host replays each commit itself " +
+        "and refuses `done` when a file outside the conflict differs from its replay, when a commit of the sub-task is missing, or when a merge commit enters (never git merge). " +
+        "Anything beyond that (a call to adapt, a test to fix because the base changed a contract) is a NEW commit on top of the stack, with a conventional message " +
+        "that says which move of the base it follows: never folded into a replayed commit, never a new split. A commit on top goes on this branch only when " +
+        "no other sub-task stands on it (the top of the stack); otherwise the host refuses it, so leave it out and say in the report what the move of the base asks for. " +
+        "Having nothing on top is the normal end: `done` with the report, and no commit. " +
         "Then run the repository's test command as its section says (when there is one; never a whole test file that takes longer than a foreground command may without its `timeout`), and: forge-team done --report-file <file> " +
         "(what conflicted or was in question, how you solved it, what you ran on each branch with its result, what you leave to the QA). " +
         "The program, not your report, tells the QA what changed in your commits: say in `## Needs your attention` a conflict that changed what a commit does, not one of position.",

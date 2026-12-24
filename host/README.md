@@ -8,6 +8,7 @@
 - **Critical files to review:**
   - `src/services/relay/`, `src/commands/team/relay-key.ts`, `src/commands/team/relay-ready.ts`, `src/services/relay/contributor.ts`, `src/commands/team/contributor.ts` — the relay container, the GitHub App's key and the readiness service pushed into it, the per-repository setting and the removal of the key (contributor mode).
   - `src/container-api/` — the whole folder.
+  - `src/services/git/replay.ts`, `src/services/git/replay-check.ts` — the replay of a branch by the host and the check of a replacement mission.
   - `src/workstation-api/control.ts`, `src/workstation-api/orchestrator-socket.ts`, `src/commands/team/converge.ts` — reaching the orchestrator by its sockets (and when the `incus exec` fallback is closed), and converging it.
   - `src/services/egress/` — the whole folder (strict mode).
   - `src/services/incus/objects.ts` — the objects setup owns: project, bridge, ACLs, profile, idmap.
@@ -23,6 +24,7 @@
   - `src/services/project/studio-write.ts` — storing the Studio's token in a private file.
   - `src/services/git/mirror.ts` — the bare mirrors: never git in a folder an agent writes; what a push from the human's machine may write (`receivePackArgv`).
   - `src/services/git/replay.ts` — replays a branch on its base by a program, on the team mirror only (plumbing, no working tree): never a conflict resolved, never a signature.
+  - `src/services/git/replay-check.ts` — at the end of a replacement mission, replays each commit of the earlier branch itself and compares trees with the agent's: only the files in conflict may differ, nothing but commits on top of the top of the stack enters (read only, no work tree). Says what it could not compare.
   - `src/services/git/stack-comparison.ts` — after a replacement, compares the stack before and after, commit by commit, on the team mirror (read only): the changed commits with their files, and the files the stack shares with what arrived on the base. Anything it cannot prove identical is changed; anything it cannot read is `unknown`.
   - `src/commands/team/receive.ts` — receives the human's machine's push into a level-2 origin mirror.
   - `src/services/briefs/receive.ts` — receiving an archive from outside, entry by entry.
