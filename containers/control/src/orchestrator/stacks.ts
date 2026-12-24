@@ -46,6 +46,10 @@ import {
   closeWithoutObject,
 } from "./returns.ts";
 import {
+  rereadAgentText,
+  rereadDue,
+} from "./reread.ts";
+import {
   codeOf,
   local,
   message,
@@ -250,7 +254,7 @@ async function noteOnce(tickets: Connector, q: QaCandidate, i: number, report: T
 // sous-tâche d'abord : un crash avant le ticket le laisse avec une sous-tâche pas
 // finie, que la photographie remet en `dev`. `note` : le commentaire de
 // l'orchestrateur (ce qui est vrai : pourquoi un agent), écrit une fois.
-async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string): Promise<void> {
+export async function sendBack(tickets: Connector, q: QaCandidate, stale: number, report: TickReport, note: string): Promise<void> {
   const s = q.subtasks[stale]!;
   try {
     if (!(await noteOnce(tickets, q, stale, report, note))) return;
@@ -370,5 +374,23 @@ export async function closeMergedTickets(
       // Un ticket illisible est déjà signalé par la lecture du tour : une base qui ne répond pas ici n'est pas redite.
       if (e instanceof HostError) say(report, "host-error", `${ticket.id}: merged: ${message(e)}`);
     }
+  }
+}
+
+// T-154 : la pile d'un ticket relu dont la base a touché des fichiers de ses commits est replacée (par le programme), puis
+// la sous-tâche du HAUT va à un agent, qui la relit : la même mission que pour un conflit de lignes. Ce qui est dû se lit dans
+// les notes (la note de retour en QA, sans note d'agent après elle) : un tour arrêté entre le replacement et l'envoi le reprend.
+// Rend vrai quand la sous-tâche vient d'être envoyée (le ticket repasse `dev`, la QA ne part pas ce tour-ci).
+export async function sendReread(tickets: Connector, q: QaCandidate, report: TickReport): Promise<boolean> {
+  try {
+    const due = rereadDue((await tickets.listComments({ ticket: q.ticket.id })).comments, q.stack[q.stack.length - 1]!.branch);
+    if (due === null) return false;
+    const i = q.stack.length - 1;
+    await sendBack(tickets, q, i, report, rereadAgentText(q.stack[i]!.branch, due));
+    return q.subtasks[i]!.status === "ready";
+  } catch (e) {
+    if (!local(e)) throw e;
+    say(report, codeOf(e), `${q.ticket.id}: reread: ${message(e)}`);
+    return false;
   }
 }

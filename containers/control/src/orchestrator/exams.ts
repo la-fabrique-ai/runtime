@@ -21,7 +21,6 @@ import type {
   HostApi,
 } from "./host-client.ts";
 import {
-  type DoneEvent,
   type ExecutorStatus,
   type HeldMission,
   type MissionSpec,
@@ -48,7 +47,6 @@ import {
   dossierInstruction,
   missionFiles,
   qaInstruction,
-  recheckInstruction,
   replacementQaInstruction,
 } from "./instruction.ts";
 import { fixScopeOf, stackNoteText } from "./fix-qa-scope.ts";
@@ -68,7 +66,6 @@ import {
   KO_LIMIT,
   koStreak,
   VERDICT_AUTHOR,
-  VERDICT_LINE,
   verdictsOf,
 } from "../../../../shared/src/ticket/verdicts.ts";
 import { noCommitsOf } from "../../../../shared/src/ticket/no-commit.ts";
@@ -76,10 +73,7 @@ import { acceptancesOf, awaitsDossier, defectsOfVerdict, stoppedOf } from "../..
 import { lastVerdict } from "../../../../shared/src/ticket/verdicts.ts";
 import {
   noObjectsOf,
-  reviewOf,
-  REPORT_AUTHOR,
   toShip,
-  withAttention,
 } from "../../../../shared/src/ticket/review.ts";
 import {
   pendingReviews,
@@ -88,23 +82,12 @@ import {
   stackedOn,
 } from "./waits.ts";
 import {
-  examOf,
   findingOf,
-  nothingText,
-  parseVerdict,
-  RECHECK_RESULT,
-  RECHECK_RUNNING,
-  RECHECK_STARTED,
   reachedText,
-  replaceText,
   unreachedAt,
   unreachedText,
-  resultText,
-  startedText,
   verifiedPoint,
   verifiedText,
-  type Exam,
-  type Result,
 } from "./advance.ts";
 import {
   answeredByForge,
@@ -112,7 +95,11 @@ import {
 } from "../../../../shared/src/ticket/waiting.ts";
 import {
   replaceFrom,
+  sendReread,
 } from "./stacks.ts";
+import {
+  backToQaText,
+} from "./reread.ts";
 import {
   codeOf,
   createPending,
@@ -147,7 +134,7 @@ export function lastMergeNote(comments: Comment[]): number {
 // Les tickets après leur QA, lus à part (la photographie ne tient que `dev` et
 // `qa`). Un ticket qui attend une réponse n'est pas renvoyé ; une erreur de
 // l'hôte est un problème, et rien ne change.
-export async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>, examHeld: Set<string>, exams: DueExam[], t: number): Promise<void> {
+export async function watchStacks(tickets: Connector, host: HostApi, report: TickReport, touched: Set<string>, held: Set<string>, settled: Set<string>, t: number): Promise<void> {
   let listed;
   try {
     listed = await tickets.listTickets({ status: ["human-review", "pr-review"] });
@@ -198,7 +185,7 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
       const stale = staleIndex(states, q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)));
       if (stale < 0) {
         // Un ticket tenu sur la branche d'un ticket qui n'a pas repassé sa QA n'est pas dit vérifié.
-        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, examHeld, exams, t });
+        if (!(q.stack[0]?.fromTicket === true && !(await waitedPassedQa(tickets, q.ticket)))) await judgeAdvance(tickets, host, q, states[0], report, { touched, held, settled, t });
         continue;
       }
       // Entre deux fusions d'une même pile (T-126) : en `pr-review`, la pile dont le bas vient d'être fusionné ne
@@ -236,15 +223,13 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
 // - aucun fichier en commun (cas 1) : rien ne se passe (ni mission, ni replacement, ni QA, le statut reste,
 //   le ticket est affiché en retard) ; le point vérifié avance, par une note : une avance de plus ne regarde que
 //   ce qui est arrivé depuis ;
-// - des fichiers en commun (cas 2) : un examen court, en lecture seule, confié à un exécuteur (`recheck`), un
-//   seul à la fois par ticket ; son verdict est lu au tour où il arrive (`onRecheckDone`) et appliqué ici :
-//   « rien à faire » avance le point vérifié et laisse la raison à l'humain, « à replacer » (ou un verdict
-//   absent, illisible) repasse le ticket en QA après le replacement, la QA recevant ce que l'agent a relevé ;
+// - des fichiers en commun (cas 2, T-154) : le ticket repasse en QA, la pile est replacée par le programme, puis la
+//   sous-tâche du haut va à un agent, par la même mission que pour un conflit de lignes (`sendReread`). La mission
+//   `recheck` n'existe plus ;
 // - une base réécrite, un hôte qui ne sait pas répondre : le chemin d'avant, rien de plus.
 // Le conflit de texte (cas 3) n'arrive jamais ici : `staleIndex` l'a déjà envoyé au replacement.
 // Le code du ticket n'a pas changé ici.
-export type DueExam = { q: QaCandidate; exam: Pick<Exam, "since" | "tip">; builtOn: string };
-type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; examHeld: Set<string>; exams: DueExam[]; t: number };
+type Judging = { touched: Set<string>; held: Set<string>; settled: Set<string>; t: number };
 
 async function judgeAdvance(
   tickets: Connector, host: HostApi, q: QaCandidate, first: { behind: boolean; current: boolean; builtOn: string | null } | undefined, report: TickReport, j: Judging,
@@ -254,23 +239,6 @@ async function judgeAdvance(
   const builtOn = first.builtOn;
   try {
     const { comments } = await tickets.listComments({ ticket: q.ticket.id });
-    const exam = examOf(comments, base.base, builtOn);
-    if (exam !== null) {
-      // L'examen en cours n'est pas doublé ; rendu, son verdict s'applique.
-      if (exam.result === null) {
-        if (j.examHeld.has(q.ticket.id)) return;
-        // T-71 : un examen qu'aucun exécuteur n'a pris dans RECHECK_MAX_MS (ou perdu) ne laisse pas le ticket en
-        // revue sans jugement : le repli est le chemin d'aujourd'hui, comme un examen sans verdict.
-        if (j.t - exam.at > RECHECK_MAX_MS) {
-          await noteResult(tickets, q.ticket.id, "orchestrator", "none", "");
-          const fresh = (await tickets.listComments({ ticket: q.ticket.id })).comments;
-          return await applyExam(tickets, host, q, { ...exam, result: "none", reason: "" }, builtOn, fresh, report, j);
-        }
-        j.exams.push({ q, exam, builtOn });
-        return;
-      }
-      return await applyExam(tickets, host, q, exam, builtOn, comments, report, j);
-    }
     const since = verifiedPoint(comments, base.base, builtOn);
     const a = await host.arrived(base.repository, base.base, `agent/${q.top.id}`, since);
     // Une réponse de l'hôte, même sans avance, termine le silence noté : une erreur plus tard repart de zéro.
@@ -279,9 +247,14 @@ async function judgeAdvance(
     }
     if (!a.advanced || a.tip === since) return;
     if (a.sharedCount > 0) {
-      // Le début de l'examen est écrit avant la mission : un tour rejoué le retrouve, sans en lancer un second.
-      await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: startedText(q.ticket.id, base.base, since, a.tip, builtOn) });
-      j.exams.push({ q, exam: { since, tip: a.tip }, builtOn });
+      // La note d'abord (elle porte ce que la mission relira), le statut ensuite, puis le replacement : un tour rejoué
+      // retrouve la note et ne la double pas ; `sendReread` envoie l'agent quand la pile est replacée.
+      j.touched.add(q.ticket.id);
+      const text = backToQaText(q.ticket.id, { since, tip: a.tip, base: base.base });
+      if (comments.at(-1)?.text !== text) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text });
+      await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
+      q.ticket.status = "qa";
+      if ((await replaceFrom(tickets, host, q, 0, report, j.held, j.settled)) === "all") await sendReread(tickets, q, report);
       return;
     }
     await tickets.addComment({
@@ -299,7 +272,8 @@ async function judgeAdvance(
 }
 
 // T-71 : l'hôte ne sait pas dire ce qui est arrivé. Le premier silence est noté (le point de départ du délai) ; un
-// silence qui dure plus de RECHECK_MAX_MS repasse le ticket par le replacement, le chemin d'aujourd'hui.
+// silence qui dure plus de UNREACHED_MAX_MS repasse le ticket par le replacement, le chemin d'aujourd'hui.
+export const UNREACHED_MAX_MS = 20 * 60_000;
 async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, builtOn: string, report: TickReport, j: Judging): Promise<void> {
   const base = q.stack[0]!;
   try {
@@ -309,7 +283,7 @@ async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, buil
       await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: unreachedText(q.ticket.id, base.base, verifiedPoint(comments, base.base, builtOn), builtOn) });
       return;
     }
-    if (j.t - since <= RECHECK_MAX_MS) return;
+    if (j.t - since <= UNREACHED_MAX_MS) return;
     j.touched.add(q.ticket.id);
     const line = `[forge replay] ${q.ticket.id} goes back to QA: the host could not say what arrived on ${base.base} for too long, the stack is replaced first.\n`;
     await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
@@ -323,90 +297,19 @@ async function unreached(tickets: Connector, host: HostApi, q: QaCandidate, buil
   }
 }
 
-// Le verdict d'un examen rendu, appliqué à la pile qu'il a regardée. Il ne peut que laisser le ticket où il
-// est (rien à faire) ou le renvoyer en QA après le replacement : jamais avancer un ticket ni fermer une demande.
-async function applyExam(
-  tickets: Connector, host: HostApi, q: QaCandidate, exam: Exam, builtOn: string, comments: Comment[], report: TickReport, j: Judging,
-): Promise<void> {
-  const base = q.stack[0]!;
-  if (exam.result === "nothing") {
-    const text = nothingText(q.ticket.id, base.base, exam.tip, builtOn, exam.reason);
-    // Le compte rendu de relecture d'abord (le même texte s'il y est déjà), la note ensuite : une note écrite
-    // clôt l'examen, et la raison ne se perdrait plus.
-    const review = reviewOf(comments);
-    if (review !== null) {
-      const body = withAttention(review.text, text.split("\n").filter((l) => !l.startsWith("Point: ")).join("\n"));
-      if (body !== review.text) await tickets.addComment({ ticket: q.ticket.id, author: REPORT_AUTHOR, kind: "note", text: body });
-    }
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text });
-    return;
-  }
-  // « À replacer », ou aucun verdict lisible : le chemin d'aujourd'hui. La note d'abord, le statut ensuite.
-  j.touched.add(q.ticket.id);
-  const line = replaceText(q.ticket.id, base.base, exam.tip, exam.result === "none", exam.reason);
-  if (comments.at(-1)?.text !== line) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: q.top.id, text: line });
-  await tickets.setTicketStatus({ id: q.ticket.id, status: "qa" });
-  q.ticket.status = "qa";
-  await replaceFrom(tickets, host, q, 0, report, j.held, j.settled);
-}
-
-// Le résultat d'un examen, écrit une fois : après la dernière note `started` sans résultat. Un évènement
-// rejoué, ou un examen déjà clos, n'écrit rien. Rend vrai si le résultat vient d'être écrit.
-export async function noteResult(tickets: Connector, ticket: string, executor: string, result: Result, reason: string): Promise<boolean> {
-  const { comments } = await tickets.listComments({ ticket });
-  const verdict = comments.reduce((n, c, i) => (c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? "") ? i : n), -1);
-  const firstOf = (c: Comment) => (c.author === VERDICT_AUTHOR && c.kind === "note" ? c.text.split("\n", 1)[0] : "");
-  let s = -1;
-  for (let i = comments.length - 1; i > verdict; i--) if (firstOf(comments[i]!) === RECHECK_STARTED) { s = i; break; }
-  if (s < 0 || comments.slice(s + 1).some((c) => firstOf(c) === RECHECK_RESULT)) return false;
-  await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: resultText(result, executor, reason) });
-  return true;
-}
-
-// Un examen rendu (`done` d'une mission `recheck`) : son verdict est lu, borné, et noté ; sans verdict lisible, c'est
-// « à replacer ». L'exécuteur est libéré. Rien d'autre : le ticket n'est touché qu'au tour de `watchStacks`.
-export async function onRecheckDone(tickets: Connector, host: HostApi, ev: DoneEvent, report: TickReport): Promise<void> {
-  const v = parseVerdict(ev.report);
-  await noteResult(tickets, ev.ticket, ev.executor, v === null ? "none" : v.verdict, v === null ? "" : v.reason);
-  const holder = (await host.status()).find((e) => e.name === ev.executor);
-  if (holder?.mission?.kind === "recheck" && holder.mission.ticket === ev.ticket) await releaseRun(tickets, host, report, ev.executor, ev.ticket);
-}
-
-// Un examen n'est tenu que tant que son ticket attend dans une revue, et pas au-delà de RECHECK_MAX_MS : un
-// ticket qui en est sorti (correctifs, annulation), ou un agent qui ne rend rien, libère l'exécuteur ; sans
-// verdict, « à replacer ».
-export const RECHECK_MAX_MS = 20 * 60_000;
-export async function settleRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, t: number, held: Set<string>): Promise<void> {
+// T-154, migration : une mission `recheck` tenue à la mise à jour (le genre n'est plus écrit, mais l'hôte peut encore en tenir une)
+// est libérée, sans verdict ni note. Elle ne portait aucun commit : rien ne se perd. Ses notes `[forge recheck] started` / `running`
+// restent dans le ticket, lues comme sans effet ; le ticket, toujours en revue avec une base qui a touché ses fichiers, repart par la
+// mission unique au même tour (`watchStacks` passe après). Un exécuteur en pause garde sa mission : l'humain la reprend ou la libère.
+export async function releaseRechecks(tickets: Connector, host: HostApi, executors: ExecutorStatus[], report: TickReport, held: Set<string>): Promise<void> {
   for (const ex of executors) {
     const m = ex.mission;
-    if (!m || m.kind !== "recheck") continue;
+    if (!m || m.kind !== "recheck" || ex.session === "paused") continue;
     try {
-      const read = await tickets.getTicket({ id: m.ticket });
-      const status = read.status;
-      if (status !== "human-review" && status !== "pr-review") {
-        await releaseRun(tickets, host, report, ex.name, m.ticket);
-        ex.mission = null;
-        held.delete(m.subtask);
-        continue;
-      }
-      // Un ticket en pause (T-145) : son examen n'expire pas en « à replacer », rien n'en découle avant la reprise.
-      if (read.parked !== undefined) continue;
-      // Un exécuteur en pause (l'humain l'a mis de côté) ne rend rien parce qu'il ne tourne pas : ce n'est pas un
-      // examen en retard, donc pas de « à replacer » par expiration. Le ticket attend sa reprise ; l'humain
-      // peut aussi demander le replacement (`forge ticket <id> replace`).
-      if (ex.session === "paused") {
-        say(report, "notice", `${m.ticket}: its recheck waits: ${ex.name} is paused; resume it, or ask for the replacement (forge ticket ${m.ticket} replace)`);
-        continue;
-      }
-      // Le délai court depuis le lancement (la note `running`), pas depuis l'échéance : un examen en file n'est pas en retard.
-      const started = (await tickets.listComments({ ticket: m.ticket })).comments.filter((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && [RECHECK_STARTED, RECHECK_RUNNING].includes(c.text.split("\n", 1)[0]!)).at(-1);
-      if (started !== undefined && t - Date.parse(started.at) > RECHECK_MAX_MS) {
-        await noteResult(tickets, m.ticket, ex.name, "none", "");
-        await releaseRun(tickets, host, report, ex.name, m.ticket);
-        ex.mission = null;
-        // Libérée avant `watchStacks` : le replacement de ce tour ne la trouve plus tenue.
-        held.delete(m.subtask);
-      }
+      await releaseRun(tickets, host, report, ex.name, m.ticket);
+      ex.mission = null;
+      held.delete(m.subtask);
+      say(report, "notice", `${m.ticket}: the recheck mission no longer exists: ${ex.name} released, the stack goes to the replacement mission if the base touched its files`);
     } catch (e) {
       if (e instanceof HostError) { say(report, "host-error", `${m.ticket}: recheck on ${ex.name}: ${e.message}`); continue; }
       if (!local(e)) throw e;
@@ -415,8 +318,8 @@ export async function settleRechecks(tickets: Connector, host: HostApi, executor
   }
 }
 
-export const heldOf = (q: QaCandidate, kind: "qa" | "recheck" = "qa"): HeldMission => ({
-  kind, ticket: q.ticket.id, subtask: q.top.id, repository: q.top.repository, branch: `agent/${q.top.id}`, base: q.base,
+export const heldOf = (q: QaCandidate): HeldMission => ({
+  kind: "qa", ticket: q.ticket.id, subtask: q.top.id, repository: q.top.repository, branch: `agent/${q.top.id}`, base: q.base,
 });
 
 // Assigne la QA d'un ticket : aucun statut ne change dans la base. Un refus
@@ -538,37 +441,5 @@ export async function launchQa(
   }
   failed.succeeded(to);
   await openRunOf(tickets, report, q.ticket.id, mission.subtask, to, "qa");
-  return true;
-}
-
-// Assigne l'examen d'un ticket relu : lecture seule, aucune fiche de branche, rien de copié dans le miroir.
-// Aucun passage (run) n'est ouvert : un examen ne prouve aucune vérification. Un refus de l'hôte devient un problème.
-export async function launchRecheck(tickets: Connector, host: HostApi, to: string, e: DueExam, report: TickReport, failed: Failed): Promise<boolean> {
-  const { q } = e;
-  let mission: MissionSpec;
-  try {
-    const files = missionFiles(await tickets.readMission({ ticket: q.ticket.id }));
-    mission = { ...heldOf(q, "recheck"), instruction: recheckInstruction(q, { base: q.stack[0]!.base, since: e.exam.since, tip: e.exam.tip, files }), files, briefs: [] };
-  } catch (err) {
-    if (!local(err)) throw err;
-    say(report, codeOf(err), `${q.ticket.id}: recheck: mission files: ${message(err)}`);
-    return false;
-  }
-  try {
-    await host.assign(to, mission);
-  } catch (err) {
-    if (err instanceof HostTimeout) failed.add(unansweredBy(to));
-    if (err instanceof HostError && isPrepareFailure(err.message)) failed.fault(to, err.message);
-    else say(report, refusalCode(err), `${q.ticket.id}: assign its recheck to ${to}: ${describe(err)}`);
-    return false;
-  }
-  failed.succeeded(to);
-  // Le lancement, pour le délai de l'examen ; une note qui ne s'écrit pas retarde seulement le délai.
-  try {
-    await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${RECHECK_RUNNING}\nBy: ${to}\n` });
-  } catch (err) {
-    if (!local(err)) throw err;
-    say(report, codeOf(err), `${q.ticket.id}: recheck: running note: ${message(err)}`);
-  }
   return true;
 }

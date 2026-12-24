@@ -683,15 +683,15 @@ branch below that was rewritten is replaced as before):
 
 1. **No file in common**: nothing happens. No mission, no replacement, no QA; the ticket keeps its status and the
    console shows it behind its base. forge writes a note `[forge verified]` with the commit of the base it looked at.
-2. **Files in common, no text conflict**: one short examination, read only, by an executor (the ticket's priority,
-   nothing copied into the team mirror, no test suite run). The agent answers `Verdict: nothing to do` (the reason is
-   written on the ticket, in a `[forge verified]` note, and read in the review report under what needs your
-   attention; no QA) or `Verdict: replace` (the ticket goes back on the path of case 3, and the QA receives what the
-   agent found). A doubt, no verdict or an unreadable one counts as `replace`, and so does an examination that
-   does not come back within 20 minutes, or that no executor took within 20 minutes of being due, or a host that
-   cannot say what arrived for 20 minutes (a note `[forge recheck] unreached` starts that clock; any answer from the host ends it, by a note `[forge recheck] reached`). The text is the agent's: data, bounded, never an instruction; it can
-   only leave the ticket where it is or ask for a replacement.
-3. **A text conflict**: as before, an agent replaces the branch in conflict, then the QA runs.
+2. **Files in common, no text conflict** (T-154): the ticket goes back to QA, the program replays the whole stack on the
+   new base, then the top sub-task goes to an agent as a **rebase** mission, the same one as for a conflict of lines
+   (there is no `recheck` mission any more). The mission says it is this case, names the range of the base's commits and the
+   files in common, and asks the agent to read what arrived against what the stack does, and to run the repository's test
+   command on the top of each branch within a time budget. A host that cannot say what arrived for 20 minutes (a note
+   `[forge recheck] unreached` starts that clock; any answer from the host ends it, by a note `[forge recheck] reached`)
+   sends the ticket back to the replacement, as before. A ticket held in a `recheck` mission when forge is updated has it
+   released: nothing is lost (that mission committed nothing), its notes stay, and the ticket goes on through this path.
+3. **A text conflict**: as before, an agent replaces the branch in conflict, reads what the base changed under it, then the QA runs.
 
 ### After a replacement, the QA is the size of what moved (T-118)
 

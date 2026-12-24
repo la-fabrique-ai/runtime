@@ -1591,12 +1591,10 @@ test("a QA done without its report, a dev done carrying a report of QA: refused"
   assert.ok(d.journal.entries().every((e) => e.outcome !== "ok"));
 });
 
-// T-56 : un examen est en lecture seule, comme une QA (règle 1 : ce qu'un exécuteur ne doit pas pouvoir faire).
-test("a recheck assign detaches the clone like a QA and records no branch", async () => {
-  assert.deepEqual(await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }) }), { ok: true });
-  assert.ok(joined().some((c) => c.endsWith("switch --detach team/agent/T-1.2")));
+test("a recheck assign is refused (T-154: the mission is retired), a recheck mission already held is still served", async () => {
+  refused(await call(CONTROL, { op: "assign", to: E1, mission: spec({ kind: "recheck", subtask: "T-1.2", branch: "agent/T-1.2", base: "origin/main" }) }), /recheck" is retired/);
   assert.deepEqual(readBranchRecords(), []);
-  assert.equal(JSON.parse(keys(E1)[MISSION_KEY]).kind, "recheck");
+  assert.equal(keys(E1)[MISSION_KEY], undefined);
 });
 
 test("a recheck done copies nothing and carries its report and its kind; it takes no QA report, no ask, no no-object", async () => {
