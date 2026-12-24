@@ -135,7 +135,7 @@ test("a proxy that does not answer is a failed check", async () => {
 
 test("the orchestrator is not changed while a mission change is in progress; the command run again finishes", async () => {
   const fake = oldForge();
-  let result;
+  let result: Awaited<ReturnType<typeof runPassage>> | undefined;
   await withMissionLock(async () => { result = await run(fake).done; });
   assert.equal(behind(fake, ORCHESTRATOR), false);
   assert.equal(behind(fake, executorName(1)), false, "executors take the same lock");

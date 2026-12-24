@@ -95,6 +95,7 @@ export async function runPassage(
     }
     if (kinds.has("executor")) ctx.out("  An executor on a mission is left until its mission ends.");
   }
+  for (const i of open.filter((x) => kindOf(x) === null)) left(i.name, "not a container forge knows (no role): left as it is, and the profile keeps the old card for it");
   for (const i of odd) left(i.name, "its eth0 matches neither the proxy rule nor the old direct one (changed by hand?): left as it is");
 
   let plan: ProxyPlan | null = null;
