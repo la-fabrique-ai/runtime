@@ -274,6 +274,8 @@ export async function egressBeforeStart(ctx: Context, container: string): Promis
   }
   const instance = instances.find((i) => i.name === container);
   if (!instance) return null;
+  // A VM executor keeps its own rule (another brief): it is neither moved nor warned about.
+  if (instance.type === "virtual-machine") return null;
   const effective = effectiveEgress(instance.expandedDevices, egressNames(forgeProject()));
   if (effective !== "strict") {
     // Not moved yet: said at every start, so that a container left on the old direct rule is never silent.
