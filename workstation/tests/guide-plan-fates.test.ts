@@ -31,6 +31,7 @@ const run = (items: object[], answers: (string | number | boolean | null)[], sta
 test("an approval that redoes or removes asks first, and a no sends nothing", async () => {
   const items = [item("A", { subtask: "T-1.1", fate: "keep" }), item("B", { subtask: "T-1.2", fate: "redo" })];
   const ctx = await run(items, [false]);
+  assert.match(ctx.err_lines.join("\n"), /Approve the split, version 2: .*T-1\.2/);
   assert.ok(!verbs(ctx).includes("ticket.approve"), verbs(ctx).join(" "));
   const yes = await run(items, [true]);
   assert.deepEqual(requests(yes).find((r) => r.verb === "ticket.approve")!.params, { id: "T-1", file: "split", revision: 2 });
@@ -40,6 +41,7 @@ test("an approval that redoes or removes asks first, and a no sends nothing", as
 test("an approval that keeps and adds is asked once, with the generic yes", async () => {
   const ctx = await run([item("A", { subtask: "T-1.1", fate: "keep" }), item("B", { subtask: "T-1.2", fate: "keep" }), item("C")], [true]);
   assert.ok(verbs(ctx).includes("ticket.approve"));
+  assert.ok(!/Approve the split, version 2: /.test(ctx.err_lines.join("\n")));
 });
 
 test("a plan without fates (an older host) is shown and approved as before, with no summary", async () => {
