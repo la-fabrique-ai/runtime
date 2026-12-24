@@ -13,6 +13,7 @@ import { ensureApiAccess, ensureApiAccessVm, type SocketOwner, type VmAccess } f
 import { ensurePilotChannel } from "../../container-api/orchestrator-access.ts";
 import { installReferenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { CODEX_HOME } from "./provision-parts.ts";
+import { proxyUrlFor } from "../egress/strict.ts";
 
 // OpenCode lit ses instructions globales dans ~/.config/opencode/AGENTS.md (à
 // défaut, ~/.claude/CLAUDE.md, sans la note qui suit) et ses réglages dans
@@ -129,10 +130,11 @@ export async function installAgentFiles(ctx: Context, m: AgentFiles, owner: Sock
   // séance), forge les réécrit à chaque converge.
   // Codex le réécrit en séance : qu'il diffère ne dit pas que les instructions
   // ont changé, il n'entre pas dans instructionsChanged.
-  const config = codexConfig(trusted);
+  const proxy = await proxyUrlFor(ctx, m.name);
+  const config = codexConfig(trusted, proxy);
   await mustSucceed("push Codex settings", writeForUser(ctx, m.name, AIUSER, CODEX_CONFIG, config, { mode: "600" }));
   // Ceux d'OpenCode, à aiuser comme ceux de Codex, réécrits à chaque converge.
-  await mustSucceed("push OpenCode settings", writeForUser(ctx, m.name, AIUSER, OPENCODE_CONFIG, opencodeConfig(), { mode: "600" }));
+  await mustSucceed("push OpenCode settings", writeForUser(ctx, m.name, AIUSER, OPENCODE_CONFIG, opencodeConfig(proxy), { mode: "600" }));
   await mustSucceed("create OpenCode's plugin directory", execAsAgentArgv(ctx, m.name, ["mkdir", "-p", "-m", "700", OPENCODE_PLUGIN_DIR]));
   await mustSucceed("push OpenCode's status plugin",
     writeForUser(ctx, m.name, AIUSER, OPENCODE_STATUS_PLUGIN, readCommon("opencode-status.js"), { mode: "644" }));
@@ -215,7 +217,22 @@ possible: "Needs your attention"). Run forge-team as these instructions say.
 // ~/.config/opencode/opencode.json : pas de mise à jour automatique (le binaire
 // est à root, dans l'image), aucun partage de session vers opencode.ai, et le
 // serveur MCP de Chrome comme pour Claude Code (containers/common/claude.json).
-export function opencodeConfig(): string {
+// The arguments of the browser tool, the same for the three agents: behind the proxy, Chrome is told so
+// (the proxy variables do not reach it). `proxy` is null for a container that is not yet behind it.
+export function chromeArgs(proxy: string | null): string[] {
+  return ["--headless", "--executablePath=/usr/bin/google-chrome-stable", "--isolated", "--no-usage-statistics",
+    ...(proxy === null ? [] : [`--proxyServer=${proxy}`])];
+}
+
+// ~/.claude.json of a new container: containers/common/claude.json with the browser tool's proxy.
+export function claudeOnboarding(proxy: string | null): string {
+  const base = JSON.parse(readFileSync(join(repoRoot(), "containers", "common", "claude.json"), "utf8")) as
+    { mcpServers: Record<string, { args: string[] }> };
+  base.mcpServers["chrome-devtools"].args = chromeArgs(proxy);
+  return `${JSON.stringify(base, null, 2)}\n`;
+}
+
+export function opencodeConfig(proxy: string | null = null): string {
   return `${JSON.stringify({
     $schema: "https://opencode.ai/config.json",
     autoupdate: false,
@@ -223,7 +240,7 @@ export function opencodeConfig(): string {
     mcp: {
       "chrome-devtools": {
         type: "local",
-        command: ["chrome-devtools-mcp", "--headless", "--executablePath=/usr/bin/google-chrome-stable", "--isolated", "--no-usage-statistics"],
+        command: ["chrome-devtools-mcp", ...chromeArgs(proxy)],
         enabled: true,
       },
     },
@@ -236,7 +253,7 @@ const tomlString = (s: string) => JSON.stringify(s);
 // root, dans l'image), le serveur MCP de Chrome comme pour Claude Code
 // (containers/common/claude.json), et la confiance de chaque dossier où une session
 // démarre (sans elle, Codex le demande à son écran).
-export function codexConfig(trusted: string[]): string {
+export function codexConfig(trusted: string[], proxy: string | null = null): string {
   const lines = [
     "# Written by forge (host/src/services/project/agent-files.ts) at each converge.",
     "check_for_update_on_startup = false",
@@ -246,7 +263,7 @@ export function codexConfig(trusted: string[]): string {
     "",
     "[mcp_servers.chrome-devtools]",
     'command = "chrome-devtools-mcp"',
-    'args = ["--headless", "--executablePath=/usr/bin/google-chrome-stable", "--isolated", "--no-usage-statistics"]',
+    `args = ${JSON.stringify(chromeArgs(proxy))}`,
   ];
   for (const dir of [...new Set(trusted)]) {
     lines.push("", `[projects.${tomlString(dir)}]`, 'trust_level = "trusted"');

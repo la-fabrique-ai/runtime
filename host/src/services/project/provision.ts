@@ -27,6 +27,7 @@ import {
   requireHostLfs, requireRuntime, requireSomeAgentCredential,
 } from "./provision-parts.ts";
 import { egressNames, PROFILE, VM_PROFILE } from "../incus/objects.ts";
+import type { ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import { apiDataDir, configPath, forgeHome, memoriesDir, mirrorsDir, orchestratorDataDir, repoRoot, workspacesDir } from "../config/paths.ts";
 import { CONTROL, ensureRepoMirrors, ORCHESTRATOR, projectMembers, repoOriginMirror, repoTeamMirror, type ProjectMember } from "./project.ts";
 import { missingMessage, vmFit } from "./team-memory.ts";
@@ -35,7 +36,7 @@ import { printableText } from "../../../../shared/src/safe-text/printable.ts";
 import type { StudioSettings } from "../../../../shared/src/ticket/studio-source.ts";
 import type { OrchestratorState } from "../../../../shared/src/workstation-api/results.ts";
 import { cloneDir, type ProjectConfig } from "../../../../shared/src/config/project-config.ts";
-import { applyStrictSettings, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
+import { applyStrictSettings, currentPlan, proxyEnv, proxyUrlFor, requireStrictRuntime, strictLaunchArgs } from "../egress/strict.ts";
 import { referenceDir, referenceKit, type ReferenceKit } from "./reference-kit.ts";
 import { AIUSER_SOCKET, API_DEVICE, CONTAINER_SOCKET, ensureApiChannel, ORCH_SOCKET, type VmAccess } from "../../container-api/access.ts";
 import { askSocket, SocketError } from "../../workstation-api/orchestrator-socket.ts";
@@ -43,7 +44,7 @@ import { dropSocketFiles, ensureOrchestratorSockets, ensureSocketDir, humanSocke
 import { ensureSecret, newSecret, readSecret } from "../../container-api/secrets.ts";
 import { vmEndpoint } from "../../container-api/server.ts";
 import { ensureRunning } from "../incus/session.ts";
-import { installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
+import { claudeOnboarding, installAgentFiles, installPlugins, requirePlugins, type AgentFiles } from "./agent-files.ts";
 import { CONTAINER_ENV_PATH, readEnvFile } from "./dotenv.ts";
 
 // Dans un exécuteur : les miroirs de chaque dépôt, en lecture seule, et son clone.
@@ -240,7 +241,7 @@ function agentFiles(p: ProjectConfig, m: ProjectMember): AgentFiles {
   const executor = m.kind === "executor";
   const e = p.executors;
   return {
-    name: m.name, strict: executor && e.strict, plugins: executor ? e.plugins : [],
+    name: m.name, strict: e.strict, plugins: executor ? e.plugins : [],
     prompt: executor ? executorPrompt() : controlPrompt(), env: executor && e.env !== null ? hostPath(e.env) : null,
     reference: executor ? executorKit() : controlKit(),
     place: executor ? (e.kind === "vm" ? { role: "executor", kind: "vm", installed: [], pending: e.packages } : { role: "executor", kind: "container" })
@@ -257,10 +258,15 @@ async function withPackages(ctx: Context, p: ProjectConfig, m: AgentFiles): Prom
   return { ...m, place: { role: "executor", kind: "vm", installed, pending: p.executors.packages.filter((n) => !installed.includes(n)) } };
 }
 
-async function launch(ctx: Context, name: string, keys: string[], strictArgs: string[]): Promise<void> {
+// Every container of a project is launched with its own access rule, the proxy and DHCP (strictLaunchArgs):
+// the profile's eth0 is never what it keeps, and no caller can ask for another. Its proxy settings follow
+// at once (the profile.d, apt, Docker, Maven files, the tools' files in the agent's own home).
+async function launch(ctx: Context, name: string, keys: string[], plan: ProxyPlan, opts: { agentHome?: boolean; settings?: boolean } = {}): Promise<void> {
   ctx.out(`Creating container ${name}...`);
-  await mustSucceed("incus launch", ctx.exec(incus("launch", BASE_IMAGE, name, "--profile", PROFILE, ...keys, ...strictArgs)));
+  await mustSucceed("incus launch", ctx.exec(incus("launch", BASE_IMAGE, name, "--profile", PROFILE, ...keys,
+    ...strictLaunchArgs(plan, egressNames(forgeProject())))));
   await waitReady(ctx, name);
+  if (opts.settings !== false) await applyStrictSettings(ctx, name, plan, opts);
 }
 
 async function configureGit(ctx: Context, name: string, identity: { name: string; email: string }): Promise<void> {
@@ -286,7 +292,7 @@ async function pushAgentState(ctx: Context, name: string, opts: { converge?: boo
   if (opts.converge && (await execAsAgentArgv(ctx, name, ["test", "-s", CLAUDE_JSON])).code === 0) return;
   ctx.out("Pre-accepting Claude Code onboarding...");
   await mustSucceed("push onboarding state",
-    writeForUser(ctx, name, AIUSER, CLAUDE_JSON, { file: join(repoRoot(), "containers", "common", "claude.json") }, { mode: "600" }));
+    writeForUser(ctx, name, AIUSER, CLAUDE_JSON, claudeOnboarding(await proxyUrlFor(ctx, name)), { mode: "600" }));
 }
 
 // Claude Code demande, pour chaque dossier où il démarre, si on lui fait
@@ -402,7 +408,8 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   await requireRuntime(ctx);
   if (vm) await requireVmRuntime(ctx, opts.kvm);
   if (Object.values(p.repositories).some((r) => r.lfs)) await requireHostLfs(ctx);
-  const plan = member.strict ? await requireStrictRuntime(ctx) : null;
+  // Un conteneur n'a que le proxy ; une VM garde sa règle (autre brief).
+  const plan = vm ? null : await requireStrictRuntime(ctx);
   // Les miroirs (SSH, agent de l'humain) avant le lancement.
   await ensureRepoMirrors(ctx, p);
 
@@ -421,8 +428,7 @@ export async function provisionExecutor(ctx: Context, cfg: ForgeConfig, m: Proje
   if (vm) {
     await launchVm(ctx, p, m.name, keys, workspaceDir);
   } else {
-    await launch(ctx, m.name, keys, plan ? strictLaunchArgs(plan, egressNames(forgeProject())) : []);
-    if (plan) await applyStrictSettings(ctx, m.name, plan);
+    await launch(ctx, m.name, keys, plan!);
     ctx.out("Mounting the workspace...");
     await mustSucceed("mount workspace", ctx.exec(incus("config", "device", "add", m.name, "workspace", "disk",
       `source=${workspaceDir}`, "path=/workspace")));
@@ -902,7 +908,8 @@ export const PREVIEW_DIR = "/home/aiuser/preview";
 function previewSpec(p: ProjectConfig, image: string): string {
   const repos = Object.entries(p.repositories).map(([name, r]) => [name, r.lfs]).sort();
   const runner = createHash("sha256").update(readFileSync(previewRunnerSource())).update(readFileSync(previewPipeSource())).update(readFileSync(previewEnvWriterSource())).digest("hex").slice(0, 16);
-  return JSON.stringify({ image, strict: p.executors.strict, memory: previewMemory(p), repos, runner });
+  // `egress` : l'aperçu d'avant avait la sortie ouverte (ou la règle d'un exécuteur strict) ; il est reconstruit.
+  return JSON.stringify({ image, strict: p.executors.strict, egress: "proxy", memory: previewMemory(p), repos, runner });
 }
 
 export async function previewInstance(ctx: Context): Promise<Instance | undefined> {
@@ -947,10 +954,9 @@ export async function ensurePreview(ctx: Context, cfg: ForgeConfig): Promise<voi
       throw new ForgeError(`the mirrors of ${repo} are not on the host yet: run forge team up first`);
     }
   }
-  const plan = p.executors.strict ? await requireStrictRuntime(ctx) : null;
+  const plan = await requireStrictRuntime(ctx);
   await launch(ctx, PREVIEW, ["-c", `${PROVISIONING_KEY}=${PREVIEW}`, "-c", `user.forge.role=${PREVIEW_ROLE}`,
-    "-c", `limits.memory=${previewMemory(p)}`], plan ? strictLaunchArgs(plan, egressNames(forgeProject())) : []);
-  if (plan) await applyStrictSettings(ctx, PREVIEW, plan);
+    "-c", `limits.memory=${previewMemory(p)}`], plan);
   for (const repo of Object.keys(p.repositories)) {
     for (const [device, source, path] of [
       [originDevice(repo), repoOriginMirror(repo), `${ORIGINS_MOUNT}/${repo}.git`],
@@ -1036,10 +1042,11 @@ export async function provisionControl(ctx: Context, cfg: ForgeConfig, m: Projec
   requireSomeAgentCredential();
   const identity = p.gitIdentity ?? await hostGitIdentity(ctx);
   await requireRuntime(ctx);
+  const plan = await requireStrictRuntime(ctx);
   briefsDir(p);
 
   const limit = p.control.memory !== null ? ["-c", `limits.memory=${p.control.memory}`] : [];
-  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", "-c", `${BOOT_KEY}=true`, ...limit], []);
+  await launch(ctx, m.name, ["-c", `${PROVISIONING_KEY}=${m.name}`, "-c", "user.forge.role=control", "-c", `${BOOT_KEY}=true`, ...limit], plan);
   // Le contrôle ne garde que le Pilote (T-75) : ni la base des tickets, ni l'orchestrateur, ni les
   // identifiants du connecteur ; ils sont dans le conteneur de l'orchestrateur (ensureOrchestrator).
   await ensureControlWorkspace(ctx, p, m.name);
@@ -1249,7 +1256,9 @@ async function ensureOrchestratorState(ctx: Context, name: string): Promise<void
 // SupplementaryGroups le redit. Jamais `incus exec --user`, qui les perd.
 // UMask 0007 : ce qu'il écrit dans la base reste inscriptible par le groupe.
 // Node vient de NodeSource (rôle forge_image), en /usr/bin/node.
-export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
+// `env` : les variables de proxy, quand le conteneur est derrière le proxy (les variables d'instance
+// n'atteignent pas une unité systemd) ; null pour un conteneur d'avant, qui n'y joint pas encore le proxy.
+export function orchestratorUnit(tickets: ProjectConfig["tickets"], env: Record<string, string> | null = null): string {
   // La base Markdown, ou l'adaptateur et son fichier d'identifiants.
   const source = tickets.adapter === null
     ? `--base ${TICKETS_MOUNT} --prefix ${tickets.prefix}`
@@ -1263,6 +1272,8 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
     `User=${ORCH_USER}`,
     `Group=${ORCH_USER}`,
     `SupplementaryGroups=${AIUSER_GROUP}`,
+    // Le proxy pour Node (le Studio, le connecteur) : fetch lit ces variables avec NODE_USE_ENV_PROXY.
+    ...Object.entries(env ?? {}).map(([k, v]) => `Environment="${k}=${v}"`),
     // RuntimeDirectory : /run/forge-orch, à forge-orch. Les deux sockets y sont à lui seul (660 et 600) :
     // l'hôte les atteint par les devices `proxy` de Incus (container-api/orchestrator-access.ts), pas par un groupe.
     "RuntimeDirectory=forge-orch",
@@ -1281,7 +1292,7 @@ export function orchestratorUnit(tickets: ProjectConfig["tickets"]): string {
 
 type OrchFile = { dest: string; content: string };
 
-function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectConfig["briefs"]): OrchFile[] {
+function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs: ProjectConfig["briefs"] | undefined, env: Record<string, string> | null): OrchFile[] {
   const root = repoRoot();
   const read = (rel: string): OrchFile => {
     try {
@@ -1299,7 +1310,7 @@ function orchestratorFiles(tickets: ProjectConfig["tickets"], briefs?: ProjectCo
     // Le dossier des spécifications tenu au pas d'un jeu (synchro des briefs).
     ...(briefs?.studio && { briefs: briefs.studio }),
   }) }] : [];
-  return [...code, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets) }];
+  return [...code, ...studio, { dest: ORCH_UNIT, content: orchestratorUnit(tickets, env) }];
 }
 
 // Les dossiers du code copié, chacun une fois : ceux des fichiers sous ORCH_DIR.
@@ -1315,7 +1326,7 @@ function codeFolders(files: OrchFile[]): string[] {
 export async function installOrchestrator(ctx: Context, cfg: ForgeConfig, name: string): Promise<boolean> {
   const p = requireProject(cfg);
   // Tout est lu avant le moindre appel : un fichier manquant ne casse rien.
-  const files = orchestratorFiles(p.tickets, p.briefs);
+  const files = orchestratorFiles(p.tickets, p.briefs, (await proxyUrlFor(ctx, name)) === null ? null : proxyEnv(currentPlan()));
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f.dest}\0${f.content}\0`);
   const manifest = `${hash.digest("hex")}\n`;
@@ -1400,11 +1411,14 @@ function requireSocketPaths(): void {
 async function createOrchestratorContainer(ctx: Context, p: ProjectConfig, name: string): Promise<void> {
   requireSocketPaths();
   await requireRuntime(ctx);
+  const plan = await requireStrictRuntime(ctx);
   await launch(ctx, name, ["-c", `${PROVISIONING_KEY}=${name}`, "-c", "user.forge.role=orchestrator", "-c", `${BOOT_KEY}=true`,
-    "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], []);
+    "-c", `limits.memory=${ORCHESTRATOR_MEMORY}`], plan, { settings: false });
   try {
     await requireOrchestratorImage(ctx, name);
     await checkStudioMounts(ctx, p, name);
+    // After the checks: a container that is refused gets nothing pushed. It has no agent: no file in an agent's home.
+    await applyStrictSettings(ctx, name, plan, { agentHome: false });
   } catch (e) {
     await deleteInstance(ctx, name);
     dropSocketFiles();

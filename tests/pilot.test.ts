@@ -67,9 +67,10 @@ const state = (s: string): ExecRule => s === "none"
     : { match: "-- hc get agent", stdout: `{"argv":["/usr/local/bin/forge-agent"],"state":"live","address":"t7","pid":21,"status":{"state":"${s}"}}` };
 
 // `hc get agent` rend `initial`, puis `idle` une fois `hc run` passé.
-function setup(rules: ExecRule[]) {
+function setup(rules: ExecRule[], tweak: (fake: FakeIncus) => void = () => {}) {
   const fake = FakeIncus.withRuntime();
   fake.addInstance("agent-forge", CONTROL, { status: "Running" });
+  tweak(fake);
   const ctx = fakeContext({ incus: fake, rules: [
     ...rules,
     { match: "forge-team ticket ", stdout: '{"preparation":null}' },
@@ -277,8 +278,14 @@ test("a starting retry never sends to a replacement Claude session", withProject
 
 test("a network precondition refusal precedes any attempt to replace the Pilot", withProject(async () => {
   for (const fresh of [false, true]) {
-    const ctx = setup([state("none"), { match: "config get agent-control user.forge.egress", stdout: "strict" }, { match: "list -f json", code: 1 }]);
-    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /refusing to start agent-control/);
+    // A control behind the proxy on an Incus below the gate: refused before the session is touched.
+    const ctx = setup([state("none")], (fake) => {
+      fake.serverVersion = "7.0.1";
+      fake.instances.get("agent-forge")!.get(CONTROL)!.devices = { eth0: {
+        type: "nic", network: "forgebr0", "security.acls": "forge-egress-strict", "security.acls.default.egress.action": "reject",
+      } };
+    });
+    await assert.rejects(cmdPilot(ctx, ["T-3"], { fresh }), /7\.0\.2/);
     assert.ok(!ctx.calls.some(c => c.includes("kill") || c.includes("run")));
   }
 }));
@@ -518,13 +525,13 @@ test("the startup precondition under the Pilot lock has a deadline before any te
   const exec = fresh.exec;
   let budget: number | undefined;
   fresh.exec = (argv, opts) => {
-    if (argv.includes("user.forge.egress")) {
+    if (argv.join(" ").endsWith("list -f json") && budget === undefined) {
       budget = opts?.timeoutMs;
       return Promise.resolve({ code: 124, timedOut: true, stderr: "", stdout: "" });
     }
     return exec(argv, opts);
   };
-  await assert.rejects(ensurePilot(fresh, { fresh: true }), /timed out/);
+  await assert.rejects(ensurePilot(fresh, { fresh: true }), /refusing to start agent-control/);
   assert.ok(budget && budget <= 120_000, "the precondition is bounded on the host");
   assert.ok(!fresh.calls.some(c => c.includes("kill") || c.includes("run")));
   assert.equal(existsSync(join(apiDataDir(), "pilot.lock")), false);

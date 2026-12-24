@@ -7,7 +7,6 @@ import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { ForgeError } from "../../shared/src/system/context.ts";
 import { cmdEgress } from "../src/commands/runtime/egress.ts";
-import { ENV_KEYS, currentPlan, proxyEnv } from "../src/services/egress/strict.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "forge-egress-"));
 process.env.XDG_CONFIG_HOME = dir;
@@ -21,6 +20,8 @@ const STRICT_NIC = {
   "security.acls.default.egress.action": "reject", "security.acls.default.ingress.action": "reject",
 };
 
+// `mode` is the container's effective eth0: "open" is the old direct rule of a container made before
+// every container went behind the proxy, "manual" a hand-made one.
 function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" | "Stopped"; version?: string } = {}) {
   const fake = FakeIncus.withRuntime();
   if (opts.version) fake.serverVersion = opts.version;
@@ -29,15 +30,11 @@ function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" |
   fake.acls.set("forge-egress-strict", { name: "forge-egress-strict", description: "", config: {}, ingress: [], egress: [] });
   fake.addInstance(PROJECT, "forge-proxy", { config: { "user.forge.proxy_recipe": "1" }, ipv4: "10.77.0.2" });
   const mode = opts.mode ?? "open";
-  const strict = mode === "strict";
   fake.addInstance(PROJECT, NAME, {
     status: opts.status ?? "Stopped",
     profiles: ["agent-forge"],
-    config: {
-      "user.forge.repo": "o/r", "user.forge.egress": strict ? "strict" : "open",
-      ...(strict ? Object.fromEntries(Object.entries(proxyEnv(currentPlan())).map(([k, v]) => [`environment.${k}`, v])) : {}),
-    },
-    devices: strict ? { eth0: STRICT_NIC } : mode === "manual" ? { eth0: { ...OPEN_NIC, "security.acls": "mine" } } : {},
+    config: { "user.forge.repo": "o/r" },
+    devices: mode === "strict" ? { eth0: STRICT_NIC } : mode === "manual" ? { eth0: { ...OPEN_NIC, "security.acls": "mine" } } : {},
     ipv4: "10.77.0.57",
   });
   return { fake, ctx: fakeContext({ incus: fake }) };
@@ -45,16 +42,14 @@ function setup(opts: { mode?: "open" | "strict" | "manual"; status?: "Running" |
 const cmds = (ctx: { calls: string[][] }) => ctx.calls.map((c) => c.join(" "));
 const writes = (ctx: { calls: string[][] }) => cmds(ctx).filter((c) => / config (set|unset|device) /.test(c));
 
-test("without a mode it prints the effective egress, and for strict the allowlist, never creating it", async () => {
+test("without a mode it prints the effective egress, and for a container behind the proxy the allowlist, never creating it", async () => {
   const path = join(dir, "agent-forge", "egress-allowlist");
   const { ctx } = setup({ mode: "strict" });
   assert.equal(await cmdEgress(ctx, "o/r"), 0);
   assert.equal(ctx.out_lines[0], "o/r: strict");
   assert.ok(ctx.out_lines[1].includes(path) && ctx.out_lines[1].includes("not created"), ctx.out_lines[1]);
   assert.equal(existsSync(path), false);
-  // The default project serves every public name: a strict container is told it is not on the closed list.
-  assert.equal(ctx.err_lines.length, 1);
-  assert.match(ctx.err_lines[0], /every public name/);
+  assert.deepEqual(ctx.err_lines, []);
 
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, "example.com\n.example.org\n");
@@ -65,42 +60,17 @@ test("without a mode it prints the effective egress, and for strict the allowlis
   } finally {
     rmSync(path);
   }
+});
+
+test("a container still on the old direct rule is reported with the way behind the proxy; a hand-made eth0 is named", async () => {
   const open = setup();
   await cmdEgress(open.ctx, "o/r");
   assert.deepEqual(open.ctx.out_lines, ["o/r: open"]);
-  assert.deepEqual(open.ctx.err_lines, []);
-});
-
-test("without a mode, a marker/NIC mismatch is reported with the commands that finish the switch", async () => {
-  // Marked strict, eth0 override removed by hand.
-  const lost = setup({ mode: "strict" });
-  lost.fake.instances.get(PROJECT)!.get(NAME)!.devices = {};
-  assert.equal(await cmdEgress(lost.ctx, "o/r"), 0);
-  assert.equal(lost.ctx.out_lines[0], "o/r: open");
-  assert.match(lost.ctx.err_lines.join("\n"), /^WARNING: .*user\.forge\.egress=strict but its eth0 is open/);
-  // A switch to strict interrupted before the marker: strict NIC, marker open.
-  const half = setup();
-  half.fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...STRICT_NIC };
-  await cmdEgress(half.ctx, "o/r");
-  assert.equal(half.ctx.out_lines[0], "o/r: strict");
-  assert.match(half.ctx.err_lines.join("\n"), /user\.forge\.egress=open but its eth0 is strict/);
-  // Marked strict, eth0 changed by hand: forge egress would refuse it, the device is named instead.
-  const manual = setup({ mode: "strict" });
-  manual.fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...OPEN_NIC, "security.acls": "mine" };
+  assert.match(open.ctx.err_lines.join("\n"), /forge egress o\/r strict/);
+  const manual = setup({ mode: "manual" });
   await cmdEgress(manual.ctx, "o/r");
   assert.equal(manual.ctx.out_lines[0], "o/r: ?");
-  assert.match(manual.ctx.err_lines.join("\n"), /matches neither open nor strict/);
-});
-
-test("without a mode, a half-done switch whose marker agrees is reported with the command that finishes it", async () => {
-  const strict = setup({ mode: "strict" });
-  for (const k of ENV_KEYS) delete strict.fake.instances.get(PROJECT)!.get(NAME)!.config[k];
-  await cmdEgress(strict.ctx, "o/r");
-  assert.match(strict.ctx.err_lines.join("\n"), /WARNING: the switch of agent-o-r to strict is not complete/);
-  const open = setup();
-  open.fake.instances.get(PROJECT)!.get(NAME)!.config["environment.HTTPS_PROXY"] = "http://10.77.0.2:3128";
-  await cmdEgress(open.ctx, "o/r");
-  assert.match(open.ctx.err_lines.join("\n"), /the switch of agent-o-r to open is not complete/);
+  assert.match(manual.ctx.err_lines.join("\n"), /neither the proxy rule/);
 });
 
 test("a running container is refused: stop it first", async () => {
@@ -109,18 +79,18 @@ test("a running container is refused: stop it first", async () => {
   assert.deepEqual(writes(ctx), []);
 });
 
-test("→ strict on a stopped open container: override first, then environment, then the marker", async () => {
+test("→ strict on a stopped old container: the override first, then the environment, and no marker", async () => {
   const { fake, ctx } = setup();
   assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
   const w = writes(ctx);
-  assert.equal(w.length, 3);
+  assert.equal(w.length, 2);
   assert.equal(w[0], `incus --project agent-forge config device override ${NAME} eth0 security.acls=forge-egress-strict ` +
     "security.acls.default.egress.action=reject security.acls.default.ingress.action=reject");
   assert.ok(w[1].startsWith(`incus --project agent-forge config set ${NAME} environment.HTTP_PROXY=http://10.77.0.2:3128`));
-  assert.equal(w[2], `incus --project agent-forge config set ${NAME} user.forge.egress=strict`);
   const inst = fake.instances.get(PROJECT)!.get(NAME)!;
   assert.equal(inst.config["environment.NODE_USE_ENV_PROXY"], "1");
   assert.equal(inst.devices.eth0["security.acls"], "forge-egress-strict");
+  assert.equal(inst.config["user.forge.egress"], undefined);
 });
 
 test("→ strict with a local eth0 already there uses device set", async () => {
@@ -142,69 +112,25 @@ test("→ strict checks the gate, the ACL and the proxy first", async () => {
   assert.deepEqual(writes(noAcl.ctx), []);
 });
 
-test("→ open: the marker, then the environment, then the override last", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  assert.equal(await cmdEgress(ctx, "o/r", "open"), 0);
-  const w = writes(ctx);
-  assert.equal(w.length, 9);
-  assert.equal(w[0], `incus --project agent-forge config set ${NAME} user.forge.egress=open`);
-  assert.deepEqual(w.slice(1, 8), ENV_KEYS.map((k) => `incus --project agent-forge config unset ${NAME} ${k}`));
-  assert.equal(w[8], `incus --project agent-forge config device remove ${NAME} eth0`);
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  assert.deepEqual(inst.devices, {});
-});
-
-test("→ open skips what is already absent", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  delete inst.config["environment.NO_PROXY"];
-  await cmdEgress(ctx, "o/r", "open");
-  assert.equal(writes(ctx).filter((c) => c.includes(" config unset ")).length, 6);
-});
-
 test("a hand-made eth0 override is refused, not overwritten", async () => {
-  for (const mode of ["strict", "open"] as const) {
-    const { ctx } = setup({ mode: "manual" });
-    await assert.rejects(() => cmdEgress(ctx, "o/r", mode), /eth0/);
+  const { ctx } = setup({ mode: "manual" });
+  await assert.rejects(() => cmdEgress(ctx, "o/r", "strict"), /eth0/);
+  assert.deepEqual(writes(ctx), []);
+});
+
+test("asking for the current rule changes nothing", async () => {
+  const { ctx } = setup({ mode: "strict" });
+  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
+  assert.deepEqual(writes(ctx), []);
+});
+
+// The way back to a direct rule: it does not exist, whatever is typed.
+test("open and any unknown mode change nothing", async () => {
+  for (const word of ["open", "loose"]) {
+    const { ctx } = setup({ mode: "strict" });
+    await assert.rejects(() => cmdEgress(ctx, "o/r", word), ForgeError);
     assert.deepEqual(writes(ctx), []);
   }
-});
-
-test("asking for the current mode changes nothing", async () => {
-  const { ctx } = setup({ mode: "strict" });
-  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
-  assert.deepEqual(writes(ctx), []);
-});
-
-// A typo never switches: any mode but strict would go to open (egress.ts sends it to toOpen).
-test("an unknown mode is a usage error", async () => {
-  const { ctx } = setup({ mode: "strict" });
-  await assert.rejects(() => cmdEgress(ctx, "o/r", "loose"), /Usage: forge egress/);
-  assert.deepEqual(writes(ctx), []);
-});
-
-test("a half-done → strict switch (override landed, marker open, no env) is completed", async () => {
-  const { fake, ctx } = setup();
-  fake.instances.get(PROJECT)!.get(NAME)!.devices.eth0 = { ...STRICT_NIC };
-  assert.equal(await cmdEgress(ctx, "o/r", "strict"), 0);
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  assert.equal(inst.config["user.forge.egress"], "strict");
-  assert.equal(inst.config["environment.HTTPS_PROXY"], "http://10.77.0.2:3128");
-  assert.ok(writes(ctx).some((c) => c.includes("config device set")));
-  assert.ok(!writes(ctx).some((c) => c.includes("device override")));
-});
-
-test("a half-done → open switch (marker open, env partly unset, override left) is completed", async () => {
-  const { fake, ctx } = setup({ mode: "strict" });
-  const inst = fake.instances.get(PROJECT)!.get(NAME)!;
-  inst.config["user.forge.egress"] = "open";
-  for (const k of ENV_KEYS.slice(0, 4)) delete inst.config[k];
-  assert.equal(await cmdEgress(ctx, "o/r", "open"), 0);
-  const w = writes(ctx);
-  assert.equal(w.filter((c) => c.includes(" config unset ")).length, 3);
-  assert.ok(w[w.length - 1].includes("config device remove"));
-  assert.deepEqual(inst.devices, {});
-  assert.ok(!ENV_KEYS.some((k) => k in inst.config));
 });
 
 const LOG = [

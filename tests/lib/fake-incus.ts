@@ -123,13 +123,22 @@ export class FakeIncus {
 
   // What `forge setup` and `forge image build` leave behind: the project, its
   // profile and an agent-base image.
-  static withRuntime(opts: { project?: string; commit?: string } = {}): FakeIncus {
+  static withRuntime(opts: { project?: string; commit?: string; proxy?: boolean } = {}): FakeIncus {
     const fake = new FakeIncus();
     const project = opts.project ?? "agent-forge";
     fake.addProject(project);
     fake.addProfile(project, "agent-forge");
     fake.addImage(project, "agent-base", { "user.forge.commit": opts.commit ?? "aaaa1111" });
+    // `proxy`: what a container needs to be launched, now that every one goes out by the project's proxy
+    // and its own access rule, both made by `forge setup`.
+    if (opts.proxy) fake.addProxy(project);
     return fake;
+  }
+
+  addProxy(project: string): void {
+    const suffix = project === "agent-forge" ? "" : `-${project}`;
+    this.addInstance(project, `forge-proxy${suffix}`, { config: { "user.forge.proxy_recipe": "1" }, ipv4: "10.77.0.2" });
+    this.acls.set(`forge-egress-strict${suffix}`, { name: `forge-egress-strict${suffix}`, description: "", config: {}, ingress: [], egress: [] });
   }
 
   addProject(name: string, config: Config = {}): void {

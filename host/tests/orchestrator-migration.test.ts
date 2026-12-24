@@ -93,7 +93,7 @@ const QUIET: ExecRule[] = [
 function legacyHost(rules: ExecRule[] = [], devices = LEGACY_DEVICES(), answer: string | null = '{"ok":true,"tickets":[],"problems":[]}',
   humanAnswer: string | null = '{"ok":false,"error":"unknown verb"}') {
   answerOnPilotSocket(answer, humanAnswer);
-  const fake = FakeIncus.withRuntime({ commit: "IMGSHA" });
+  const fake = FakeIncus.withRuntime({ commit: "IMGSHA", proxy: true });
   fake.addInstance("agent-forge", CONTROL, {
     status: "Running", profiles: ["agent-forge"], config: { "user.forge.role": "control" }, devices,
   });

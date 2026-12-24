@@ -66,7 +66,7 @@ const flat = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.joi
 const NO_OLD_ADAPTER: ExecRule = { match: "test -d /var/lib/forge-orch/adapter", code: 1 };
 
 function setup(rules: ExecRule[] = []) {
-  const fake = FakeIncus.withRuntime({ commit: "IMGSHA" });
+  const fake = FakeIncus.withRuntime({ commit: "IMGSHA", proxy: true });
   const ctx = fakeContext({ incus: fake, rules: [...rules, ...IDENTITY, NO_OLD_ADAPTER] });
   return { fake, ctx };
 }

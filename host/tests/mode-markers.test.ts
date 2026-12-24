@@ -17,7 +17,7 @@ function converged(): FakeIncus {
   writeFileSync(join(home, "agent-forge", "config.json"), JSON.stringify({
     project: { repositories: { web: { repo: "o/web" } }, executors: { count: 1 } },
   }));
-  return FakeIncus.withRuntime();
+  return FakeIncus.withRuntime({ proxy: true });
 }
 
 test("a converge on instances whose mode key is already gone does not warn", async () => {

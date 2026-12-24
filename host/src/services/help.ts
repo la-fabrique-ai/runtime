@@ -19,8 +19,8 @@ const HOST = `Usage: forge <command> [args]   (on the forge host)
   image build                       Build the agent-base image (Ansible, through Incus)
   rpc                               One request of a screen in JSON on stdin, one answer line (the protocol,
                                     docs/superpowers/specs/2026-12-06-host-rpc-design.md)
-  egress [<owner/repo>] [strict|open]
-                                    Show or switch a stopped container's egress
+  egress [<owner/repo>] [strict]
+                                    Show a container's egress, or put a stopped one behind the proxy
   egress log [<owner/repo>]         Show the proxy's recent requests (old lines may name the
                                     wrong container: addresses are reused)
   list                              Show all containers: repo, mode, egress, state, build

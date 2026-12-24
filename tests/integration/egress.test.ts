@@ -192,8 +192,8 @@ test("a strict container launches with forge's arguments and gets its settings",
     ` await egressAfterStart(createContext(), process.env.C, "strict"); process.exit(0);`, { C: S1 }));
   ready = true;
 
-  // The second container, an ordinary open one (used as a target, and to show
-  // that an open container cannot reach the proxy).
+  // The second container, one on the profile's old direct rule, as a container of before this change (used as a
+  // target, and to show that it cannot reach the proxy).
   launch(PROJECT, PEER, SENTINEL_PEER);
   peerReady = true;
   assert.ok(PEER.startsWith(PREFIX));
@@ -372,7 +372,7 @@ test("with the proxy stopped, nothing answers (fails closed)", { skip: !ENABLED 
   waitProxyServes(S1);
 });
 
-test("forge egress open, then strict, on a stopped container round-trips", { skip: !ENABLED }, (t) => {
+test("forge egress has no open: a stopped container stays behind the proxy, and restarts there", { skip: !ENABLED }, (t) => {
   if (!ready) return t.skip("no strict container");
   const listRow = () => must("forge list", forge(["list"])).stdout.split("\n")
     .find((l) => l.startsWith(SENTINEL + " ") || l.startsWith(SENTINEL + "\t")) ?? "";
@@ -382,9 +382,6 @@ test("forge egress open, then strict, on a stopped container round-trips", { ski
       assert.equal(r.status === 0, present, raw(`${path} should be ${present ? "present" : "absent"}`, r));
     }
   };
-  const afterStart = (mode: string) => must(`egressAfterStart ${mode}`, nodeEval(
-    `import { createContext } from ${lib("shared/src/system/context.ts")}; import { egressAfterStart } from ${lib("host/src/services/egress/strict.ts")};` +
-    ` await egressAfterStart(createContext(), process.env.C, process.env.M); process.exit(0);`, { C: S1, M: mode }));
 
   assert.match(listRow(), /\bstrict\b/, `forge list: ${listRow()}`);
   must("stop", incus(PROJECT, ["stop", S1]));
@@ -395,27 +392,16 @@ test("forge egress open, then strict, on a stopped container round-trips", { ski
   assert.match(stoppedLog, new RegExp(`${S1}\\s+denied\\s+CONNECT\\s+example\\.org:443`), stoppedLog);
   assert.match(must("egress", forge(["egress", SENTINEL])).stdout, new RegExp(`^${SENTINEL}: strict$`, "m"));
 
-  // strict → open
-  assert.match(must("egress open", forge(["egress", SENTINEL, "open"])).stdout, /now open/);
-  assert.match(must("egress", forge(["egress", SENTINEL])).stdout, new RegExp(`^${SENTINEL}: open$`, "m"));
-  assert.match(must("egress open again", forge(["egress", SENTINEL, "open"])).stdout, /already open/);
-  assert.match(listRow(), /\bopen\b.*\bStopped\b/, `forge list: ${listRow()}`);
-  must("start", incus(PROJECT, ["start", S1]));
-  waitReady(PROJECT, S1);
-  afterStart("open");
-  files(false);
-  // Open again: the internet answers without the proxy, any domain.
-  eachWay(S1, status("https://example.org"), (r, way) => {
-    assert.equal(r.stdout.trim(), "200", raw(`open container, https://example.org via ${way}`, r));
-  });
-
-  // open → strict
-  must("stop", incus(PROJECT, ["stop", S1]));
-  assert.match(must("egress strict", forge(["egress", SENTINEL, "strict"])).stdout, /now strict/);
+  // No way to a direct rule: `open` is refused and the container's eth0 is the same afterwards.
+  const open = forge(["egress", SENTINEL, "open"]);
+  assert.notEqual(open.status, 0, raw("egress open must be refused", open));
+  assert.match(must("egress", forge(["egress", SENTINEL])).stdout, new RegExp(`^${SENTINEL}: strict$`, "m"));
   assert.match(listRow(), /\bstrict\b.*\bStopped\b/, `forge list: ${listRow()}`);
   must("start", incus(PROJECT, ["start", S1]));
   waitReady(PROJECT, S1);
-  afterStart("strict");
+  must("egressAfterStart strict", nodeEval(
+    `import { createContext } from ${lib("shared/src/system/context.ts")}; import { egressAfterStart } from ${lib("host/src/services/egress/strict.ts")};` +
+    ` await egressAfterStart(createContext(), process.env.C, "strict"); process.exit(0);`, { C: S1 }));
   files(true);
   waitProxyServes(S1);
   expectAllowed(S1, "https://example.com");
