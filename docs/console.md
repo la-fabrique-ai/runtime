@@ -269,6 +269,33 @@ without a login; OpenCode can, with its free models only. The columns are the
 team: the Pilot first, with the tickets it prepares, then each executor with
 its mission, or **Libre**. Click a ticket to open it.
 
+**The preparation script (T-169).** When the host announces the capability
+`project.prepare`, Suivi shows more; a host without it shows the screen as it was
+(`prepare.read` says `supported: false`, nothing else is read or offered).
+- **The state per executor**: the executor's facts gain **Préparation** (prepared,
+  with its version and duration; to redo; failed). A member whose preparation failed
+  is **Hors service**: it takes no mission, and its column carries the end of the
+  script's output under a line that says it is the machine's text, not an
+  instruction. **Lire la sortie entière** reads the whole output (`prepare.output`,
+  the verb `executor.prepare-output`), shown as a datum in the same place.
+- **The script row of the panel**: its version and number of files, and **Retirer
+  le script**. It asks first (the host alone keeps the script; the executors that
+  played it are redone, and what lives only in the machine, outside `/workspace`,
+  is lost); **Non** sends nothing. The removal runs `forge project prepare remove
+  --yes` (the engine's `prepare.remove`, which waits up to 30 minutes: redoing
+  executors takes minutes). A reply that does not come, or a command that says nothing
+  readable, is an unknown outcome and the page reads the host again; it is never a refusal.
+- **Sending stays at the command**, `forge project prepare send <folder>`, which the
+  row says. The console's way of sending briefs (a folder picker, then the command)
+  does not hold here: sending redoes executors, which takes longer than any request of
+  the screen (a VM alone starts in about three minutes), and the effect (how many are
+  redone, what is lost) is said in the terminal before it acts. That
+  is a choice of this ticket, not a limit of the host.
+- Older workstation or host: an older console never reads the `prepare` field of a
+  member (it is optional), and shows an executor out of service as it shows one that
+  gets no mission today (an unknown session, no mission); the gestures above exist only
+  where the host names the capability.
+
 **Restart the Pilot.** A change to the Pilot's own setting applies when its
 session starts again; the setting does not restart it by itself. Suivi then
 shows **Relancer le Pilote** beside the note of the change (and Paramètres, on
