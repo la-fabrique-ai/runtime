@@ -25,7 +25,6 @@ import {
   allDefects,
   type AskEvent,
   type DoneEvent,
-  type QaReport,
   type NoObjectEvent,
   type StoppedEvent,
   type PrText,
