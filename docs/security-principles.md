@@ -108,7 +108,9 @@ one of those places, it is said in the report and a human reviews it.
 
 9. **The network is closed by default towards what is private.** A
    container reaches the internet, never the host, the LAN, another
-   container or the cloud's metadata service. Strict mode closes the
+   container or the cloud's metadata service; the host itself starts no
+   new connection to the private ranges, the metadata service or (in local
+   mode) its gateway, except named exceptions. Strict mode closes the
    internet too, except an allowlist. Every new rule carries its reason
    in a comment, and nothing ever flushes the host's rule set.
    *Held by:* `host/src/services/incus/objects.ts`, `host/src/services/egress/`,
