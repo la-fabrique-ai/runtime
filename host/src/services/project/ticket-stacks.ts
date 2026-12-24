@@ -8,7 +8,7 @@ import type { Comment, Subtask } from "../../../../shared/src/ticket/model.ts";i
 export type ReplySubtask = { id: string; repository: string; position: number; status: string; kind: string; pr: string | null; title?: string | null; text: string };
 
 export type ReplyTicket = {
-  ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[]; dependsOn?: string[] };
+  ticket: { id: string; title: string; status: string; repositories: { name: string; base: string }[]; dependsOn?: string[]; changing?: { file: string; revision: number } };
   subtasks: ReplySubtask[];
   comments: Comment[];
   // Le ticket attendu et sa branche `agent/<id>` d'où le ticket part (T-23) ; absente d'un contrôle d'avant.

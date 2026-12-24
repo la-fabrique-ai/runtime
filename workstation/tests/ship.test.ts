@@ -231,6 +231,14 @@ test("a ticket still in qa, or with a sub-task not done, is refused before anyth
   assert.equal(onGithub("agent/T-1.1"), null);
 });
 
+test("a ticket with a change open is refused before anything is signed, pushed or opened", async () => {
+  chain(["T-1.1", "a.txt"], ["T-1.2", "b.txt"]);
+  const ctx = plainContext({ rules: [ticket({ changing: { file: "spec", revision: 2 } })], answers: [1] });
+  await assert.rejects(ship(ctx), (e: unknown) => e instanceof ForgeError && /has a change open/.test(e.message));
+  assert.ok(!ran(ctx, "cherry-pick") && !ran(ctx, "push") && !ran(ctx, "create") && !shippedSent(ctx), JSON.stringify(ctx.calls));
+  assert.equal(onGithub("agent/T-1.1"), null);
+});
+
 test("a first ship of a stack of two pushes A then B, opens B's PR against agent/A, links them, and marks the ticket shipped", async () => {
   chain(["T-1.1", "a.txt"], ["T-1.2", "b1.txt", "b2.txt"]);
   const ctx = plainContext({ rules: [ticket(), creates("main", "agent/T-1.1", url(1)), creates("agent/T-1.1", "agent/T-1.2", url(2))], answers: [1] });
