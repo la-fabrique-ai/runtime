@@ -25,6 +25,8 @@ export type TicketStack = {
   fixes: number; unfinished: string[]; spec: string | null; answers: string | null;
   // The last QA verdict of the ticket, null without one.
   lastQa: "ok" | "ko" | null;
+  // T-155: the human accepted that last refusal (who, when, which verdict); null: nobody did, or a host from before.
+  accepted: { event: number; by: string; at: string } | null;
   // T-72: what the review saw, as the host reads it in the ticket. `unchanged`: a ticket the replacement sent back to dev or
   // qa still holds what the last ok verdict decided, so forge ship delivers what is left; `changed` says what moved.
   // A host from before says neither: nothing is held as seen.
@@ -67,6 +69,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (!raw.unfinished.every((u) => isStr(u) && SUBTASK_ID.test(u)) || !nullableStr(raw.spec) || !nullableStr(raw.answers)) return bad();
   // Absent ou inconnu, le dernier verdict est illisible : jamais « aucune QA ».
   if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
+  const acc = raw.accepted;
+  const accepted = isObj(acc) && Number.isSafeInteger(acc.event) && isStr(acc.by) && isStr(acc.at) ? { event: acc.event as number, by: acc.by, at: acc.at } : null;
   const review = raw.review ?? { unchanged: false, changed: [] };
   if (!isObj(review) || typeof review.unchanged !== "boolean" || !Array.isArray(review.changed) || !review.changed.every(isStr)) return bad();
   const c = raw.changing ?? null;
@@ -123,7 +127,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
     id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
     changing: c === null ? null : { file: (c as Obj).file as string, revision: (c as Obj).revision as number },
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
-    lastQa: raw.lastQa as "ok" | "ko" | null, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
+    lastQa: raw.lastQa as "ok" | "ko" | null, accepted, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     behind: mine.behind,
     tour: tourOfReading(raw.tour),
     nothingToDo: !Array.isArray(raw.nothingToDo) ? [] : raw.nothingToDo.flatMap((n: unknown) => (isObj(n) && isStr(n.tip) && isStr(n.reason) ? [{ tip: n.tip, reason: n.reason }] : [])),

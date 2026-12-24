@@ -12,6 +12,7 @@ import { callHost } from "./rpc-client.ts";
 import { readCapabilities, requireCapability } from "./capability.ts";
 import type { LaptopHost } from "./state.ts";
 
+export type AcceptedLine = { event: number; by: string; at: string; defects: { subtask: string | null; text: string; reason?: string; security?: true }[] };
 export type TicketLine = {
   id: string; title: string; status: string; priority: number; waiting: number; held: boolean; lastQa: "ok" | "ko" | null;
   prs: string[]; subtasks: { ready: number; inDev: number; done: number; cancelled: number };
@@ -126,6 +127,8 @@ export type TicketWhole = {
   heldReason?: HeldReason | null;
   // As in the list (T-155); absent from an older host.
   heldCause?: string | null; offered?: string[];
+  // What the human accepted of the last refusal of the QA (T-155): who, when, which verdict and defects; null: nothing; absent from an older host.
+  accepted?: AcceptedLine | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
   pendingFixes?: { review: string; wait?: string; fixes: { fixes: string | null; title: string }[] }[];
   // The reviews refused and neither redeposited nor discarded, with the reason (T-45); absent from an older host.

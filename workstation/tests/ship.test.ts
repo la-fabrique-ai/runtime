@@ -529,15 +529,16 @@ for (const names of [["origin/main"], ["origin/agent/T-1.1", `${C}/agent/T-1.1`,
   });
 }
 
-// La borne de la boucle QA/correctifs : un ticket retenu après deux QA en
-// échec n'est livré que si l'humain le valide, par une question.
-test("a ticket whose last QA is ko ships only after the human validates it", async () => {
+// La borne de la boucle QA/correctifs (T-155) : un dernier refus de la QA n'est livré qu'une fois accepté par le geste de
+// l'humain (`forge ticket <id> accept`), qui a demandé ; forge ship ne pose plus la question et ne livre pas sans la trace.
+test("a ticket whose last QA is ko is not shipped until the human accepted it, and forge ship asks nothing about it", async () => {
   chain(["T-1.1", "a.txt"]);
-  const held = ticket({ subtasks: [sub(1, "The API")], lastQa: "ko" });
-  const no = plainContext({ rules: [held], answers: [2] });
-  await assert.rejects(ship(no), /shipping it was not confirmed/);
+  const held = ticket({ subtasks: [sub(1, "The API")], lastQa: "ko", accepted: null });
+  const no = plainContext({ rules: [held], answers: [] });
+  await assert.rejects(ship(no), /nobody accepted it/);
   assert.ok(!ran(no, "cherry-pick") && !shippedSent(no));
-  const yes = plainContext({ rules: [held, creates("main", "agent/T-1.1", url(1))], answers: [1, 1] });
+  const accepted = ticket({ subtasks: [sub(1, "The API")], lastQa: "ko", accepted: { event: 3, by: "alice", at: "2026-12-24T10:00:00.000Z" } });
+  const yes = plainContext({ rules: [accepted, creates("main", "agent/T-1.1", url(1))], answers: [1] });
   assert.equal(await shipNow(yes), 0);
   assert.ok(shippedSent(yes));
 });

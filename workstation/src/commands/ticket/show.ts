@@ -70,6 +70,15 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   if (reply.heldCause === "three-refusals") {
     ctx.out(`held after ${KO_LIMIT} refusals of the QA in a row: ${(reply.offered ?? []).includes("relaunch") ? `forge ticket ${t.id} relaunch (your instruction on stdin) sends the remaining defects back to work with it` : "the defects stay in the ticket"}`);
   }
+  // T-155: what was accepted of the last refusal, by whom and when; or the gesture that accepts it.
+  if (reply.accepted != null) {
+    ctx.out(`accepted by ${p(reply.accepted.by)} at ${p(reply.accepted.at)} despite the QA's refusal (verdict ${reply.accepted.event}), ${reply.accepted.defects.length} defect${reply.accepted.defects.length === 1 ? "" : "s"}:`);
+    for (const d of [...reply.accepted.defects.filter((x) => x.security), ...reply.accepted.defects.filter((x) => !x.security)]) {
+      ctx.out(`  ${d.security ? "[security] " : ""}${d.subtask === null ? "(transverse)" : p(d.subtask)}: ${p(d.text)}`);
+    }
+  } else if ((reply.offered ?? []).includes("accept")) {
+    ctx.out(`forge ticket ${t.id} accept accepts the defects of the QA's refusal and ships despite it (it asks first, naming them)`);
+  }
   if (typeof t.createdBy === "string") ctx.out(`created on a screen by ${p(t.createdBy)}`);
   // The options the human ticked (T-133): what is let through without them.
   for (const o of t.options ?? []) ctx.out(`option ${p(o.option)}: ticked by ${p(o.by)} at ${p(o.at)}${o.option === "launch" ? "" : " (it approves the next version without a person reading it)"}`);

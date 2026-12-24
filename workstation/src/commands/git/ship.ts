@@ -111,11 +111,15 @@ export async function cmdShip(
   // The reasons are an agent's words: their number and length are bounded, and no control character reaches the terminal.
   for (const n of t.nothingToDo.slice(0, SAID_LINES)) ctx.out(`  ${printable(n.tip)}: ${printable(n.reason).slice(0, SAID_WIDTH)}`);
   if (t.nothingToDo.length > SAID_LINES) ctx.out(`  ... and ${t.nothingToDo.length - SAID_LINES} more`);
-  // The bound of the QA loop: a ticket held for the human after two failed
-  // QAs ships only once the human says so.
-  if (t.lastQa === "ko") {
-    const yes = await ctx.prompt.pick(`${t.id}'s last QA is ko (its defects are in the ticket): ship it anyway?`, ["yes", "no"]);
-    if (yes !== 1) throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko, and shipping it was not confirmed`);
+  // The bound of the QA loop (T-155): a last verdict that is a refusal ships only once the human accepted it with the gesture
+  // `forge ticket <id> accept`, which names the defects, asks, and keeps who accepted on the ticket. There is no second way to
+  // accept: this command asks nothing here. It applies to a ticket in human-review or pr-review (or a replaced one whose review
+  // is unchanged, which carries an ok); an acceptance of an earlier verdict does not cover a later one.
+  if (t.lastQa === "ko" && t.accepted === null) {
+    // A host that does not answer hello is one without the gesture.
+    const can = await readCapabilities(ctx, host).then((h) => hostHas(h, "ticket.accept"), () => false);
+    throw new ForgeError(`nothing shipped: ${t.id}'s last QA is ko and nobody accepted it. ` +
+      (can ? `Accept it with forge ticket ${t.id} accept (it names the defects and asks), or send it back to work` : `This host does not have the gesture that accepts it: forge update --host ${host.name}`));
   }
   for (const s of t.subtasks) {
     if (!(await refExists(ctx, root, agentRef(remote, s.branch.slice("agent/".length))))) {
