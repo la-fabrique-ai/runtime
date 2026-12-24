@@ -433,6 +433,12 @@ and `ticketsError` says why. Exit code 2 when the host does not answer.
   the fix, or by forge for a fix from a QA defect (`Fix of T-3.2: …`); `null`
   for a sub-task created before titles existed. `text` is the Pilot's text,
   never a title.
+- **The sub-task of resolution of a replacement** (T-154) is an ordinary `implementation` sub-task in `subtasks` (`forge ticket <id>`
+  and `ticket.read`), `done` with its own `branch` when the agent put commits on top, `cancelled` without one (its report stays in
+  `comments`, under its id). Its text begins with `[forge resolution] replaced <sub-task> event <n>`; the optional `resolves` of
+  a sub-task of the reading names the sub-task replaced (absent from the others and from an older host). A station that ignores
+  it reads a sub-task like any other. The control-only verb `split` of the host (`{op, repository, branch, to, onTop}` ->
+  `{ok, kept, tip, already}`) separates the commits on top onto the branch of that sub-task; an executor cannot call it.
 - **What a sub-task waits for while its ticket is replaced on its base** needs no
   field of its own: `forge ticket` and the console read it from `status`, `reason`,
   `position` and `runs` (`shared/src/ticket/replacement.ts`), so that an older host

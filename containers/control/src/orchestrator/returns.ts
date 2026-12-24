@@ -116,6 +116,7 @@ import { scopeNoteOf, writeRecord } from "./qa-record.ts";
 import { tourNote, tourStateLine, tourStateNote, tourStateOf } from "../../../../shared/src/ticket/tour.ts";
 import { recordOf } from "../../../../shared/src/ticket/qa-record.ts";
 import { recordReading } from "../../../../shared/src/ticket/qa-record-reading.ts";
+import { settleResolution } from "./resolution.ts";
 import {
   addFix,
 } from "./fixes.ts";
@@ -265,11 +266,15 @@ export async function onDone(tickets: Connector, host: HostApi, ev: DoneEvent, r
     return void say(report, "notice", `${ev.ticket}: event ${ev.id}: ${s.id} is ${s.status}, not in-dev; ignored`);
   }
   await openResearchQuestions(tickets, ev, s.id);
+  // T-154 : le replacement d'une branche a sa sous-tâche de résolution, créée ici ; elle porte le compte rendu de l'agent (celui du
+  // développeur de la sous-tâche reste sous elle) et, avec des commits par-dessus, sa branche. Avant la fin de la sous-tâche rejouée :
+  // l'évènement relu après un arrêt refait ce qui manque.
+  if (ev.mission === "rebase") await settleResolution(tickets, host, ev, s, subtasks);
   // Le lien d'abord : une sous-tâche `done` n'est jamais sans sa branche.
   await tickets.setSubtaskLinks({ id: s.id, branch: ev.branch });
   // Le compte rendu final de l'agent, gardé dans le ticket (#191), sa
   // sous-tâche en première ligne (#240, lot 2).
-  if (ev.report !== null) {
+  if (ev.report !== null && ev.mission !== "rebase") {
     await tickets.addComment({ ticket: ev.ticket, author: ev.executor, kind: "note", subtask: s.id, text: reportText(s.id, ev.report) });
   }
   await closeRuns(tickets, report, ev.ticket, { executor: ev.executor, subtask: s.id }, "done");

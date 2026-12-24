@@ -574,3 +574,11 @@ as one that does not exist.
 ## Two notes of forge for the preparation (T-152)
 
 No operation or field changes. The orchestrator writes, with `addComment`, two notes under the author `orchestrator` (kind `note`, no sub-task) that it reads back with `listComments`: one whose first line is `[forge asked]` (when `ask` publishes a question) and one whose first line is `[forge spec-without-question]` (when it receives a spec in an interview ended with no question). An adapter that keeps comments with their author and text keeps them; one that loses them only makes the Pilot's deposit without a request more permissive for that ticket (the list of requests is still read), never less safe for an answered question.
+
+## The sub-task of resolution of a replacement (T-154)
+
+The connector learns nothing: the sub-task that records a replacement is created with `createSubtask`, as an `implementation`,
+and marked by the first line of its `text` (`[forge resolution] replaced <sub-task> event <n>`) and its `title`. An adapter
+that does not know the mark stores and returns it as any other sub-task, and a console older than this change lists it with
+the others. Its report is a `note` comment under its id, and, when it ends without a commit on top, it is `cancelled` with a
+`[forge no-commit] <id>` note. The word `recheck` stays readable in the unions that carry it.

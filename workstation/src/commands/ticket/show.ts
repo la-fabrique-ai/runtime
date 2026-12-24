@@ -210,6 +210,7 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     // What it waits for while the ticket is replaced on its base: a ready sub-task is not always work to do.
     const w = waits.get(s.id);
     if (w !== undefined) ctx.out(`      ${waitsLine(w, p([...(s.runs ?? [])].reverse().find((r) => r.endedAt === null)?.executor ?? "") || undefined)}`);
+    if (s.resolves != null) ctx.out(`      resolution of the replacement of ${p(s.resolves)}${s.status === "cancelled" ? " (no commit on top: nothing to ship, its report is kept)" : ""}`);
     if (s.pr !== null) ctx.out(`      ${p(s.pr)}`);
   }
   if ((reply.prProposals ?? []).length > 0) {

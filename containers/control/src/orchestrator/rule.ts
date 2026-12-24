@@ -3,6 +3,7 @@
 import { urgency, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import type { Passed } from "../../../../shared/src/ticket/pass.ts";
 import { live, stackOf, type Request, type Subtask, type Ticket } from "../../../../shared/src/ticket/model.ts";
+import { isResolution } from "../../../../shared/src/ticket/resolution.ts";
 import { isBriefChange } from "./brief-change.ts";
 import type { StackBranch } from "../../../../shared/src/container-api/missions.ts";
 
@@ -58,6 +59,9 @@ export function activeSubtask(subtasks: Subtask[]): Subtask | null {
   let best: Subtask | null = null;
   for (const s of live(subtasks)) {
     if (s.status === "done") continue;
+    // T-154 : la sous-tâche de résolution n'est jamais donnée à un développeur (l'orchestrateur la range en la créant) : une
+    // qu'un arrêt a laissée `ready` attend que son évènement soit rejoué, sans passer devant le travail des autres.
+    if (isResolution(s)) continue;
     if (best === null || s.rank < best.rank) best = s;
   }
   return best;

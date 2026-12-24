@@ -2,6 +2,7 @@
 // `tickets-read`, `ticket-read`, `revision-read` et `brief-read`, déplacées ici. Chacune
 // rend son objet (sans `version`) et lève une RpcError ; les verbes de forge team les
 // enveloppent encore (host/src/commands/team/).
+import { resolutionOf } from "../../../shared/src/ticket/resolution.ts";
 import type { Context } from "../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../shared/src/system/context.ts";
 import { cloneStates, MISSION_KEY, mirrorTip, readHeld } from "../container-api/missions.ts";
@@ -399,6 +400,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     briefs: (reply.briefs ?? []).map((b) => ({ path: b.path, hash: b.hash, ...(b.version === undefined ? {} : { version: b.version }), present: briefFile(store, b.path) !== null })),
     subtasks: reply.subtasks.map((s) => ({ id: s.id, repository: s.repository, position: s.position, rank: s.rank, status: s.status,
       kind: s.kind, fixes: s.fixes, reason: s.reason, branch: s.branch, pr: s.pr, title: s.title ?? null, text: s.text,
+      // T-154 : la sous-tâche de résolution d'un replacement dit laquelle elle a replacée ; absent des autres (et d'un hôte d'avant).
+      ...(resolutionOf(s) === null ? {} : { resolves: resolutionOf(s)!.replaced }),
       // Ses passages, du plus ancien au plus récent : qui y a travaillé, quand, et comment ça a fini.
       runs: runs.filter((r) => r.subtask === s.id).map((r) => ({ id: r.id, executor: r.executor, kind: r.kind, startedAt: r.startedAt, endedAt: r.endedAt, outcome: r.outcome })) })),
     requests: reply.requests.map((r) => ({ id: r.id, subtask: r.subtask, text: r.text, type: r.type ?? null, recommended: r.recommended, answer: r.answer })),
