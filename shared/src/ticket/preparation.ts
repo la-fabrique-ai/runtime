@@ -2,7 +2,7 @@
 // de l'état du ticket, sans rien écrire. Qui doit l'étape suivante (décision
 // 92), la dernière version d'un fichier, et les fichiers de mission écrits des
 // questions répondues et de la version approuvée.
-import type { Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
+import type { ChangeStamp, Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
 import { approvalOf, AUTO_APPROVAL_NOTICE } from "./approval.ts";
 
 // Les textes de l'humain sur un écran : des commentaires d'auteur `human` (décision 86).
@@ -32,8 +32,6 @@ export function lastRevision(revisions: Revision[], file: RevisionFile): Revisio
 // Les questions du Pilote : les demandes sans sous-tâche (décision 95).
 export const questionsOf = (requests: Request[]): Request[] => requests.filter((r) => r.subtask === null);
 
-const after = (t: string | null, ref: string | null): boolean => t !== null && (ref === null || Date.parse(t) > Date.parse(ref));
-
 // Au plus tôt à `ref` : une écriture de l'humain à la même milliseconde qu'un
 // repère du Pilote compte, le relire et le réveiller étant sans danger.
 const from = (t: string | null, ref: string | null): boolean => t !== null && (ref === null || Date.parse(t) >= Date.parse(ref));
@@ -46,31 +44,59 @@ export function humanWrites(questions: Request[], comments: Comment[], since: st
   };
 }
 
-export type PilotState = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
+// `state` : « working » n'est rendu que par qui sait qu'une ligne a été donnée au Pilote et que sa session travaille
+// (la règle de frappe, T-161.2) ; ce calcul-ci ne le sait pas et n'en rend jamais. `queued` et `rank` (T-161.1,
+// facultatifs : un poste d'avant les ignore et lit « waiting ») disent qu'un dépôt du Pilote est attendu : le ticket est en file,
+// `rank` est sa place (1 : la tête), posée par qui a lu tous les tickets (`pilotQueue`).
+export type PilotState = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string; queued?: true; rank?: number };
 
 // La plus tardive de plusieurs dates (null ignorées) ; null s'il n'y en a aucune.
 const latest = (...ts: (string | null)[]): string | null =>
   ts.reduce<string | null>((a, t) => (t === null ? a : a === null || Date.parse(t) > Date.parse(a) ? t : a), null);
+const earliest = (...ts: (string | null)[]): string | null =>
+  ts.reduce<string | null>((a, t) => (t === null ? a : a === null || Date.parse(t) < Date.parse(a) ? t : a), null);
 
 // La dernière écriture de l'humain sur la préparation : une réponse, un de ses textes.
 const humanLast = (questions: Request[], comments: Comment[]): string | null =>
   latest(...questions.map((q) => q.answeredAt), ...comments.filter(isHumanText).map((c) => c.at));
 
-// Décision 92 : le Pilote doit l'étape suivante quand l'humain a écrit après sa
-// dernière lecture, ou qu'il a lu après sa dernière écriture ; en entretien,
-// aussi quand l'entretien n'est pas fini et qu'aucune de ses questions n'attend ;
-// en écriture de la spec ou du découpage, toujours. Sinon, l'humain.
-export function pilotState(prep: Preparation, questions: Request[], comments: Comment[]): PilotState {
+// Ce que le Pilote doit à un ticket : un dépôt (des questions, la spec, le découpage, une version après un changement demandé),
+// et depuis quand, ou null quand rien ne l'attend de lui. Un dépôt (`pilotWroteAt`) est ce qui acquitte ; une lecture (`pilotReadAt`)
+// n'acquitte rien : un Pilote qui lit puis s'arrête sans verbe laisse le ticket dû, et c'est la file qui le dit (rang, reprises),
+// jamais un « travaille » sans limite. Dû : l'humain a écrit depuis la plus ancienne de la dernière lecture et du dernier dépôt (ce que
+// le Pilote n'a pas déposé, ou n'a pas vu : la même borne que `inbox`), ou la phase demande le Pilote (la spec, le découpage,
+// l'entretien sans question ouverte), ou un changement est ouvert sur la spec ou le plan et qu'aucune version n'a été déposée depuis.
+// `since` : la plus ancienne de ces dettes encore ouvertes ; elle ne vient que des tickets, jamais de ce que dit le Pilote.
+export function pilotOwes(
+  prep: Preparation, questions: Request[], comments: Comment[], extra: { changing?: ChangeStamp | null; revisions?: Revision[] } = {},
+): { on: "questions" | "spec" | "split"; since: string } | null {
+  const changing = extra.changing ?? null;
+  const open = changing !== null && changing.file !== "brief" && prep.phase === "launched" &&
+    !(extra.revisions ?? []).some((r) => Date.parse(r.at) >= Date.parse(changing.at));
+  if (prep.phase === "launched") {
+    return open ? { on: changing.file === "split" ? "split" : "spec", since: changing.at } : null;
+  }
   const on = prep.phase === "interview" ? "questions" : prep.phase === "spec-writing" || prep.phase === "spec-review" ? "spec" : "split";
-  if (prep.phase === "launched") return { state: "waiting", on: null, since: prep.at };
-  const wrote = humanWrites(questions, comments, prep.pilotReadAt);
-  const owed = wrote.answers.length > 0 || wrote.texts.length > 0 || after(prep.pilotReadAt, prep.pilotWroteAt);
+  const bound = prep.pilotReadAt === null || prep.pilotWroteAt === null ? null : earliest(prep.pilotReadAt, prep.pilotWroteAt);
+  const wrote = humanWrites(questions, comments, bound);
+  const unserved = earliest(...wrote.answers.map((q) => q.answeredAt), ...wrote.texts.map((c) => c.at));
   const byPhase = prep.phase === "spec-writing" || prep.phase === "splitting" ||
     (prep.phase === "interview" && prep.interviewEndedAt === null && !questions.some((q) => q.answer === null));
-  // `since` : l'étape qui l'a fait ainsi, jamais avant l'entrée dans la phase.
-  return owed || byPhase
-    ? { state: "working", on, since: latest(prep.at, humanLast(questions, comments))! }
-    : { state: "waiting", on: null, since: latest(prep.at, prep.pilotWroteAt)! };
+  if (unserved === null && !byPhase) return null;
+  // La phase dit « depuis l'étape qui l'a fait ainsi » : jamais avant l'entrée dans la phase, ni avant le dernier dépôt ou la dernière écriture de l'humain.
+  const since = earliest(unserved, byPhase ? latest(prep.at, prep.pilotWroteAt, humanLast(questions, comments)) : null)!;
+  return { on, since };
+}
+
+// L'état rendu du Pilote pour un ticket (décision 92, puis T-161.1) : « waiting » partout ; un dépôt dû se dit par `queued`
+// (le ticket attend le Pilote, son tour), `on` dit lequel.
+export function pilotState(
+  prep: Preparation, questions: Request[], comments: Comment[], extra: { changing?: ChangeStamp | null; revisions?: Revision[] } = {},
+): PilotState {
+  const owes = pilotOwes(prep, questions, comments, extra);
+  if (owes !== null) return { state: "waiting", on: owes.on, since: owes.since, queued: true };
+  if (prep.phase === "launched") return { state: "waiting", on: null, since: prep.at };
+  return { state: "waiting", on: null, since: latest(prep.at, prep.pilotWroteAt)! };
 }
 
 // Le fichier de mission `answers`, écrit par `spec-request` : chaque question
@@ -129,10 +155,15 @@ export function preparationAwaits(prep: Preparation, questions: Request[], revis
   return null;
 }
 
+// Le rang dans la file posé sur l'état d'un ticket qui attend le Pilote. Un ticket que la file n'a pas (fini, annulé, en pause,
+// ou un rang que le lecteur ne sait pas) n'est pas « en file » : il ne garde ni `queued` ni `on`.
+export const pilotWithRank = (state: PilotState, rank: number | null): PilotState =>
+  state.queued !== true ? state : rank !== null ? { ...state, rank } : { state: "waiting", on: null, since: state.since };
+
 // La préparation d'un ticket telle qu'une lecture la rend (docs/reading.md) :
 // les questions du Pilote (décision 95), chaque version de chaque fichier, le
 // texte et les sous-tâches de la dernière, et qui doit l'étape suivante.
-export function preparationReading(prep: Preparation, questions: Request[], revisions: Revision[], comments: Comment[]) {
+export function preparationReading(prep: Preparation, questions: Request[], revisions: Revision[], comments: Comment[], extra: { changing?: ChangeStamp | null; rank?: number | null } = {}) {
   const versions = (file: RevisionFile) => revisions.filter((r) => r.file === file).sort((a, b) => a.revision - b.revision)
     .map((r) => ({
       revision: r.revision, writtenAt: r.at, note: r.note, approvedAt: r.approvedAt, approvedBy: r.approvedBy,
@@ -141,7 +172,7 @@ export function preparationReading(prep: Preparation, questions: Request[], revi
     }));
   return {
     phase: prep.phase, since: prep.at, openedBy: prep.openedBy, interviewEnded: prep.interviewEndedAt !== null,
-    pilot: pilotState(prep, questions, comments),
+    pilot: pilotWithRank(pilotState(prep, questions, comments, { changing: extra.changing, revisions }), extra.rank ?? null),
     questions: questions.map((q) => ({
       id: q.id, text: q.text, context: q.context, type: q.type ?? null, recommended: q.recommended, answer: q.answer, revision: q.revision,
       at: q.at, answeredAt: q.answeredAt, answeredBy: q.answeredBy,
