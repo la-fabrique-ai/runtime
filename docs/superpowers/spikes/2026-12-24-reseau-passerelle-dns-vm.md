@@ -20,7 +20,7 @@ Quick reading:
 | 2. What a provider answers | Documented for Anthropic and OpenAI: overload is 529 (Anthropic, documented as costing no quota) or 503 (OpenAI, quota effect not documented); a quota is a 429 whose reset time is a header (Anthropic) or absent (OpenAI quota); a refused credential is a 401. No real overload, quota or refusal was met, and none was caused | Answered from the documentation (section 2) |
 | 3. The shortest request, outside the tool | Not tried, with a key (the executor has none) and with the subscription (the provider's documentation does not allow a program other than its own tool to carry it) | Not tried, reasons in section 3 |
 | 4. A long answer through a relay | A relay between Claude Code and the provider, on a real session of at least one hour, passed every answer as it came, without a cut. Only Claude Code could be tried with a real credential | Answered for Claude Code (section 4) |
-| 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` only stops the instance records, the bridge still resolves for the outside. One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
+| 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` did not stop the bridge from answering (lines 1 and 2 of the table: a query for `example.com` and for the name of another instance both got an answer). One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
 | 6. A VM through the proxy | to come | — |
 | 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: result: see the report | Answered for IPv4 (section 7) |
 | 8. What still ignores the proxy | to come | — |
@@ -267,9 +267,11 @@ waits 3 s (no resolver tool is installed in the images).
 
 How to read it:
 
-- Line 1 says `dns.mode=none` is **not** what is wanted: the name `none`
-  removes the instance records but dnsmasq still forwards every question to
-  the host's resolver (`ss -ulnp` shows dnsmasq on `10.99.77.1:53`).
+- Lines 1 and 2 say `dns.mode=none` is **not** what is wanted: with it the
+  bridge still answered, for an outside name and for the name of another
+  instance (why it gives that name was not looked at), and dnsmasq still
+  listens (`ss -ulnp` shows dnsmasq on `10.99.77.1:53`) and forwards to the
+  host's resolver.
 - Lines 5 and 7 are the point of the design (section 6.3): `nft list ruleset`
   shows `iifname "fbtest0" udp dport 53 accept` and the same for `tcp`, in the
   `aclin` chain, **before** the jump to the access rule. A rule cannot stop the
