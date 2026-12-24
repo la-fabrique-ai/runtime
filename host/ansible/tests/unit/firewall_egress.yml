@@ -1,0 +1,79 @@
+---
+# The host's egress chain (chain output of the firewall role's table): what it
+# refuses, the exceptions it names and no others. Rendered, never loaded.
+- name: Firewall egress chain
+  hosts: render
+  gather_facts: false
+  vars_files:
+    - ../../roles/firewall/defaults/main.yml
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: unit_tmp
+
+    - name: Render and check each case
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/firewall_egress_case.yml"
+      loop:
+        # Local mode: the gateway is the default route's, named in a rule.
+        - name: local
+          exposure: local
+          gateway: 192.0.2.1
+          gateway6: fe80::1
+          resolv: "nameserver 192.0.2.53\nnameserver 2001:db8::53\nnameserver 127.0.0.53\n"
+          exceptions: []
+          expect_gateways: ['ip daddr 192.0.2.1 reject']
+          expect_dns:
+            - ip daddr 192.0.2.53 meta l4proto { tcp, udp } th dport 53 accept
+            - ip6 daddr 2001:db8::53 meta l4proto { tcp, udp } th dport 53 accept
+          expect_exceptions: []
+        # A host elsewhere: no gateway rule, the private ranges refuse it anyway.
+        - name: public
+          exposure: public
+          gateway: 192.0.2.1
+          gateway6: ""
+          resolv: ""
+          exceptions: []
+          expect_gateways: []
+          expect_dns: []
+          expect_exceptions: []
+        # An inventory adds one named exception, with its reason.
+        - name: lan-exception
+          exposure: lan
+          gateway: 192.0.2.1
+          gateway6: ""
+          resolv: ""
+          exceptions:
+            - {address: 192.0.2.123, port: 123, protocol: udp, comment: the provider's NTP}
+          expect_gateways: []
+          expect_dns: []
+          expect_exceptions: [ip daddr 192.0.2.123 udp dport 123 accept]
+      loop_control:
+        loop_var: unit_case
+        label: "{{ unit_case.name }}"
+
+    # An exception an inventory declares is one address, one port, one protocol
+    # and a one-line reason; anything else is refused before it is rendered
+    # into the table (a range would open more than the address, a newline or a
+    # semicolon would add rules).
+    - name: Check the declared exceptions
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/exception_case.yml"
+      loop:
+        - {name: valid-v4, expect: passed, exception: {address: 192.0.2.123, port: 123, protocol: udp, comment: the provider's NTP}}
+        - {name: valid-v6, expect: passed, exception: {address: "2001:db8::123", port: "123", protocol: tcp, comment: why}}
+        - {name: range, expect: failed, exception: {address: 192.0.2.0/24, port: 123, protocol: udp, comment: why}}
+        - {name: set, expect: failed, exception: {address: "{ 192.0.2.1, 10.0.0.0/8 }", port: 123, protocol: udp, comment: why}}
+        - {name: address-with-rule, expect: failed, exception: {address: "192.0.2.1 accept; ip daddr 10.0.0.0/8", port: 123, protocol: udp, comment: why}}
+        - {name: port-zero, expect: failed, exception: {address: 192.0.2.1, port: 0, protocol: udp, comment: why}}
+        - {name: port-too-big, expect: failed, exception: {address: 192.0.2.1, port: 70000, protocol: udp, comment: why}}
+        - {name: protocol, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: icmp, comment: why}}
+        - {name: no-comment, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: udp}}
+        - {name: newline-in-comment, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: udp, comment: "why\n}\n}"}}
+      loop_control:
+        loop_var: unit_case
+        label: "{{ unit_case.name }}"
+
+    - name: Remove the scratch directory
+      ansible.builtin.file:
+        path: "{{ unit_tmp.path }}"
+        state: absent

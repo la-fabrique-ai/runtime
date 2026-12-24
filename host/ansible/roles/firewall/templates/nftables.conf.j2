@@ -9,6 +9,17 @@ table inet forge_host {}
 delete table inet forge_host
 
 table inet forge_host {
+	# The private networks around the host, refused by the output chain.
+	set private_v4 {
+		type ipv4_addr
+		flags interval
+		elements = { {{ firewall_private_ranges_v4 | join(', ') }} }
+	}
+	set private_v6 {
+		type ipv6_addr
+		flags interval
+		elements = { {{ firewall_private_ranges_v6 | join(', ') }} }
+	}
 {% if firewall_allowed_v4 %}
 	set ssh_allowed_v4 {
 		type ipv4_addr
@@ -94,6 +105,68 @@ table inet forge_host {
 
 		# SSH, on the {{ ssh_interface_label }} interface only.
 		iifname "{{ firewall_ssh_interface }}" tcp dport {{ forge_ssh_port }} ct state new jump ssh
+	}
+
+	# What the host itself starts. Open by default (the public internet, the
+	# image downloads of Incus, apt); it refuses new connections to the private
+	# networks around the host, the local VM's gateway and the metadata
+	# service, with named exceptions. Rules apply to every account of the host.
+	# A refusal is a reject, so a command aimed at a private address fails at
+	# once instead of waiting. Replies to connections that came in (SSH from
+	# the human, even from a private address) are established and pass first.
+	chain output {
+		type filter hook output priority filter; policy accept;
+		ct state established,related accept
+		oif lo accept
+
+		# Exception, DHCP: the host renews its lease by ports alone (client 68
+		# to server 67, DHCPv6 546 to 547), to any address. A deliberate
+		# departure from the rule "one address and one port": if the server's
+		# address were misread or changed, the host would lose its lease and
+		# become unreachable remotely, the one failure of this chain that SSH
+		# cannot repair.
+		udp sport 68 udp dport 67 accept
+		udp sport 546 udp dport 547 accept
+
+		# Exception, the SSH server's own packets (the SSH port as source
+		# port, new only, from a socket of root). Without it the first load
+		# of this table cuts the SSH session that installs it: conntrack
+		# never saw that session begin, and when the first packet it sees is
+		# the host's own answer, it counts the flow as new, not established,
+		# and the gateway refusal below rejects it. sshd's sockets belong to
+		# root: an account without rights, even one that binds the same port
+		# (a port of 1024 or above, or a lowered
+		# net.ipv4.ip_unprivileged_port_start), does not match.
+		tcp sport {{ forge_ssh_port }} meta skuid 0 ct state new accept
+
+		# Exception, the forge bridge: the host talks to its instances (the
+		# host's API, DHCP and DNS replies to them). The role knows the bridge
+		# by name only, never an instance's address.
+		oifname "{{ firewall_bridge }}" accept
+{% for server in firewall_dns_servers %}
+		# Exception, DNS: the resolver this host uses (read on the host at
+		# install, or given by the inventory).
+		ip{{ '6' if ':' in server else '' }} daddr {{ server }} meta l4proto { tcp, udp } th dport 53 accept
+{% endfor %}
+{% for exception in firewall_output_exceptions %}
+		# Exception from the inventory: {{ exception.comment }}
+		ip{{ '6' if ':' in exception.address | string else '' }} daddr {{ exception.address }} {{ exception.protocol }} dport {{ exception.port }} accept
+{% endfor %}
+
+		# Refused. IPv6 link-local addresses (fe80::/10: neighbor discovery,
+		# DHCPv6, MLD) are not in these lists, so they stay allowed. The
+		# multicast ranges are not refused either: the host may need mDNS.
+		# The cloud metadata service, which hands out credentials.
+		ip daddr {{ firewall_metadata_v4 }} reject
+		ip6 daddr {{ firewall_metadata_v6 }} reject
+{% for gateway in firewall_gateways %}
+		# The local VM's gateway, the way to the human's machine (the host's
+		# default route, in local mode).
+		ip{{ '6' if ':' in gateway else '' }} daddr {{ gateway }} reject
+{% endfor %}
+		# The private ranges.
+		ip daddr @private_v4 reject
+		ip6 daddr @private_v6 reject
 	}
 
 	chain forward {

@@ -10,6 +10,8 @@
   ansible.builtin.import_playbook: unit/hardening.yml
 - name: Firewall
   ansible.builtin.import_playbook: unit/firewall.yml
+- name: Firewall egress chain
+  ansible.builtin.import_playbook: unit/firewall_egress.yml
 - name: Fail2ban
   ansible.builtin.import_playbook: unit/fail2ban.yml
 - name: Incus

@@ -29,3 +29,43 @@ firewall_ssh_server_address: "{{ ((firewall_host_facts.env.SSH_CONNECTION | defa
 firewall_allowed_v4: "{{ forge_ssh_allowed_sources | reject('search', ':') | list }}"
 firewall_allowed_v6: "{{ forge_ssh_allowed_sources | select('search', ':') | list }}"
 firewall_rate_limit: "{{ forge_exposure == 'public' }}"
+
+# The host's egress chain (chain output of the table). It refuses NEW
+# connections from the host to the private networks around it; the ranges are
+# the IPv4 list of the instances' access rules (REJECTED_RANGES, host/src/
+# services/incus/objects.ts, without the multicast 224/4 the host may need;
+# host/tests/objects.test.ts checks they stay equal) and the IPv6 unique-local
+# range. One range per line, so adding one changes one line.
+firewall_private_ranges_v4:
+  - 10.0.0.0/8
+  - 100.64.0.0/10
+  - 169.254.0.0/16
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+firewall_private_ranges_v6:
+  - fc00::/7
+# The cloud metadata service, refused by name (it hands out credentials).
+firewall_metadata_v4: 169.254.169.254
+firewall_metadata_v6: "fd00:ec2::254"
+# The gateway of the local-mode VM (its Lima gateway reaches the human's
+# machine). Never written here: it is the host's default route, read from the
+# facts, in local mode only; any other mode refuses what the ranges refuse.
+# An inventory can give a list instead.
+firewall_gateways: >-
+  {{ ([firewall_host_facts.default_ipv4.gateway | default('')]
+      + [firewall_host_facts.default_ipv6.gateway | default('')])
+     | select | reject('search', '^fe80:') | list if forge_exposure == 'local' else [] }}
+# DNS: the resolver the host really uses, read on the host (the upstream
+# servers of systemd-resolved, task "Read the resolvers"), never written here.
+# The stub address on the loopback is not one of them. An inventory can give a
+# list instead.
+firewall_resolv_conf: ""
+firewall_dns_servers: >-
+  {{ (firewall_resolv_conf | regex_findall('(?m)^nameserver\s+(\S+)')
+      + (firewall_host_facts.dns.nameservers | default([])))
+     | unique | select('match', '^[0-9a-fA-F:.]+\Z') | reject('search', '^127\.|^::1$') | list }}
+# Exceptions an inventory adds, one address and one port each, with the reason
+# (what the host needs on a private address that the survey of this host found
+# indispensable). {address: 192.0.2.53, port: 123, protocol: udp, comment: "the
+# provider's NTP"}. Nothing by default.
+firewall_output_exceptions: []

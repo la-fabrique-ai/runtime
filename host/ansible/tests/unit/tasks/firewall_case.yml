@@ -19,12 +19,16 @@
       - unit_nft is search('(?m)^table inet forge_host \\{\\}$')
       - unit_nft is search('(?m)^delete table inet forge_host$')
       - unit_nft is not search('(?m)^\\s*flush\\s+ruleset')
+      # The input and relay chains stay closed by default; the output chain is
+      # open by default (tests/unit/firewall_egress.yml checks its refusals).
+      - unit_input is search('policy drop;')
+      - unit_forward is search('policy drop;')
       - unit_nft | regex_findall('policy drop;') | length == 2
       # Only one rule opens SSH and only one lets containers connect out.
       - unit_nft.splitlines() | select('search', 'tcp dport 2222|jump ssh') | map('trim') | list == [unit_ssh_rule]
       - "'iifname \"forgebr0\" udp dport 67 accept' in unit_nft"
       - "'iifname \"forgebr0\" meta l4proto { tcp, udp } th dport 53 accept' in unit_nft"
-      - unit_nft.splitlines() | select('search', 'oifname') | map('trim') | list == ['iifname "forgebr0" oifname "eth9" accept']
+      - unit_forward.splitlines() | select('search', 'oifname') | map('trim') | list == ['iifname "forgebr0" oifname "eth9" accept']
       # The host's own IPv6: DHCPv6 replies and MLD queries come from
       # link-local addresses and conntrack cannot match them as replies.
       - "'ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept' in unit_nft"
@@ -45,3 +49,5 @@
     unit_vm_rule: ['iifname "forgebr0" tcp dport 7070 fib daddr . iif type local ct state new accept']
     unit_ssh_rule: 'iifname "{{ unit_case.ssh_interface | default("eth9") }}" tcp dport 2222 ct state new jump ssh'
     unit_nft: "{{ lookup('ansible.builtin.file', unit_tmp.path ~ '/' ~ unit_case.name ~ '.nft') }}"
+    unit_input: "{{ unit_nft | regex_search('(?s)chain input \\{.*?\\n\\t\\}') }}"
+    unit_forward: "{{ unit_nft | regex_search('(?s)chain forward \\{.*?\\n\\t\\}') }}"
