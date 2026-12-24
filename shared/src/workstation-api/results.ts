@@ -46,7 +46,16 @@ export const ticketsListResult = z.looseObject({
 // Les jeux de briefs de l'hôte : des valeurs (octets, date ISO), pas des phrases. `pilot` : les fichiers
 // que le Pilote y a écrits et qui n'ont pas été rapatriés.
 export const briefsListResult = z.looseObject({
-  sets: z.array(z.looseObject({ set: str, files: z.number(), bytes: z.number(), modified: str, pilot: z.number() })),
+  // `actions` (T-160, facultatif) : les gestes que l'hôte offre sur le jeu (le retrait, sauf pour le jeu du Studio).
+  sets: z.array(z.looseObject({ set: str, files: z.number(), bytes: z.number(), modified: str, pilot: z.number(), actions: z.array(z.looseObject({ verb: str, params: z.record(str, z.unknown()) })).optional() })),
+});
+
+// T-160. Le retrait : ce que dit la ligne de `forge team briefs-remove` (`brief` absent : le jeu entier ; `tickets` : ceux dont un lien mène là,
+// finis ou annulés). L'accusé : combien de fichiers ont été reçus. Les versions : le numéro et le hash des fichiers de chaque brief.
+export const briefsRemoveResult = z.looseObject({ set: str, brief: str.optional(), removed: z.literal(true), tickets: z.array(str) });
+export const briefsSentResult = z.looseObject({ set: str, files: z.number().int().nonnegative() });
+export const briefsVersionsResult = z.looseObject({
+  entries: z.record(str, z.looseObject({ version: z.number().int().nonnegative(), files: z.record(str, str) })),
 });
 
 // Le projet et la taille de la forge : ce que `forge team project-read` rend, sans `version`, sans `kept`

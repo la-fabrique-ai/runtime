@@ -45,19 +45,18 @@ export function removeSet(store: string, set: string): void {
   }));
 }
 
-export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target: string | undefined): Promise<number> {
+// Le cœur du retrait, celui de la commande et du verbe `briefs.remove` (T-160) : mêmes contrôles, mêmes refus. Il lève des
+// RpcError (`usage`, `not-found`, `refused`) ; la commande en fait des ForgeError, le verbe les rend tels quels. `set` et `brief`
+// viennent d'un poste : revérifiés ici, jamais utilisés comme chemin sans l'être. `<jeu>/<brief>` : un seul brief, jamais plus profond.
+export async function removeBriefs(ctx: Context, p: ProjectConfig, set: unknown, brief: unknown): Promise<{ set: string; brief?: string; removed: true; tickets: string[] }> {
   const store = briefsDir(p);
-  // `<jeu>` : le jeu entier ; `<jeu>/<brief>` : un seul brief (T-41), jamais un chemin plus profond.
-  const cut = target?.indexOf("/") ?? -1;
-  const set = cut === -1 ? target : target!.slice(0, cut);
-  const brief = cut === -1 ? undefined : target!.slice(cut + 1);
-  if (brief !== undefined && (!isBriefPath(brief) || brief.includes("/"))) {
-    throw new ForgeError(`${JSON.stringify(brief.slice(0, 80))} is not a brief (a file or a folder at the root of a set): forge briefs remove <set>/<brief>`);
+  if (brief !== undefined && (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/"))) {
+    throw new RpcError("usage", `${JSON.stringify(String(brief).slice(0, 80))} is not a brief (a file or a folder at the root of a set): forge briefs remove <set>/<brief>`);
   }
-  if (!isSetName(set)) throw new ForgeError(`${JSON.stringify(set ?? "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
-  if (!isSetFolder(store, set)) throw new ForgeError(`no brief set ${set} on this host: forge briefs lists them`);
+  if (!isSetName(set)) throw new RpcError("usage", `${JSON.stringify(typeof set === "string" ? set : "")} is not a brief set name (lower-case words and dashes, such as checkout-v2)`);
+  if (!isSetFolder(store, set)) throw new RpcError("not-found", `no brief set ${set} on this host: forge briefs lists them`);
   if (p.briefs.studio?.set === set) {
-    throw new ForgeError(`${set} is kept in step with Le Studio (project.briefs.studio): nothing removed. Stop that link first, then remove it.`);
+    throw new RpcError("refused", `${set} is kept in step with Le Studio (project.briefs.studio): nothing removed. Stop that link first, then remove it.`);
   }
   const linked = linkedTickets(store, set, brief);
   if (linked.length > 0) {
@@ -66,11 +65,11 @@ export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target
       underWay = new Set((await readTickets(ctx, p, {})).tickets.map((t) => t.id));
     } catch (e) {
       if (!(e instanceof RpcError) && !(e instanceof ForgeError)) throw e;
-      throw new ForgeError(`tickets come from ${brief === undefined ? set : `${set}/${brief}`} (${linked.join(", ")}) and their state cannot be read (${e.message}): nothing removed.`);
+      throw new RpcError("refused", `tickets come from ${brief === undefined ? set : `${set}/${brief}`} (${linked.join(", ")}) and their state cannot be read (${e.message}): nothing removed.`);
     }
     const busy = linked.filter((t) => underWay.has(t));
     if (busy.length > 0) {
-      throw new ForgeError(`tickets under way come from ${brief === undefined ? set : `${set}/${brief}`}: ${busy.join(", ")}. Nothing removed: they finish, or you cancel them, first.`);
+      throw new RpcError("refused", `tickets under way come from ${brief === undefined ? set : `${set}/${brief}`}: ${busy.join(", ")}. Nothing removed: they finish, or you cancel them, first.`);
     }
   }
   if (brief !== undefined) {
@@ -78,7 +77,7 @@ export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target
     // marques du Pilote partent avec lui.
     withBriefsLock(store, () => readable(() => {
       const at = join(store, set, brief);
-      if (lstatSync(at, { throwIfNoEntry: false }) === undefined) throw new ForgeError(`no brief ${brief} in ${set} on this host: forge briefs lists them`);
+      if (lstatSync(at, { throwIfNoEntry: false }) === undefined) throw new RpcError("not-found", `no brief ${brief} in ${set} on this host: forge briefs lists them`);
       const aside = join(store, `.removed-${set}-${randomUUID()}`);
       renameSync(at, aside);
       bumpVersions(store, set, [brief]);
@@ -86,10 +85,22 @@ export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target
       writePilotMarks(store, set, Object.fromEntries(Object.entries(marks).filter(([path]) => path.split("/")[0] !== brief)));
       rmSync(aside, { recursive: true, force: true });
     }));
-    ctx.out(JSON.stringify({ set, brief, removed: true, tickets: linked }));
-    return 0;
+    return { set, brief, removed: true, tickets: linked };
   }
   removeSet(store, set);
-  ctx.out(JSON.stringify({ set, removed: true, tickets: linked }));
+  return { set, removed: true, tickets: linked };
+}
+
+export async function briefsRemoveCommand(ctx: Context, p: ProjectConfig, target: string | undefined): Promise<number> {
+  // `<jeu>` : le jeu entier ; `<jeu>/<brief>` : un seul brief (T-41), jamais un chemin plus profond.
+  const cut = target?.indexOf("/") ?? -1;
+  const set = cut === -1 ? target : target!.slice(0, cut);
+  const brief = cut === -1 ? undefined : target!.slice(cut + 1);
+  try {
+    ctx.out(JSON.stringify(await removeBriefs(ctx, p, set, brief)));
+  } catch (e) {
+    if (e instanceof RpcError) throw new ForgeError(e.message);
+    throw e;
+  }
   return 0;
 }

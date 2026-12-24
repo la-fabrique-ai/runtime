@@ -9,6 +9,8 @@ import { launchSchema } from "./launch.ts";
 import { previewEnvSchema, repositoryName } from "./preview-env.ts";
 import { OPTION_NAMES, TICKET_TITLE_MAX } from "../ticket/model.ts";
 import * as c from "./contributor.ts";
+import { isBriefPath, isSetName } from "../ticket/brief-links.ts";
+import { BRIEF_BOUNDS } from "./briefs-archive.ts";
 
 // Les motifs d'isTicketId et d'isGesture (shared/src/ticket/model.ts), recopiés ; la borne d'un titre
 // (TICKET_TITLE_MAX) en est importée : une seule valeur pour le canal, l'hôte et ce schéma.
@@ -22,6 +24,11 @@ const seq = z.number().int().min(1).max(999_999_999);
 // CHANNEL_TEXT_MAX (containers/control/src/orchestrator/channel.ts) ; le canal compte en octets et refuse au-delà.
 const text = z.string().min(1).max(65_536);
 const file = z.enum(["spec", "split"]);
+// Un nom de jeu et un brief (la racine d'un jeu : jamais un chemin plus profond) : les fonctions des commandes de l'hôte ; l'hôte les revérifie.
+const setName = z.string().refine(isSetName, "a brief set name (lower-case words and dashes, such as checkout-v2)");
+const briefName = z.string().refine((b) => isBriefPath(b) && !b.includes("/"), "a brief at the root of a set");
+// Un fichier que le poste a écrit (briefs.sent) : son chemin dans le jeu et le sha256 de son contenu.
+const sentFile = z.strictObject({ path: z.string().refine(isBriefPath, "a path inside a brief set"), hash: z.string().regex(/^[0-9a-f]{64}$/, "a sha256") });
 const TICKET_STATUSES = ["todo", "spec", "dev", "qa", "human-review", "pr-review", "done", "cancelled"] as const;
 
 const BASE: readonly ErrorCode[] = ["usage", "timeout", "internal"];
@@ -75,6 +82,13 @@ export const VERBS = {
   // Les jeux de briefs de l'hôte, et le projet avec la taille de la forge : deux lectures de ce que l'hôte sait,
   // sans l'agent SSH, sans rien écrire. `project.read` répond aussi sans projet (`project: null`).
   "briefs.list": read(30_000, z.strictObject({}), r.briefsListResult, BASE),
+  // T-160 : retirer un brief ou un jeu (`forge team briefs-remove`), accuser réception des fichiers du Pilote rapatriés (`briefs-sent`) et
+  // lire les numéros et les hashes d'un jeu (`briefs-versions`), par le protocole, sans l'agent SSH. L'envoi et la réception d'un jeu
+  // (`briefs-push`, `briefs-send`) restent sur leur chemin : une requête du protocole tient 2 Mio, l'archive d'un jeu jusqu'à 200 Mio.
+  // Le retrait refuse le jeu du Studio, un jeu dont vient un ticket en cours (ou dont l'état ne se lit pas) : `refused`.
+  "briefs.remove": write(30_000, z.strictObject({ set: setName, brief: briefName.optional() }), r.briefsRemoveResult, [...BASE, "not-found", "refused"]),
+  "briefs.sent": write(30_000, z.strictObject({ set: setName, files: z.array(sentFile).max(BRIEF_BOUNDS.files) }), r.briefsSentResult, [...BASE, "not-found"]),
+  "briefs.versions": read(30_000, z.strictObject({ set: setName }), r.briefsVersionsResult, BASE),
   "project.read": read(30_000, z.strictObject({}), r.projectReadResult, BASE),
   // La branche du clone d'un exécuteur (ce qu'un refus d'attribution « has commits that … and the reverse » nomme), et
   // le geste qui l'abandonne : executor.abandon ne fait que ce que `tip` (lu par executor.branch) dit, jamais sur une
