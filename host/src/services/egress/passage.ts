@@ -180,10 +180,18 @@ async function moveOne(
       }
       return stopMoveStart(ctx, name, fresh.devices.eth0 !== undefined, fresh.status === "Running");
     }, { target: name, ...lock });
-    if (verdict === null && kind === "orchestrator") await applyStrictSettings(ctx, name, plan, { agentHome: false });
-    if (verdict === null && kind === "executor") {
-      const now = (await listInstancesOrFail(ctx)).find((x) => x.name === name);
-      if (now?.status === "Running") await applyStrictSettings(ctx, name, plan);
+    // The container is behind the proxy from here on: a failure of its settings is a warning, never "not moved".
+    if (verdict === null && (kind === "orchestrator" || kind === "executor")) {
+      try {
+        if (kind === "orchestrator") await applyStrictSettings(ctx, name, plan, { agentHome: false });
+        else {
+          const now = (await listInstancesOrFail(ctx)).find((x) => x.name === name);
+          if (now?.status === "Running") await applyStrictSettings(ctx, name, plan);
+        }
+      } catch (e) {
+        if (!(e instanceof ForgeError)) throw e;
+        ctx.err(`WARNING: ${name} is behind the proxy but its proxy settings could not be written: ${printableText(e.message)}. They follow at its next start.`);
+      }
     }
     return verdict;
   } catch (e) {

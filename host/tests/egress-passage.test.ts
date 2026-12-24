@@ -84,6 +84,16 @@ test("a container on a mission is not moved until its mission ends; a second run
   assert.equal(profileCard(fake), NAMES.strictAcl);
 });
 
+test("a container already behind the proxy whose settings cannot be written is passed, with a warning, not left", async () => {
+  const fake = oldForge();
+  const { ctx, done } = run(fake, calm, [{ match: `${executorName(1)}/etc/forge/maven-settings.xml`, code: 1, stderr: "disk full" }]);
+  const r = await done;
+  assert.equal(behind(fake, executorName(1)), true);
+  assert.ok(r.passed.includes(executorName(1)));
+  assert.deepEqual(r.left, []);
+  assert.match(ctx.err_lines.join("\n"), /behind the proxy but its proxy settings could not be written/);
+});
+
 test("a container that was running runs again after the change, and one that was stopped stays stopped", async () => {
   const fake = oldForge();
   fake.instances.get("agent-forge")!.get(executorName(2))!.status = "Stopped";
