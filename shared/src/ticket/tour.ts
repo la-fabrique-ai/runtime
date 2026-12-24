@@ -9,6 +9,7 @@ import { VERDICT_AUTHOR } from "./verdicts.ts";
 
 const TOUR_MARK = /^\[forge tour\] (\d+)$/;
 const KO_LINE = /^\[forge qa\] ko event /;
+const OK_LINE = /^\[forge qa\] ok event ([1-9][0-9]{0,15}):/;
 
 export const tourNote = (event: number | string, tour: QaTour): string => `[forge tour] ${event}\n\n${JSON.stringify(tour, null, 2)}`;
 
@@ -42,14 +43,22 @@ export function readTour(v: unknown): QaTour | null {
   return { commit: v.commit, steps, ...(v.complete === false ? { complete: false as const } : {}) };
 }
 
-// La visite du dernier ok du ticket, ou null (aucune, abîmée, ou suivie d'un ko).
+// La visite du dernier ok du ticket, ou null (aucune, abîmée, ou suivie d'un ko). Un ok sans visite (ou dont la visite n'a pas été
+// gardée) écarte celle d'un ok plus ancien : elle décrirait une pile que ce ok a remplacée ; une note n'est reprise que pour l'évènement du dernier ok.
 export function tourOf(comments: Comment[]): QaTour | null {
   let found: QaTour | null = null;
+  let lastOk: string | null = null;
   for (const c of comments) {
-    if (c.author === VERDICT_AUTHOR && c.kind === "note" && KO_LINE.test(c.text.split("\n", 1)[0] ?? "")) { found = null; continue; }
+    if (c.author === VERDICT_AUTHOR && c.kind === "note") {
+      const first = c.text.split("\n", 1)[0] ?? "";
+      if (KO_LINE.test(first)) { found = null; lastOk = null; continue; }
+      const ok = OK_LINE.exec(first);
+      if (ok) { found = null; lastOk = ok[1] ?? null; continue; }
+    }
     if (c.author !== REPORT_AUTHOR || c.kind !== "note") continue;
     const lines = c.text.split("\n");
-    if (!TOUR_MARK.test(lines[0] ?? "")) continue;
+    const mark = TOUR_MARK.exec(lines[0] ?? "");
+    if (!mark || (lastOk !== null && mark[1] !== lastOk)) continue;
     let json: unknown;
     try { json = JSON.parse(lines.slice(1).join("\n")); } catch { found = null; continue; }
     found = readTour(json);

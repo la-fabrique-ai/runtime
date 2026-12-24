@@ -36,3 +36,13 @@ test("the last tour of an ok is read back from its note; a ko after it drops it;
   assert.equal(tourOf([c("an-executor", tourNote(7, TOUR))]), null);
   assert.equal(readTour({ commit: "a", steps: [], extra: 1 }), null);
 });
+
+test("a later ok without a tour drops the tour of an earlier ok; a tour of another event is not read", () => {
+  const t7 = c("orchestrator", tourNote(7, TOUR));
+  const ok7 = c("orchestrator", "[forge qa] ok event 7: to human review");
+  const ok9 = c("orchestrator", "[forge qa] ok event 9: to human review");
+  assert.deepEqual(tourOf([ok7, t7]), TOUR);
+  assert.equal(tourOf([ok7, t7, ok9]), null);
+  assert.deepEqual(tourOf([ok7, t7, ok9, c("orchestrator", tourNote(9, { ...TOUR, commit: "b".repeat(40) }))])?.commit, "b".repeat(40));
+  assert.equal(tourOf([ok9, t7]), null);
+});
