@@ -693,6 +693,12 @@ for any ticket. The old notes (`[forge checks] closed`, `spec changed`, `[forge 
 
 A proposal of follow-up that was waiting when forge was updated to this version became entries, one per point, once (the proposal is closed by a `[forge follow-up] dropped` note that names the entries; replaying the update writes nothing more); one already accepted or refused stays as it was. The `[forge follow-up]` notes already written stay readable in the tickets.
 
+### The QA's dossier: what you read before you ship (T-147)
+
+When the QA says ok, it hands in more than a verdict: a **dossier** of four text pieces, each written by its own read-only sub-agent of the executor's kit ([executors](executors.md#vm-executors)), or said empty by the QA without it. `forge ticket <id>` and the review report give them in a fixed order: the verdict, then **delivery notes** (what you must do or know to ship: a migration, a variable or a secret to add, a deploy order, a broken contract, a rollback; a variable is named, never given its value), **tests for you to run** (step by step, what to run and what to see: what the QA could not try), the **gap with the frame** (a goal or an architecture choice of the project that the ticket makes false; until the connector gives a frame it says that none was given), the **summary** and then the texts of the pull requests. A piece with nothing to say still appears and says `Nothing.`: you know it was looked at. A ko gives none of them. They are an agent's texts, shown as data: none approves anything or runs anything, and none goes to GitHub.
+
+**The summary replaces the text of the plan.** For a ticket that passed its QA, `forge ticket` and the console show the summary the QA wrote (what was done, and in which areas of the repository; the console shows it in a block, named as an agent's text, so that no link, image or mention in it acts) where they showed the text drawn from the ticket's plan. A ticket with no QA summary (not yet through the QA, a ko since, a report from before, a host from before) shows its own text as before; the text of the ticket is never erased from its base, only the reading changes. The summary travels in a note of the ticket like the other pieces, so the connector does not change ([connector](connector.md)).
+
 ## Your review
 
 `forge tickets` lists the tickets under way and says which wait for you

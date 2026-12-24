@@ -18,3 +18,11 @@ export function dossierSections(d: QaDossier): string[] {
   if (d.summary !== undefined) sections.push(`## Summary of the ticket\n\n${d.summary.trim()}`);
   return sections;
 }
+
+// Le texte que les lectures montrent d'un ticket (T-147) : le résumé écrit par la QA à son dernier ok remplace le texte du
+// ticket, qui vient de son plan ; sans résumé de QA (pas encore passé en QA, un ko depuis, un rapport d'avant, un hôte d'avant)
+// le texte du ticket reste, tel quel. Le texte du plan n'est jamais effacé de la base : seule la lecture change.
+export const ticketText = (description: string, dossier: { summary?: string | null } | null | undefined): string => {
+  const s = dossier?.summary;
+  return typeof s === "string" && s.trim() !== "" ? s.trim() : description;
+};

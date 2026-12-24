@@ -10,6 +10,7 @@ import { selectHost } from "../../services/host/state.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { ticketText } from "../../../../shared/src/ticket/dossier-text.ts";
 import { replacementLine, replacementOf, replacementsOf, waitsLine } from "../../../../shared/src/ticket/replacement.ts";
 
 const p = (s: string) => printableText(s);
@@ -94,7 +95,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
     for (const l of p(stored).replace(/\n$/, "").split("\n")) ctx.out(l);
   }
   ctx.out("");
-  for (const l of p(t.description).replace(/\n$/, "").split("\n")) ctx.out(l);
+  // T-147: a ticket that passed its QA shows the summary the QA wrote in place of the text drawn from its plan.
+  for (const l of p(ticketText(t.description, reply.dossier)).replace(/\n$/, "").split("\n")) ctx.out(l);
   const prep = reply.preparation ?? null;
   if (prep !== null) {
     // A ticket prepared on a screen (lot 4): its phase, who owes the next step, its questions and versions.
