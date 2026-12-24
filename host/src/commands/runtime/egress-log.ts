@@ -16,6 +16,9 @@ import { ADDRESS_KEY } from "../../services/egress/strict.ts";
 import { columnWidths, formatRow } from "../../../../shared/src/system/table.ts";
 
 const LINES = 200;
+// What the host reads of the journal: the end of the file, under the 4 MiB an instance call returns. The first
+// line may be cut in two and is then not read (it has not six fields); the container filter runs on all the rest.
+const READ_BYTES = 3 * 1024 * 1024;
 
 export async function cmdLog(ctx: Context, repo: string | undefined): Promise<number> {
   let only: string | null = null;
@@ -23,7 +26,7 @@ export async function cmdLog(ctx: Context, repo: string | undefined): Promise<nu
     validateRepo(repo);
     only = await requireContainerForRepo(ctx, repo);
   }
-  const r = await execArgv(ctx, proxyInstance(), ["cat", SQUID_ACCESS_LOG]);
+  const r = await execArgv(ctx, proxyInstance(), ["tail", "-c", String(READ_BYTES), SQUID_ACCESS_LOG]);
   if (r.code !== 0) {
     throw new ForgeError(`${proxyInstance()} is not reachable; run 'forge setup' (${r.stderr.trim() || `exit code ${r.code}`})`);
   }

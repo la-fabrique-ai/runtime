@@ -69,7 +69,7 @@ reaches nothing.
   few seconds without new connections), the proxy is not recreated.
 - **The closed list** has three layers, all added together: the host's file
   `~/.config/agent-forge/egress-allowlist` (the base shared by every
-  project, one domain per line) (`example.com`, or `.example.com` for its subdomains
+  project, one domain per line: `example.com`, or `.example.com` for its subdomains
   too). `forge-host setup` creates it with Claude Code's own domains active and
   common ones (GitHub, npm, PyPI, Docker Hub) commented out, each with what
   it lets a hijacked agent do. Edit it, then run `forge-host setup` to apply it.
@@ -99,7 +99,7 @@ reaches nothing.
   file is rotated at 10 MB (two old files kept, checked every hour), so its
   size is bounded to that plus an hour's writing. The host reads it on
   request (the filter by container runs before the last 200 lines are kept);
-  a container does not read it, and no screen shows it.
+  a container does not read it, and no screen shows it. The host reads the last 3 MiB of the current file only, not the rotated ones.
 - Docker in a strict container pulls through the proxy; builds and containers
   get no proxy unless you pass `HTTPS_PROXY` to them.
 - forge-proxy is created in every project, so every project needs Incus 7.0.2

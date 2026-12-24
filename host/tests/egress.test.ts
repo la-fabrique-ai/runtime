@@ -52,7 +52,9 @@ test("without a mode it prints the effective egress, and for strict the allowlis
   assert.equal(ctx.out_lines[0], "o/r: strict");
   assert.ok(ctx.out_lines[1].includes(path) && ctx.out_lines[1].includes("not created"), ctx.out_lines[1]);
   assert.equal(existsSync(path), false);
-  assert.deepEqual(ctx.err_lines, []);
+  // The default project serves every public name: a strict container is told it is not on the closed list.
+  assert.equal(ctx.err_lines.length, 1);
+  assert.match(ctx.err_lines[0], /every public name/);
 
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, "example.com\n.example.org\n");
@@ -94,7 +96,7 @@ test("without a mode, a half-done switch whose marker agrees is reported with th
   const strict = setup({ mode: "strict" });
   for (const k of ENV_KEYS) delete strict.fake.instances.get(PROJECT)!.get(NAME)!.config[k];
   await cmdEgress(strict.ctx, "o/r");
-  assert.match(strict.ctx.err_lines.join("\n"), /^WARNING: the switch of agent-o-r to strict is not complete/);
+  assert.match(strict.ctx.err_lines.join("\n"), /WARNING: the switch of agent-o-r to strict is not complete/);
   const open = setup();
   open.fake.instances.get(PROJECT)!.get(NAME)!.config["environment.HTTPS_PROXY"] = "http://10.77.0.2:3128";
   await cmdEgress(open.ctx, "o/r");
@@ -212,13 +214,13 @@ const LOG = [
 ].join("\n");
 
 test("log maps addresses to container names and filters by repo", async () => {
-  const c = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }] });
+  const c = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   assert.equal(await cmdEgress(c, "log"), 0);
   assert.match(c.out_lines[1], /\sagent-o-r\s+allowed\s/);
   assert.match(c.out_lines[2], /\s10\.77\.0\.99\s+denied\s/);
   assert.equal(c.out_lines.length, 3);
 
-  const f = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }] });
+  const f = fakeContext({ incus: setup({ status: "Running" }).fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(f, "log", "o/r");
   assert.equal(f.out_lines.length, 2);
   assert.ok(f.out_lines[1].includes("agent-o-r"));
@@ -228,11 +230,11 @@ test("log maps addresses to container names and filters by repo", async () => {
 // lui-même l'adresse d'un container au démarrage (user.forge.ipv4).
 test("log names a stopped container through the address forge recorded at its start", async () => {
   const { fake } = setup({ status: "Stopped" });
-  const c = fakeContext({ incus: fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }] });
+  const c = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(c, "log", "o/r");
   assert.equal(c.out_lines.length, 1, "no lease and nothing recorded: the line is not this container's");
   fake.instances.get(PROJECT)!.get(NAME)!.config["user.forge.ipv4"] = "10.77.0.57";
-  const named = fakeContext({ incus: fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }] });
+  const named = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }] });
   await cmdEgress(named, "log", "o/r");
   assert.equal(named.out_lines.length, 2);
   assert.match(named.out_lines[1], /\sagent-o-r\s+allowed\s/);
@@ -241,7 +243,7 @@ test("log names a stopped container through the address forge recorded at its st
 test("log: an instance's current address wins over a lease naming another host", async () => {
   const { fake } = setup({ status: "Running" });
   const leases = JSON.stringify([{ hostname: "someone-else", address: "10.77.0.57" }, { hostname: "gone", address: "10.77.0.99" }]);
-  const c = fakeContext({ incus: fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
+  const c = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
   await cmdEgress(c, "log");
   assert.match(c.out_lines[1], /\sagent-o-r\s/);
   assert.match(c.out_lines[2], /\sgone\s+denied\s/);
@@ -250,7 +252,7 @@ test("log: an instance's current address wins over a lease naming another host",
 test("log: a lease without a real hostname (dnsmasq's \"*\") leaves the address as is", async () => {
   const leases = JSON.stringify([{ hostname: "*", address: "10.77.0.99" }, { hostname: "", address: "10.77.0.57" }]);
   const c = fakeContext({ incus: setup({ status: "Stopped" }).fake,
-    rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
+    rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", stdout: leases }] });
   await cmdEgress(c, "log");
   assert.match(c.out_lines[1], /\s10\.77\.0\.57\s+allowed\s/);
   assert.match(c.out_lines[2], /\s10\.77\.0\.99\s+denied\s/);
@@ -258,14 +260,14 @@ test("log: a lease without a real hostname (dnsmasq's \"*\") leaves the address 
 
 test("log: a failed lease listing is not fatal", async () => {
   const c = fakeContext({ incus: setup({ status: "Running" }).fake,
-    rules: [{ match: "cat /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", code: 1, stderr: "boom" }] });
+    rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: LOG }, { match: "list-leases", code: 1, stderr: "boom" }] });
   assert.equal(await cmdEgress(c, "log"), 0);
   assert.match(c.out_lines[1], /\sagent-o-r\s/);
 });
 
 test("log strips control characters (C0, DEL, C1) from every field it prints", async () => {
   const evil = "1760745600.1 10.77.0.57 ev\x1b[2J\x1b]0;pwned\x07il\x7f\u009b31m.example 443 TCP_DENIED/403 10";
-  const c = fakeContext({ incus: setup().fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: evil }] });
+  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: evil }] });
   await cmdEgress(c, "log");
   assert.equal(c.out_lines.length, 2);
   assert.ok(!/[\x00-\x1f\x7f-\x9f]/.test(c.out_lines.join("")), JSON.stringify(c.out_lines));
@@ -273,6 +275,6 @@ test("log strips control characters (C0, DEL, C1) from every field it prints", a
 });
 
 test("log without a proxy names forge setup", async () => {
-  const c = fakeContext({ incus: setup().fake, rules: [{ match: "cat /var/log/squid/access.log", code: 1, stderr: "Instance not found" }] });
+  const c = fakeContext({ incus: setup().fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", code: 1, stderr: "Instance not found" }] });
   await assert.rejects(() => cmdEgress(c, "log"), /is not reachable/);
 });

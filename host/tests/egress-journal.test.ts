@@ -41,12 +41,12 @@ test("the container filter runs before the last lines are kept", async () => {
   const quiet = "1760745600.000 10.77.0.57 api.anthropic.com 443 TCP_TUNNEL/200 5";
   const noisy = Array.from({ length: 500 }, (_, i) => `1760745700.${String(i).padStart(3, "0")} 10.77.0.99 example.org 443 TCP_DENIED/403 1`);
   const log = [quiet, ...noisy].join("\n");
-  const c = fakeContext({ incus: fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: log }, { match: "list-leases", stdout: "[]" }] });
+  const c = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: log }, { match: "list-leases", stdout: "[]" }] });
   fake.instances.get("agent-forge")!.get("agent-o-r")!.config["user.forge.repo"] = "o/r";
   await cmdLog(c, "o/r");
   assert.equal(c.out_lines.length, 2, c.out_lines.join("\n"));
   assert.match(c.out_lines[1], /agent-o-r\s+allowed\s+api\.anthropic\.com\s+443\s+5$/);
-  const all = fakeContext({ incus: fake, rules: [{ match: "cat /var/log/squid/access.log", stdout: log }, { match: "list-leases", stdout: "[]" }] });
+  const all = fakeContext({ incus: fake, rules: [{ match: "tail -c 3145728 /var/log/squid/access.log", stdout: log }, { match: "list-leases", stdout: "[]" }] });
   await cmdLog(all, undefined);
   assert.equal(all.out_lines.length, 201, "200 lines and the header");
 });
