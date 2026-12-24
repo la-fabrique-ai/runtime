@@ -6,7 +6,8 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { hostHasVerb, readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { request } from "../../services/host/answered.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
 
@@ -23,7 +24,11 @@ function parse(stdout: string): Said {
   } catch {
     throw new ForgeError("the host answered something that is not a reading of the merge");
   }
-  const o = r as { already?: unknown; undoes?: unknown; merged?: unknown };
+  return toSaid(r);
+}
+
+function toSaid(r: unknown): Said {
+  const o = (r ?? {}) as { already?: unknown; undoes?: unknown; merged?: unknown };
   const list = (v: unknown): string[] => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : []);
   return { already: o.already === true, undoes: list(o.undoes), merged: list(o.merged) };
 }
@@ -31,12 +36,19 @@ function parse(stdout: string): Said {
 export async function cmdTicketMerged(ctx: Context, id: string | undefined, opts: { host?: string } = {}): Promise<number> {
   if (id === undefined || !isTicketId(id)) throw new ForgeError(USAGE);
   const host = await selectHost(ctx, opts.host);
-  requireCapability(await readCapabilities(ctx, host), "ticket.merged", "the gesture \"this ticket is merged\"");
-  const ask = (confirm: boolean) => remoteExec(ctx, host, ["forge-host", "team", "merge-ticket", id, ...(confirm ? ["confirm"] : [])], undefined, MS);
+  const hello = await readCapabilities(ctx, host);
+  requireCapability(hello, "ticket.merged", "the gesture \"this ticket is merged\"");
+  // L'hôte qui annonce le verbe (T-160) : le protocole, les deux temps par le même verbe (son budget est le délai de la relecture
+  // des branches) ; sinon la commande de l'hôte, comme avant. Dans les deux cas l'hôte relit chaque branche, jamais cette machine.
+  const viaVerb = hostHasVerb(hello, "ticket.merged");
+  const ask = async (confirm: boolean): Promise<Said> => {
+    if (viaVerb) return toSaid(await request(ctx, host, "ticket.merged", { id, ...(confirm ? { confirm: true as const } : {}) }));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "merge-ticket", id, ...(confirm ? ["confirm"] : [])], undefined, MS);
+    if (r.code !== 0) throw new ForgeError(printable(r.stderr.trim()) || `forge-host team merge-ticket ${id}${confirm ? " confirm" : ""} failed: exit code ${r.code}`);
+    return confirm ? toSaid({}) : parse(r.stdout);
+  };
   // La lecture : rien n'est écrit, qu'une branche manque ou non.
-  const read = await ask(false);
-  if (read.code !== 0) throw new ForgeError(printable(read.stderr.trim()) || `forge-host team merge-ticket ${id} failed: exit code ${read.code}`);
-  const said = parse(read.stdout);
+  const said = await ask(false);
   if (said.already) {
     ctx.out(`${id} is already done.`);
     return 0;
@@ -47,8 +59,7 @@ export async function cmdTicketMerged(ctx: Context, id: string | undefined, opts
     ctx.out("Nothing was changed.");
     return 1;
   }
-  const done = await ask(true);
-  if (done.code !== 0) throw new ForgeError(printable(done.stderr.trim()) || `forge-host team merge-ticket ${id} confirm failed: exit code ${done.code}`);
+  await ask(true);
   ctx.out(`${id} is done: merged, with no QA.`);
   return 0;
 }

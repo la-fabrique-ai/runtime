@@ -12,6 +12,10 @@ type Reading = {
   parked?: unknown;
   // Le changement ouvert (T-146), quand le ticket en a un.
   changing?: { file: string; at?: string } | null;
+  // T-160 : les marques « enchaîner » et « faire passer » de la lecture, et ce que le ticket attend (absents d'un contrôle d'avant).
+  chain?: unknown;
+  pass?: unknown;
+  dependsOn?: unknown[];
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
@@ -117,6 +121,13 @@ export function actionsOf(t: Reading): Action[] {
   // de la lecture), le canal la laisse à tout statut.
   if (t.parked != null) out.push({ verb: "ticket.resume", params: {} });
   else if (open) out.push({ verb: "ticket.pause", params: {} });
+  // Enchaîner, faire passer, fermer (T-160). `confirm` est rempli : le menu demande un oui, le poste qui veut dire l'effet d'abord
+  // envoie le verbe sans lui (une lecture). L'option « enchaîner » n'a de sens que pour un ticket qui en attend un autre (ou qui
+  // l'a posée : elle se retire) ; « faire passer » pour un ticket en développement ou en QA (ou qui porte la marque) ; fermer
+  // dans tout état où du code vit, comme le canal (dev, qa, human-review, pr-review).
+  if (open && (t.chain != null || (t.dependsOn ?? []).length > 0)) out.push({ verb: "ticket.chain", params: { on: t.chain == null, confirm: true } });
+  if (open && (t.pass != null || t.ticket.status === "dev" || t.ticket.status === "qa")) out.push({ verb: "ticket.pass", params: { on: t.pass == null, confirm: true } });
+  if (["dev", "qa", "human-review", "pr-review"].includes(t.ticket.status)) out.push({ verb: "ticket.merged", params: { confirm: true } });
   if (open) out.push({ verb: "ticket.cancel", params: {} });
   // 8. Un ticket annulé se reprend en un nouveau ticket relié (T-146), le canal refuse s'il l'est déjà par un ticket vivant.
   if (t.ticket.status === "cancelled") out.push({ verb: "ticket.resume-cancelled", params: {} });

@@ -6,7 +6,8 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { hostHasVerb, readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { request } from "../../services/host/answered.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
 
@@ -21,7 +22,11 @@ function parse(stdout: string): Said {
   } catch {
     throw new ForgeError("the host answered something that is not a reading of the chain gesture");
   }
-  const o = r as { already?: unknown; effect?: unknown; price?: unknown; waits?: unknown };
+  return toSaid(r);
+}
+
+function toSaid(r: unknown): Said {
+  const o = (r ?? {}) as { already?: unknown; effect?: unknown; price?: unknown; waits?: unknown };
   return {
     already: o.already === true, effect: typeof o.effect === "string" ? o.effect : "none",
     price: typeof o.price === "string" ? o.price : null, waits: typeof o.waits === "string" ? o.waits : null,
@@ -43,12 +48,18 @@ export async function cmdTicketChain(ctx: Context, id: string | undefined, setti
   if (id === undefined || !isTicketId(id) || (setting !== "on" && setting !== "off")) throw new ForgeError(USAGE);
   const chain = setting === "on";
   const host = await selectHost(ctx, opts.host);
-  requireCapability(await readCapabilities(ctx, host), "ticket.chain", "the \"chain\" option of a ticket");
-  const ask = (confirm: boolean) => remoteExec(ctx, host, ["forge-host", "team", "chain-ticket", id, setting, ...(confirm ? ["confirm"] : [])]);
+  const hello = await readCapabilities(ctx, host);
+  requireCapability(hello, "ticket.chain", "the \"chain\" option of a ticket");
+  // L'hôte qui annonce le verbe (T-160) : le protocole, les deux temps par le même verbe ; sinon la commande de l'hôte, comme avant.
+  const viaVerb = hostHasVerb(hello, "ticket.chain");
+  const ask = async (confirm: boolean): Promise<Said> => {
+    if (viaVerb) return toSaid(await request(ctx, host, "ticket.chain", { id, on: chain, ...(confirm ? { confirm: true as const } : {}) }));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "chain-ticket", id, setting, ...(confirm ? ["confirm"] : [])]);
+    if (r.code !== 0) throw new ForgeError(printable(r.stderr.trim()) || `forge-host team chain-ticket ${id} ${setting}${confirm ? " confirm" : ""} failed: exit code ${r.code}`);
+    return confirm ? toSaid({}) : parse(r.stdout);
+  };
   // La lecture : rien n'est écrit.
-  const read = await ask(false);
-  if (read.code !== 0) throw new ForgeError(printable(read.stderr.trim()) || `forge-host team chain-ticket ${id} ${setting} failed: exit code ${read.code}`);
-  const said = parse(read.stdout);
+  const said = await ask(false);
   if (said.already) {
     ctx.out(`${id} is already ${chain ? "chained" : "not chained"}.`);
     return 0;
@@ -61,8 +72,7 @@ export async function cmdTicketChain(ctx: Context, id: string | undefined, setti
     ctx.out("Nothing was changed.");
     return 1;
   }
-  const done = await ask(true);
-  if (done.code !== 0) throw new ForgeError(printable(done.stderr.trim()) || `forge-host team chain-ticket ${id} ${setting} confirm failed: exit code ${done.code}`);
+  await ask(true);
   ctx.out(`${id} is ${chain ? "chained" : "not chained any more"}.`);
   return 0;
 }

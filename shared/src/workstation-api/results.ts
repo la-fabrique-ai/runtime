@@ -127,6 +127,20 @@ export const gestureResult = z.looseObject({
   warnings,
 });
 
+// Enchaîner, faire passer, fermer (T-160) : ce que le canal répond, le ticket en plus (la commande de l'hôte ne le disait pas).
+// `confirmed` : faux pour la lecture, vrai quand le geste est fait ; `already` : rien à poser.
+export const chainResult = z.looseObject({
+  ticket: str, already: z.boolean(), confirmed: z.boolean(), chain: z.boolean(), waits: strOrNull, effect: str, price: strOrNull, phase: strOrNull, warnings,
+});
+export const passResult = z.looseObject({
+  ticket: str, already: z.boolean(), confirmed: z.boolean(), pass: z.boolean(), effect: str, resumes: z.boolean().optional(),
+  interrupts: z.looseObject({ ticket: str, subtask: strOrNull, mission: str }).nullable(), phase: strOrNull, warnings,
+});
+// `merged` manque quand le ticket est déjà fini (`already`) : le canal n'a rien relu.
+export const mergedResult = z.looseObject({
+  ticket: str, already: z.boolean(), confirmed: z.boolean(), undoes: z.array(str), merged: z.array(str).optional(), phase: strOrNull, warnings,
+});
+
 export const pilotMessagesResult = z.looseObject({
   session: str,
   conversation: str.optional(),

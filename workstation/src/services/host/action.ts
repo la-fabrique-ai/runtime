@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   "ticket.comment": "Comment on the ticket",
   "ticket.pause": "Pause the ticket: its missions stop (60 seconds to commit), nothing is lost",
   "ticket.resume": "Resume the ticket: it goes back to its rank",
+  "ticket.merged": "Mark the ticket merged: the host checks every branch is in its base, then it is done with no QA",
   "ticket.spec-request": "Ask for the spec",
   "ticket.approve": "Approve the {file}, version {revision}",
   "ticket.request-change": "Ask for a change of the {file}, version {revision}",
@@ -62,6 +63,9 @@ export function labelOf(a: HostAction): string {
   if (a.verb === "request.answer") {
     return typeof a.params.revision === "number" ? `Answer question ${String(a.params.request)}` : `Answer request ${String(a.params.request)}`;
   }
+  // Enchaîner et faire passer (T-160) : le sens, `on`, change la phrase.
+  if (a.verb === "ticket.chain") return a.params.on === false ? "Stop chaining the ticket: it waits for the delivery of the ticket it starts from" : "Chain the ticket: it starts from the ticket it waits for as soon as that one passes its QA (a review that changes it replaces this one)";
+  if (a.verb === "ticket.pass") return a.params.on === false ? "Remove the mark \"pass now\": the ticket goes back to its rank" : "Pass the ticket now: it goes before every rank, and the worst placed mission may be stopped (its commits are kept)";
   const template = LABELS[a.verb];
   // The sub-tasks stacked on the one to cancel are named in the question the human answers with a yes.
   if (a.verb === "ticket.cancel-subtask" && (typeof a.params.stacked === "string" || typeof a.params.partial === "string" || typeof a.params.pr === "string")) {

@@ -7,7 +7,8 @@
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printable } from "../../../../shared/src/safe-text/printable.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
-import { readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { hostHasVerb, readCapabilities, requireCapability } from "../../services/host/capability.ts";
+import { request } from "../../services/host/answered.ts";
 import { remoteExec } from "../../services/host/remote.ts";
 import { selectHost } from "../../services/host/state.ts";
 
@@ -22,7 +23,11 @@ function parse(stdout: string): Said {
   } catch {
     throw new ForgeError("the host answered something that is not a reading of the pass-now gesture");
   }
-  const o = r as { already?: unknown; effect?: unknown; interrupts?: { ticket?: unknown; subtask?: unknown; mission?: unknown } | null };
+  return toSaid(r);
+}
+
+function toSaid(r: unknown): Said {
+  const o = (r ?? {}) as { already?: unknown; effect?: unknown; interrupts?: { ticket?: unknown; subtask?: unknown; mission?: unknown } | null };
   const i = o.interrupts;
   return {
     already: o.already === true, effect: typeof o.effect === "string" ? o.effect : "nothing",
@@ -47,12 +52,18 @@ export async function cmdTicketPass(ctx: Context, id: string | undefined, settin
   if (id === undefined || !isTicketId(id) || (setting !== "on" && setting !== "off")) throw new ForgeError(USAGE);
   const pass = setting === "on";
   const host = await selectHost(ctx, opts.host);
-  requireCapability(await readCapabilities(ctx, host), "ticket.pass", "the \"pass now\" gesture of a ticket");
-  const ask = (confirm: boolean) => remoteExec(ctx, host, ["forge-host", "team", "pass-ticket", id, setting, ...(confirm ? ["confirm"] : [])]);
+  const hello = await readCapabilities(ctx, host);
+  requireCapability(hello, "ticket.pass", "the \"pass now\" gesture of a ticket");
+  // L'hôte qui annonce le verbe (T-160) : le protocole, les deux temps par le même verbe ; sinon la commande de l'hôte, comme avant.
+  const viaVerb = hostHasVerb(hello, "ticket.pass");
+  const ask = async (confirm: boolean): Promise<Said> => {
+    if (viaVerb) return toSaid(await request(ctx, host, "ticket.pass", { id, on: pass, ...(confirm ? { confirm: true as const } : {}) }));
+    const r = await remoteExec(ctx, host, ["forge-host", "team", "pass-ticket", id, setting, ...(confirm ? ["confirm"] : [])]);
+    if (r.code !== 0) throw new ForgeError(printable(r.stderr.trim()) || `forge-host team pass-ticket ${id} ${setting}${confirm ? " confirm" : ""} failed: exit code ${r.code}`);
+    return confirm ? toSaid({}) : parse(r.stdout);
+  };
   // La lecture : rien n'est écrit.
-  const read = await ask(false);
-  if (read.code !== 0) throw new ForgeError(printable(read.stderr.trim()) || `forge-host team pass-ticket ${id} ${setting} failed: exit code ${read.code}`);
-  const said = parse(read.stdout);
+  const said = await ask(false);
   if (said.already && said.effect !== "interrupts") {
     ctx.out(`${id} is already ${pass ? "marked to pass now" : "not marked"}.`);
     return 0;
@@ -62,8 +73,7 @@ export async function cmdTicketPass(ctx: Context, id: string | undefined, settin
     ctx.out("Nothing was changed.");
     return 1;
   }
-  const done = await ask(true);
-  if (done.code !== 0) throw new ForgeError(printable(done.stderr.trim()) || `forge-host team pass-ticket ${id} ${setting} confirm failed: exit code ${done.code}`);
+  await ask(true);
   ctx.out(pass ? `${id} passes now.` : `${id} goes back to its rank.`);
   return 0;
 }

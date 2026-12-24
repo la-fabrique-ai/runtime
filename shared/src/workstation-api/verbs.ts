@@ -96,6 +96,14 @@ export const VERBS = {
   // par le canal de l'humain. Rejoués, ils ne posent rien de plus (`already`). La pause est refusée pour un ticket fini ou annulé (`phase`).
   "ticket.pause": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.resume": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
+  // Enchaîner, faire passer, fermer un ticket fusionné (T-160, capacités `ticket.chain`, `ticket.pass`, `ticket.merged`) : le chemin de
+  // `forge-host team chain-ticket`, `pass-ticket` et `merge-ticket`, par le canal de l'humain, en deux temps : sans `confirm`, une lecture
+  // qui dit ce que le geste ferait et ne change rien ; avec `confirm`, il le fait. `on` : poser (vrai) ou retirer (faux). Aucun texte du
+  // poste n'y devient une commande. Fermer relit chaque branche dans le dépôt de l'hôte (jamais sur la parole du poste) : son budget
+  // dépasse les 100 s que le canal lui laisse (`phase` hors d'un état où du code vit, `refused` quand une branche n'est pas dans le socle).
+  "ticket.chain": write(30_000, z.strictObject({ id: ticketId, on: z.boolean(), confirm: z.literal(true).optional() }), r.chainResult, GESTURE),
+  "ticket.pass": write(30_000, z.strictObject({ id: ticketId, on: z.boolean(), confirm: z.literal(true).optional() }), r.passResult, GESTURE),
+  "ticket.merged": write(110_000, z.strictObject({ id: ticketId, confirm: z.literal(true).optional() }), r.mergedResult, GESTURE),
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
   // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
