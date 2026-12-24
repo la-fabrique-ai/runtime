@@ -46,20 +46,7 @@
     firewall_resolv_conf: "{{ firewall_resolved.content | default('') | b64decode }}"
 
 - name: Check the egress exceptions an inventory declares
-  ansible.builtin.assert:
-    that:
-      - item.address | default('') | string | length > 0
-      - item.port | default(0) | int in range(1, 65536)
-      - item.protocol | default('') in ['tcp', 'udp']
-      - item.comment | default('') | string | length > 0
-      - "'\n' not in item.comment"
-      - "'\"' not in item.address"
-    fail_msg: >-
-      firewall_output_exceptions needs an address, a port, a protocol (tcp or
-      udp) and a one-line comment that says why, on every entry: {{ item }}
-  loop: "{{ firewall_output_exceptions }}"
-  loop_control:
-    label: "{{ item.address | default('?') }}"
+  ansible.builtin.import_tasks: check_exceptions.yml
 
 - name: Write the host firewall
   ansible.builtin.template:

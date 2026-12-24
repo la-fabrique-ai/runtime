@@ -129,13 +129,15 @@ table inet forge_host {
 		udp sport 546 udp dport 547 accept
 
 		# Exception, the SSH server's own packets (the SSH port as source
-		# port, new only). Without it the first load of this table cuts the
-		# SSH session that installs it: conntrack never saw that session
-		# begin, and when the first packet it sees is the host's own answer,
-		# it counts the flow as new, not established, and the gateway
-		# refusal below would reject it. The SSH port is bound by sshd alone,
-		# which the host answers from; no other process can send from it.
-		tcp sport {{ forge_ssh_port }} ct state new accept
+		# port, new only, from a socket of root). Without it the first load
+		# of this table cuts the SSH session that installs it: conntrack
+		# never saw that session begin, and when the first packet it sees is
+		# the host's own answer, it counts the flow as new, not established,
+		# and the gateway refusal below rejects it. sshd's sockets belong to
+		# root: an account without rights, even one that binds the same port
+		# (a port of 1024 or above, or a lowered
+		# net.ipv4.ip_unprivileged_port_start), does not match.
+		tcp sport {{ forge_ssh_port }} meta skuid 0 ct state new accept
 
 		# Exception, the forge bridge: the host talks to its instances (the
 		# host's API, DHCP and DNS replies to them). The role knows the bridge

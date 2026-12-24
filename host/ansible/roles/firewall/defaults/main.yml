@@ -63,7 +63,7 @@ firewall_resolv_conf: ""
 firewall_dns_servers: >-
   {{ (firewall_resolv_conf | regex_findall('(?m)^nameserver\s+(\S+)')
       + (firewall_host_facts.dns.nameservers | default([])))
-     | unique | reject('search', '^127\.|^::1$|%') | list }}
+     | unique | select('match', '^[0-9a-fA-F:.]+\Z') | reject('search', '^127\.|^::1$') | list }}
 # Exceptions an inventory adds, one address and one port each, with the reason
 # (what the host needs on a private address that the survey of this host found
 # indispensable). {address: 192.0.2.53, port: 123, protocol: udp, comment: "the

@@ -52,6 +52,27 @@
         loop_var: unit_case
         label: "{{ unit_case.name }}"
 
+    # An exception an inventory declares is one address, one port, one protocol
+    # and a one-line reason; anything else is refused before it is rendered
+    # into the table (a range would open more than the address, a newline or a
+    # semicolon would add rules).
+    - name: Check the declared exceptions
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/exception_case.yml"
+      loop:
+        - {name: valid-v4, expect: passed, exception: {address: 192.0.2.123, port: 123, protocol: udp, comment: the provider's NTP}}
+        - {name: valid-v6, expect: passed, exception: {address: "2001:db8::123", port: "123", protocol: tcp, comment: why}}
+        - {name: range, expect: failed, exception: {address: 192.0.2.0/24, port: 123, protocol: udp, comment: why}}
+        - {name: set, expect: failed, exception: {address: "{ 192.0.2.1, 10.0.0.0/8 }", port: 123, protocol: udp, comment: why}}
+        - {name: address-with-rule, expect: failed, exception: {address: "192.0.2.1 accept; ip daddr 10.0.0.0/8", port: 123, protocol: udp, comment: why}}
+        - {name: port-zero, expect: failed, exception: {address: 192.0.2.1, port: 0, protocol: udp, comment: why}}
+        - {name: port-too-big, expect: failed, exception: {address: 192.0.2.1, port: 70000, protocol: udp, comment: why}}
+        - {name: protocol, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: icmp, comment: why}}
+        - {name: no-comment, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: udp}}
+        - {name: newline-in-comment, expect: failed, exception: {address: 192.0.2.1, port: 123, protocol: udp, comment: "why\n}\n}"}}
+      loop_control:
+        loop_var: unit_case
+        label: "{{ unit_case.name }}"
+
     - name: Remove the scratch directory
       ansible.builtin.file:
         path: "{{ unit_tmp.path }}"
