@@ -7,9 +7,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandError, type Action, type MissionDetail, type Payloads, type PreparedFile, type Reply } from "./contract.ts";
 import { OPTION_NAMES } from "../../../shared/src/ticket/model.ts";
+import { isBriefPath, isSetName } from "../../../shared/src/ticket/brief-links.ts";
+import { BRIEF_BOUNDS } from "../../../shared/src/workstation-api/briefs-archive.ts";
 import type { Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import { previewRepository } from "../../../shared/src/ticket/previewed.ts";
-import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
+import { answer as answerTicket, briefEntriesRead, briefFile, briefSets, briefTickets, consolidateNotebook, forgePath, gesture, isHostAlias, listBriefs, members, openPilot, readAgents, readNotebookEntries, readSize, restartPilot, sendPilot, setAgents, teamStatus, pilotMessages, projects, pushBriefs, REFUSED, syncNow, ticket, tickets, hasLaunchList, launchRepository, plainVerb, readLaunchList, readPreviewEnv, writeLaunchList, writePreviewEnv, type Forge } from "./forge.ts";
 import { call, hostMessage, protocolCode, reconnect, UNKNOWN } from "./rpc.ts";
 import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
@@ -126,6 +128,13 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (typeof key !== "string" || !/^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/.test(key)) throw new CommandError("Ticket inconnu.");
       return key;
     };
+    const briefSet = (set: unknown): string => {
+      if (typeof set !== "string" || !isSetName(set)) throw new CommandError("Indiquez un nom de jeu de briefs comme « notes-v2 ».", "invalid_brief_set_name");
+      return set;
+    };
+    // La réponse de l'hôte telle quelle (plus l'hôte pour les briefs), avec ses avertissements.
+    const verb = <D extends object>(called: { data: D; warnings: Warning[] }, more: object = {}) =>
+      ({ data: { ...called.data, ...more }, ...(called.warnings.length > 0 ? { warnings: called.warnings } : {}) }) as { data: any; warnings?: Warning[] };
     const TICKET = /^[A-Z][A-Z0-9]*-[1-9][0-9]{0,8}$/;
     // A key names a file here: one that is not a ticket id, from the screen or from the host, reads and writes nothing.
     const kept = (key: string): Kept => {
@@ -335,6 +344,31 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
         if (typeof said !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(said)) throw new CommandError("Geste invalide.");
         return ticketGesture(issueKey, "ticket.comment", { text, gesture: said }, (raw) => raw.comments.some((c) => c.gesture === said));
       },
+      // Enchaîner, faire passer, fermer un ticket fusionné (T-160) : deux temps, la lecture sans `confirm`, puis le geste avec. Le moteur ne lance jamais
+      // la commande forge pour eux, ne relance pas le Pilote (pas de `gesture`) et ne relit rien : la réponse de l'hôte (`ticket`, `confirmed`) est la donnée.
+      "tickets.chain": async ({ issueKey, on, confirm }) => {
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        return verb(await plainVerb(forge, "ticket.chain", { id: id(issueKey), on, ...(confirm === true ? { confirm: true as const } : {}) }));
+      },
+      "tickets.pass": async ({ issueKey, on, confirm }) => {
+        if (typeof on !== "boolean") throw new CommandError("Option invalide.");
+        return verb(await plainVerb(forge, "ticket.pass", { id: id(issueKey), on, ...(confirm === true ? { confirm: true as const } : {}) }));
+      },
+      "tickets.merged": async ({ issueKey, confirm }) => verb(await plainVerb(forge, "ticket.merged", { id: id(issueKey), ...(confirm === true ? { confirm: true as const } : {}) })),
+      // Les briefs (T-160) : retirer, accuser réception, lire les versions. Un nom n'est jamais un chemin sans être vérifié (l'hôte le revérifie).
+      // L'envoi d'un jeu (briefs.push) reste la commande forge : une requête du protocole tient 2 Mio, une archive jusqu'à environ 200 Mio.
+      "briefs.remove": async ({ set, brief }) => {
+        const name = briefSet(set);
+        if (brief !== undefined && (typeof brief !== "string" || !isBriefPath(brief) || brief.includes("/"))) throw new CommandError("Nom de brief invalide.");
+        return verb(await plainVerb(forge, "briefs.remove", { set: name, ...(brief === undefined ? {} : { brief }) }), { host });
+      },
+      "briefs.sent": async ({ set, files }) => {
+        const name = briefSet(set);
+        if (!Array.isArray(files) || files.length > BRIEF_BOUNDS.files
+          || !files.every((f) => f && typeof f.path === "string" && isBriefPath(f.path) && typeof f.hash === "string" && /^[0-9a-f]{64}$/.test(f.hash))) throw new CommandError("Fichiers invalides.");
+        return verb(await plainVerb(forge, "briefs.sent", { set: name, files: files.map(({ path, hash }) => ({ path, hash })) }), { host });
+      },
+      "briefs.versions": async ({ set }) => verb(await plainVerb(forge, "briefs.versions", { set: briefSet(set) }), { host }),
       // Le geste de l'humain, confirmé sur l'écran : la raison est écrite dans le ticket, l'exécuteur libéré.
       "tickets.cancelSubtask": async ({ issueKey, subtask, reason, confirm }) => {
         const { warnings } = await gesture(forge, "ticket.cancel-subtask", { id: id(issueKey), subtask, reason, ...(confirm === true ? { confirm: true } : {}) });

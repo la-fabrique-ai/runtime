@@ -255,8 +255,9 @@ not counted there. Depositing and pulling stay `forge briefs push` and
 follows the same rule as the command: it sends the briefs that changed in the
 folder, and when the host holds a version of one that this machine has not seen
 it is refused (`error.code = "brief_stale"`), the message naming the briefs and
-the remedy, `forge briefs pull`, then deposit again. Forcing, pulling and
-removing a brief stay in the terminal.
+the remedy, `forge briefs pull`, then deposit again. Forcing and pulling
+stay in the terminal; removing a brief and the acknowledgement of a pull are engine
+actions (`briefs.remove`, `briefs.sent`, `briefs.versions`), without buttons yet.
 
 **Suivi.** The forge has a panel and a row of columns. The panel gives the
 machine's figures, the project's repositories and Studio (with the organisation
@@ -425,6 +426,32 @@ done or cancelled) is shown as the host said it; after an unknown outcome the en
 mark decides. It is not the pause of an executor (`paused`). The console reads the offers (`ticketOffers` of the mission:
 `pause`, `resume`, `comment`) from `actions` of `ticket.read` for every open ticket, and tries no verb of its own.
 
+**Chain, pass, close a merged ticket, and the briefs verbs (T-160).** The engine exposes the verbs the host
+announces for these gestures; the screen's buttons come with the console's briefs pages, not here.
+
+| Engine action | Payload | Verb (capability) | Success in `data` |
+|---|---|---|---|
+| `tickets.chain` | `{ host?, issueKey, on, confirm? }` | `ticket.chain` (`ticket.chain`) | `{ ticket, already, confirmed, chain, waits, effect, price, phase }` |
+| `tickets.pass` | `{ host?, issueKey, on, confirm? }` | `ticket.pass` (`ticket.pass`) | `{ ticket, already, confirmed, pass, effect, interrupts, phase }` |
+| `tickets.merged` | `{ host?, issueKey, confirm? }` | `ticket.merged` (`ticket.merged`) | `{ ticket, already, confirmed, undoes, merged?, phase }` |
+| `briefs.remove` | `{ host?, set, brief? }` | `briefs.remove` (`briefs.protocol`) | `{ host, set, brief?, removed, tickets }` |
+| `briefs.sent` | `{ host?, set, files: [{ path, hash }] }` | `briefs.sent` (`briefs.protocol`) | `{ host, set, files }` |
+| `briefs.versions` | `{ host?, set }` | `briefs.versions` (`briefs.protocol`) | `{ host, entries }` |
+
+Chain, pass and close go in two steps: without `confirm` the host only reads and says what the gesture would do
+(`confirmed: false`, nothing written); with `confirm: true` it is done. Closing re-reads the ticket's branches on the host,
+never on this machine's word, and a branch absent from the base is a refusal. The engine asks `hello` first: a host that does
+not announce the capability, or does not list the verb in `hello.verbs`, is sent nothing and the answer is
+`error.code = "host_outdated"` (update it with `forge update --host`), never a silent failure. The engine never runs the
+`forge` command for these verbs, never reads an exit code or an error text, and never starts the Pilot: they do not go
+through the gesture path that replays a request after starting a stopped Pilot, so a `pilot-not-told` warning is not acted
+on. A refusal of the host (`refused`, `usage`, `phase`, `not-found`) comes back as `failed` with the host's sentence; an
+unknown outcome (`timeout`…) is `outcome_unknown`: read the ticket or the set again before trying again. A set name
+(`set`) and a brief name (`brief`, a file or folder at the root of a set) are checked with the host's rules before anything
+is sent (`invalid_brief_set_name`), and the host checks them again; `briefs.sent` takes at most 5000 files, each a path of
+the set and a 64-character sha256. The host refuses to remove the Studio's set or one a ticket under way comes from.
+The sentences the host gives (`effect`, `price`) are passed as they are: the screen draws them as plain text.
+
 **Comment on a ticket.** **Commentaires**, at the foot of an open ticket's page at any step: the thread of the ticket, then,
 only when the host offers `ticket.comment`, the field **Commenter**. **Commenter** sends `ticket.comment` (the engine
 action `tickets.comment`) with a gesture id made for this send: the console never sends `ticket.note` nor `ticket.tell`. The
@@ -582,7 +609,11 @@ answer says `ok` with its data, or a code. The engine turns each code into
 a fixed French sentence (`workstation/console/engine/rpc.ts`) and, for an answer of the protocol, never reads an exit code or a stderr text
 to guess what happened. `briefs.push` and `sync.run` alone still run the
 console's `forge` (`forge briefs push`, `forge sync`), and read its exit code
-and its diagnostics.
+and its diagnostics. `briefs.push` stays on the command because a request of the
+protocol is limited to 2 MiB while a set's archive goes by SSH and can weigh up to
+about 200 MiB (the maintainer's decision: no chunked sending); `sync.run` forwards the
+SSH agent in a connection of its own. Every other gesture, including the ones of the
+next section, goes through the protocol.
 
 - **A refusal** (`refused`, `not-found`, `phase`, a `pilot-*` refusal,
   `agent-settings`): nothing was written. The screen gets `failed`, or the
@@ -602,7 +633,7 @@ shown (`spec.validate`, `spec.change`, `plan.launch`, `plan.change`). Approving 
 host refuses a version that is no longer the last one (`stale`), and the
 screen reads the ticket again. A change goes with a gesture made of its
 content: the same change sent twice is recorded once. 
-The options of the preparation (`ticket.option`: approve the spec, approve the split, launch, T-133) show on the page of a ticket in preparation, from the `options` field of `ticket.read`: each says who ticked it and when, and **Cocher** / **Décocher** ticks or unticks it (`plan.option`, the human's gesture, never the Pilot's). Next to an approval option the page says what it lets through: an agent's text that nobody has read. « Enchaîner » (T-134) is shown with who set it, but the console cannot change it (the protocol has no verb for it; use `forge ticket <id> chain on|off`). A host without `options` in `ticket.read` shows no options block. An option can also be ticked when a brief is sent (`forge briefs push --approve-spec --approve-plan --launch --chain`).
+The options of the preparation (`ticket.option`: approve the spec, approve the split, launch, T-133) show on the page of a ticket in preparation, from the `options` field of `ticket.read`: each says who ticked it and when, and **Cocher** / **Décocher** ticks or unticks it (`plan.option`, the human's gesture, never the Pilot's). Next to an approval option the page says what it lets through: an agent's text that nobody has read. « Enchaîner » (T-134) is shown with who set it, but the page has no button for it yet (the engine action `tickets.chain` exists; use `forge ticket <id> chain on|off` meanwhile). A host without `options` in `ticket.read` shows no options block. An option can also be ticked when a brief is sent (`forge briefs push --approve-spec --approve-plan --launch --chain`).
 - **An outcome in doubt** (no answer from the host for a write, `timeout`,
   `connector`, `internal`, a `pilot-*-unconfirmed`): the screen gets
   `outcome_unknown`. For an answer, the engine first reads the ticket once:
