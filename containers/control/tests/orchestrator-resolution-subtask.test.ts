@@ -109,3 +109,14 @@ test("an executor cannot create a sub-task: the sub-task of resolution is the or
   assert.equal(resolutionsOf(await c.tickets.listSubtasks({ ticket: "T-2" })).length, 0);
   assert.deepEqual(c.host.splits, []);
 });
+
+test("a resolution sub-task sent back by a second replacement is offered as a rebase; one left ready by a stop is not", async () => {
+  const c = await replaced(2);
+  const r = c.resolution[0]!;
+  const all = await c.tickets.listSubtasks({ ticket: "T-2" });
+  const { activeSubtask, finished: allDone } = await import("../src/orchestrator/rule.ts");
+  const as = (reason: "rebase" | null) => all.map((s) => (s.id === r.id ? { ...s, status: "ready" as const, reason } : s));
+  assert.equal(activeSubtask(as("rebase"))?.id, r.id);
+  assert.equal(allDone(as("rebase")), false);
+  assert.equal(activeSubtask(as(null)), null);
+});

@@ -61,7 +61,9 @@ export function activeSubtask(subtasks: Subtask[]): Subtask | null {
     if (s.status === "done") continue;
     // T-154 : la sous-tâche de résolution n'est jamais donnée à un développeur (l'orchestrateur la range en la créant) : une
     // qu'un arrêt a laissée `ready` attend que son évènement soit rejoué, sans passer devant le travail des autres.
-    if (isResolution(s)) continue;
+    // Une résolution renvoyée à un agent par un replacement (raison `rebase`, posée par `sendBack`) est réglée, en haut de la pile :
+    // elle se replace comme toute sous-tâche, sinon le ticket ne finit jamais.
+    if (isResolution(s) && s.reason !== "rebase") continue;
     if (best === null || s.rank < best.rank) best = s;
   }
   return best;
