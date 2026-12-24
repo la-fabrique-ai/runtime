@@ -5,6 +5,8 @@ import { isQuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, DEFECT_REASONS, NOTEBOOK_KINDS, STOP_LOSSES, type DefectReason, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { DELIVERY_KINDS, type DeliveryKind } from "../../../../shared/src/container-api/qa-dossier.ts";
+import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
+import { readTour } from "../../../../shared/src/ticket/tour.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
 import type {
@@ -288,7 +290,7 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour"];
 // La raison d'un défaut (T-143), optionnelle : une valeur hors de la liste fermée rend l'évènement invalide.
 function parseReason(v: unknown): { reason?: DefectReason } {
   if (v === undefined) return {};
@@ -305,6 +307,8 @@ function parseFindings(v: unknown): QaFinding[] {
 function parseStrings(v: unknown): string[] {
   return Array.isArray(v) && v.every(isStr) ? (v as string[]) : bad();
 }
+// La forme de la visite que l'hôte a contrôlée et complétée (shared/src/ticket/tour.ts) : une autre forme rend l'évènement invalide.
+const parseTour = (v: unknown): QaTour => readTour(v) ?? bad();
 function parseQa(v: unknown): QaReport {
   const keys = ["verdict", "defects", ...(isObj(v) ? QA_OPTIONAL.filter((k) => k in v) : [])];
   if (!exact(v, keys) || (v.verdict !== "ok" && v.verdict !== "ko") || !Array.isArray(v.defects)) bad();
@@ -354,6 +358,8 @@ function parseQa(v: unknown): QaReport {
       return { run: o.run as string, expect: o.expect as string };
     });
   }
+  // T-156 : la visite guidée d'un ok, optionnelle (un évènement d'avant n'en a pas) ; la forme seule, les contrôles sont ceux de l'hôte.
+  if (r.tour !== undefined) out.tour = parseTour(r.tour);
   // `followUp` d'un `done` journalisé avant T-113 : toléré et laissé de côté (la QA ne propose plus de suite).
   if (r.observations !== undefined) {
     if (!Array.isArray(r.observations)) bad();

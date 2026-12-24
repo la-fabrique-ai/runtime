@@ -31,7 +31,7 @@ function render(reply: { tickets: TicketLine[]; awaitingReview?: number; problem
     const where = stageNote(t);
     const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
     const eff = effective.get(t.id);
-    lines.push(`${t.id}  ${priorityWord(t.priority).replace(/^none$/, "").padEnd(6)}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${where === null ? "" : `  [${where}]`}`);
+    lines.push(`${t.id}  ${priorityWord(t.priority).replace(/^none$/, "").padEnd(6)}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${where === null ? "" : `  [${where}]`}${t.sensitivity === undefined ? "" : `  [sensitivity ${p(t.sensitivity)}]`}`);
     lines.push(...stuckLines(t.problems));
   }
   const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));

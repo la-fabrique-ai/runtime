@@ -2,6 +2,7 @@
 // l'orchestrateur envoie et reçoit par l'API de l'hôte, et que l'hôte lit aussi. Le client, socketHost,
 // est dans host.ts ; le format sur le fil y est décrit.
 import type { QaDossier } from "./qa-dossier.ts";
+import type { QaTour } from "./qa-tour.ts";
 import type { ResearchQuestion } from "../ticket/research-questions.ts";
 import type { ConsolidationFrame, ConsolidationResult } from "../ticket/subjects.ts";
 
@@ -99,6 +100,8 @@ export const OBSERVATION_FILE_MAX = 500;
 export type QaReport = {
   verdict: "ok" | "ko"; defects: QaDefect[]; ran: string[]; prs?: PrText[];
   review?: QaReview; required?: QaRequired[]; attention?: string[]; observations?: QaObservation[];
+  // T-156 : la visite guidée d'un ok, contrôlée et complétée par l'hôte (qa-tour.ts) ; absente d'un rapport d'avant.
+  tour?: QaTour;
 } & QaDossier;
 
 // Les défauts d'un rapport : ceux qu'elle a trouvés en lançant, puis les constats prouvés

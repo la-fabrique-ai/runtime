@@ -25,6 +25,8 @@ import type { Socket } from "node:net";
 import type { Connector } from "../tickets/connector.ts";
 import { HostError, type HostApi } from "./host-client.ts";
 import { stageAndState, stageFields } from "../../../../shared/src/ticket/stage-state.ts";
+import { ticketSensitivity, type Sensitivity } from "../../../../shared/src/container-api/qa-tour.ts";
+import { tourOf } from "../../../../shared/src/ticket/tour.ts";
 import { checkDependsOn, isRetained, waitLines } from "../../../../shared/src/ticket/depends.ts";
 import { ConnectorError, ConnectorNotFound, isBranchBase, isGesture, isLabel, isQuestionType, isRepoName, isSeq, isSubtaskId, isTicketId, live, OPTION_NAMES, QUESTION_TYPES, type Subtask, TICKET_STATUSES, TICKET_TITLE_MAX } from "../../../../shared/src/ticket/model.ts";
 import type {
@@ -874,6 +876,8 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           });
           return {
             id: t.id, title: t.title, status: t.status, priority: t.priority, waiting: waiting[i], ...more[i], ...stageFields(stageState),
+            // T-156 : la sensibilité du ticket, la plus haute de ses étapes de visite ; absente sans visite (un ticket d'avant).
+            ...sensitivityOf(comments),
             repositories: t.repositories.map((x) => x.name), problems: own(t.id),
             awaits, working: working[i], updatedAt: t.updatedAt, waitingSince: since,
             // Le nom donné par l'écran qui l'a créé (décision 96) ; son geste ne se lit pas.
@@ -2956,3 +2960,10 @@ export async function serveChannel(
     unlinkSync(opts.path);
   } catch {}
 }
+
+// T-156 : la sensibilité du ticket pour la liste des tickets : un champ optionnel, présent seulement quand une visite existe.
+const sensitivityOf = (comments: Comment[]): { sensitivity?: Sensitivity } => {
+  const tour = tourOf(comments);
+  const level = tour === null ? null : ticketSensitivity(tour);
+  return level === null ? {} : { sensitivity: level };
+};

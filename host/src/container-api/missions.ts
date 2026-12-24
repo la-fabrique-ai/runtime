@@ -68,6 +68,8 @@ import type { Entry, Journal, NewEntry } from "./journal.ts";
 import { ciBusy, CI_KEY, ciResult, ciRun, ciSetting } from "./ci-run.ts";
 import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limits.ts";
 import { DOSSIER_FIELDS, parseDossier } from "./qa-dossier.ts";
+import { controlTour, type TourGit } from "./qa-tour.ts";
+import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
@@ -132,6 +134,9 @@ export const MISSION_KEY = "user.forge.mission";
 // texte de la pull request, en JSON ; posée à l'assign, retirée avec la mission. L'hôte ne
 // tient pas la pile des tickets : c'est l'orchestrateur qui la donne, et `done` la lit.
 export const QA_SHIPS_KEY = "user.forge.qa-ships";
+// T-156 : combien de fois la visite guidée est déjà revenue à la QA dans cette session (le compteur de l'instance de la mission) ;
+// posé au premier renvoi, retiré avec la mission.
+export const QA_TOUR_RETURNS_KEY = "user.forge.qa-tour-returns";
 // Ce que l'orchestrateur a donné à une consolidation (T-128) : le cadre contre lequel `done` vérifie son résultat, en JSON ;
 // posé à l'assign d'une mission `consolidate`, retiré avec la mission.
 export const CONSOLIDATION_KEY = "user.forge.consolidation";
@@ -708,7 +713,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
   // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
   if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", ...DOSSIER_FIELDS]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", "tour", ...DOSSIER_FIELDS]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -752,6 +757,8 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   parseStackReview(v, out, ticket, secrets);
   // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun.
   Object.assign(out, parseDossier(v, v.verdict, secrets));
+  // T-156 : la visite guidée d'un ok est contrôlée contre le dépôt par `handBack` (git) ; un ko n'en écrit aucune.
+  if (v.verdict === "ko" && v.tour !== undefined) throw new ForgeError("done: qa.tour: a ko report writes no walkthrough");
   // Un ko nomme au moins un défaut, trouvé en lançant ou par une relecture : le correctif part de lui.
   const found = allDefects(out).length;
   if (v.verdict === "ko" && (found === 0 || found > QA_DEFECTS_MAX)) {
@@ -1537,6 +1544,8 @@ export async function assign(ctx: Context, cfg: ForgeConfig, p: ProjectConfig, t
     } else if ((await configRead(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS })) !== "") {
       await configUnset(ctx, to, QA_SHIPS_KEY, { timeoutMs: INCUS_MS });
     }
+    // Une mission neuve repart sans renvoi de visite (T-156).
+    if ((await configRead(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS })) !== "") await configUnset(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS });
     // Le cadre d'une consolidation : ce que `done` vérifiera ; retiré des autres missions.
     if (m.kind === "consolidate" && m.consolidation !== undefined) {
       await mustSucceed("record the frame of the consolidation",
@@ -2159,6 +2168,9 @@ async function release(ctx: Context, to: string): Promise<void> {
   }
   if ((await configRead(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS })) !== "") {
     await configUnset(ctx, to, CONSOLIDATION_KEY, { timeoutMs: INCUS_MS });
+  }
+  if ((await configRead(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS })) !== "") {
+    await configUnset(ctx, to, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS });
   }
   // Libéré, quel que soit le chemin (stop, release, done) : plus d'arrêt en cours.
   if ((await configRead(ctx, to, STOP_KEY, { timeoutMs: INCUS_MS })) !== "") {
@@ -2897,7 +2909,13 @@ async function handBack(
       }
     }
     // Un ok couvre le sommet de la pile : le miroir d'équipe le porte, l'hôte compare (T-52).
-    if (qa.verdict === "ok") checkCovered(qa, await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`), m.branch);
+    const top = qa.verdict === "ok" ? await mirrorTip(ctx, repoTeamMirror(m.repository), `refs/heads/${m.branch}`) : null;
+    if (qa.verdict === "ok") checkCovered(qa, top, m.branch);
+    // T-156 : la visite guidée, contrôlée contre le dépôt par l'hôte ; elle revient à la QA deux fois au plus, puis elle est complétée.
+    if (qa.verdict === "ok") {
+      const tour = await checkedTour(d, caller.name, m, (req.qa as Record<string, unknown>).tour, top!);
+      if (tour !== undefined) qa.tour = tour;
+    }
   } else if (req.op === "done" && req.qa !== null) {
     throw new ForgeError("this is not a QA mission");
   }
@@ -2970,6 +2988,50 @@ async function handBack(
   }
   const entry = d.journal.append(entryFields(caller, req, "ok", null, m), d.now());
   return { entry, reply: (id) => ({ ok: true, id }) };
+}
+
+// T-156 : le contrôle de la visite guidée d'une QA qui dit ok, par git dans les miroirs de l'hôte (sans clone, la configuration de git
+// coupée, des chemins littéraux, la sortie bornée). Rend la visite à garder, ou rien : une visite que l'hôte ne peut pas lire n'est
+// pas gardée, jamais un refus. Un renvoi à la QA est une `ForgeError` (le `done` refusé) et compte dans la clé de l'instance.
+const TOUR_OUTPUT_MAX = 8 * 1024 * 1024;
+async function checkedTour(d: ApiDeps, executor: string, m: HeldMission, raw: unknown, tip: string): Promise<QaTour | undefined> {
+  const { ctx } = d;
+  if (raw === undefined) return undefined;
+  const team = repoTeamMirror(m.repository);
+  const origin = repoOriginMirror(m.repository);
+  const env = {
+    GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: join(origin, "objects"),
+  };
+  const git: TourGit = async (label, ...args) => {
+    const r = await ctx.exec(["git", `--git-dir=${team}`, ...args], { cwd: HOST_GIT_CWD, env, timeoutMs: GIT_MS, maxOutputBytes: TOUR_OUTPUT_MAX });
+    if (r.timedOut) throw new ForgeError(`git ${label} timed out after ${GIT_MS / 1000} s`);
+    if (r.tooLarge) throw new ForgeError(`git ${label} printed more than ${TOUR_OUTPUT_MAX} bytes`);
+    return r;
+  };
+  // La pointe d'une base : `origin/<b>` se lit dans le miroir d'origine, `agent/<x>` dans celui de l'équipe.
+  const baseTip = async (base: string): Promise<string | null> => base.startsWith("origin/")
+    ? mirrorTip(ctx, origin, `refs/heads/${base.slice("origin/".length)}`) : mirrorTip(ctx, team, `refs/heads/${base}`);
+  const ticketBase = await baseTip(m.base);
+  if (ticketBase === null) { ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${m.base} is not in a mirror of ${m.repository}`); return undefined; }
+  let shipIds: unknown;
+  try { shipIds = JSON.parse(await configRead(ctx, executor, QA_SHIPS_KEY, { timeoutMs: INCUS_MS }) || "null"); } catch { shipIds = null; }
+  const ships: { id: string; tip: string; baseTip: string }[] = [];
+  for (const id of Array.isArray(shipIds) ? shipIds.filter((x): x is string => typeof x === "string") : []) {
+    const record = branchRecord(m.repository, `agent/${id}`);
+    const at = await mirrorTip(ctx, team, `refs/heads/agent/${id}`);
+    const from = record === null ? null : await baseTip(record.base);
+    if (at !== null && from !== null) ships.push({ id, tip: at, baseTip: from });
+  }
+  let returned = 0;
+  try { returned = Number.parseInt(await configRead(ctx, executor, QA_TOUR_RETURNS_KEY, { timeoutMs: INCUS_MS }) || "0", 10) || 0; } catch { returned = 0; }
+  const out = await controlTour(raw, { git, tip, baseTip: ticketBase, ships }, d.secrets, returned);
+  if (out.kind === "refused") {
+    await configSet(ctx, executor, QA_TOUR_RETURNS_KEY, String(returned + 1), { timeoutMs: INCUS_MS });
+    throw new ForgeError(out.message);
+  }
+  if (out.kind === "unchecked") { ctx.err(`WARNING: the walkthrough of ${m.ticket} is not kept: ${out.why}`); return undefined; }
+  return out.kind === "checked" ? out.tour : undefined;
 }
 
 // T-144 : des questions rendues avec `done` : seulement un développement (jamais un correctif, un replacement, une QA, un

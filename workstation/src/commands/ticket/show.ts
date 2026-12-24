@@ -97,6 +97,18 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   ctx.out("");
   // T-147: a ticket that passed its QA shows the summary the QA wrote in place of the text drawn from its plan.
   for (const l of p(ticketText(t.description, reply.dossier)).replace(/\n$/, "").split("\n")) ctx.out(l);
+  // T-156: the walkthrough, in the order of reading, each step with its sensitivity and its files; an agent's text, shown as data.
+  const tour = reply.tour ?? null;
+  if (tour !== null) {
+    ctx.out("");
+    ctx.out(`Walkthrough${tour.complete ? "" : " (NOT COMPLETE: forge put together what no step covered)"}${tour.sensitivity === null ? "" : `, sensitivity ${p(tour.sensitivity)}`}:`);
+    tour.steps.forEach((s, i) => {
+      ctx.out(`  ${i + 1}. [${p(s.sensitivity)}] ${p(s.title)}${s.subtasks === undefined ? "" : `  (${s.subtasks.map(p).join(", ")})`}`);
+      ctx.out(`     ${p(s.reason)}`);
+      for (const f of s.files) ctx.out(`     ${p(f.path)}${f.ranges === undefined ? "" : `:${f.ranges.map((r) => `${r.from}-${r.to}`).join(",")}`}`);
+    });
+    for (const [id, level] of Object.entries(tour.subtasks)) ctx.out(`  sensitivity of ${p(id)}: ${p(level)}`);
+  }
   const prep = reply.preparation ?? null;
   if (prep !== null) {
     // A ticket prepared on a screen (lot 4): its phase, who owes the next step, its questions and versions.

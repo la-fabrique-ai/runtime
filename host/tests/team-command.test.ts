@@ -509,7 +509,7 @@ test("team ticket prints the stack of the ticket's repository, bottom first, the
       { id: "T-1.1", branch: "agent/T-1.1", text: "Spec T-1 (/etc/forge/mission/spec.md): the API", title: "Serve the API", pr: "https://github.com/o/web/pull/1", carries: 2 },
       { id: "T-1.2", branch: "agent/T-1.2", text: "The list", title: "The list", pr: null, carries: 1 },
     ], previewed: null, launch: false, behind: null }],
-    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, review: { unchanged: false, changed: [] }, launch: false, nothingToDo: [], followUp: null, dossier: null, prProposals: [],
+    fixes: 1, unfinished: ["T-1.3"], cancelled: 1, spec: "# Spec\n", answers: "A1\n", lastQa: null, review: { unchanged: false, changed: [] }, launch: false, nothingToDo: [], followUp: null, dossier: null, tour: null, prProposals: [],
   });
   // T-23: the branch of the ticket it starts from is passed on, for forge ship and forge fetch.
   const from = { ticket: "T-0", branch: "agent/T-0.2" };
@@ -923,7 +923,7 @@ test("ticket.read holds the ticket, its briefs with whether they are present, su
   ]);
   assert.equal(await viaRpc(ctx, "ticket.read", { id: "T-1" }), 0);
   const out = JSON.parse(ctx.out_lines.at(-1)!);
-  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "parked", "changing", "dependsOn", "retained", "startsFrom", "resumes", "resumedBy", "chain", "pass", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "dossier", "prProposals", "preparation", "actions"]);
+  assert.deepEqual(Object.keys(out), ["stage", "state", "stateReason", "stateSince", "ticket", "held", "heldReason", "pendingFixes", "refusedFixes", "lastQa", "awaits", "waitingSince", "parked", "changing", "dependsOn", "retained", "startsFrom", "resumes", "resumedBy", "chain", "pass", "base", "baseBranch", "repository", "briefs", "subtasks", "requests", "comments", "mission", "problems", "qa", "reviewReport", "dossier", "tour", "prProposals", "preparation", "actions"]);
   // Le nom donné par l'écran qui l'a créé (décision 96) ; null pour un contrôle d'avant.
   assert.equal(out.ticket.createdBy, null);
   assert.deepEqual(out.briefs, [{ path: "shop/story.md", hash: "h", present: true }, { path: "shop/gone.md", hash: null, present: false }]);

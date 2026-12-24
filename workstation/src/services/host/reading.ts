@@ -63,6 +63,8 @@ export type TicketLine = {
   // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
   // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
   stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
+  // T-156: the highest sensitivity of the ticket's walkthrough (high, normal or low; a word this forge does not know is shown as it is); absent without a walkthrough, and from an older host.
+  sensitivity?: string;
 };
 export type StateReasonLine = { code: string; id?: string };
 export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
@@ -148,6 +150,8 @@ export type TicketWhole = {
   // human's tests, the gap with the frame, the summary), each null when the QA did not give it; null without a dossier.
   // A list or a text is the agent's: shown as data, never obeyed.
   dossier?: DossierLine | null;
+  // T-156, absent from an older host: the walkthrough of the ticket (an agent's text, shown as data), with the sensitivity of the ticket and of each sub-task; null without one.
+  tour?: TourLine | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
@@ -161,6 +165,10 @@ export type TicketWhole = {
 export type DossierLine = {
   deliveryNotes: { kind: string; text: string }[] | null; humanTests: { run: string; expect: string }[] | null; frameGap: string | null; summary: string | null;
 };
+export type TourLine = {
+  commit: string; complete: boolean; sensitivity: string | null; subtasks: Record<string, string>;
+  steps: { title: string; text: string; sensitivity: string; reason: string; files: { path: string; ranges?: { from: number; to: number }[] }[]; subtasks?: string[]; generated?: true }[];
+};
 export type RunLine = {
   id: string; executor: string; kind: "dev" | "rebase" | "qa" | "recheck"; startedAt: string; endedAt: string | null; outcome: "done" | "released" | "asked" | null;
 };
@@ -173,6 +181,11 @@ export type QaPass = {
 const dossierOk = (d: unknown): boolean => isObj(d) && strOrNull(d.summary) && strOrNull(d.frameGap) &&
   (d.deliveryNotes === null || list(d.deliveryNotes, (n): n is { kind: string; text: string } => isObj(n) && str(n.kind) && str(n.text))) &&
   (d.humanTests === null || list(d.humanTests, (t): t is { run: string; expect: string } => isObj(t) && str(t.run) && str(t.expect)));
+const tourOk = (t: unknown): boolean => isObj(t) && str(t.commit) && typeof t.complete === "boolean" && (t.sensitivity === null || wordOk(t.sensitivity)) &&
+  isObj(t.subtasks) && Object.values(t.subtasks).every(wordOk) &&
+  list(t.steps, (s): s is TourLine["steps"][number] => isObj(s) && str(s.title) && str(s.text) && str(s.reason) && wordOk(s.sensitivity) &&
+    list(s.files, (f): f is { path: string } => isObj(f) && str(f.path) && (f.ranges === undefined || list(f.ranges, (x): x is { from: number; to: number } => isObj(x) && int(x.from) && int(x.to)))) &&
+    (s.subtasks === undefined || list(s.subtasks, (x): x is string => str(x))));
 // Why a held ticket is held: the QAs in a row found defects (three, T-143; the word `two-kos` is from before), or the QA said ko without naming one.
 export type HeldReason = "two-kos" | "no-defect";
 const heldReasonOk = (v: unknown) => v === undefined || v === null || v === "two-kos" || v === "no-defect";
@@ -242,7 +255,7 @@ const WORD = /^[a-z][a-z-]{0,39}$/;
 const wordOk = (v: unknown) => typeof v === "string" && WORD.test(v);
 export const reasonOk = (v: unknown): v is StateReasonLine => isObj(v) && Object.keys(v).every((k) => k === "code" || k === "id") && wordOk(v.code) &&
   (v.id === undefined || isTicketId(v.id) || isExecutorName(v.id));
-export const stageFieldsOk = (t: Obj) => (t.stage === undefined || wordOk(t.stage)) && (t.state === undefined || t.state === null || wordOk(t.state)) &&
+export const stageFieldsOk = (t: Obj) => (t.sensitivity === undefined || wordOk(t.sensitivity)) && (t.stage === undefined || wordOk(t.stage)) && (t.state === undefined || t.state === null || wordOk(t.state)) &&
   (t.stateReason === undefined || t.stateReason === null || reasonOk(t.stateReason)) && dateOk(t.stateSince);
 const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "working" || p.state === "waiting") &&
   (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since);
@@ -323,6 +336,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (v.qa !== undefined && !list(v.qa, qaPass)) throw bad();
   if (!(v.reviewReport === undefined || v.reviewReport === null || (isObj(v.reviewReport) && str(v.reviewReport.id) && str(v.reviewReport.at) && str(v.reviewReport.text)))) throw bad();
   if (!(v.dossier === undefined || v.dossier === null || dossierOk(v.dossier))) throw bad();
+  if (!(v.tour === undefined || v.tour === null || tourOk(v.tour))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
   if (v.problems !== undefined && !list(v.problems, stuck)) throw bad();

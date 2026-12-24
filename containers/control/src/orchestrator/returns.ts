@@ -27,6 +27,7 @@ import {
   type StoppedEvent,
   type PrText,
   type QaObservation,
+  type QaReport,
 } from "../../../../shared/src/container-api/missions.ts";
 import {
   allFollowUps,
@@ -103,6 +104,7 @@ import {
   hasDossier,
 } from "../../../../shared/src/ticket/dossier.ts";
 import type { QaDossier } from "../../../../shared/src/container-api/qa-dossier.ts";
+import { tourNote } from "../../../../shared/src/ticket/tour.ts";
 import {
   addFix,
 } from "./fixes.ts";
@@ -143,6 +145,16 @@ async function writeQaTexts(tickets: Connector, ticket: string, pile: string[], 
 async function writeDossier(tickets: Connector, ticket: string, event: number | string, qa: QaDossier): Promise<void> {
   if (!hasDossier(qa)) return;
   const text = dossierNote(event, qa);
+  const { comments } = await tickets.listComments({ ticket });
+  if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) return;
+  await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
+}
+
+// La visite guidée (T-156), une note `[forge tour]` de l'orchestrateur, de l'hôte tel quel : il l'a contrôlée contre le dépôt et complétée.
+// Déjà écrite pour cet évènement (rejoué), rien de plus ; un ok sans visite (un rapport d'avant) n'en écrit pas.
+async function writeTour(tickets: Connector, ticket: string, event: number | string, qa: QaReport): Promise<void> {
+  if (qa.tour === undefined) return;
+  const text = tourNote(event, qa.tour);
   const { comments } = await tickets.listComments({ ticket });
   if (comments.some((c) => c.author === REPORT_AUTHOR && c.kind === "note" && c.text === text)) return;
   await tickets.addComment({ ticket, author: REPORT_AUTHOR, kind: "note", text });
@@ -514,6 +526,8 @@ export async function onQaDone(
   if (qa.verdict === "ok") await writeQaTexts(tickets, ev.ticket, pile, qa.prs ?? [], (await tickets.listComments({ ticket: ev.ticket })).comments);
   // T-147 : le dossier d'un ok, gardé après le verdict (un ko postérieur l'écarte) ; un ok sans pièce (un rapport d'avant) n'en écrit pas.
   if (qa.verdict === "ok") await writeDossier(tickets, ev.ticket, ev.id, qa);
+  // T-156 : la visite guidée, gardée de même ; après une QA du delta (T-148) elle est refaite en entier, la dernière vaut.
+  if (qa.verdict === "ok") await writeTour(tickets, ev.ticket, ev.id, qa);
   let entered = false;
   if (outcome === "fixes") {
     await tickets.setTicketStatus({ id: ev.ticket, status: "dev" });
