@@ -570,3 +570,7 @@ your adapter at a test space (a test project, a test team), never at your real
 backlog. It does not assume that space is empty: it looks only at the tickets
 it created. It uses repositories named `api` and `web`, and the ticket id `T-999999999`
 as one that does not exist.
+
+## Two notes of forge for the preparation (T-152)
+
+No operation or field changes. The orchestrator writes, with `addComment`, two notes under the author `orchestrator` (kind `note`, no sub-task) that it reads back with `listComments`: one whose first line is `[forge asked]` (when `ask` publishes a question) and one whose first line is `[forge spec-without-question]` (when it receives a spec in an interview ended with no question). An adapter that keeps comments with their author and text keeps them; one that loses them only makes the Pilot's deposit without a request more permissive for that ticket (the list of requests is still read), never less safe for an answered question.

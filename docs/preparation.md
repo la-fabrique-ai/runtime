@@ -44,6 +44,12 @@ A ticket base that does not know the type keeps the question and gives it back w
 
 The Pilot has none of these gestures: its channel cannot approve a version, create the stack or launch.
 
+## A spec with no question is deposited without a request
+
+When the Pilot asks no question on a ticket, there is nothing to fix and nothing to ask for: it ends the interview and proposes the spec in the same turn (`propose-spec` is then accepted in the `interview` phase, once the interview is ended). The ticket goes to `spec-review` and waits for your approval (or for the option you ticked); the `answers.md` file is not written.
+
+Forge decides this by itself, with no argument from the Pilot: the ticket has **no request without a sub-task, answered or not**, and **`ask` never published a question**. When `ask` publishes a question, forge writes a note of its own on the ticket (author `orchestrator`, first line `[forge asked]`) that the Pilot cannot write or remove: a question that is gone from the list still shuts the door, and the spec is refused with the reason (you ask for it as before). When the door is used, forge writes a second note (first line `[forge spec-without-question]`), and the readings say it in one line (`forge ticket`, `ticket.read`'s `preparation.spec.withoutQuestion` and `notice`, the console), never in the Pilot's words. A ticket stopped before this change, with its interview ended and no question, keeps the **Ask for the spec** gesture (`ticket.spec-request`), and the Pilot's deposit also takes it out.
+
 ## Three options, ticked in advance
 
 You can tick in advance what you let through without you. Three options, unticked by default, on a ticket or on the briefs you send:
@@ -51,7 +57,7 @@ You can tick in advance what you let through without you. Three options, unticke
 - **Approve the spec** and **approve the split**: the version the Pilot deposits next is approved by forge. The option holds for **one version**: it approves it, then unticks itself; the next version (after a change you ask for, say) comes back to you unless you tick again. An option does not approve a version that is already waiting: that one is yours.
 - **Launch**: the ticket is launched as soon as the spec and the split in progress are both approved, whether by your gesture or by an option. Ticked on a ticket that is already `ready`, it launches at once. If the launch is refused (a base the mirror does not have, say), the approval stays and the ticket stays `ready`: launch it by the gesture.
 
-With the three ticked, a ticket goes from its request to the development with no approval and no launch gesture (you still ask for the spec once the interview is over: `ticket.spec-request`).
+With the three ticked, a ticket goes from its request to the development with no approval and no launch gesture (you ask for the spec only when the Pilot asked a question: with none, it deposits the spec itself, see below).
 
 **What an option lets through is a text an agent wrote and no person read.** The Pilot deposits the version, forge approves it. So a version tells how it was approved, in every reading (`forge ticket <id>`, `ticket.read`, the Pilot's `inbox`):
 

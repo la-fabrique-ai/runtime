@@ -121,6 +121,8 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
         ? `    proposed: ${p(q.recommended ?? "")}  (answer it: open the ticket in forge)`
         : `    answer: ${p(q.answer.split("\n", 1)[0] ?? "")}`);
     }
+    // T-152: forge's own note, never the Pilot's: no question was asked and the human did not ask for the spec.
+    if (prep.spec.withoutQuestion === true) ctx.out(`  spec: ${p(prep.spec.notice ?? "written without any question and without your request")}`);
     for (const file of ["spec", "split"] as const) {
       for (const v of prep[file].revisions) {
         const unapproved = v.approvedAt === null ? `, not approved${file === "spec" ? `: forge ticket ${t.id} --spec shows it` : ""}` : "";
