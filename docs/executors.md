@@ -167,7 +167,32 @@ cannot be read), a stack that is not the same sub-tasks and branches (the plan c
 sub-task developed again since the last QA and not only fixed, a last verdict that names another commit than the noted top, a
 comparison the host cannot establish, a branch rewritten with no replacement noted for it (a fix only adds commits), a branch
 that changed with neither a fix nor a replacement behind it, nothing changed at all, or a delta of more than 30 commits (changed or
-to re-read) or 150 files. The pull request texts of an ok still cover the whole ticket. The scope after a replacement does not change.
+to re-read) or 150 files. The scope after a replacement does not change. The pull request text of a branch is redone only for the
+branches whose commits changed (as after a replacement); the others keep the text of the QA before.
+
+### What the QA verified, kept from one pass to the next (T-148)
+
+Each QA pass, ok or ko, may hand in verification lines (`verified` in its report, optional: a report without it is accepted as
+before, and `ran` and `review` stay as they are, readable by an older console). A line is one verification (a command run, a path
+exercised, a reading): `text` (one line, 300 bytes), `result` (`pass`, `fail` or `not-run`), `commit` (the full sha it was verified
+on) and `covers`: `"repo"` (the whole repository: a test command, a run of the application) or 1 to 10 repository paths (a folder
+ends with `/`). The host refuses a line with a secret, a path outside the repository, or a shape that is not this one.
+
+The orchestrator keeps the cumulative record of the ticket in a note (`[forge record] <event>`, one per pass, the last one counts;
+it names its ticket, and the record of another ticket is never read or given). The rules are the host's, never the QA's:
+
+- the lines of the pass are added; the CI result of each branch (the notes of the host, per branch and per commit) is added as a line
+  the host established, read again at each pass and never kept;
+- a line of an earlier pass stays, marked *verified on an earlier commit, unchanged since*, when the delta the host established for
+  this pass (the files of `[forge qa] scope`, from the same comparison as the scope of the mission) touches nothing it covers;
+- a line whose zone changed is removed until the QA verifies it again; it is listed as *to re-verify, not redone*;
+- at the first doubt it is removed: a whole QA, a base that moved, a delta the host did not list, a zone `"repo"` (a test command
+  falls at every change, which is right). The record holds at most 60 lines; past that the oldest kept lines go to the list.
+
+After a QA of the delta, the pieces of the dossier follow the same rule: the pull request text of a branch is redone only if the delta
+changed that branch, and a dossier piece the QA tells again unchanged keeps the commit where it was written (a piece has no zone: the
+QA still gives all four, and the commit is what the host keeps). The skill does not ask for the lines yet, and the readings
+(`forge ticket`, the review report) do not show the record yet.
 
 ### What the QA's stack review costs
 

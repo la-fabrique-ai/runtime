@@ -70,6 +70,7 @@ import { checkObservationTexts, checkText, hasSecret, REQUEST_MAX } from "./limi
 import { DOSSIER_FIELDS, parseDossier } from "./qa-dossier.ts";
 import { controlTour, type TourGit } from "./qa-tour.ts";
 import type { QaTour } from "../../../shared/src/container-api/qa-tour.ts";
+import { parseVerified } from "./qa-verified.ts";
 import { allDefects, BASE_CONTAINS_MAX, DEFECT_REASONS, INSTRUCTION_MAX, type DefectReason } from "../../../shared/src/container-api/missions.ts";
 import { missionChangeTarget, withMissionLock } from "./mission-lock.ts";
 import { commitWorkInProgress, WipError } from "./stop-commit.ts";
@@ -746,7 +747,7 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   if (!isObj(v)) throw new ForgeError("done: qa must be an object");
   // `followUp` a quitté le rapport (T-113) : un refus qui dit où va ce qui ne retient pas le ticket, plutôt qu'un « champ inconnu ».
   if ("followUp" in v) throw new ForgeError("done: qa.followUp is gone: what does not hold the ticket is deposited in qa.observations (the qa skill)");
-  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", "tour", ...DOSSIER_FIELDS]);
+  unknownFields("done: qa", v, ["ticket", "verdict", "defects", "ran", "prs", "review", "required", "attention", "observations", "tour", "verified", ...DOSSIER_FIELDS]);
   // Le compte rendu nomme son ticket : celui d'une mission d'avant, resté sur
   // l'exécuteur, n'est jamais rendu pour celle-ci (T-21).
   if (v.ticket === undefined) throw new ForgeError(`done: qa.ticket must be ${ticket}, the ticket of this mission`);
@@ -789,6 +790,11 @@ export function parseQaReport(v: unknown, ticket: string, secrets: readonly stri
   const prs = parsePrTexts(v.prs, v.verdict, ticket, secrets, lastTry);
   const out: QaReport = { verdict: v.verdict, defects, ran, ...(prs.length > 0 ? { prs } : {}) };
   parseStackReview(v, out, ticket, secrets);
+  // T-148 : ce que la QA a vérifié, optionnel (le skill ne le demande pas encore) ; vide, il est omis comme `prs`.
+  if (v.verified !== undefined) {
+    const verified = parseVerified(v.verified, secrets);
+    if (verified.length > 0) out.verified = verified;
+  }
   // T-147 : le dossier d'un ok (le résumé, les notes de livraison, les tests de l'humain, l'écart avec le cadre) ; un ko n'en porte aucun,
   // sauf au dernier essai (T-155) : il en porte les pièces qu'il a pu produire, aucune obligatoire.
   Object.assign(out, parseDossier(v, v.verdict, secrets, lastTry));

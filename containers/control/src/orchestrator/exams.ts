@@ -25,6 +25,7 @@ import {
   type ExecutorStatus,
   type HeldMission,
   type MissionSpec,
+  type StackState,
 } from "../../../../shared/src/container-api/missions.ts";
 import type {
   Notebook,
@@ -51,6 +52,7 @@ import {
   replacementQaInstruction,
 } from "./instruction.ts";
 import { fixScopeOf, stackNoteText } from "./fix-qa-scope.ts";
+import { scopeNoteText, writeScopeNote } from "./qa-record.ts";
 import {
   reportsFile,
 } from "./reports-file.ts";
@@ -433,9 +435,10 @@ export function briefsOf(store: string | null, ticket: string): string[] {
 // T-148 : la pile telle que l'hôte la lit au départ d'une QA (la base de chaque branche et sa pointe), gardée dans une note : c'est
 // contre elle que l'hôte compare après un correctif. Une lecture qui échoue n'écrit rien (la QA d'après est entière) ; une pile
 // déjà notée, depuis le dernier verdict, n'est pas notée deux fois.
-async function noteStackAtStart(tickets: Connector, host: HostApi, q: QaCandidate, comments: Comment[], stack: { subtask: string; branch: string }[]): Promise<void> {
+async function noteStackAtStart(tickets: Connector, q: QaCandidate, comments: Comment[], stack: { subtask: string; branch: string }[], states: StackState[] | null): Promise<void> {
+  if (states === null) return;
   try {
-    const text = stackNoteText(stack, await host.stack(q.stack));
+    const text = stackNoteText(stack, states);
     if (text === null) return;
     const verdict = comments.findLastIndex((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && VERDICT_LINE.test(c.text.split("\n", 1)[0] ?? ""));
     if (comments.slice(verdict + 1).some((c) => c.author === VERDICT_AUTHOR && c.kind === "note" && c.text === text)) return;
@@ -479,15 +482,18 @@ export async function launchQa(
     });
     // T-148 : après un correctif, la portée est le delta que l'hôte établit contre la pile que la QA d'avant a testée ; au doute, entière.
     const stack = q.stack.map((b, i) => ({ subtask: q.subtasks[i]!.id, branch: b.branch }));
+    // La lecture de la pile sert deux fois : la base de chaque branche (le delta dit si la base a bougé) et la note du départ.
+    let states: StackState[] | null = null;
+    try { states = await host.stack(q.stack); } catch (e) { if (!(e instanceof HostError) && !local(e)) throw e; }
     const fix = accepted !== undefined ? { kind: "full" as const, why: "" } : await fixScopeOf({
-      comments, runs: await tickets.listRuns({ ticket: q.ticket.id }), subtasks, stack,
+      comments, runs: await tickets.listRuns({ ticket: q.ticket.id }), subtasks, stack, ...(states === null ? {} : { builtOn: states.map((s) => s.builtOn) }),
       compare: (branch, before) => host.compare(q.stack.find((b) => b.branch === branch)!, before),
     });
     // T-142 : ce que l'hôte a établi de la commande de CI, lu dans les notes du ticket.
     const ci = await ciQaSection(host, q, comments);
     // T-155 : le troisième refus de suite retient le ticket ; la QA qui a déjà deux refus derrière elle le sait (compte lu dans le ticket).
     const lastTry = koStreak(verdictsOf(comments)) >= KO_LIMIT - 1;
-    await noteStackAtStart(tickets, host, q, comments, stack);
+    await noteStackAtStart(tickets, q, comments, stack, states);
     if (accepted !== undefined) {
       const event = accepted.event;
       mission = {
@@ -496,9 +502,14 @@ export async function launchQa(
         files, briefs, ships, dossierOnly: true as const,
       };
     } else if (fix.kind === "fix") {
-      // Les textes de pull request restent ceux de toute la pile : aucun n'est gardé d'une QA ok d'avant (le dossier : T-148.2).
-      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci, lastTry, delta: { since: fix.since, handed: handed(fix) } }), files, briefs, ships, ...(lastTry ? { lastTry: true as const } : {}) };
+      // T-148.2 : la portée dite dans le ticket (le relevé en lit les fichiers), et, comme après un replacement, le texte de pull request
+      // des seules branches dont un commit a changé ; les autres gardent celui de la QA d'avant.
+      const changed = fix.branches.filter((b) => b.comparison.changed.length > 0).map((b) => b.subtask);
+      await writeScopeNote(tickets, q.ticket.id, comments, scopeNoteText(fix, changed));
+      const lines = ships.filter((id) => changed.includes(id));
+      mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci, lastTry, delta: { since: fix.since, handed: handed(fix) } }), files, briefs, ships: lines, ...(lastTry ? { lastTry: true as const } : {}) };
     } else if (scope.kind === "replacement") {
+      await writeScopeNote(tickets, q.ticket.id, comments, scopeNoteText({ kind: "replacement", changed: [] }, changedSubtasks(scope)));
       const changed = new Set(changedSubtasks(scope));
       const started = replacementOpen(comments) ? null : replacementStartedText(q.ticket.id, scope);
       if (started !== null) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: started });
@@ -507,6 +518,7 @@ export async function launchQa(
     } else {
       // Une QA de replacement partie plus tôt dont la liste ne peut plus s'établir : sa note ne doit pas faire lire à la QA entière un verdict qu'elle n'écrit pas.
       if (replacementOpen(comments)) await tickets.addComment({ ticket: q.ticket.id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: fullQaText(0, `The QA of the replacement cannot be told any more: ${scope.why}; the full QA runs.`, "") });
+      await writeScopeNote(tickets, q.ticket.id, comments, scopeNoteText({ kind: "full" }, []));
       mission = { ...heldOf(q), instruction: qaInstruction(q, { answered, files, briefs, noObject, noCommit, notebook: notebook?.list(q.ticket.id) ?? [], finding, ci, lastTry, ...(fix.kind === "full" && { fullWhy: fix.why }) }), files, briefs, ships, ...(lastTry ? { lastTry: true as const } : {}) };
     }
   } catch (e) {

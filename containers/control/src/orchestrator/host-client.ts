@@ -6,6 +6,7 @@ import type { BriefLink } from "../../../../shared/src/ticket/brief-links.ts";
 import { BASE_CONTAINS_MAX, DEFECT_REASONS, NOTEBOOK_KINDS, STOP_LOSSES, type DefectReason, type NotebookKind } from "../../../../shared/src/container-api/missions.ts";
 import { DELIVERY_KINDS, type DeliveryKind } from "../../../../shared/src/container-api/qa-dossier.ts";
 import type { QaTour } from "../../../../shared/src/container-api/qa-tour.ts";
+import type { VerifiedResult } from "../../../../shared/src/container-api/qa-verified.ts";
 import { readTour } from "../../../../shared/src/ticket/tour.ts";
 import { parseStackComparison, type StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 import { parseCiState, type CiState } from "../../../../shared/src/container-api/ci.ts";
@@ -290,7 +291,7 @@ const bad = (): never => {
 
 // Un `done` journalisé avant `ran`, `prs` ou la relecture de la pile n'en a pas : une
 // liste vide ou rien, jamais un évènement invalide (qui bloquerait le tour).
-const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour", "dossierOnly"];
+const QA_OPTIONAL = ["ran", "prs", "review", "required", "attention", "followUp", "observations", "summary", "deliveryNotes", "humanTests", "frameGap", "tour", "dossierOnly", "verified"];
 // La raison d'un défaut (T-143), optionnelle : une valeur hors de la liste fermée rend l'évènement invalide.
 function parseReason(v: unknown): { reason?: DefectReason } {
   if (v === undefined) return {};
@@ -367,6 +368,16 @@ function parseQa(v: unknown): QaReport {
   }
   // T-156 : la visite guidée d'un ok, optionnelle (un évènement d'avant n'en a pas) ; la forme seule, les contrôles sont ceux de l'hôte.
   if (r.tour !== undefined) out.tour = parseTour(r.tour);
+  // T-148 : les lignes vérifiées, optionnelles ; la forme seule (les bornes sont celles de l'hôte, le relevé les relit).
+  if (r.verified !== undefined) {
+    if (!Array.isArray(r.verified)) bad();
+    out.verified = (r.verified as unknown[]).map((x) => {
+      if (!exact(x, ["text", "result", "commit", "covers"]) || !isStr(x.text) || !isStr(x.result) || !isStr(x.commit)) bad();
+      const o = x as Obj;
+      const covers = Array.isArray(o.covers) && o.covers.every(isStr) ? (o.covers as string[]) : o.covers === "repo" ? ("repo" as const) : bad();
+      return { text: o.text as string, result: o.result as VerifiedResult, commit: o.commit as string, covers };
+    });
+  }
   // `followUp` d'un `done` journalisé avant T-113 : toléré et laissé de côté (la QA ne propose plus de suite).
   if (r.observations !== undefined) {
     if (!Array.isArray(r.observations)) bad();
