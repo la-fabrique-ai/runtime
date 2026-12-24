@@ -20,7 +20,7 @@ import type { ProjectConfig } from "../shared/src/config/project-config.ts";
 const VERB_OF: Record<(typeof GESTURE_OPS)[number], VerbName> = {
   prepare: "ticket.prepare", note: "ticket.note", answer: "request.answer", tell: "ticket.tell", "spec-request": "ticket.spec-request",
   "request-change": "ticket.request-change", "withdraw-change": "ticket.withdraw-change", "decide-brief": "ticket.decide-brief", "resume-cancelled": "ticket.resume-cancelled", approve: "ticket.approve", launch: "ticket.launch", option: "ticket.option", new: "ticket.new", cancel: "ticket.cancel", "cancel-subtask": "ticket.cancel-subtask", priority: "ticket.priority",
-  retry: "ticket.retry", "comment-ticket": "ticket.comment", "pause-ticket": "ticket.pause", "resume-ticket": "ticket.resume", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
+  retry: "ticket.retry", "comment-ticket": "ticket.comment", "pause-ticket": "ticket.pause", "resume-ticket": "ticket.resume", "chain-ticket": "ticket.chain", "pass-ticket": "ticket.pass", "merge-ticket": "ticket.merged", replace: "ticket.replace", "depends-add": "ticket.depends-add", "depends-remove": "ticket.depends-remove",
 };
 
 const QUESTIONS = [{ text: "How many rows?", context: "None in the brief.", recommended: "20" }];
@@ -29,7 +29,8 @@ const ITEMS = [{ repository: "web", title: "The pager", text: "Add the pager.", 
 test("every gesture's real answer from the channel, through the host's code, passes its verb's schema", async () => {
   const tickets = openMarkdownBase(mkdtempSync(join(tmpdir(), "forge-gesture-contract-")));
   for (const title of ["one", "two"]) await tickets.createTicket({ title, description: "d", repositories: [{ name: "web", base: "main" }] });
-  const host = { base: async () => ({ base: "main", present: true }), inBase: async () => ({ kind: "current", onto: "a".repeat(40) }), status: async () => [], release: async () => {} } as unknown as HostApi;
+  let inBaseKind = "current";
+  const host = { base: async () => ({ base: "main", present: true }), inBase: async () => ({ kind: inBaseKind, onto: "a".repeat(40) }), status: async () => [], release: async () => {} } as unknown as HostApi;
   const d: ChannelDeps = { tickets, problems: () => [], log: () => {}, host, retry: () => 0 };
   const pilot = async (req: object) => assert.equal(((await handleChannel(d, JSON.stringify(req))) as { ok: boolean }).ok, true);
 
@@ -100,6 +101,16 @@ test("every gesture's real answer from the channel, through the host's code, pas
   assert.equal(((await play("pause-ticket", { id: "T-1" })) as { already: boolean }).already, true);
   assert.equal(((await play("resume-ticket", { id: "T-1" })) as { already: boolean }).already, false);
   assert.equal(((await play("resume-ticket", { id: "T-1" })) as { already: boolean }).already, true);
+
+  // T-160: the three two-step gestures, the read first (nothing written), then the write.
+  assert.equal(((await play("chain-ticket", { id: "T-1", on: true })) as { confirmed: boolean }).confirmed, false);
+  assert.equal(((await play("chain-ticket", { id: "T-1", on: true, confirm: true })) as { confirmed: boolean }).confirmed, true);
+  assert.equal(((await play("pass-ticket", { id: "T-1", on: true })) as { confirmed: boolean }).confirmed, false);
+  assert.equal(((await play("pass-ticket", { id: "T-1", on: true, confirm: true })) as { confirmed: boolean }).confirmed, true);
+  // Closing as merged: the host reads each branch itself ("no-object": its tip is in the base).
+  inBaseKind = "no-object";
+  assert.equal(((await play("merge-ticket", { id: "T-1" })) as { confirmed: boolean }).confirmed, false);
+  assert.equal(((await play("merge-ticket", { id: "T-1", confirm: true })) as { confirmed: boolean }).confirmed, true);
 
   assert.deepEqual([...seen].sort(), [...GESTURE_OPS].sort());
 });

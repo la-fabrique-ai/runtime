@@ -17,7 +17,7 @@ import { refreshPilotClones } from "./pilot.ts";
 
 // Les gestes d'un écran sur un ticket, tels que le canal réservé les nomme. `new`,
 // `cancel` et `retry` : créer un ticket, l'annuler, réessayer (décisions 97 et 98).
-export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "withdraw-change", "decide-brief", "resume-cancelled", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "depends-add", "depends-remove"] as const;
+export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "withdraw-change", "decide-brief", "resume-cancelled", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "chain-ticket", "pass-ticket", "merge-ticket", "depends-add", "depends-remove"] as const;
 export type GestureOp = (typeof GESTURE_OPS)[number];
 
 export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
@@ -54,10 +54,10 @@ function within(ctx: Context, end: number): Context {
 // `deadline` (Date.now()) : celle du serveur ; ce qui suit le
 // geste appliqué (les clones de `prepare`, le réveil) tient avant elle, à 5 s près
 // comme les verbes du Pilote, ou devient un avertissement.
-export async function gesture(
+export async function gesture<R = Result<"ticket.note">>(
   ctx: Context, p: ProjectConfig, op: GestureOp, fields: Record<string, unknown>, by: string | null,
-  opts: { deadline?: number } = {},
-): Promise<Result<"ticket.note">> {
+  opts: { deadline?: number; timeoutMs?: number } = {},
+): Promise<R> {
   const req: Record<string, unknown> = { op, ...fields, ...(by === null ? {} : { by }) };
   // `new` n'a pas encore d'id : son dépôt, rempli quand le projet n'en déclare qu'un.
   if (op === "new" && req.repository === undefined) {
@@ -67,7 +67,7 @@ export async function gesture(
   }
   // Le canal attend un numéro de demande en texte.
   if (typeof req.request === "number") req.request = String(req.request);
-  const reply = await humanCall(ctx, req);
+  const reply = opts.timeoutMs === undefined ? await humanCall(ctx, req) : await humanCall(ctx, req, opts.timeoutMs);
   // La réponse de `new` porte l'id du ticket créé.
   // `new` et `resume-cancelled` créent un ticket : son id est dans la réponse.
   const id = op === "new" || op === "resume-cancelled" ? reply.ticket : fields.id;
@@ -112,5 +112,5 @@ export async function gesture(
       pilot = "not told";
     }
   }
-  return { ...reply, ticket: id, pilot, ...(warnings.length > 0 ? { warnings } : {}) } as Result<"ticket.note">;
+  return { ...reply, ticket: id, pilot, ...(warnings.length > 0 ? { warnings } : {}) } as unknown as R;
 }
