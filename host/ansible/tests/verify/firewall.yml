@@ -65,14 +65,16 @@
   ansible.builtin.assert:
     that:
       - "'policy accept' in verify_egress.stdout"
-      - "'ip daddr 169.254.169.254 reject' in verify_egress.stdout"
-      - "'ip6 daddr fd00:ec2::254 reject' in verify_egress.stdout"
-      - "'ip daddr @private_v4 reject' in verify_egress.stdout"
-      - "'ip6 daddr @private_v6 reject' in verify_egress.stdout"
+      # Each refusal carries its counter (nft lists it with its figures).
+      - verify_egress.stdout is search('ip daddr 169.254.169.254 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip6 daddr fd00:ec2::254 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip daddr @private_v4 counter packets \\d+ bytes \\d+ reject')
+      - verify_egress.stdout is search('ip6 daddr @private_v6 counter packets \\d+ bytes \\d+ reject')
+      - "'ip6 daddr @private_v6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept' in verify_egress.stdout"
       # DHCP by ports alone: no address in the rules.
       - "'udp sport 68 udp dport 67 accept' in verify_egress.stdout"
       - "'udp sport 546 udp dport 547 accept' in verify_egress.stdout"
-      - forge_exposure != 'local' or ('ip daddr ' ~ ansible_facts.default_ipv4.gateway ~ ' reject') in verify_egress.stdout
+      - forge_exposure != 'local' or verify_egress.stdout is search('ip daddr ' ~ ansible_facts.default_ipv4.gateway ~ ' counter packets \\d+ bytes \\d+ reject')
 
 # A connection to the default gateway (a private address on every test target)
 # is refused at once: a reject answers, a drop would wait for the timeout.

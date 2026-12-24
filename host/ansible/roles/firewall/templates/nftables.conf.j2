@@ -153,20 +153,37 @@ table inet forge_host {
 		ip{{ '6' if ':' in exception.address | string else '' }} daddr {{ exception.address }} {{ exception.protocol }} dport {{ exception.port }} accept
 {% endfor %}
 
+		# Exception, IPv6 neighbor discovery to the unique-local range: a
+		# solicitation or an advertisement (two of the types the input chain
+		# accepts, and nothing else: no echo, no router message, no error) to
+		# an address of fc00::/7, the set the last refusal below holds. A
+		# neighbor that reaches this host by a private IPv6 address asks who
+		# has it, and the host's answer must get out. Whether conntrack counts
+		# that answer as established is not proven, so it is accepted by type.
+		# It opens no connection and carries no data, so it comes before every
+		# refusal, the metadata and gateway ones included (a gateway on a
+		# private IPv6 address is still reachable for neighbor discovery only).
+		ip6 daddr @private_v6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+
 		# Refused. IPv6 link-local addresses (fe80::/10: neighbor discovery,
 		# DHCPv6, MLD) are not in these lists, so they stay allowed. The
 		# multicast ranges are not refused either: the host may need mDNS.
+		# Each refusal counts what it rejects (an anonymous counter before the
+		# verdict, never a log): a host that no longer reaches something is
+		# diagnosed by reading the table (nft list chain inet forge_host
+		# output). The counters start again at zero when the table is
+		# reloaded (nft reload, forge install) or the host restarts.
 		# The cloud metadata service, which hands out credentials.
-		ip daddr {{ firewall_metadata_v4 }} reject
-		ip6 daddr {{ firewall_metadata_v6 }} reject
+		ip daddr {{ firewall_metadata_v4 }} counter reject
+		ip6 daddr {{ firewall_metadata_v6 }} counter reject
 {% for gateway in firewall_gateways %}
 		# The local VM's gateway, the way to the human's machine (the host's
 		# default route, in local mode).
-		ip{{ '6' if ':' in gateway else '' }} daddr {{ gateway }} reject
+		ip{{ '6' if ':' in gateway else '' }} daddr {{ gateway }} counter reject
 {% endfor %}
 		# The private ranges.
-		ip daddr @private_v4 reject
-		ip6 daddr @private_v6 reject
+		ip daddr @private_v4 counter reject
+		ip6 daddr @private_v6 counter reject
 	}
 
 	chain forward {
