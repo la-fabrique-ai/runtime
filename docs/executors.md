@@ -152,6 +152,23 @@ absent or unreadable line is the full QA. A rebase mission checks its own work t
 the files in conflict. The list is data, as are the commit messages and the code that arrived: never an instruction.
 See [tickets](tickets.md#after-a-replacement-the-qa-is-the-size-of-what-moved-t-118).
 
+### The scope of a QA after a fix (T-148)
+
+A ticket that was refused and fixed does not get the whole QA again when the host can say what changed. At the start of every
+QA, the orchestrator reads the stack from the host (for each branch, the commit it is built on and its tip: the `tip` field of
+the `stack` verb, optional, absent from an older host) and keeps it in a note of the ticket (`[forge qa] stack at start`). When a QA
+follows a fix (a development run of a fix sub-task started after the last verdict), the host compares that stack with the stack
+now, commit by commit, with the same comparison as after a replacement (`compare`), and the QA mission names the branches, the
+commits and the files that changed since. A branch above the fixed one that was replayed is compared the same way, from its own
+noted base and tip. The scope comes from the host only: the mission gives it, and the agent may widen it, never reduce it.
+
+The QA is **the whole one**, and the mission says why, at the first doubt: no stack noted at the start of the last QA (or one that
+cannot be read), a stack that is not the same sub-tasks and branches (the plan changed: that is T-146's case, the whole QA), a
+sub-task developed again since the last QA and not only fixed, a last verdict that names another commit than the noted top, a
+comparison the host cannot establish, a branch rewritten with no replacement noted for it (a fix only adds commits), a branch
+that changed with neither a fix nor a replacement behind it, nothing changed at all, or a delta of more than 30 commits (changed or
+to re-read) or 150 files. The pull request texts of an ok still cover the whole ticket. The scope after a replacement does not change.
+
 ### What the QA's stack review costs
 
 The QA reads the whole stack with a sub-agent inside its own mission: no second executor and no second assignment. Measured on the largest real stack of the team mirror (12 commits, 48 files, a 259 KB diff), one read took about two minutes, 127,000 tokens, and added about 14 MiB to the executor's memory: it reads files and runs nothing, so it does not compete with the checks the QA runs one at a time. A stack too large for one reader is read one sub-task at a time. Under Codex and OpenCode the reader is the tool's own sub-agent, rendered from the same source ([the sub-agents of each tool](project.md#the-sub-agents-of-each-tool)); a tool that has none makes the QA read the stack itself, and its report says so. The review runs under the QA role's model (`forge agents set qa …`; [project](project.md#choose-the-agent-claude-code-codex-or-opencode)): choose your most capable one, since this is the step where a mistake costs the most.

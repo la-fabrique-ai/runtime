@@ -385,11 +385,11 @@ function parseStack(r: Obj, asked: number): StackState[] {
     throw new Error("réponse stack invalide");
   }
   return (r.branches as unknown[]).map((b) => {
-    if (!exact(b, ["branch", "current", "builtOn", "behind"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
-      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean") {
+    if (!exact(b, ["branch", "current", "builtOn", "behind"], ["tip"]) || !isStr(b.branch) || typeof b.current !== "boolean" ||
+      !(b.builtOn === null || isStr(b.builtOn)) || typeof b.behind !== "boolean" || !(b.tip === undefined || isStr(b.tip))) {
       throw new Error("état de branche invalide");
     }
-    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind };
+    return { branch: b.branch, current: b.current, builtOn: b.builtOn as string | null, behind: b.behind, ...(b.tip === undefined ? {} : { tip: b.tip }) };
   });
 }
 

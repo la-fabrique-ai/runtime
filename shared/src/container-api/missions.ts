@@ -179,7 +179,8 @@ export type HostEvent = DoneEvent | AskEvent | NoObjectEvent | StoppedEvent;
 // est plus un ancêtre) ou si la fusion d'essai de la branche avec la base entre en conflit, jamais parce que
 // la base a seulement avancé. Absent : l'égalité de pointe, comme une base de la même pile.
 export type StackBranch = { repository: string; branch: string; base: string; top?: string | null; fromTicket?: boolean };
-export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean };
+// `tip` (T-148, optionnel) : la pointe de la branche dans le miroir de l'équipe ; absent d'un hôte plus ancien.
+export type StackState = { branch: string; current: boolean; builtOn: string | null; behind: boolean; tip?: string };
 
 // Ce que rend le verbe `arrived` (T-56) : ce qui est arrivé sur la base d'une pile depuis un point vérifié
 // (`since`), contre ce que la pile change, par l'hôte, en lecture seule. `tip` : la pointe de la base ;
