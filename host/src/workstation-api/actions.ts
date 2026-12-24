@@ -10,6 +10,8 @@ type Question = { id: string; answer: string | null; revision: number };
 type Reading = {
   ticket: { status: string };
   parked?: unknown;
+  // Le changement ouvert (T-146), quand le ticket en a un.
+  changing?: { file: string } | null;
   requests: { id: string; answer: string | null }[];
   problems: unknown[];
   subtasks?: { id: string; status: string; kind: string; repository: string; position: number; fixes: string | null; pr?: string | null }[];
@@ -52,6 +54,16 @@ export function actionsOf(t: Reading): Action[] {
     }
     if ((prep.phase === "splitting" || prep.phase === "split-review") && spec !== null) {
       out.push({ verb: "ticket.request-change", params: { file: "spec", revision: spec } });
+    }
+  }
+  // 3b. Un ticket parti (T-146) : un changement se demande sur la dernière version de la spec ou du plan, à toute étape ; ouvert, il se retire.
+  if (prep !== null && prep.phase === "launched" && ["dev", "qa", "human-review", "pr-review"].includes(t.ticket.status)) {
+    if (t.changing != null) out.push({ verb: "ticket.withdraw-change", params: {} });
+    else {
+      const spec = last(prep.spec.revisions);
+      const split = last(prep.split.revisions);
+      if (spec !== null) out.push({ verb: "ticket.request-change", params: { file: "spec", revision: spec } });
+      if (split !== null) out.push({ verb: "ticket.request-change", params: { file: "split", revision: split } });
     }
   }
   // 4. Un ticket `todo` jamais préparé.

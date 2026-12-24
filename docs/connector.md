@@ -147,6 +147,7 @@ and `by`, the preparation and the versions (lot 4); a ticket's `gesture` and
 | `sprint` | optional, `{name, state}` or `null`: the sprint your manager put it in (`name` one line of 200 bytes at most, `state` a lower-case word such as `active` or `planned`), `null` outside any sprint. Leave it out when your manager has no sprints |
 | `dependsOn` | optional, a list of ticket ids without duplicates, never the ticket's own: the tickets it waits for. Leave it out when the ticket waits for nothing, and always when your manager does not keep the data (see [what a ticket waits for](#what-a-ticket-waits-for-optional)) |
 | `parked` | optional, `{by, at}`: the pause of the ticket ([pause a ticket](tickets.md#pause-a-ticket)), set by the human; `by` and `at` as for `chain`. Leave it out when the ticket is not paused, and always when your manager does not keep it. It is not the pause of an executor |
+| `changing` | optional, `{by, at, file, revision}`: the open change of the ticket ([change after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)), set by the human: `by` and `at` as for `chain`, `file` `spec` or `split`, `revision` the version they saw (an integer from 1). Leave it out when no change is open, and always when your manager does not keep it |
 | `pass` | optional, `{by, at, interrupted?}`: the "pass now" mark of the ticket ([the order of the queue](queue-order.md#pass-now-the-gesture-of-the-human)), set by the human; `by` and `at` as for `chain`, `interrupted` (optional) the mission the gesture stopped for it, `{ticket, subtask, mission}` (`subtask` a sub-task id or `null`, `mission` one of `dev`, `rebase`, `qa`, `recheck`). Leave it out when the ticket is not marked, and always when your manager does not keep it |
 | `chain` | optional, `{by, at}`: the "chain" option of the ticket ([tickets](queue-order.md#chaining-an-option-of-the-ticket)), set by the human; `by` one line of 64 bytes at most without control characters, `at` an ISO 8601 date. Leave it out when the option is not set, and always when your manager does not keep it |
 | `rank` | optional, string or `null`: its rank in your manager's backlog order, 1 to 255 visible ASCII characters, compared byte by byte between the tickets of your manager only. Leave it out when your manager has no such order |
@@ -309,6 +310,7 @@ There is no deletion. A ticket leaves the work by its status (`done`,
 | `setTicketDependsOn` | `{id, dependsOn: [<ticket id>…]}` | the Ticket, whose `dependsOn` is now exactly that list (left out when the list is empty) |
 | `setTicketOptions` | `{id, options: {<option>: {by, at}}}` | the Ticket, whose `options` is now exactly that object (left out when it is empty) |
 | `setTicketParked` | `{id, parked: {by, at} \| null}` | the Ticket, with its new `parked` (left out when `parked` is `null`) |
+| `setTicketChanging` | `{id, changing: {by, at, file, revision} \| null}` | the Ticket, with its new `changing` (left out when `changing` is `null`) |
 | `setTicketPass` | `{id, pass: {by, at, interrupted?} \| null}` | the Ticket, with its new `pass` (left out when `pass` is `null`) |
 | `setTicketPriority` | `{id, priority: 0-4}` | the Ticket, with its new `priority` |
 
@@ -396,6 +398,18 @@ executors have no verb that sets it.
 The operation is **optional for an adapter**. An adapter that does not know it leaves `parked` out of every Ticket and
 answers `unknown op "setTicketParked"` to the write: no ticket is paused, forge behaves as before, and the human's gesture
 is **refused** with a message that says so, never ignored in silence.
+
+### The open change of a ticket (optional, T-146)
+
+`setTicketChanging` writes the open change of a ticket that has started: `{by, at, file, revision}` sets it, `null` removes it. The
+Ticket returned carries `changing` or leaves it out. While it is there forge holds the ticket's transitions (no sub-task handed out,
+no QA, no passage to review, no shipping) and stops no mission; the ticket reads `you` with the reason `change`. The text of the
+request is a `change-request` comment, which a connector already carries. Only the human's reserved channel carries the gesture, with
+its author; the Pilot and the executors have no verb that sets it.
+
+The operation is **optional for an adapter**. An adapter that does not know it leaves `changing` out of every Ticket and answers
+`unknown op "setTicketChanging"` to the write: no change is open, forge behaves as before, and the human's request for a change after
+the launch is **refused** with a message that says so, never ignored in silence.
 
 ### Changing a ticket's priority (optional)
 

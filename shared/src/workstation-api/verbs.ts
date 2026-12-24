@@ -98,6 +98,8 @@ export const VERBS = {
   "ticket.resume": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.spec-request": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.request-change": write(30_000, z.strictObject({ id: ticketId, file, revision: seq, text, gesture }), r.gestureResult, GESTURE),
+  // Retirer la demande de changement d'un ticket parti (T-146, capacité `ticket.change`) : les transitions du ticket reprennent.
+  "ticket.withdraw-change": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),
   "ticket.approve": write(30_000, z.strictObject({ id: ticketId, file, revision: seq }), r.gestureResult, GESTURE),
   // Lancer : crée les sous-tâches du plan approuvé et fait partir le ticket (T-133). Approuver le plan ne le fait pas.
   "ticket.launch": write(30_000, z.strictObject({ id: ticketId }), r.gestureResult, GESTURE),

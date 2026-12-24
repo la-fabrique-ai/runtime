@@ -54,6 +54,8 @@ export type TicketLine = {
   pass?: PassLine | null;
   // The pause of the ticket (T-145): who paused it and when; null without one; absent from an older host. Not the pause of an executor (`paused`).
   parked?: ChainLine | null;
+  // The open change of the ticket (T-146): who asked, when, the file and its version; null without one; absent from an older host.
+  changing?: ChangeLine | null;
   // The missions of the ticket that wait behind an executor's pause (T-30); absent without one, and from an older host.
   paused?: PausedLine[];
   // The stage and the state of the ticket, as the host calculates them once (T-131, docs/stage-and-state.md); absent from an older host.
@@ -64,6 +66,7 @@ export type StateReasonLine = { code: string; id?: string };
 export type PausedLine = { executor: string; subtask: string; by: "human" | "preview"; since: string };
 export type StartsFrom = { ticket: string; branch: string };
 export type ChainLine = { by: string; at: string };
+export type ChangeLine = { by: string; at: string; file: "spec" | "split"; revision: number };
 export type PassLine = { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: string } };
 // `parked`: the ticket it waits for is paused (T-145); present only then.
 export type WaitLine = { id: string; status: string; satisfied: boolean; parked?: true };
@@ -106,6 +109,8 @@ export type TicketWhole = {
   pass?: PassLine | null;
   // The pause of the ticket (T-145); absent from an older host.
   parked?: ChainLine | null;
+  // The open change of the ticket (T-146); absent from an older host.
+  changing?: ChangeLine | null;
   // Why the ticket is held (#240); absent from an older host.
   heldReason?: HeldReason | null;
   // The fixes of a human review deposited and not yet created, by review (T-26); absent from an older host.
@@ -265,7 +270,8 @@ const pausedLine = (x: unknown): x is PausedLine => isObj(x) && str(x.executor) 
 const startsFromOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.ticket) && str(x.branch));
 const chainOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at));
 const passOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at) && (x.interrupted === undefined || (isObj(x.interrupted) && str(x.interrupted.ticket) && str(x.interrupted.mission))));
-const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom) && chainOk(t.chain) && passOk(t.pass) && chainOk(t.parked);
+const changeOk = (x: unknown) => x === undefined || x === null || (isObj(x) && str(x.by) && str(x.at) && (x.file === "spec" || x.file === "split") && typeof x.revision === "number");
+const waitsOk = (t: Obj) => (t.dependsOn === undefined || list(t.dependsOn, waitLine)) && (t.retained === undefined || typeof t.retained === "boolean") && (t.mirrorWait === undefined || t.mirrorWait === null || str(t.mirrorWait)) && startsFromOk(t.startsFrom) && chainOk(t.chain) && passOk(t.pass) && chainOk(t.parked) && changeOk(t.changing);
 
 const ticketLine = (t: unknown): t is TicketLine => isObj(t) &&
   has(t, ["id", "title", "status", "priority", "waiting", "held", "lastQa", "prs", "subtasks"]) &&

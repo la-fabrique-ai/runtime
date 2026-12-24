@@ -320,7 +320,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const mine = members.flatMap((e) => e.mission?.ticket === id ? [e.mission.subtask] : []);
   const working = mine.length + reply.subtasks.filter((x) => x.status === "in-dev" && !mine.includes(x.id)).length;
   const stageState = stageAndState({
-    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null,
+    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null, changing: tk.changing ?? null,
     refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
     problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
@@ -342,9 +342,11 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     refusedFixes: pendingWait === "closed" ? [] : refusedReviews(comments).map((r) => ({ review: r.id, reason: r.refused ?? "", fixes: r.fixes.map((f) => ({ fixes: f.fixes, title: f.title })) })),
     lastQa: lastVerdict(comments)?.verdict ?? null,
     // Un ticket retenu par l'humain (en pause, à lancer) ne compte pas dans le temps où un ticket l'attend (T-145).
-    awaits, waitingSince: tk.parked !== undefined || awaits === "launch" ? null : waitingSince,
+    awaits, waitingSince: tk.parked !== undefined || tk.changing !== undefined || awaits === "launch" ? null : waitingSince,
     // La pause du ticket (T-145) : qui l'a posée et quand, ou null ; absent d'un contrôle d'avant. Pas la pause d'un exécuteur (`paused`).
     parked: tk.parked ?? null,
+    // Le changement ouvert (T-146) : qui, quand, le fichier et la version, ou null ; absent d'un contrôle d'avant.
+    changing: tk.changing ?? null,
     // Les tickets qu'il attend, chacun avec son état et s'il est satisfait ; `retained` : prêt mais retenu par eux (T-12).
     dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     // Le ticket dont il part (T-23), ou null.

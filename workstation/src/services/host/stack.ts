@@ -18,6 +18,8 @@ export type TicketStack = {
   startsFrom: { ticket: string; branch: string } | null;
   // The folder of the repository the ship writes the spec to, null: no copy.
   specDir: string | null;
+  // T-146: the change open on the ticket (a spec or plan version to decide); null without one, and from an older host.
+  changing: { file: string; revision: number } | null;
   fixes: number; unfinished: string[]; spec: string | null; answers: string | null;
   // The last QA verdict of the ticket, null without one.
   lastQa: "ok" | "ko" | null;
@@ -56,6 +58,8 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   if (raw.lastQa !== "ok" && raw.lastQa !== "ko" && raw.lastQa !== null) return bad();
   const review = raw.review ?? { unchanged: false, changed: [] };
   if (!isObj(review) || typeof review.unchanged !== "boolean" || !Array.isArray(review.changed) || !review.changed.every(isStr)) return bad();
+  const c = raw.changing ?? null;
+  if (c !== null && (!isObj(c) || !isStr(c.file) || !Number.isSafeInteger(c.revision))) return bad();
   const launch = raw.launch ?? false;
   if (typeof launch !== "boolean") return bad();
   const id = raw.id;
@@ -106,6 +110,7 @@ export function parseTicket(raw: unknown, repository: string, hostName: string):
   }
   return {
     id, title: raw.title, status: raw.status, repository, base: mine.base, startsFrom: mine.startsFrom, subtasks: mine.subtasks, specDir: mine.specDir, proposals,
+    changing: c === null ? null : { file: (c as Obj).file as string, revision: (c as Obj).revision as number },
     fixes: raw.fixes as number, unfinished: raw.unfinished as string[], spec: raw.spec, answers: raw.answers,
     lastQa: raw.lastQa as "ok" | "ko" | null, review: { unchanged: review.unchanged, changed: review.changed as string[] }, previewed: mine.previewed, launch: mine.launch,
     behind: mine.behind,

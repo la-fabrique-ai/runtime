@@ -20,7 +20,7 @@ export type State = (typeof STATES)[number];
 
 // Les raisons : une liste fermée, jamais un texte d'agent. Celles qui portent un identifiant le disent.
 export const REASONS = [
-  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", "paused", // you
+  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", "paused", "change", // you
   "by-program", "by-agent", // replacement
   "ticket", "mirror", "executor-free", "executor-paused", // waiting
 ] as const;
@@ -77,6 +77,8 @@ export type StateInput = StageInput & {
   requests: Request[]; revisions: Revision[]; comments: Comment[];
   // La pause du ticket (`parked` de la lecture, T-145) : facultative, absente ou null quand il n'est pas en pause.
   parked?: { at: string } | null;
+  // Le changement ouvert (`changing` de la lecture, T-146) : facultatif, absent ou null quand il n'y en a pas.
+  changing?: { at: string } | null;
   refusedFixes: number;
   problems: { code: string }[];
   // Ce qu'il attend : les lignes de `waitLines`, et `retained` tel que la lecture le dit (miroir compris).
@@ -98,6 +100,9 @@ export function stageAndState(t: StateInput): StageState {
   // Un ticket en pause (T-145) est « à vous », en pause, à toute étape de la demande à la livraison : cette raison passe
   // avant toute autre (une question ouverte aussi : y répondre ne le fait pas repartir). Depuis quand : l'heure de la pause.
   if (t.parked != null) return { stage, state: "you", reason: { code: "paused" }, since: isIsoDate(t.parked.at) ? t.parked.at : null };
+  // Un changement ouvert (T-146) : « à vous », la raison `change`, à toute étape après le départ ; l'étape ne bouge pas. La pause, qui
+  // arrête les missions, l'emporte (plus haut) ; une question ouverte ne passe pas avant : tant que l'humain n'a pas décidé, il n'y a rien d'autre à lui demander.
+  if (t.changing != null) return { stage, state: "you", reason: { code: "change" }, since: isIsoDate(t.changing.at) ? t.changing.at : null };
   // Un ticket de la demande, sans préparation : personne ne l'a encore ouvert, rien ne se passe.
   if (stage === "request") return noState;
 

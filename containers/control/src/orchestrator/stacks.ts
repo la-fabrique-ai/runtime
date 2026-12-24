@@ -281,7 +281,7 @@ export async function alignShipped(tickets: Connector, host: HostApi, report: Ti
   }
   for (const ticket of listed.tickets) {
     // Rien ne réécrit les branches d'un ticket en pause (T-145) : l'alignement attend la reprise.
-    if (ticket.parked !== undefined) continue;
+    if (ticket.parked !== undefined || ticket.changing !== undefined) continue;
     let comments;
     try {
       comments = (await tickets.listComments({ ticket: ticket.id })).comments;

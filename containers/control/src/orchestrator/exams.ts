@@ -150,7 +150,8 @@ export async function watchStacks(tickets: Connector, host: HostApi, report: Tic
   for (const ticket of listed.tickets) {
     // Ni replacement (par le programme ou par un agent), ni examen, ni correctif créé pour un ticket en pause (T-145) :
     // sa pile ne bouge pas avant la reprise. La fusion de ses pull requests reste notée (`closeMergedTickets`).
-    if (ticket.parked !== undefined) continue;
+    // Un changement ouvert (T-146) retient de même : rien de ce qui est fait sur l'ancien texte ne repart avant que l'humain ait décidé.
+    if (ticket.parked !== undefined || ticket.changing !== undefined) continue;
     let subtasks: Subtask[];
     let merged: Set<string>;
     let lastMerge = Number.NEGATIVE_INFINITY;

@@ -68,6 +68,8 @@ export async function ticketCommand(ctx: Context, p: ProjectConfig, raw: string 
   ctx.out(JSON.stringify({
     id: ticket.id, title: ticket.title, status: ticket.status, stacks,
     fixes: subtasks.filter((s) => s.kind === "fix" && s.status !== "cancelled").length,
+    // T-146 : le changement ouvert (fichier et version), absent sans changement ; forge ship refuse tant qu'il est ouvert.
+    ...(ticket.changing === undefined ? {} : { changing: { file: ticket.changing.file, revision: ticket.changing.revision } }),
     unfinished: subtasks.filter((s) => s.status !== "done" && s.status !== "cancelled").map((s) => s.id),
     cancelled: subtasks.filter((s) => s.status === "cancelled").length,
     spec: mission.spec, answers: mission.answers,

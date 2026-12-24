@@ -84,6 +84,11 @@ export async function cmdShip(
   })());
   const t = await readTicket(ctx, host, ticket, team);
 
+  // T-146: a change open on the ticket holds it; nothing is signed, pushed or opened until the human has decided it.
+  if (t.changing !== null) {
+    throw new ForgeError(`${t.id} has a change open (${printable(t.changing.file)}, version ${t.changing.revision}): nothing shipped until you decide it`);
+  }
+
   // 2. A stack that still moves is not shipped.
   // A ticket the replacement sent back to dev or qa, half delivered (the bottom merged, a branch never pushed), is shipped
   // too while what the review saw has not changed: the host reads that in the ticket (T-72). Otherwise it says what changed.

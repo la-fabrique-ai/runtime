@@ -68,12 +68,13 @@ const PARSERS: Parsers = {
   setTicketChain: parseTicket,
   setTicketPass: parseTicket,
   setTicketParked: parseTicket,
+  setTicketChanging: parseTicket,
   setTicketOptions: parseTicket,
 };
 
 // Les opérations facultatives : un adaptateur qui ne les connaît pas les refuse
 // (`unknown op`), et l'appelant continue sans elles.
-const OPTIONAL: readonly (keyof Connector)[] = ["briefWritten", "setTicketChain", "setTicketDependsOn", "setTicketOptions", "setTicketParked", "setTicketPass", "setTicketPriority"];
+const OPTIONAL: readonly (keyof Connector)[] = ["briefWritten", "setTicketChain", "setTicketChanging", "setTicketDependsOn", "setTicketOptions", "setTicketParked", "setTicketPass", "setTicketPriority"];
 
 export const OPS = Object.keys(PARSERS) as (keyof Connector)[];
 
