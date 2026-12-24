@@ -544,3 +544,29 @@ export async function consolidateNotebook(forge: Forge): Promise<Results["notebo
   const { data } = await call(forge.host, "notebook.consolidate", {});
   return { host: forge.host, pending: data.pending, running: data.running, already: data.already };
 }
+
+/**
+ * The verbs of T-160 (chain, pass, close a merged ticket; remove a brief, acknowledge, read the versions), each under the capability that
+ * announces it. The engine asks `hello` first: a host that lacks the capability, or does not list the verb, is never sent the request,
+ * and the answer says to update it (`host_outdated`), instead of a silent failure. It never runs the `forge` command for them, and it never
+ * wakes the Pilot: a verb here goes through `call`, not `gesture` (whose replay starts a stopped Pilot).
+ */
+export type PlainVerb = "ticket.chain" | "ticket.pass" | "ticket.merged" | "briefs.remove" | "briefs.sent" | "briefs.versions";
+export const CAPABILITY_OF: Record<PlainVerb, string> = {
+  "ticket.chain": "ticket.chain", "ticket.pass": "ticket.pass", "ticket.merged": "ticket.merged",
+  "briefs.remove": "briefs.protocol", "briefs.sent": "briefs.protocol", "briefs.versions": "briefs.protocol",
+};
+export async function plainVerb<V extends PlainVerb>(forge: Forge, verb: V, params: Params<V>): Promise<Called<V>> {
+  const { data: hello } = await call(forge.host, "hello", {});
+  if (!(hello.capabilities ?? []).includes(CAPABILITY_OF[verb]) || !hello.verbs.includes(verb)) {
+    throw outdated("Cet hôte ne connaît pas encore ce geste : lancez forge update --host depuis cette machine.");
+  }
+  try {
+    return await call(forge.host, verb, params);
+  } catch (error) {
+    // A refusal of the host keeps its own sentence (nothing was written); anything else (an unknown outcome included) is said as `call` says it.
+    const code = protocolCode(error), said = hostMessage(error);
+    if ((code === "refused" || code === "usage" || code === "phase" || code === "not-found" || code === "stale") && said) throw new CommandError(said, code === "stale" ? "stale" : "failed");
+    throw error;
+  }
+}

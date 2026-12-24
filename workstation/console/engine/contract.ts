@@ -371,6 +371,15 @@ export interface MissionDetail extends Mission {
   chain?: { by: string; at: string };
 }
 
+/** What the host answers to chain, pass and close (T-160): the ticket, whether it was done (`confirmed`) or only read, and whether there was nothing to do (`already`). The host's own words (`effect`, `price`) are texts: shown, never obeyed. */
+export interface ChainReply { ticket: string; already: boolean; confirmed: boolean; chain: boolean; waits: string | null; effect: string; price: string | null; phase: string | null }
+export interface PassReply {
+  ticket: string; already: boolean; confirmed: boolean; pass: boolean; effect: string; resumes?: boolean;
+  interrupts: { ticket: string; subtask: string | null; mission: string } | null; phase: string | null;
+}
+/** `merged` is absent when the ticket was already done: the host read no branch. `undoes`: what closing would undo. */
+export interface MergedReply { ticket: string; already: boolean; confirmed: boolean; undoes: string[]; merged?: string[]; phase: string | null }
+
 /** One comment of the ticket's thread. `text` is data: the screen draws it as it is. */
 export interface TicketComment { id: string; author: string; at: string; text: string }
 
@@ -503,6 +512,12 @@ export interface Payloads {
   "briefs.sets": OnHost;
   "briefs.file": OnHost & { path: string };
   "briefs.tickets": OnHost;
+  /** Remove a set, or one brief at its root (`brief`) (briefs.remove, T-160; capability `briefs.protocol`): the host refuses the Studio's set and a set a ticket under way comes from. The screen asked first. */
+  "briefs.remove": OnHost & { set: string; brief?: string };
+  /** Tell the host which files the Pilot wrote were pulled to this machine (briefs.sent, T-160): at most 5000, each a path and its sha256. */
+  "briefs.sent": OnHost & { set: string; files: { path: string; hash: string }[] };
+  /** The number and the hashes of each brief of a set, as the host last sent them (briefs.versions, T-160). */
+  "briefs.versions": OnHost & { set: string };
   /** A set's entries and where each stands (optional: an engine or host without it shows the sets whole). `files`, `tickets`
    *  and `unread`: what the screen already read (`briefs.list`, `briefs.tickets`); given together, the engine reads nothing on the host. */
   "briefs.entries": OnHost & { set: string; files?: { path: string; bytes: number; text: boolean }[]; tickets?: BriefTicket[]; unread?: number };
@@ -546,6 +561,15 @@ export interface Payloads {
   "tickets.resume": OfMission;
   /** Comment a ticket at any step (ticket.comment): a free text, once per `gesture` (an id the screen made for this send). Only on the host's offer. */
   "tickets.comment": OfMission & { text: string; gesture: string };
+  /**
+   * Chain, pass and close a merged ticket (T-160), the human's gestures, each in two steps the screen asks for: without `confirm` the host only
+   * reads and says what the gesture would do (nothing is written); with `confirm: true` it is done. Only on a host that announces the
+   * capability (`ticket.chain`, `ticket.pass`, `ticket.merged`) and lists the verb: else `host_outdated`, nothing sent. None of them wakes the Pilot.
+   * Closing re-reads the ticket's branches on the host, never on this machine's word.
+   */
+  "tickets.chain": OfMission & { on: boolean; confirm?: true };
+  "tickets.pass": OfMission & { on: boolean; confirm?: true };
+  "tickets.merged": OfMission & { confirm?: true };
   /** Cancel one sub-task of a ticket in development (ticket.cancel-subtask), with the reason; `confirm`: the sub-tasks stacked on it were shown. Its executor is released and the ticket goes on. */
   "tickets.cancelSubtask": OfMission & { subtask: string; reason: string; confirm?: true };
   /** Make the ticket wait for the ticket `on` (ticket.depends-add), until it is launched. */
@@ -617,6 +641,12 @@ export interface Results {
   "briefs.file": { host: string; path: string; bytes: number; text: string | null };
   /** `unread`: how many tickets could not be read, so that a list that may be short says so. */
   "briefs.tickets": { host: string; tickets: BriefTicket[]; unread: number };
+  /** `brief` absent: the whole set; `tickets`: the finished or cancelled ones a link led there. */
+  "briefs.remove": { host: string; set: string; brief?: string; removed: true; tickets: string[] };
+  /** How many files the host took as received. */
+  "briefs.sent": { host: string; set: string; files: number };
+  /** For each brief of the set: its number and the hash of each of its files. */
+  "briefs.versions": { host: string; entries: Record<string, { version: number; files: Record<string, string> }> };
   /** `gone`: tickets that cite an entry the set no longer holds (renamed or removed), with that entry's name. */
   "briefs.entries": BriefSet & { entries: BriefEntryView[]; gone: { key: string; entry: string }[] };
   /** Urgent entries first, then the most recent; `truncated`: the host holds more than it sent. An older host (no `notebook.read` capability) answers `host_outdated`. */
@@ -659,6 +689,10 @@ export interface Results {
   "tickets.pause": MissionDetail;
   "tickets.resume": MissionDetail;
   "tickets.comment": MissionDetail;
+  /** What the host answers (`ticket` names the ticket): `confirmed` false is the read, which wrote nothing; `already`: nothing to set or close. Never read from an exit code. */
+  "tickets.chain": ChainReply;
+  "tickets.pass": PassReply;
+  "tickets.merged": MergedReply;
   /** forge cancelled the sub-task. The ticket is read again. */
   "tickets.cancelSubtask": null;
   /** forge changed what the ticket waits for. It is read again. */
