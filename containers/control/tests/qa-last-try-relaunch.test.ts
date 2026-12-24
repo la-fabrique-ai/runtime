@@ -8,7 +8,7 @@ import { dossierOf } from "../../../shared/src/ticket/dossier.ts";
 import { relaunchesOf, RELAUNCH_CLOSE, RELAUNCH_OPEN } from "../../../shared/src/ticket/relaunch.ts";
 import { heldCause, verdictsOf } from "../../../shared/src/ticket/verdicts.ts";
 import { reviewOf } from "../../../shared/src/ticket/review.ts";
-import { backInQa, finished, inQa, turn } from "./orchestrator-tick-helpers.ts";
+import { backInQa, FakeHost, finished, inQa, turn } from "./orchestrator-tick-helpers.ts";
 
 type Reply = { ok: boolean; error?: string; code?: string; [k: string]: unknown };
 const as = (d: ChannelDeps, who: "human" | "pilot", req: object) => handleChannel(d, JSON.stringify(req), who) as Promise<Reply>;
@@ -21,7 +21,7 @@ const PIECES = {
 const comments = async (tickets: Connector) => (await tickets.listComments({ ticket: "T-2" })).comments;
 
 // Deux refus de suite, puis le troisième (celui du dernier essai) rendu avec `third`.
-async function heldAfterThree(third: Parameters<ReturnType<typeof inQa> extends Promise<infer R> ? R["host"]["qaDone"] : never>[1] = KO("three")) {
+async function heldAfterThree(third: Parameters<FakeHost["qaDone"]>[1] = KO("three")) {
   const f = await inQa();
   await f.tickets.setTicketStatus({ id: "T-1", status: "todo" });
   for (const text of ["one", "two"]) {
