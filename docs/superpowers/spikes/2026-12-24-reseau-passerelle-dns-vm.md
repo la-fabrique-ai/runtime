@@ -199,7 +199,7 @@ subscription, model `claude-haiku-5-5`, 9 user turns fed on the standard input
 (`--input-format stream-json`) at 450-second intervals so that the session
 stays open one hour: 8 turns of about 500 words and a last one of about 2500
 words. 9 requests; the request body grows from 11.8 KB to 53 KB; about 9 000
-output tokens in all. That is below one ordinary mission of the executor.
+output tokens in all. That is small next to one ordinary mission of the executor (a mission is tens of requests with a context of tens of thousands of tokens); no measure of a mission was taken for this document.
 (A first attempt, which asked the model to run `sleep 540` seven times, ended
 after one sleep, because the model stopped early; it lasted 9 minutes and is
 not counted.)
@@ -209,8 +209,8 @@ on `127.0.0.1`, between `claude` (`ANTHROPIC_BASE_URL` set to it, the
 executor's own subscription token as the credential, in memory) and
 `api.anthropic.com`. It does not buffer: it writes each chunk it receives to
 the tool at once. A small reader on the tool's standard output stamped the
-arrival time of every text delta (size only, no text). The session started at
-00:14:12 UTC and its last event came 3 629 s (60.5 min) later.
+arrival time of every text delta (size only, no text). The session started on
+2026-12-24 at 00:14:12 UTC and its last event came 3 629 s (60.5 min) later.
 
 | Turn | Request body | Time to first byte (relay) | Chunks relay → tool | Longest silence between two chunks (relay / tool side) | Duration |
 |---|---|---|---|---|---|
