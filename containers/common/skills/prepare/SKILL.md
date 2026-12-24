@@ -45,7 +45,7 @@ In `spec-review` and `split-review`, `ask` and a new version are refused. If the
 
 ## Never
 
-- `write-mission` before the ticket is launched (it is refused: a mission file comes from an approved version), or any verb that creates a stack or writes an answer: you have none.
+- `write-mission` (it does not exist: a mission file comes from an approved version), or any verb that creates a stack or writes an answer: you have none.
 - Answer a question in the human's place, approve, launch, or ask for the spec: those gestures are the human's, on the screen.
 - End a turn opened by the `[forge]` line without one of the five writing verbs.
 

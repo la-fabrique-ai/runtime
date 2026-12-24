@@ -47,14 +47,17 @@ for (const req of [
   });
 }
 
-test("write-mission: the Pilot writes no mission file before the launch, whatever the phase and the file", async () => {
+test("write-mission and cancel-subtasks: the Pilot's channel has neither verb, at any stage, for any file (T-146.4)", async () => {
   const { d, tickets } = await setup();
   const attempt = async () => {
     for (const file of ["spec", "answers", "split"]) {
       const r = await pilot(d, { op: "write-mission", id: "T-1", file, text: "x" });
       assert.equal(r.ok, false, file);
-      assert.match(r.error!, /only once the ticket is launched/, file);
+      assert.match(r.error!, /is not a verb of the channel/, file);
     }
+    const c = await pilot(d, { op: "cancel-subtasks", id: "T-1", subtasks: ["T-1.1"] });
+    assert.equal(c.ok, false);
+    assert.match(c.error!, /is not a verb of the channel/);
     assert.deepEqual((await pilot(d, { op: "mission", id: "T-1" })).mission, noMission);
   };
   await attempt(); // todo, sans préparation
@@ -66,9 +69,10 @@ test("write-mission: the Pilot writes no mission file before the launch, whateve
   await tickets.setTicketStatus({ id: "T-1", status: "dev" });
   await tickets.setPreparation({ ticket: "T-1", phase: "launched" });
   await attempt();
-  // Après le lancement, en revue : la spec que la revue change, et les réponses, s'écrivent encore.
   await tickets.setTicketStatus({ id: "T-1", status: "human-review" });
-  assert.equal((await pilot(d, { op: "write-mission", id: "T-1", file: "answers", text: "x" })).ok, true);
+  await attempt();
+  await tickets.setTicketStatus({ id: "T-1", status: "pr-review" });
+  await attempt();
 });
 
 // Règle 3 : un ticket que l'humain ouvre dans le terminal du Pilote a une préparation, gardée sur le ticket, et le Pilote n'y écrit rien.
