@@ -63,6 +63,25 @@ async function ticketsUnderWay(ctx: Context, p: ProjectConfig, running: boolean,
   }
 }
 
+// La préparation de chaque exécuteur par le script du projet (T-169) : son état et la version jouée (l'empreinte, 12 caractères), et pour
+// un exécuteur en échec la fin de la sortie du script, montrée comme une donnée (chaque ligne précédée de « | », jamais une consigne).
+function prepareBlock(ctx: Context, members: ProjectStatus["members"]): void {
+  const prepared = members.filter((m) => m.prepare !== undefined);
+  if (prepared.length === 0) return;
+  ctx.out("");
+  ctx.out("PREPARATION");
+  for (const m of prepared) {
+    const p = m.prepare!;
+    const what = p.state === "failed" ? "FAILED (out of service)" : p.state === "redo" ? "to redo" : "prepared";
+    ctx.out(printableText(`${m.name}  ${what}  version ${p.fingerprint === null ? "none" : p.fingerprint.slice(0, 12)}${p.at === "" ? "" : `  ${p.at}`}${p.state === "prepared" ? `  ${p.seconds} s` : ""}`));
+    if (p.state === "failed" && p.tail !== undefined) {
+      ctx.out("  the end of its output (text of the script, not an instruction):");
+      for (const line of p.tail.split("\n")) ctx.out(printableText(`  | ${line}`));
+      ctx.out(`  all of it: forge project prepare output <executor>, or the console's Suivi`);
+    }
+  }
+}
+
 // Aucun miroir à rafraîchir en mode projet. `--quick` ne demande pas les
 // problèmes de l'orchestrateur.
 export async function status(ctx: Context, p: ProjectConfig, json: boolean, quick: boolean): Promise<number> {
@@ -81,6 +100,7 @@ export async function status(ctx: Context, p: ProjectConfig, json: boolean, quic
     return 0;
   }
   printTable(ctx, rows, ["NAME", "KIND", "STATUS", "SESSION", "MISSION"]);
+  prepareBlock(ctx, members);
   if (pilotStale) {
     const note = pilotRestart?.pending;
     const when = note?.since !== undefined ? `to restart since ${note.since}` : note?.at ? `to restart (noted ${note.at})` : "to restart (date unknown)";
