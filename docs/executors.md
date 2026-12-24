@@ -390,7 +390,7 @@ instance**, its input closed, its output and error bounded (the last MiB) and a 
 and the duration, which must agree with the code of the call (otherwise there is no result, as the CI check does). **The
 delay is 15 minutes.** The folder stays in the instance afterwards.
 
-**What the script reaches.** The instance as root, its workspace (mounted read-write; old clones if the folder was reused), for a
+**What the script reaches.** (A script must not read or run anything under `/workspace`: on a redo it holds clones that earlier agents wrote, and the script is root.) The instance as root, its workspace (mounted read-write; old clones if the folder was reused), for a
 VM the read-only mirrors, and the network of the executor at that moment (a strict container: the project's allowlist through
 `forge-proxy`; a VM and a container in the open mode: the open egress outside the private ranges). It does **not** reach the
 model token, the instructions, the clones of the instance, the host, another network or one more mount. What it installs
