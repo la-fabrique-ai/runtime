@@ -194,3 +194,32 @@ test("the hunk reader and the coverage rule, on a diff as git prints it", () => 
   assert.deepEqual(missing.map(describeMissing), ["f.txt lines 11-11", "n.txt lines 1-3"]);
   assert.throws(() => parseDiff(raw, patch.replace(/diff --git a\/n[\s\S]*/, "")), /patches for 2 files/);
 });
+
+test("a file that becomes a symbolic link, and the reverse, is read as one changed file that only its path covers", () => {
+  const repo = mkdtempSync(join(tmpdir(), "forge-tour-type-"));
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  try {
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a"), lines(3));
+    writeFileSync(join(repo, "b"), lines(3));
+    symlinkSync("a", join(repo, "l"));
+    git("add", "-A");
+    git("commit", "-q", "-m", "one");
+    rmSync(join(repo, "a"));
+    symlinkSync("b", join(repo, "a"));
+    rmSync(join(repo, "l"));
+    writeFileSync(join(repo, "l"), lines(2));
+    git("add", "-A");
+    git("commit", "-q", "-m", "two");
+    const raw = git("diff", "--raw", "-z", "--no-renames", "HEAD~1", "HEAD");
+    const patch = git("diff", "-U0", "--no-renames", "--no-color", "HEAD~1", "HEAD");
+    const changes = parseDiff(raw, patch);
+    assert.deepEqual(changes.map((c) => [c.path, c.status, c.mode]), [["a", "T", "120000"], ["l", "T", "100644"]]);
+    assert.deepEqual(changes[1]!.hunks, [{ newStart: 1, newCount: 2 }]);
+    assert.deepEqual(uncovered(changes, citationsOf([])).map((m) => m.path), ["a", "l"]);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

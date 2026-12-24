@@ -36,15 +36,19 @@ export function parseDiff(raw: string, patch: string): FileChange[] {
   }
   if (parts.at(-1) !== "") throw new Error("git diff --raw does not end on a separator");
   const sections = patch.split(/^diff --git /m).slice(1);
-  if (sections.length !== files.length) throw new Error(`git diff gave ${sections.length} patches for ${files.length} files`);
-  sections.forEach((section, i) => {
-    const f = files[i]!;
-    for (const line of section.split("\n")) {
+  // Un changement de genre (T : un fichier ordinaire qui devient un lien, ou l'inverse) donne deux sections, la suppression de
+  // l'ancien puis l'ajout du nouveau : seule la seconde dit la version finale.
+  const expected = files.reduce((n, f) => n + (f.status === "T" ? 2 : 1), 0);
+  if (sections.length !== expected) throw new Error(`git diff gave ${sections.length} patches for ${files.length} files`);
+  let at = 0;
+  for (const f of files) {
+    if (f.status === "T") at++;
+    for (const line of sections[at++]!.split("\n")) {
       if (line.startsWith("Binary files ") || line.startsWith("GIT binary patch")) { f.binary = true; continue; }
       const h = HUNK.exec(line);
       if (h !== null) f.hunks.push({ newStart: Number(h[1]), newCount: h[2] === undefined ? 1 : Number(h[2]) });
     }
-  });
+  }
   return files;
 }
 
