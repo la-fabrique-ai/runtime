@@ -431,6 +431,12 @@ function waitNote(t) {
   return `\t(${t.retained ? "held back: " : ""}waits for tickets ${list})`;
 }
 
+// T-161.1 : un ticket qui attend un dépôt du Pilote, avec sa place dans la file (1 : le prochain) ; rien sinon.
+function pilotNote(t) {
+  const p = t.pilot;
+  return p && p.queued === true && Number.isSafeInteger(p.rank) ? `\t(waits for the Pilot, rank ${p.rank})` : "";
+}
+
 function printControl(req, reply) {
   const w = (s) => process.stdout.write(`${s}\n`);
   switch (req.op) {
@@ -442,7 +448,7 @@ function printControl(req, reply) {
       if (process.argv.includes("--json")) return w(JSON.stringify(reply.tickets));
       for (const t of reply.tickets) {
         const note = t.held ? "\t(held after three failed QAs)" : t.waiting > 0 ? `\t(waits for ${t.waiting})` : "";
-        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}`);
+        w(`${t.id}\t${t.status}\tP${t.priority}\t${t.title}${note}${waitNote(t)}${pilotNote(t)}`);
       }
       for (const p of reply.problems) w(`problem: ${p}`);
       return;
@@ -463,6 +469,8 @@ function printControl(req, reply) {
           dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
           // La branche du ticket attendu d'où il part (T-23), ou null.
           startsFrom: reply.startsFrom ?? null,
+          // Sa place dans la file du Pilote (T-161.1), ou null.
+          queueRank: reply.queueRank ?? null,
         }));
       }
       const t = reply.ticket;

@@ -76,7 +76,7 @@ export interface IssueSummary extends OnHost {
   /** Its sub-tasks, counted by state (`subtasks`). */
   subtasks?: SubtaskCounts;
   /** Its preparation on a screen: whether the Pilot works on it or waits, on what, and since when (`pilot`). */
-  pilot?: { state: "working" | "waiting"; on: string | null; since: string };
+  pilot?: { state: "working" | "waiting"; on: string | null; since: string; queued?: true; rank?: number };
   /** Its status as forge says it (`todo`, `spec`, `dev`, `qa`, `human-review`, `pr-review`…). */
   phase?: string;
 }

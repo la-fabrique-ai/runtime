@@ -3,7 +3,7 @@
 // readable form, every text from the ticket base passed through printableText.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { printableText } from "../../../../shared/src/safe-text/printable.ts";
-import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, readTickets, stageNote, stuckLines, waitsFor, Unreachable, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
+import { baseNote, dependsNote, guarded, pendingNote, refusedNote, pausedNote, pilotNote, readTickets, stageNote, stuckLines, waitsFor, Unreachable, type ReadingOptions, type TicketLine } from "../../services/host/reading.ts";
 import { selectHost } from "../../services/host/state.ts";
 import { effectiveNote, handOutOrder, shownEffective } from "../../../../shared/src/ticket/effective-priority.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
@@ -29,9 +29,10 @@ function render(reply: { tickets: TicketLine[]; awaitingReview?: number; problem
     const dep = dependsNote(t);
     const stopped = pausedNote(t);
     const where = stageNote(t);
+    const queued = pilotNote(t);
     const pend = [pendingNote(t.pendingFixes, t.pendingWait), refusedNote(t.refusedFixes)].filter((x) => x !== null).join(", ") || null;
     const eff = effective.get(t.id);
-    lines.push(`${t.id}  ${priorityWord(t.priority).replace(/^none$/, "").padEnd(6)}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${where === null ? "" : `  [${where}]`}${t.sensitivity === undefined ? "" : `  [sensitivity ${p(t.sensitivity)}]`}`);
+    lines.push(`${t.id}  ${priorityWord(t.priority).replace(/^none$/, "").padEnd(6)}${eff === undefined ? "" : ` (${effectiveNote(eff)})`}  ${t.status}  ${p(t.title)}${w === null ? "" : `  (${w})`}${b === null ? "" : `  (${b})`}${dep === null ? "" : `  (${dep})`}${pend === null ? "" : `  (${pend})`}${stopped === null ? "" : `  (${stopped})`}${queued === null ? "" : `  (${queued})`}${where === null ? "" : `  [${where}]`}${t.sensitivity === undefined ? "" : `  [sensitivity ${p(t.sensitivity)}]`}`);
     lines.push(...stuckLines(t.problems));
   }
   const shown = new Set(reply.tickets.flatMap((t) => (t.problems ?? []).map((x) => x.text)));

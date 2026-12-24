@@ -81,7 +81,9 @@ export type ChangeLine = { by: string; at: string; file: "spec" | "split" | "bri
 export type PassLine = { by: string; at: string; interrupted?: { ticket: string; subtask: string | null; mission: string } };
 // `parked`: the ticket it waits for is paused (T-145); present only then.
 export type WaitLine = { id: string; status: string; satisfied: boolean; parked?: true };
-export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string };
+// `queued` and `rank` (T-161.1; absent from an older host, which says "waiting" for a ticket that waits for the Pilot): the Pilot owes a deposit
+// on this ticket and `rank` is its place in the queue, 1 being the next one.
+export type PilotLine = { state: "working" | "waiting"; on: "questions" | "spec" | "split" | null; since: string; queued?: true; rank?: number };
 // `approval` (T-133, absent from an older host): by a gesture (who, when) or by an option (the reserved name, who ticked it).
 export type ApprovalLine = { kind: "gesture"; by: string | null; at: string } | { kind: "automatic"; by: string; at: string; optionBy: string | null };
 export type VersionLine = { revision: number; writtenAt: string; note: string; approvedAt: string | null; approvedBy: string | null; approval?: ApprovalLine | null };
@@ -282,7 +284,8 @@ export const reasonOk = (v: unknown): v is StateReasonLine => isObj(v) && Object
 export const stageFieldsOk = (t: Obj) => (t.sensitivity === undefined || wordOk(t.sensitivity)) && (t.stage === undefined || wordOk(t.stage)) && (t.state === undefined || t.state === null || wordOk(t.state)) &&
   (t.stateReason === undefined || t.stateReason === null || reasonOk(t.stateReason)) && dateOk(t.stateSince);
 const pilotOk = (p: unknown): p is PilotLine => isObj(p) && (p.state === "working" || p.state === "waiting") &&
-  (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since);
+  (p.on === null || p.on === "questions" || p.on === "spec" || p.on === "split") && isIsoDate(p.since) &&
+  (p.queued === undefined || p.queued === true) && (p.rank === undefined || (Number.isSafeInteger(p.rank) && (p.rank as number) >= 1));
 const PHASE = /^[a-z][a-z-]{0,39}$/;
 const approvalOk = (a: unknown): boolean => a === undefined || a === null ||
   (isObj(a) && (a.kind === "gesture" || a.kind === "automatic") && strOrNull(a.by) && isIsoDate(a.at) && (a.optionBy === undefined || strOrNull(a.optionBy)));
@@ -471,6 +474,12 @@ export function stageNote(t: Pick<TicketLine, "stage" | "state" | "stateReason" 
   const why = t.stateReason ? ` (${p(t.stateReason.code)}${t.stateReason.id === undefined ? "" : ` ${p(t.stateReason.id)}`})` : "";
   const since = t.stateSince ? ` since ${p(t.stateSince)}` : "";
   return `stage ${p(t.stage)}${typeof t.state === "string" ? `, ${p(t.state)}${why}${since}` : ""}`;
+}
+
+// A ticket that waits for a deposit of the Pilot, with its place in the queue (T-161.1): "waits for the Pilot, rank 2"; null: it does not
+// (an older host does not say it either).
+export function pilotNote(t: { pilot?: PilotLine | null }): string | null {
+  return t.pilot?.queued === true && t.pilot.rank !== undefined ? `waits for the Pilot, rank ${t.pilot.rank}` : null;
 }
 
 // The missions of the ticket that wait behind a pause (T-30), one clause; null: none do.
