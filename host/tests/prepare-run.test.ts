@@ -12,6 +12,7 @@ import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import { installScript, scriptRule } from "../../tests/lib/prepare-archive.ts";
 import { home, project, useHome } from "../../tests/lib/control-fixture.ts";
 import { cmdTeam } from "../src/commands/team/index.ts";
+import { recordBase } from "../src/services/git/repo-base.ts";
 import { prepareDir, prepareOutputDir } from "../src/services/config/paths.ts";
 import { readPrepareOutcome } from "../src/services/project/prepare-run.ts";
 import { PREPARE_KEY, prepareRefusal } from "../src/services/project/prepare-state.ts";
@@ -183,4 +184,20 @@ test("the executor's instructions say it was prepared by the project's script, a
   const md = fake.files.get(`agent-forge/${E1}/home/aiuser/.claude/CLAUDE.md`)!.content;
   assert.ok(md.includes("Préparé par le script du projet") && md.includes(script.fingerprint.slice(0, 12)));
   assert.equal(fake.files.get("agent-forge/agent-control/home/aiuser/.claude/CLAUDE.md")!.content, pilotBefore);
+});
+
+// Raison 3 : l'attribution d'une mission par la main de l'humain refuse un exécuteur hors service ou à refaire, et n'écrit aucune mission.
+test("assign refuses an out-of-service or to-redo executor and writes no mission", async () => {
+  const fake = FakeIncus.withRuntime();
+  fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
+  const fp = "e".repeat(64);
+  for (const [n, state] of [[E1, "failed"], [E2, "redo"]] as const) {
+    fake.addInstance("agent-forge", n, { status: "Running", config: { "user.forge.role": "executor", [PREPARE_KEY]: JSON.stringify({ state, fingerprint: fp, at: "t", seconds: 1 }) } });
+  }
+  const { ctx } = project(fake, [{ match: "rev-parse --verify --quiet refs/remotes/team/agent/T-3.1", code: 1 }, { match: "rev-parse --verify --quiet refs/heads/agent/T-3.1", code: 1 }]);
+  recordBase("api", "main");
+  for (const [n, why] of [[E1, /out of service/], [E2, /waits to be redone/]] as const) {
+    await assert.rejects(() => cmdTeam(ctx, ["assign", n, "T-3.1"], { repository: "api", stdin: async () => "do it" }), why);
+    assert.equal(fake.instances.get("agent-forge")!.get(n)!.config["user.forge.mission"], undefined);
+  }
 });
