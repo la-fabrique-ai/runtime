@@ -47,7 +47,7 @@ export function redoDue(script: PrepareScript | null, config: Record<string, str
 }
 
 // Une instance à moitié créée est laissée à la convergence (son avertissement) ; une mission, une CI ou une pause la retiennent.
-function holdsWork(i: Instance, now: number): boolean {
+export function holdsWork(i: Instance, now: number): boolean {
   return readHeld(i.config[MISSION_KEY]) !== null || ciBusy(i.config[CI_KEY], now) !== null || pauseMarked(i.config);
 }
 

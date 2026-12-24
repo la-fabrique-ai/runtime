@@ -173,3 +173,14 @@ test("without a script a packages failure still pushes the instructions and then
   const m = mark(closed, E1);
   assert.ok(m !== null && m !== "unreadable" && m.state === "failed");
 });
+
+// Ce que `forge project prepare send` dit avant d'agir se lit ici : une CI en cours retient l'exécuteur comme une mission.
+test("prepare-read reports an executor running a CI check as busy, like a mission or a pause", async () => {
+  installScript(home, { "prepare.sh": "#!/bin/sh\n" });
+  const ci = JSON.stringify({ repository: "web", branch: "agent/T-1.1", until: Date.now() + 3_600_000 });
+  const fake = existing({ [PREPARE_KEY]: OLD }, { [E1]: { "user.forge.ci": ci }, [E2]: { "user.forge.mission": HELD } });
+  const ctx = fakeContext({ incus: fake, rules: [...NO_CLONE, ...RULES] });
+  assert.equal(await cmdTeam(ctx, ["prepare-read"], {}), 0);
+  const out = JSON.parse(ctx.out_lines.join("")) as { executors: { executor: string; busy: boolean }[] };
+  assert.deepEqual(out.executors.map((e) => [e.executor, e.busy]), [[E1, true], [E2, true]]);
+});

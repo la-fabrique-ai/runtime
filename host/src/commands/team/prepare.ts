@@ -13,13 +13,11 @@ import type { Context } from "../../../../shared/src/system/context.ts";
 import { ForgeError } from "../../../../shared/src/system/context.ts";
 import type { ProjectConfig } from "../../../../shared/src/config/project-config.ts";
 import { isPreparePath, PREPARE_BOUNDS } from "../../../../shared/src/workstation-api/prepare-script.ts";
-import { MISSION_KEY, readHeld } from "../../container-api/missions.ts";
-import { pauseMarked } from "../../container-api/pause-marks.ts";
 import type { ForgeConfig } from "../../services/config/config.ts";
 import { prepareDir } from "../../services/config/paths.ts";
 import { listInstances } from "../../services/incus/incus.ts";
 import { projectMembers, type TeamOptions } from "../../services/project/project.ts";
-import { applyPrepareChange } from "../../services/project/prepare-redo.ts";
+import { applyPrepareChange, holdsWork } from "../../services/project/prepare-redo.ts";
 import { installPrepareArchive, readPrepareScript, removePrepareScript } from "../../services/project/prepare-script.ts";
 import { prepareMark } from "../../services/project/prepare-state.ts";
 
@@ -80,14 +78,13 @@ export async function prepareReadCommand(ctx: Context, p: ProjectConfig, path: s
   const executors = projectMembers(p).filter((m) => m.kind === "executor").map((m) => {
     const i = instances.get(m.name);
     const mark = prepareMark(i?.config);
-    const held = i === undefined ? null : readHeld(i.config[MISSION_KEY]);
     return {
       executor: m.name, present: i !== undefined,
       state: mark === null ? null : mark === "unreadable" ? "failed" : mark.state,
       fingerprint: mark === null || mark === "unreadable" ? null : mark.fingerprint,
       at: mark === null || mark === "unreadable" ? null : mark.at,
       seconds: mark === null || mark === "unreadable" ? null : mark.seconds,
-      busy: held !== null || (i !== undefined && pauseMarked(i.config)),
+      busy: i !== undefined && holdsWork(i, Date.now()),
     };
   });
   ctx.out(JSON.stringify({ version: 1, script: script === null ? null : { fingerprint: script.fingerprint, files: script.files.map(({ path: f, bytes }) => ({ path: f, bytes })) }, executors }));
