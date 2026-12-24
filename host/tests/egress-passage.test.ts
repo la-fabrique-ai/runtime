@@ -221,3 +221,16 @@ test("the profile's card is the proxy's rule on a forge with nothing to move", a
   await run(fake).done;
   assert.equal(profileCard(fake), NAMES.strictAcl);
 });
+
+test("the instance a failed image build keeps is neither passed nor left, and does not hold the profile's old card", async () => {
+  const fake = oldForge();
+  fake.addInstance("agent-forge", "forge-image-build", {
+    profiles: ["agent-forge"], config: {},
+    devices: { eth0: { ...nicOf(fake, executorName(1)), "security.acls": "forge-egress" } },
+  });
+  const r = await run(fake).done;
+  assert.deepEqual(r.left, []);
+  assert.deepEqual(r.remaining, []);
+  assert.equal(behind(fake, "forge-image-build"), false, "it has its own card, forge does not touch it");
+  assert.equal(profileCard(fake), NAMES.strictAcl);
+});

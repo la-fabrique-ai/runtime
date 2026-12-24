@@ -13,7 +13,7 @@ import { checkHost, checkIpForward, checkStoragePool, type ProcPaths } from "../
 import {
   deleteInstance, forgeProject, imageExists, imageFingerprint, incus, instanceExists, listObjects, vmSupport, waitReady,
 } from "../../services/incus/incus.ts";
-import { ACL, PROFILE, VM_PROFILE } from "../../services/incus/objects.ts";
+import { ACL, BUILD_INSTANCE, PROFILE, VM_PROFILE } from "../../services/incus/objects.ts";
 import { configPath, repoRoot } from "../../services/config/paths.ts";
 import { imageCommit } from "./image-commit.ts";
 
@@ -31,7 +31,7 @@ const keptHint = (project: string, image: string): string =>
   `${BUILD_INSTANCE} is left for debugging (incus --project ${project} exec ${BUILD_INSTANCE} -- bash); ` +
   `the next build removes it. ${image} is unchanged.`;
 
-export const BUILD_INSTANCE = "forge-image-build";
+export { BUILD_INSTANCE };
 // No cloud-init: with it, every instance would recreate the ubuntu account and
 // its passwordless sudo (spec "Decisions").
 export const SOURCE_IMAGE = "images:ubuntu/26.04";

@@ -8,15 +8,15 @@ import { converge, type Outcome } from "../incus/converge.ts";
 import type { ForgeConfig } from "../config/config.ts";
 import { forgeProject, listInstancesOrFail, listObjects, type Instance } from "../incus/incus.ts";
 import {
-  PROFILE, desiredProfile, effectiveEgress, egressNames, lowLevelAllowed, proxyInstance, relayInstance,
+  BUILD_INSTANCE, PROFILE, desiredProfile, effectiveEgress, egressNames, lowLevelAllowed, proxyInstance, relayInstance,
 } from "../incus/objects.ts";
 
 // The containers whose eth0 is still the old direct rule: what the passage has left to move. The proxy, the
-// relay and the VMs have their own cards and are never in it.
+// relay, the image build instance (kept after a failed build) and the VMs have their own cards and are never in it.
 export function stillOpen(instances: Instance[]): string[] {
   const names = egressNames(forgeProject());
   return instances
-    .filter((i) => i.type === "container" && i.name !== proxyInstance() && i.name !== relayInstance())
+    .filter((i) => i.type === "container" && ![proxyInstance(), relayInstance(), BUILD_INSTANCE].includes(i.name))
     .filter((i) => effectiveEgress(i.expandedDevices, names) === "open")
     .map((i) => i.name);
 }

@@ -207,6 +207,9 @@ export function proxyInstance(project: string = forgeProject()): string {
 export type EgressNames = { slot: number; proxyAcl: string; strictAcl: string; relayAcl: string };
 
 // The relay container of `project`, named like the proxy and for the same reason.
+// The instance `forge image build` launches, with a card of its own (never the profile's); a failed build keeps it.
+export const BUILD_INSTANCE = "forge-image-build";
+
 export function relayInstance(project: string = forgeProject()): string {
   return project === DEFAULT_PROJECT ? RELAY_INSTANCE : `${RELAY_INSTANCE}-${project}`;
 }

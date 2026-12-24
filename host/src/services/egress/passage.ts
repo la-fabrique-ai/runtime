@@ -28,7 +28,7 @@ import { ensureRunning } from "../incus/session.ts";
 import {
   SERVICE_STOP_MS, deleteInstance, forgeProject, listInstancesOrFail, startInstance, stopInstance, type Instance,
 } from "../incus/incus.ts";
-import { effectiveEgress, egressNames, proxyInstance, relayInstance } from "../incus/objects.ts";
+import { BUILD_INSTANCE, effectiveEgress, egressNames, proxyInstance, relayInstance } from "../incus/objects.ts";
 import { CONTROL, ORCHESTRATOR } from "../project/project.ts";
 import { PREVIEW } from "../project/provision.ts";
 import { pilotMoment } from "../sessions/pilot.ts";
@@ -78,7 +78,7 @@ export async function runPassage(
     return result;
   }
   const names = egressNames(forgeProject());
-  const members = instances.filter((i) => i.type === "container" && ![proxyInstance(), relayInstance(), PROBE].includes(i.name));
+  const members = instances.filter((i) => i.type === "container" && ![proxyInstance(), relayInstance(), PROBE, BUILD_INSTANCE].includes(i.name));
   const open = members.filter((i) => effectiveEgress(i.expandedDevices, names) === "open");
   const odd = members.filter((i) => effectiveEgress(i.expandedDevices, names) === "?" && kindOf(i) !== null);
   const left = (name: string, reason: string) => {
