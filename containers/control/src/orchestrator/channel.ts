@@ -1619,6 +1619,8 @@ async function acceptRefusal(d: ChannelDeps, id: string, req: Obj, by: string | 
   // Les correctifs du dernier verdict que l'acceptation arrête : ceux qui ne sont pas finis.
   const fixIds = new Set(qaPasses(comments).findLast((p) => p.event === verdict.event)?.fixes ?? []);
   const stopping = subtasks.filter((x) => x.kind === "fix" && fixIds.has(x.id) && x.status !== "done" && x.status !== "cancelled");
+  // Un correctif déjà annulé par un essai interrompu garde peut-être son exécuteur : l'arrêt se redemande pour lui aussi.
+  const stopFor = subtasks.filter((x) => x.kind === "fix" && fixIds.has(x.id) && x.status !== "done");
   if (req.confirm !== true) {
     return {
       ok: true, confirmed: false, already: prior !== undefined, event: verdict.event,
@@ -1647,7 +1649,7 @@ async function acceptRefusal(d: ChannelDeps, id: string, req: Obj, by: string | 
     if (held.some((e) => e.mission?.kind === "qa" && e.mission.ticket === id)) {
       throw new ChannelError(`${id}'s QA is running: wait for its verdict, then accept it`, "refused");
     }
-    holders = held.flatMap((e) => (e.mission?.ticket === id && e.mission.kind !== "consolidate" && stopping.some((f) => f.id === e.mission!.subtask) ? [e.name] : []));
+    holders = held.flatMap((e) => (e.mission?.ticket === id && e.mission.kind !== "consolidate" && stopFor.some((f) => f.id === e.mission!.subtask) ? [e.name] : []));
   }
   const who = by ?? HUMAN_AUTHOR;
   if (prior === undefined) await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: acceptanceNote(verdict.event, who, defects) });

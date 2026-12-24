@@ -98,6 +98,18 @@ test("accepting after a first refusal stops the fixes under way, files their sub
   assert.equal(f.notebook.list().length, 2);
 });
 
+test("the gesture sent again after a stop that failed stops the executor that still holds the cancelled fix", async () => {
+  const f = await afterOneRefusal();
+  f.host.failStop = true;
+  const first = await accept(f);
+  assert.deepEqual([first.done.ok, first.done.code], [false, "refused"]);
+  f.host.failStop = false;
+  const again = await accept(f);
+  assert.equal(again.done.ok, true, again.done.error);
+  assert.ok(f.host.calls.includes("stop b cancelled"));
+  assert.equal((await f.tickets.getTicket({ id: "T-2" })).status, "qa");
+});
+
 test("a verdict that is not the last one is refused, and nothing is stopped", async () => {
   const f = await afterOneRefusal();
   const read = await as(f.d, "human", { op: "accept-refusal", id: "T-2" });
