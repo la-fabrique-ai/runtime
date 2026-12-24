@@ -15,7 +15,7 @@ import { liftHumanWait } from "../../src/services/host/human-wait.ts";
 import { shownEffective, type EffectivePriority } from "../../../shared/src/ticket/effective-priority.ts";
 import { consoleTicketText } from "./ticket-text.ts";
 import { loadHosts } from "../../src/services/host/state.ts";
-import { issueOf, missionOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
+import { issueOf, missionOf, offersSplitApproval, planChangeOf, observe, stageOf, withElsewhere, type Seen } from "./from-runtime.ts";
 import { readManualMirrors, readSyncNotes } from "../../src/services/git/sync-notes.ts";
 
 type Handlers = { [A in Action]: (payload: Payloads[A]) => Promise<Reply<A>> };
@@ -147,6 +147,11 @@ export async function command<A extends Action>(action: A, json = "{}"): Promise
       if (JSON.stringify(seen) !== JSON.stringify(was.seen ?? {})) keep(key, { ...was, seen });
       const mission = missionOf(whole, stage, seen, team ?? [], forge.host);
       if (mission.preparing !== undefined && await hostAnnounces(forge, home, "ticket.launch")) mission.launchable = true;
+      // T-164.2: a launched ticket whose plan changes shows the fate of each sub-task before its approval; a host without the capability (or a read that fails) shows the page as before.
+      if (offersSplitApproval(whole)) {
+        const fates = planChangeOf(whole, await hostAnnounces(forge, home, "ticket.plan-fates"));
+        if (fates !== undefined) mission.planChange = fates;
+      }
       if (team === undefined) mission.team = "unavailable";
       else mission.crew = crewOf(team);
       if (whole.ticket.status === "pr-review" && notes?.length) {

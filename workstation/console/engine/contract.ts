@@ -313,6 +313,18 @@ export interface QaRun {
   note?: string;
 }
 
+/** One item of a changed plan: its title (cleaned) and the line that says its sub-task and its fate. */
+export type PlanChangeItem = { title: string; fate: string };
+export type PlanChange = {
+  /** The version `ticket.approve` is sent at. */
+  version: number;
+  items: PlanChangeItem[];
+  /** The sentences of the summary, one per line. */
+  summary: string[];
+  /** Approving stops a mission or removes a sub-task: the screen asks « Oui / Non » first. */
+  confirm: boolean;
+};
+
 export interface MissionDetail extends Mission {
   /** The answer was recorded, but the rest of the mission is the snapshot from before the answer. */
   stale?: true;
@@ -359,6 +371,12 @@ export interface MissionDetail extends Mission {
    * approve or ask a change of the spec or the split.
    */
   offers?: { approve: Partial<Record<PreparedFile, number>>; change: Partial<Record<PreparedFile, number>>; launch?: true; specRequest?: true };
+  /**
+   * The version of the plan of a launched ticket that changes, waiting for the human's approval (T-164.2): each item with its
+   * sub-task and its fate, and what approving does, said by forge's own table (shared/), never by the Pilot. Absent without the
+   * host's `ticket.plan-fates` capability, without a pending version, or when the version says no fate: the page is then as before.
+   */
+  planChange?: PlanChange;
   /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
   ticketOffers?: { pause?: true; resume?: true; comment?: true };
   /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */

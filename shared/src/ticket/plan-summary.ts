@@ -121,8 +121,25 @@ const WORDS_LOOP: Words = {
   backToDevelopment: "the ticket goes back to development and passes a whole QA",
   keepsOnly: "nothing is stopped or removed",
 };
+// La console parle français (T-164.2) : mêmes phrases, mêmes données, d'autres mots.
+const FR_COUNT_WORD: Record<ItemFate, string> = { keep: "gardée", redo: "à refaire", remove: "retirée", new: "nouvelle" };
+const FR_COUNT_PLURAL: Record<ItemFate, string> = { keep: "gardées", redo: "à refaire", remove: "retirées", new: "nouvelles" };
+const frList = (ids: string[]) => ids.join(", ");
+const WORDS_CONSOLE: Words = {
+  fate: FR_COUNT_WORD,
+  subtask: (id) => `sous-tâche ${id}`,
+  counts: (c) => COUNT_ORDER.filter((f) => c[f] > 0).map((f) => `${c[f]} ${c[f] > 1 ? FR_COUNT_PLURAL[f] : FR_COUNT_WORD[f]}`).join(", "),
+  stopped: (ids) => `la mission en cours est arrêtée sur : ${frList(ids)}`,
+  commits: (yes, unknown) => [
+    ...(yes.length > 0 ? [`a déjà des commits : ${frList(yes)}`] : []),
+    ...(unknown.length > 0 ? [`commits inconnus (pas terminée, pas encore de branche) : ${frList(unknown)}`] : []),
+  ],
+  underKept: (removed, kept) => `${removed} est retirée avec ses commits sous ${kept}, qui est gardée : ces commits restent dans la branche de ${kept} et partent avec elle`,
+  backToDevelopment: "le ticket repasse en développement et passe une QA entière",
+  keepsOnly: "rien n’est arrêté ni retiré",
+};
 /** La table fixe, par écran : un mot ou une phrase de plus se range ici, jamais dans le code qui les montre. */
-export const PLAN_WORDS: Record<PlanSurface, Words> = { loop: WORDS_LOOP, ticket: WORDS_LOOP, console: WORDS_LOOP };
+export const PLAN_WORDS: Record<PlanSurface, Words> = { loop: WORDS_LOOP, ticket: WORDS_LOOP, console: WORDS_CONSOLE };
 
 /** Les mots du sort d'un item. */
 export const fateWord = (surface: PlanSurface, fate: ItemFate): string => PLAN_WORDS[surface].fate[fate];
