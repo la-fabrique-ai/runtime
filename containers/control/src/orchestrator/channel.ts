@@ -48,7 +48,7 @@ import { effectivePriorities } from "../../../../shared/src/ticket/effective-pri
 import type { ExecutorStatus } from "../../../../shared/src/container-api/missions.ts";
 import { cancelledReasonOf, cancelledText, keptCommitsText, KEPT_COMMITS_MARK } from "../../../../shared/src/ticket/review.ts";
 import { stackOf } from "../../../../shared/src/ticket/model.ts";
-import { applyPlan, checkDiscard, discardWarning } from "./plan-apply.ts";
+import { applyPlan, checkDiscard, discardWarning, requireSubtaskText } from "./plan-apply.ts";
 import { changesStack, fatesOf, FatesError, replayPlan, type FatePlan } from "./plan-fates.ts";
 import { allMerged, branchInBase, releaseQa, retireMerged } from "./merge-learned.ts";
 import { resumeCancelled, resumedView, ResumeError } from "./resume.ts";
@@ -1765,10 +1765,11 @@ export async function briefChanged(d: Pick<ChannelDeps, "tickets" | "log">, id: 
   if (requests.some((r) => isBriefChange(r) && briefChangeOf(r.text) === change)) return { ok: true, outcome: "stopped" };
   const { comments } = await tickets.listComments({ ticket: id });
   const noted = comments.some((c) => c.author === VERDICT_AUTHOR && briefChangeOf(c.text) === change);
-  const held = tickets.setTicketChanging !== undefined;
-  // La marque d'abord : un arrêt entre les deux se finit au renvoi (la note manque, la marque est là).
-  if (held && t.changing === undefined && !noted) {
-    await tickets.setTicketChanging!({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } });
+  // La marque d'abord : un arrêt entre les deux se finit au renvoi (la note manque, la marque est là). Un adaptateur qui ne connaît pas
+  // l'opération rend `undefined` : rien n'est retenu, le changement est noté.
+  let held = t.changing !== undefined;
+  if (!held && !noted) {
+    held = await tickets.setTicketChanging?.({ id, changing: { by: VERDICT_AUTHOR, at: new Date().toISOString(), file: "brief", revision: change } }) !== undefined;
   }
   if (!noted) {
     await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", text: briefChangeText(change, paths as string[]) });
@@ -2378,8 +2379,8 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
     const mine = comments[first]!;
     const ended = comments.slice(first + 1).some((x) => x.text.startsWith(CHANGE_WITHDRAWN) || x.text.startsWith(CHANGE_SETTLED));
     const open = t.changing !== undefined && t.changing.file !== "brief";
-    if (!open && !ended && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`) && tickets.setTicketChanging !== undefined) {
-      await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: mine.at, file: c.file, revision: c.revision } });
+    if (!open && !ended && mine.kind === "change-request" && mine.text.startsWith(`${changeLine(c.file, c.revision)}\n`)) {
+      await tickets.setTicketChanging?.({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: mine.at, file: c.file, revision: c.revision } });
     }
     return gestureReply(tickets, id, { already: true, comment: mine.id, changing: (await tickets.getTicket({ id })).changing ?? null });
   }
@@ -2389,7 +2390,9 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
   if (t.changing !== undefined && t.changing.file !== "brief") {
     throw new ChannelError(`${id} already has a change open (${t.changing.file}, version ${t.changing.revision}): withdraw it first, or wait for its new version`, "refused");
   }
-  if (tickets.setTicketChanging === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
+  // La présence se prouve par un appel (le client rend `undefined` pour une opération inconnue), avant le commentaire : la marque
+  // actuelle, réécrite telle quelle.
+  if (await tickets.setTicketChanging?.({ id, changing: t.changing ?? null }) === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
   const last = lastRevision(await tickets.listRevisions({ ticket: id }), c.file);
   if (last === null || last.revision !== c.revision) {
     throw new ChannelError(`${id}: the last ${c.file} is revision ${last?.revision ?? 0}, not ${c.revision}: read it again`, "stale", last?.revision ?? 0);
@@ -2397,7 +2400,7 @@ async function changeAfterLaunch(d: ChannelDeps, id: string, c: { file: Revision
   const written = await tickets.addComment({
     ticket: id, author: HUMAN_AUTHOR, kind: "change-request", text: `${changeLine(c.file, c.revision)}\n${c.body}`, gesture: c.gesture, ...given(c.by),
   });
-  const after: Ticket | undefined = await tickets.setTicketChanging({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: written.at, file: c.file, revision: c.revision } });
+  const after: Ticket | undefined = await tickets.setTicketChanging!({ id, changing: { by: c.by ?? HUMAN_AUTHOR, at: written.at, file: c.file, revision: c.revision } });
   if (after === undefined) throw new ChannelError(`request-change: ${NO_CHANGING}`, "refused");
   d.log(`request-change ${id}: ${c.file} ${c.revision} after the launch, the transitions are held`);
   // Le Pilote dépose la nouvelle version : il est réveillé (la ligne fixe de l'hôte, le ticket seul).
@@ -2427,7 +2430,7 @@ async function withdrawChange(d: ChannelDeps, id: string, by: string | null): Pr
   const { tickets } = d;
   const t = await tickets.getTicket({ id });
   if (t.changing === undefined) return { ok: true, already: true, changing: null, phase: await phaseOf(tickets, id), wake: false };
-  if (tickets.setTicketChanging === undefined || await tickets.setTicketChanging({ id, changing: null }) === undefined) {
+  if (await tickets.setTicketChanging?.({ id, changing: null }) === undefined) {
     throw new ChannelError(`withdraw-change: ${NO_CHANGING}`, "refused");
   }
   await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${CHANGE_WITHDRAWN} by ${by ?? HUMAN_AUTHOR}: the ${t.changing.file} of version ${t.changing.revision} goes on` });
@@ -2438,7 +2441,7 @@ async function withdrawChange(d: ChannelDeps, id: string, by: string | null): Pr
 // La marque d'un brief changé (T-146) se lève ; tout autre changement ouvert reste.
 async function clearBriefChange(d: ChannelDeps, id: string): Promise<void> {
   const t = await d.tickets.getTicket({ id });
-  if (t.changing?.file === "brief" && d.tickets.setTicketChanging !== undefined) await d.tickets.setTicketChanging({ id, changing: null });
+  if (t.changing?.file === "brief") await d.tickets.setTicketChanging?.({ id, changing: null });
 }
 
 // `decide-brief` (T-146), le geste de l'humain sur un brief changé : `continue` (le changement est sans effet : la marque se lève, les
@@ -2458,7 +2461,7 @@ async function decideBrief(d: ChannelDeps, id: string, req: Obj): Promise<Channe
   const t = await tickets.getTicket({ id });
   if (t.changing === undefined) return { ok: true, already: true, changing: null, phase: await phaseOf(tickets, id), wake: false };
   if (t.changing.file !== "brief") throw new ChannelError(`${id}: the open change is not a changed brief: withdraw it with withdraw-change`, "phase");
-  if (tickets.setTicketChanging === undefined || await tickets.setTicketChanging({ id, changing: null }) === undefined) {
+  if (await tickets.setTicketChanging?.({ id, changing: null }) === undefined) {
     throw new ChannelError(`decide-brief: ${NO_CHANGING}`, "refused");
   }
   await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${CHANGE_WITHDRAWN} by ${by ?? HUMAN_AUTHOR}: the change ${t.changing.revision} of the brief has no effect, the transitions resume` });
@@ -2543,9 +2546,7 @@ async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile
     try {
       const plan = replay ? replayPlan(items, subtasks) : fatesOf(items, subtasks, mergedOf((await tickets.listComments({ ticket: id })).comments));
       if (!replay) {
-        if (plan.redone.length > 0 && tickets.setSubtaskText === undefined) {
-          throw new FatesError("the ticket base does not keep the text of a sub-task (its adapter does not know setSubtaskText): a version that redoes a sub-task cannot be approved");
-        }
+        await requireSubtaskText(tickets, plan, discard);
         await requireYes(plan, discard, subtasks);
         await tickets.approveRevision({ ticket: id, file, revision, ...given(by) });
       } else {
@@ -2565,9 +2566,9 @@ async function approveAfterLaunch(d: ChannelDeps, id: string, file: RevisionFile
   const other = lastRevision(revisions, file === "spec" ? "split" : "spec");
   const waits = other !== null && other.approvedAt === null && Date.parse(other.at) > Date.parse(t.changing.at);
   if (!waits) {
-    if (tickets.setTicketChanging === undefined) throw new ChannelError("approve: the ticket base does not keep the open change", "refused");
+    if (await tickets.setTicketChanging?.({ id, changing: t.changing }) === undefined) throw new ChannelError("approve: the ticket base does not keep the open change", "refused");
     await tickets.addComment({ ticket: id, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: `${SETTLED} by the ${file} revision ${revision}${by === null ? "" : ` (${by})`}: the transitions resume` });
-    await tickets.setTicketChanging({ id, changing: null });
+    await tickets.setTicketChanging!({ id, changing: null });
   }
   d.log(`approve ${id}: ${file} ${revision} for the open change${waits ? " (the other file still waits)" : ", the transitions resume"}`);
   return gestureReply(tickets, id, { already: replay, changing: waits ? t.changing : null, ...applied });

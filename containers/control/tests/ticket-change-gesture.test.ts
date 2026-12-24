@@ -148,7 +148,7 @@ test("a ticket base that does not keep the open change refuses the request, and 
   const { tickets } = await setup();
   await launched(tickets);
   const bare = { ...tickets } as Connector;
-  delete bare.setTicketChanging;
+  bare.setTicketChanging = async () => undefined as never;
   const r = await ask(channelOn(bare));
   assert.deepEqual([r.ok, r.code], [false, "refused"]);
   assert.equal((await tickets.listComments({ ticket: "T-2" })).comments.length, 0);

@@ -38,8 +38,9 @@ async function cancelled(): Promise<{ d: ChannelDeps; tickets: Connector; store:
   await tickets.setTicketStatus({ id: "T-2", status: "cancelled" });
   return { d, tickets, store };
 }
+// `updatedAt` is left out: the presence probe of setTicketResumes rewrites the old ticket's own value, which only touches its date.
 const snapshot = async (tickets: Connector, id: string) => JSON.stringify([
-  await tickets.getTicket({ id }), await tickets.listSubtasks({ ticket: id }), (await tickets.listComments({ ticket: id })).comments, await tickets.listRevisions({ ticket: id }),
+  { ...(await tickets.getTicket({ id })), updatedAt: null }, await tickets.listSubtasks({ ticket: id }), (await tickets.listComments({ ticket: id })).comments, await tickets.listRevisions({ ticket: id }),
 ]);
 
 test("a resumed ticket is a new ticket linked to the old one, with its briefs, and nothing approved comes with it", async () => {
@@ -81,7 +82,7 @@ test("only a cancelled ticket is resumed, once at a time, and an adapter without
   const n = await count();
   const live = await human(d, { op: "resume-cancelled", id: "T-1", gesture: "g0" });
   assert.deepEqual([live.ok, live.code], [false, "phase"]);
-  const without = { ...tickets, setTicketResumes: undefined } as unknown as Connector;
+  const without = { ...tickets, setTicketResumes: async () => undefined } as unknown as Connector;
   const refused = await human({ ...d, tickets: without }, { op: "resume-cancelled", id: "T-2", gesture: "g1" });
   assert.deepEqual([refused.ok, refused.code], [false, "refused"]);
   assert.equal(await count(), n);
