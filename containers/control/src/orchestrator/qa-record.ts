@@ -62,6 +62,9 @@ export async function writeRecord(
   if (comments.some((c) => mine(c) && first(c) === `${RECORD_MARK}${event}`)) return;
   const scope = scopeNoteOf(comments);
   const delta = scope !== null && scope.kind === "fix" && scope.files !== null ? { files: scope.files } : null;
-  const next = nextRecord({ previous: recordOf(comments, ticket), event, lines: verified ?? [], host: hostLines(comments, branches), delta });
+  const previous = recordOf(comments, ticket);
+  const next = nextRecord({ previous, event, lines: verified ?? [], host: hostLines(comments, branches), delta });
+  // Un passage sans une ligne, sur un ticket qui n'a jamais eu de relevé (un rapport d'avant, un hôte sans CI) : rien à dire.
+  if (previous === null && next.lines.length === 0 && next.retired.length === 0) return;
   await tickets.addComment({ ticket, author: VERDICT_AUTHOR, kind: "note", subtask: null, text: recordNote(ticket, next) });
 }
