@@ -21,8 +21,8 @@ Quick reading:
 | 4. A long answer through a relay | A relay between Claude Code and the provider, on a real session of at least one hour, passed every answer as it came, without a cut. Only Claude Code could be tried with a real credential | Answered for Claude Code (section 4) |
 | 5. The bridge DNS | Incus has no typed setting that stops the bridge's name service: `dns.mode=none` did not stop the bridge from answering (lines 1 and 2 of the table: a query for `example.com` and for the name of another instance both got an answer). One raw line, `raw.dnsmasq=port=0`, stops it and keeps the DHCP (a container and a VM both got a lease, and the lease no longer names a DNS server). From a container and a VM, a DNS query to the bridge and to the outside got no answer, with an access rule that refuses the rest | Answered (section 5) |
 | 6. A VM through the proxy | A VM with only "the proxy, the DHCP, the host API port" ran a current project: `apt`, `git clone`, `npm install` and the 1 285 tests of Express, a Docker pull, a Docker build, a container that reaches out, Maven, Gradle and Chrome. Each needed a setting that points it at the proxy; without it the command failed at once (no name service, no other way out). The Docker build and the containers need `proxies` in `~/.docker/config.json`, on top of the daemon's setting. Through the proxy a download ran at 36 to 58 MB/s in six of seven runs (one run: 0.68 MB/s, cause not found), against 52 to 251 MB/s direct from a container of the same bridge. Root in the VM tried other ports and hosts, UDP, ICMP, a second address, another MAC, the proxy as a gateway and Docker's host network: nothing got around the rule | Answered (section 6) |
-| 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: result: see the report | Answered for IPv4 (section 7) |
-| 8. What still ignores the proxy | With the proxy variables only, `git`, `curl`, `apt` and `npm` go out; Node's own `fetch` needs `NODE_USE_ENV_PROXY=1` **and** a Node that reads it (not Ubuntu's Node 18; Node 24.24.0 does); Java, Maven and Gradle read none of the variables and need JVM properties (`JAVA_TOOL_OPTIONS`, or a file per tool); Docker needs its daemon setting and `~/.docker/config.json`; Chrome works with the lowercase variables or `--proxy-server`. Everything else stays closed: other ports, UDP, ICMP, ssh. Each failure is immediate | Answered (section 8) |
+| 7. The address of an instance | With `security.mac_filtering` and `security.ipv4_filtering`, a container and a VM (root) could not take another instance's address, the proxy stand-in's address, an unassigned address or another instance's MAC: none of the frames reached the other side; ARP spoofing, which poisons a neighbour without the filters, did nothing. Listening (promiscuous for the VM) showed only broadcasts, never another instance's unicast. Port isolation is not needed for that; it blocks instance-to-instance traffic that the filters leave open. IPv6 and ICMP between instances: not described in this document (the mission's report holds it) | Answered for IPv4 (section 7) |
+| 8. What still ignores the proxy | With the proxy variables only, `git`, `curl` and `npm` go out (`apt` has its own file, as `aptConf` writes it); Node's own `fetch` needs `NODE_USE_ENV_PROXY=1` **and** a Node that reads it (Node 24.24.0 does, Ubuntu's Node 18.19.1 does not; the versions between were not tried); Java, Maven and Gradle read none of the variables and need JVM properties (`JAVA_TOOL_OPTIONS`, or a file per tool); Docker needs its daemon setting and `~/.docker/config.json`; Chrome works with the lowercase variables or `--proxy-server`. Everything else stays closed: other ports, UDP, ICMP, ssh. Each failure is immediate | Answered (section 8) |
 
 ## What the executor had
 
@@ -301,8 +301,8 @@ out, Maven, Gradle and Chrome all ran, **each one after a setting that tells
 it where the proxy is** (section 8 lists the setting per tool). Without the
 setting the same command fails closed: the VM has no name service and no
 other way out. Root in the VM did not get around the rule (6.4). The proxy
-path carried 36 to 58 MB/s in six of seven timed downloads, against 100 to
-250 MB/s direct from a container of the same bridge (6.5).
+path carried 36 to 58 MB/s in six of seven timed downloads, against 52 to
+251 MB/s direct from a container of the same bridge (6.5).
 
 ### 6.1 Setup
 
@@ -375,7 +375,7 @@ Each row ran with the proxy settings of 6.1 and nothing else, unless a
 | A container on the VM's own network | `docker run --rm --network host t1 …` direct by IP | `000`; through the proxy `200` |
 
 What the table says: the common project ran as it would on an open network,
-with only the variables for `git`, `npm` and `apt`. What broke without a
+with only the variables for `git`, `npm` and `curl`, and the `apt` file. What broke without a
 setting is exactly what does not read the variables: the Docker daemon (pull)
 and the steps and containers of Docker (until `config.json` has `proxies`).
 The legacy builder was used because Ubuntu's `docker.io` has no `buildx`
@@ -383,7 +383,8 @@ The legacy builder was used because Ubuntu's `docker.io` has no `buildx`
 was not run (see "What could not be verified").
 
 Through the proxy during the whole session the VM made 1 634 requests and
-1.12 GB; the names it reached, from the proxy's log, were
+1.12 GB; the names it reached, from the proxy's log (and, for the last one but
+three, the `apk` message), were
 `registry.npmjs.org`, `archive.ubuntu.com`, `security.ubuntu.com`,
 `repo.maven.apache.org`, `nodejs.org`, `registry-1.docker.io`,
 `production.cloudfront.docker.com`, `dl-cdn.alpinelinux.org` (named by `apk` in
@@ -405,6 +406,8 @@ lines, `proxy.ts`). The proxy log shows each as `TCP_DENIED/403`.
 | `http://10.99.77.1/` and `http://10.99.77.2/` (private) | `403` |
 | `ftp://ftp.debian.org/` | `403` |
 | `http://example.com/` | `200` |
+| `git ls-remote git@github.com:expressjs/express.git` (ssh, `GIT_SSH_COMMAND` with `ConnectTimeout=8`) | `ssh: Could not resolve hostname github.com: Temporary failure in name resolution` |
+| a `CONNECT ssh.github.com:443` sent by a small Python `ProxyCommand` through the proxy | the proxy's log has `TCP_TUNNEL/200 39 CONNECT ssh.github.com:443`; the ssh handshake was not completed by that helper (`Connection closed`) |
 
 ### 6.4 Does root in the VM get around the rule?
 
@@ -576,7 +579,8 @@ No measured IPv4 result reopens points 2, 5 or 9 of section 11 of
 a VM, so the argument of point 9 (an instance is known by its address, held
 by the host) is not undone; point 5 (the gateway test) and point 2 (the tool
 fallback) are not touched by sections 5 and 7. This document does not decide
-any of them. IPv6 frames and ICMP between instances: result: see the report.
+any of them. IPv6 frames and ICMP between instances: not described in this document;
+the mission's report holds the result (see "What could not be verified").
 
 ## 8. What still ignores the proxy
 
@@ -786,6 +790,8 @@ the bridge (now stopped by section 5's setting).
   `gradle.properties` or `DOCKER_CONFIG` on the settings; `pip`, `go`,
   `cargo` and other package managers (not in the mission's list); the
   "closed list" mode (every run had the open rule).
+- IPv6 frames and ICMP between instances (section 7.4): the result is in the
+  mission's report, not in this document.
 - The instance type of the executor: the VM boot (4 minutes to the agent) and
   the 20-minute package install were slow because of the nested disk; a host
   with a direct disk was not measured.
