@@ -124,6 +124,13 @@ Tests
 - not tested, on purpose: <what, and which exclusion>
 ```
 
+### La durée d'un test
+Ce que le ticket T-153 a trouvé : le temps de la suite était dans très peu de tests, et presque toujours dans l'une de ces causes. Elles se règlent à l'écriture du test.
+- **On n'attend jamais un vrai délai.** Un test qui `sleep`, ou qui laisse le code attendre une seconde réelle, paie cette seconde à chaque passage (une nouvelle tentative attendue 59 fois a coûté une minute). Le code qui attend prend son horloge dans son contexte, et le test lui donne une horloge instantanée. Seule exception : l'attente est ce que le test prouve (un lecteur lent qui laisse un tuyau se remplir).
+- **On ne lance pas un programme par test quand un par fichier suffit.** Un processus, un binaire ou un dépôt `git` créé à chaque test coûte son démarrage à chacun ; un par fichier se partage tant que les tests ne s'en servent pas pour se parler. Quand le programme lancé est ce que le test prouve (une entrée en une passe, un code de sortie), il reste, et le fichier se lance par groupes (`describe(…, { concurrency: 4 })`).
+- **Un tirage au hasard a une borne courte par défaut** (une exploration de graines : une centaine) ; le nombre entier tourne là où il est réellement lancé (la CI, sur `main`), jamais seulement « sur demande ». Le nom du test porte le nombre.
+- **Le budget** : le lanceur (`tests/lib/run-node-tests.sh`) fait échouer la suite quand un test Node dure 90 s ou plus (`FORGE_TEST_BUDGET`, en secondes), avec le nom du test et sa durée ; les scripts `bash` n'ont pas de durée par test et sont hors budget. Mesure un test neuf avant de le rendre (`FORGE_SLOW_TESTS=5 pnpm test` liste les tests de 5 s et plus, avec leur fichier). Une exception se demande par une ligne de `tests/lib/test-budget-exceptions.tsv` (fichier, nom du test où `*` remplace un texte variable, raison) : la raison dit pourquoi le test ne peut pas être plus court sans prouver moins, pas qu'il est lent ; la ligne est relue avec le changement.
+
 ### Écrire sans conflit
 Chaque conflit de texte entre un ticket et sa base coûte une mission de rebase et une QA, et vient de l'endroit où l'on écrit, pas du fond. Cinq règles pour le travail neuf (les tests sont trouvés par motif, `tests/*.test.ts` et `<projet>/tests/` : un fichier de plus est lancé sans rien déclarer) :
 1. **Les tests d'un ticket vont dans un fichier de leur sujet**, créé quand il n'existe pas ou dépasse 500 lignes, jamais à la fin d'un fichier que d'autres tickets allongent. Raison : deux tickets qui ajoutent à la fin du même fichier écrivent au même endroit.

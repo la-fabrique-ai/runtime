@@ -21,26 +21,42 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 export TMPDIR="$RUN_TMP"
 
-# The slowest tests, on request: FORGE_SLOW_TESTS=<seconds> lists, after the run,
-# the tests that took that long or more (file, name, duration), on stdout, and
-# appends the same lines to the file FORGE_SLOW_TESTS_FILE when it is set. Without
-# it nothing below runs: the output and the exit code are node's own.
+# Every run is timed per test, by a reporter that writes to a file of its own (the usual
+# reporter stays on stdout, so the screen is what node prints by itself):
+#  - the duration budget: a test at or over FORGE_TEST_BUDGET seconds (default below)
+#    that tests/lib/test-budget-exceptions.tsv does not name fails the run, with its
+#    name and duration, even if node passed. The check runs after the whole run rather
+#    than node's own --test-timeout, which cuts one test without a duration and hides
+#    the others that are over.
+#  - the slowest tests, on request: FORGE_SLOW_TESTS=<seconds> lists, after the run, the
+#    tests that took that long or more (file, name, duration), on stdout, and appends the
+#    same lines to the file FORGE_SLOW_TESTS_FILE when it is set.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUDGET="${FORGE_TEST_BUDGET:-90}"
+EXCEPTIONS="${FORGE_TEST_BUDGET_EXCEPTIONS:-$HERE/test-budget-exceptions.tsv}"
+TIMES="$RUN_TMP/test-times.tsv"
+export FORGE_SLOW_TESTS_ROOT="$(cd "$HERE/../.." && pwd)"
+export FORGE_TEST_BUDGET_MS="$(awk -v s="$BUDGET" 'BEGIN { printf "%d", s * 1000 }')"
 if [ -n "${FORGE_SLOW_TESTS:-}" ]; then
-  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  SLOW="$RUN_TMP/slow-tests.tsv"
-  export FORGE_SLOW_TESTS_ROOT="$(cd "$HERE/../.." && pwd)"
   export FORGE_SLOW_TESTS_MS="$(awk -v s="$FORGE_SLOW_TESTS" 'BEGIN { printf "%d", s * 1000 }')"
-  # The usual reporter stays on stdout; the slow-test one writes to its own file.
-  code=0
-  node --test --test-reporter=spec --test-reporter-destination=stdout \
-    --test-reporter="$HERE/slow-tests-reporter.mjs" --test-reporter-destination="$SLOW" "$@" || code=$?
+fi
+# Not exec: the trap has to run after node.
+code=0
+: > "$TIMES"
+node --test --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter="$HERE/slow-tests-reporter.mjs" --test-reporter-destination="$TIMES" "$@" || code=$?
+
+if [ -n "${FORGE_SLOW_TESTS:-}" ]; then
+  SLOW="$RUN_TMP/slow-tests.tsv"
+  awk -F '\t' -v min="$FORGE_SLOW_TESTS_MS" '$3 >= min' "$TIMES" > "$SLOW"
   if [ -s "$SLOW" ]; then
     echo "slow tests (>= ${FORGE_SLOW_TESTS}s): file<TAB>name<TAB>ms"
     sort -t "$(printf '\t')" -k3,3nr "$SLOW"
     if [ -n "${FORGE_SLOW_TESTS_FILE:-}" ]; then cat "$SLOW" >> "$FORGE_SLOW_TESTS_FILE"; fi
   fi
-  exit "$code"
 fi
 
-# Not exec: the trap has to run after node.
-node --test "$@"
+budget_code=0
+node "$HERE/budget-check.mjs" "$TIMES" "$FORGE_TEST_BUDGET_MS" "$EXCEPTIONS" || budget_code=$?
+if [ "$code" -eq 0 ]; then code=$budget_code; fi
+exit "$code"
