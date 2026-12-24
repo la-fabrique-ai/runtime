@@ -7,7 +7,7 @@ import { isTicketId } from "../../../../shared/src/ticket/model.ts";
 import { pilotSessionAbsent } from "../../../../shared/src/workstation-api/pilot-conversation.ts";
 import { sessionInfo } from "./hc-session.ts";
 import { CONTROL } from "../project/project.ts";
-import { restartStuckWatch, toldRecently, watchSession } from "./pilot-queue.ts";
+import { noteTold, restartStuckWatch, toldRecently, watchSession } from "./pilot-queue.ts";
 
 // Le texte fixe de la ligne de demande : l'identifiant d'un ticket validé, rien d'autre n'y entre.
 export const requestLine = (id: string): string => {
@@ -57,9 +57,12 @@ async function request(ctx: Context, req: PilotRequest, deps: PilotRequestDeps):
   if (!req.type || req.ticket === null) return reply({ settling: state === "rest" && settling });
   const line = requestLine(req.ticket);
   if (state === "absent") {
+    // Un lancement n'est tenté qu'une fois par garde de 60 s : un échec (login absent, réglages) ne se rejoue pas à chaque tour.
+    if (settling) return reply({ settling: true });
     try {
       await deps.start();
     } catch {
+      noteTold(now);
       return reply({ state: "failed" });
     }
     const r = await deps.tell(line).catch(() => "not told");

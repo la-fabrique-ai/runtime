@@ -39,20 +39,21 @@ function world(count = 2) {
   const session = { status: "idle" as Status };
   const typed: string[] = [];
   let started = 0;
+  const fail = { start: false };
   const open = () => openMarkdownBase(dir, { now: () => new Date(clock.t) });
   const fakeCtx = fakeContext({ rules: [] });
   const inner = fakeCtx.exec;
   fakeCtx.exec = async (argv, opts) => (argv.join(" ").includes("-- hc get agent") ? { code: 0, stdout: SESSION[session.status], stderr: "" } : inner(argv, opts));
   const deps = {
     now: () => clock.t,
-    start: async () => { started++; session.status = "idle"; },
+    start: async () => { if (fail.start) throw new Error("no login"); started++; session.status = "idle"; },
     // Ce que fait `tellPilot` : la ligne est tapée, l'instant est noté, le Pilote se met au travail.
     tell: async (line: string) => { typed.push(line); noteTold(clock.t); session.status = "working"; return "told"; },
   };
   const hostOf = (): HostApi => ({
     askPilot: (req: PilotAskRequest) => pilotRequest(fakeCtx, { ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, resetStuck: req.resetStuck === true }, deps),
   }) as unknown as HostApi;
-  const w = { clock, session, typed, started: () => started, tickets: open(), host: hostOf(), reopen() { w.tickets = open(); w.host = hostOf(); return w; } };
+  const w = { clock, session, fail, typed, started: () => started, tickets: open(), host: hostOf(), reopen() { w.tickets = open(); w.host = hostOf(); return w; } };
   return { w, count };
 }
 type World = ReturnType<typeof world>["w"];
@@ -85,6 +86,16 @@ test("a line is not typed while the session works, is blocked or unreadable; an 
   assert.deepEqual([r.asked?.told, r.asked?.started, w.started(), w.typed], [true, true, 1, [line("T-1")]]);
   assert.deepEqual(await asked(w, "T-1"), ["[forge pilot] asked"]);
   assert.throws(() => requestLine("T-1; rm -rf /"), /ticket id only/);
+  // A start that fails is not tried again at every turn: once per guard.
+  const failing = world().w;
+  await setupTickets(failing, 1);
+  await human(failing, { op: "prepare", id: "T-1" });
+  failing.clock.t += 10 * MIN; // the files of the first world are the same host's
+  failing.session.status = "absent";
+  failing.fail.start = true;
+  assert.equal((await tick(failing)).asked?.state, "failed");
+  const again = await tick(failing, 5_000);
+  assert.deepEqual([again.asked?.settling, failing.started()], [true, 0]);
 });
 
 test("two gestures on two tickets give two lines, the second after the first turn ended and not within 60 s of the first", async () => {

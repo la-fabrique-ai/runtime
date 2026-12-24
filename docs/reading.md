@@ -623,7 +623,7 @@ as fast as before when the session is at rest and nothing is ahead; otherwise it
   never from what the Pilot says) is given again once the session has been at rest for **10 minutes without a break**:
   the first line plus two repeats at most, three lines. The count is a note of the orchestrator on the ticket
   (`[forge pilot] asked`, written only for a line really typed); a deposit of the Pilot, a new gesture of yours on the
-  ticket, or a relaunch of the Pilot (`forge pilot --fresh`, or a session that starts) starts it again from zero
+  ticket, or a relaunch of the Pilot (`forge pilot --fresh`, or a session that starts: the control's verb `pilot-relaunched`, human channel only, no argument) starts it again from zero
   (`[forge pilot] reset`). After the third line and 10 more minutes of rest without a deposit, the ticket is
   **to you** with the reason `pilot-silent` ("the Pilot did not answer"), the note `[forge pilot] gave up silent`, and forge
   goes on to the next ticket.
