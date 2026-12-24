@@ -12,7 +12,7 @@
 // Un doute vaut le chemin long, à chaque étape : tout ce qui n'est pas prouvé ici est « QA entière ».
 import type { Comment, Run } from "../../../../shared/src/ticket/model.ts";
 import { VERDICT_AUTHOR, VERDICT_LINE, verdictsOf } from "../../../../shared/src/ticket/verdicts.ts";
-import { settledSince } from "./resolution.ts";
+import { settledSince } from "./resolution-notes.ts";
 import type { ChangedCommit, RereadCommit, StackComparison } from "../../../../shared/src/ticket/stack-comparison.ts";
 
 export const REPLACEMENT_STARTED = "[forge qa] replacement started";

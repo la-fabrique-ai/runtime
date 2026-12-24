@@ -17,21 +17,8 @@ import { reportText } from "./tick.ts";
 
 export const NO_COMMIT_ON_TOP = "The replacement added no commit on top of the stack: nothing to ship for it. The agent's report is kept under this sub-task.";
 
-// La note de l'orchestrateur sur la sous-tâche de résolution, une fois réglée : sa première ligne fait foi, la deuxième dit les commits par-dessus.
-export const settledText = (resolution: string, replaced: string, onTop: number): string =>
-  `[forge resolution] ${resolution} settled: the replacement of ${replaced} is recorded\nOn top: ${onTop}\n`;
-const SETTLED = /^\[forge resolution\] (\S+) settled: /;
-// Les sous-tâches de résolution réglées depuis l'index `after` des commentaires, avec leurs commits par-dessus.
-export function settledSince(comments: { author: string; kind: string; text: string }[], after: number): Map<string, number> {
-  const out = new Map<string, number>();
-  comments.forEach((c, i) => {
-    if (i <= after || c.author !== "orchestrator" || c.kind !== "note") return;
-    const m = SETTLED.exec(c.text.split("\n", 1)[0] ?? "");
-    const n = /^On top: (\d+)$/m.exec(c.text)?.[1];
-    if (m !== null && n !== undefined) out.set(m[1]!, Number(n));
-  });
-  return out;
-}
+import { settledText } from "./resolution-notes.ts";
+export { settledText, settledSince } from "./resolution-notes.ts";
 
 export async function settleResolution(tickets: Connector, host: HostApi, ev: DoneEvent, s: Subtask, subtasks: Subtask[]): Promise<Subtask> {
   const onTop = ev.onTop ?? 0;
