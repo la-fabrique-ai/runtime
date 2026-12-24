@@ -272,10 +272,9 @@ export function rebaseInstruction(c: Candidate, builtOn: string | null, resumed:
       fromOrigin ? "git fetch origin" : "git fetch team",
       rebase,
       "Solve a conflict as the sub-task's text and the mission files say. If they do not settle it, run git rebase --abort, " +
-        "then ask as in any mission. Check what you touched, not the whole suite: the types, and the tests of the files that conflicted " +
-        "(the QA runs the whole suite once, on the top of the stack). Never run a whole test file that takes longer than a foreground command may: " +
-        "run the tests that touch the conflict (by name), or none, and say so. Then: forge-team done --report-file <file> " +
-        "(what conflicted, how you solved it, what you ran, what you leave to the QA). " +
+        "then ask as in any mission. If there is no conflict (the stack is already replayed), the rebase line is a no-op: read, as the section above says. " +
+        "Then run the repository's test command as its section says (when there is one; never a whole test file that takes longer than a foreground command may without its `timeout`), and: forge-team done --report-file <file> " +
+        "(what conflicted or was in question, how you solved it, what you ran on each branch with its result, what you leave to the QA). " +
         "The program, not your report, tells the QA what changed in your commits: say in `## Needs your attention` a conflict that changed what a commit does, not one of position.",
       "",
     ].join("\n");
