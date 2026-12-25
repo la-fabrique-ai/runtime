@@ -10,6 +10,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const screen = join(dirname(fileURLToPath(import.meta.url)), "..", "console", "screen");
+// The new console (T-170) is a mod of its own, installed from its own folder: its files are checked against that folder.
+const nextScreen = join(dirname(fileURLToPath(import.meta.url)), "..", "console", "screen-next");
 const HERDR = new Set(["herdr", "gpui-kit", "gpui-base"]);
 
 // Value imports (and re-exports, and dynamic imports) of a file whose specifier is neither Herdr's nor a file
@@ -36,17 +38,19 @@ function screenFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? screenFiles(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []);
 }
 
-const files = screenFiles(screen);
+const files = [...screenFiles(screen), ...screenFiles(nextScreen)];
+// The folder of the mod a file belongs to: the new console's, the bar's, or the screen's.
+const modRoot = (file: string): string => !relative(nextScreen, file).startsWith("..") ? nextScreen : relative(join(screen, "bar"), file).startsWith("..") ? screen : join(screen, "bar");
 
 test("the check sees every .ts file of the screen folder, the bar's too", () => {
   assert.ok(files.some((f) => f === join(screen, "main.ts")));
   assert.ok(files.some((f) => f === join(screen, "bar", "main.ts")));
+  assert.ok(files.some((f) => f === join(nextScreen, "main.ts")), "the new console's folder too");
 });
 
 for (const file of files) {
-  test(`screen/${relative(screen, file)} imports no value from outside its mod's folder`, () => {
-    const root = relative(join(screen, "bar"), file).startsWith("..") ? screen : join(screen, "bar");
-    assert.deepEqual(outsideImports(readFileSync(file, "utf8"), dirname(file), root), []);
+  test(`${relative(join(screen, ".."), file)} imports no value from outside its mod's folder`, () => {
+    assert.deepEqual(outsideImports(readFileSync(file, "utf8"), dirname(file), modRoot(file)), []);
   });
 }
 
