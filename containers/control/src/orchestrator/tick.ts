@@ -725,6 +725,8 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   // Les tickets dont un évènement a échoué ce tour : leur statut ne bouge pas
   // avant qu'il soit relu (une QA `ko` à moitié traitée garde le ticket en `qa`).
   const pending = new Set<string>();
+  // Les sous-tâches dont un évènement a échoué ce tour : l'évènement relu les finit (l'exécuteur déjà libéré ne les remet pas à `ready`).
+  const retried = new Set<string>();
   // Les ids que la base connaît, lus une fois par tour au premier évènement en
   // échec : tickets lisibles et problèmes ; null si la liste a échoué aussi.
   let known: Set<string> | null | undefined;
@@ -760,6 +762,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
         } else {
           say(report, codeOf(e), `${ev.ticket}: event ${ev.id} (${ev.subtask}): ${message(e)}`);
           pending.add(ev.ticket);
+          retried.add(ev.subtask);
           ok = false;
         }
       }
@@ -1008,7 +1011,7 @@ async function run(d: TickDeps, report: TickReport): Promise<void> {
   const held = new Set(executors.flatMap((e) => (e.mission ? [e.mission.subtask] : [])));
   for (const { ticket, subtasks } of picture) {
     for (const s of subtasks) {
-      if (s.status !== "in-dev" || held.has(s.id)) continue;
+      if (s.status !== "in-dev" || held.has(s.id) || retried.has(s.id)) continue;
       try {
         await tickets.setSubtaskStatus({ id: s.id, status: "ready", ...keep(s) });
         s.status = "ready";

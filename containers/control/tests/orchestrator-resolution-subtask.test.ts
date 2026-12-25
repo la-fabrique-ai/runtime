@@ -93,6 +93,30 @@ test("the host refusing to split leaves the sub-task to do again: no sub-task is
   assert.ok(!c.host.assigned.some((a) => a.mission.kind === "dev" && resolutionsOf(r).some((x) => x.id === a.mission.subtask)));
 });
 
+test("a split refused once after the release: the replayed event settles the resolution, no second resolution, no second rebase mission", async () => {
+  const c = await finished("human-review");
+  c.host.stackStates.set("agent/T-2.2", { current: false, builtOn: "1".repeat(40), behind: true });
+  c.host.replies.set("agent/T-2.2", { kind: "needs-agent", reason: "conflict", detail: "a.txt" });
+  await turn(c);
+  await turn(c);
+  const given = c.host.assigned.find((a) => a.mission.kind === "rebase")!;
+  c.host.stackStates.clear();
+  c.host.failSplit = new HostError("split agent/T-2.2: transient");
+  c.host.finish(given.to, { report: REPORT, onTop: 1 });
+  await turn(c);
+  // The executor is free, yet the sub-task stays in-dev: the event is replayed.
+  assert.equal((await c.tickets.listSubtasks({ ticket: "T-2" })).find((x) => x.id === "T-2.2")!.status, "in-dev");
+  c.host.failSplit = null;
+  await turn(c);
+  const subtasks = await c.tickets.listSubtasks({ ticket: "T-2" });
+  const r = resolutionsOf(subtasks);
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.status, "done");
+  assert.equal(subtasks.find((x) => x.id === "T-2.2")!.status, "done");
+  assert.equal(c.host.splits.length, 1);
+  assert.equal(c.host.assigned.filter((a) => a.mission.kind === "rebase").length, 1);
+});
+
 test("the fix of a red CI after a replacement says that the base moved", () => {
   const red = { outcome: "red", tip: "f".repeat(40), exitCode: 1, output: "failed", reason: null } as never;
   assert.ok(fixText("agent/T-2.2", red, true).includes("base of this ticket moved"));
