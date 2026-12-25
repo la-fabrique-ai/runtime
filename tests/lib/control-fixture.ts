@@ -95,7 +95,12 @@ export const inControl = (opts?: ControlOptions): FakeIncus => {
     const client: ExecRule = opts.humanExit !== undefined
       ? { match: CLIENT, code: opts.humanExit, stderr: "no answer\n" }
       : { match: CLIENT, stdout: `${JSON.stringify(opts.human ?? { ok: true })}\n`, code: refused ? 1 : 0, ...(refused ? { stderr: `${String(opts.human!.error)}\n` } : {}) };
+    // The immediate pass of the Pilot's line rule (T-161.2): the orchestrator typed the line (the fake session is idle), unless typing fails.
+    const pass: ExecRule = opts.hcSendFails
+      ? { match: CLIENT, input: '"pilot-pass"', code: 1, stderr: "the host does not answer\n" }
+      : { match: CLIENT, input: '"pilot-pass"', stdout: `${JSON.stringify({ ok: true, ticket: "T-1", told: true, started: false, state: "rest" })}\n` };
     controlRules.set(fake, [
+      pass,
       { match: "id -u forge-orch", stdout: "1002\n" }, { match: "id -g forge-orch", stdout: "1002\n" }, client,
       { match: "-- hc get agent", stdout: '{"address":"t7","pid":21,"argv":["forge-agent"],"state":"live","status":{"state":"idle"}}' },
       opts.hcSendFails ? { match: "-- hc send --json agent", code: 1, stderr: "hc: no such terminal\n" } : { match: "-- hc send --json agent", stdout: '{"turn":1}' },

@@ -4,6 +4,7 @@
 // questions répondues et de la version approuvée.
 import type { ChangeStamp, Comment, Preparation, Request, Revision, RevisionFile, SplitItem } from "./model.ts";
 import { approvalOf, AUTO_APPROVAL_NOTICE } from "./approval.ts";
+import { pilotAsks } from "./pilot-asks.ts";
 
 // Les textes de l'humain sur un écran : des commentaires d'auteur `human` (décision 86).
 export const HUMAN_AUTHOR = "human";
@@ -70,6 +71,9 @@ const humanLast = (questions: Request[], comments: Comment[]): string | null =>
 export function pilotOwes(
   prep: Preparation, questions: Request[], comments: Comment[], extra: { changing?: ChangeStamp | null; revisions?: Revision[] } = {},
 ): { on: "questions" | "spec" | "split"; since: string } | null {
+  // Le Pilote n'a pas répondu (ou sa session est restée bloquée) : le ticket est « à vous », il n'attend plus la file,
+  // jusqu'à ce que l'humain agisse de nouveau, qu'il relance le Pilote ou qu'un dépôt arrive (T-161.2).
+  if (pilotAsks(comments, prep.pilotWroteAt).gaveUp !== null) return null;
   const changing = extra.changing ?? null;
   const open = changing !== null && changing.file !== "brief" && prep.phase === "launched" &&
     !(extra.revisions ?? []).some((r) => Date.parse(r.at) >= Date.parse(changing.at));

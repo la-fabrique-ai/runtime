@@ -49,7 +49,9 @@ import { REPO_NAME, type ProjectConfig } from "../../../shared/src/config/projec
 import { briefsDir, readStoreFile } from "../services/briefs/store.ts";
 import { spendBriefOptions } from "../services/briefs/options.ts";
 import { setLinksOnHost, studioNotice, syncBriefOnHost, writeBriefOnHost } from "../services/briefs/write.ts";
-import { PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { ensurePilot, PilotRefusal, tellPilot } from "../services/sessions/pilot.ts";
+import { pilotRequest } from "../services/sessions/pilot-request.ts";
+import { refreshPilotClones } from "../workstation-api/pilot.ts";
 import { queueNotice } from "../services/sessions/pilot-queue.ts";
 import { hostUptimeMs } from "../services/sessions/pilot-deadline.ts";
 import { printable, printableText } from "../../../shared/src/safe-text/printable.ts";
@@ -95,7 +97,9 @@ export type ApiDeps = { ctx: Context; cfg: ForgeConfig; journal: Journal; secret
   // T-135 : l'échéance d'ensemble de la fin d'un arrêt, et celle du sauvetage qui suit un échec (STOP_FINISH_MS, STOP_SALVAGE_MS).
   stopFinishMs?: number; stopSalvageMs?: number;
   // L'attente d'un `tell` vers le Pilote (TELL_PILOT_MS) et l'envoi lui-même : les tests les remplacent.
-  tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string> };
+  tellPilotMs?: number; tellPilot?: (ctx: Context, line: string, conversation: undefined, expiresAt: number) => Promise<string>;
+  // T-161.2 : le lancement de la session du Pilote absente (ses clones d'abord) pour la ligne de demande ; les tests le remplacent.
+  startPilot?: () => Promise<void> };
 // `code` (T-126, optionnel : un orchestrateur plus ancien ne lit que `error`) : un refus que l'orchestrateur reconnaît
 // sans lire la phrase. `base-not-merged` : le replacement est refusé parce que la branche du dessous n'est pas encore
 // prouvée fusionnée dans `origin/<b>` ; il attend le tour suivant, aucun agent n'y peut rien.
@@ -216,7 +220,11 @@ export type MissionRequest =
   // Une ligne que forge écrit (jamais le texte d'un agent) tapée dans une session : celle d'un
   // exécuteur dont la QA s'arrête (`qa-stopped`), ou celle du Pilote, que forge réveille sur ce
   // qu'il a fait seul (`fixes-created`). Le texte vient de l'hôte ; la requête ne porte que des ids.
-  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "idle" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] };
+  | { op: "tell"; to: string; what: "qa-stopped" | "unreturned" | "idle" | "fixes-created" | "fixes-refused" | "returned"; ticket: string; subtasks: string[] }
+  // La ligne de demande du Pilote (T-161.2) : l'hôte décide « au repos ? », tape le texte fixe du ticket, ou dit pourquoi non.
+  // `ticket` null : une observation de la session sans ligne ; `type` faux : rien n'est tapé ni lancé ; `minRestMs` : le repos continu
+  // exigé avant de taper ; `resetStuck` : le délai d'une session bloquée ou illisible repart de zéro.
+  | { op: "tell"; to: "pilot"; what: "pilot-request"; ticket: string | null; subtasks: string[]; type: boolean; minRestMs: number; resetStuck: boolean };
 
 type Kind = ProjectMember["kind"];
 export type MissionVerb = MissionRequest["op"];
@@ -230,7 +238,7 @@ const VERBS: Record<Kind, readonly MissionVerb[]> = {
 const FIELDS: Record<MissionVerb, readonly string[]> = {
   status: [], assign: ["to", "mission"], release: ["to", "publish"], stop: ["to", "reason"], events: ["after"], done: ["report", "qa", "notebook", "noCommit", "questions"], ask: ["text", "recommended", "type"], "no-object": ["text"], interim: ["report"],
   stack: ["branches"], arrived: ["repository", "base", "top", "since"], overlap: ["repository", "base", "top", "others"], replace: ["repository", "branch", "base", "check"], compare: ["repository", "branch", "oldBase", "oldTip", "byProgram"], "ci-run": ["to", "repository", "branch"], "ci-result": ["repository", "branch"], "ci-setting": ["repository"], align: ["repository", "branches"], refresh: [], base: ["repository", "branch", "contains"], seen: ["branches"], "brief-write": ["set", "path", "text"], "brief-links": ["ticket", "briefs"], "brief-options-spent": ["entries"], "notebook-check": ["title", "text", "files"],
-  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks"],
+  "brief-sync": ["set", "path", "text", "expect"], usage: ["executor", "since"], tell: ["to", "what", "ticket", "subtasks", "type", "minRestMs", "resetStuck"],
 };
 const MISSION_FIELDS = ["kind", "ticket", "subtask", "repository", "branch", "base", "instruction"] as const;
 const KINDS = ["dev", "rebase", "qa", "recheck", "consolidate"] as const;
@@ -653,6 +661,15 @@ export function parseMissionRequest(line: string, from: Kind, secrets: readonly 
     }
     case "tell": {
       const { to: target, what, ticket, subtasks } = json;
+      if (what === "pilot-request") {
+        if (target !== "pilot") throw new ForgeError("tell: pilot-request goes to the pilot");
+        if (ticket !== null && !isTicketId(ticket)) throw new ForgeError("tell: ticket must be a ticket id or null");
+        const { type, minRestMs, resetStuck } = json;
+        if (typeof type !== "boolean" || (resetStuck !== undefined && typeof resetStuck !== "boolean")) throw new ForgeError("tell: type and resetStuck must be booleans");
+        if (!Number.isSafeInteger(minRestMs) || (minRestMs as number) < 0 || (minRestMs as number) > 86_400_000) throw new ForgeError("tell: minRestMs must be a number of milliseconds up to a day");
+        if (ticket === null && type) throw new ForgeError("tell: a line goes with a ticket");
+        return { op: "tell", to: "pilot", what, ticket: ticket as string | null, subtasks: [], type, minRestMs: minRestMs as number, resetStuck: resetStuck === true };
+      }
       if (what !== "qa-stopped" && what !== "unreturned" && what !== "idle" && what !== "fixes-created" && what !== "fixes-refused" && what !== "returned") {
         throw new ForgeError("tell: what must be qa-stopped, unreturned, idle, fixes-created, fixes-refused or returned");
       }
@@ -1243,6 +1260,27 @@ async function run(d: ApiDeps, caller: ProjectMember, req: MissionRequest): Prom
     case "events":
       return events(d, req.after);
     case "tell": {
+      // La ligne de demande du Pilote (T-161.2) : l'hôte décide « au repos ? » (pilot-request.ts) ; la réponse dit pourquoi elle n'est pas tapée.
+      if (req.what === "pilot-request") {
+        const tell = d.tellPilot ?? tellPilot;
+        const reply = await pilotRequest(d.ctx, { ticket: req.ticket, type: req.type, minRestMs: req.minRestMs, resetStuck: req.resetStuck }, {
+          now: () => d.now().getTime(),
+          start: d.startPilot ?? (async () => {
+            await refreshPilotClones(d.ctx, Object.keys(p.repositories));
+            await ensurePilot(d.ctx);
+          }),
+          tell: async (line) => {
+            try {
+              return await tell(d.ctx, line, undefined, hostUptimeMs() + (d.tellPilotMs ?? TELL_PILOT_MS));
+            } catch (e) {
+              if (e instanceof PilotRefusal) return "not told";
+              throw e;
+            }
+          },
+        });
+        // Une ligne tapée est journalisée ; un passage qui n'en tape pas, qui se répète à chaque tour, ne l'est pas.
+        return { reply: () => ({ ok: true, ...reply }), ...(reply.told ? {} : { quiet: true }) };
+      }
       // Au mieux : une session absente ou occupée ne fait rien échouer (l'orchestrateur a déjà agi).
       let told = false;
       let why = "";

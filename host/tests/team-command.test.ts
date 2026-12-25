@@ -689,19 +689,30 @@ const WOKEN: ExecRule = { match: "-- hc send --json agent", stdout: '{"turn":1}'
 const clones = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.includes("git -C /workspace/") && c.includes("fetch origin"));
 const mirrors = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.map((c) => c.join(" ")).filter((c) => c.startsWith("git ") && c.includes(".git"));
 
-test("a gesture: a reply that wakes types the fixed line once; one that does not types nothing", async () => {
-  const told = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, WOKEN]).ctx;
+// Le geste ne tape plus lui-même (T-161.2) : sur un `wake`, il demande à l'orchestrateur un passage immédiat de la règle des lignes
+// (`pilot-pass`), qui seul fait taper la ligne, au repos, par l'hôte.
+const PASS = (reply: object = { ok: true, ticket: "T-1", told: true, started: false, state: "rest" }): ExecRule => ({
+  match: "/opt/forge/containers/control/src/human-client.ts", input: '"pilot-pass"', stdout: `${JSON.stringify(reply)}\n`,
+});
+const asked = (ctx: ReturnType<typeof fakeContext>) => ctx.execOptions.flatMap((o) => (o?.input?.includes('"pilot-pass"') ? [o.input] : []));
+
+test("a gesture: a reply that wakes asks for an immediate pass and types nothing itself; one that does not asks for nothing", async () => {
+  const told = project(inControl(), [...ORCH_IDS, PASS(), GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, WOKEN]).ctx;
   assert.equal(await viaRpc(told, "ticket.tell", { id: "T-1", text: "Shorter, please.", gesture: "g-1" }), 0);
-  assert.deepEqual(typed(told).map((c) => c.endsWith(WAKE)), [true]);
-  assert.ok(!typed(told)[0]!.includes("Shorter"), typed(told)[0]);
+  assert.deepEqual([typed(told), asked(told).length], [[], 1]);
   assert.deepEqual(JSON.parse(told.out_lines.at(-1)!), { ticket: "T-1", already: false, phase: "spec-writing", wake: true, pilot: "told" });
-  const quiet = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, WOKEN]).ctx;
+  // La file n'est pas vide devant lui, ou la session travaille : la ligne attend son tour, le geste ne s'en inquiète pas.
+  const waiting = project(inControl(), [...ORCH_IDS, PASS({ ok: true, ticket: "T-2", told: false, started: false, state: "working" }), GESTURE_CLIENT({ ok: true, already: false, phase: "spec-writing", wake: true }), LIVE_IDLE, WOKEN]).ctx;
+  assert.equal(await viaRpc(waiting, "ticket.tell", { id: "T-1", text: "x", gesture: "g-3" }), 0);
+  const out = JSON.parse(waiting.out_lines.at(-1)!);
+  assert.deepEqual([out.pilot, out.warnings, typed(waiting)], [null, undefined, []]);
+  const quiet = project(inControl(), [...ORCH_IDS, PASS(), GESTURE_CLIENT({ ok: true, already: false, phase: "launched", wake: false, subtasks: ["T-1.1"] }), LIVE_IDLE, WOKEN]).ctx;
   assert.equal(await viaRpc(quiet, "ticket.approve", { id: "T-1", file: "split", revision: 1 }), 0);
-  assert.deepEqual([typed(quiet), JSON.parse(quiet.out_lines.at(-1)!).pilot], [[], null]);
+  assert.deepEqual([typed(quiet), asked(quiet), JSON.parse(quiet.out_lines.at(-1)!).pilot], [[], [], null]);
 });
 
-test("a gesture: prepare brings the Pilot's clones up to date from the mirrors, never the origin; a dead session is started first", async () => {
-  const { ctx } = project(inControl(), [...ORCH_IDS, GESTURE_CLIENT({ ok: true, already: false, phase: "interview", wake: true }),
+test("a gesture: prepare brings the Pilot's clones up to date from the mirrors, never the origin; a dead session is started first, then the pass", async () => {
+  const { ctx } = project(inControl(), [...ORCH_IDS, PASS(), GESTURE_CLIENT({ ok: true, already: false, phase: "interview", wake: true }),
     { match: "-- hc get agent", stdout: '{"argv":["/usr/local/bin/forge-agent"],"state":"finished","reason":"exited","exit_code":0,"status":null}' }, WOKEN]);
   const inner = ctx.exec;
   let started = false;
@@ -716,9 +727,8 @@ test("a gesture: prepare brings the Pilot's clones up to date from the mirrors, 
   assert.equal(await viaRpc(ctx, "ticket.prepare", { id: "T-1" }, "Ada"), 0);
   const l = ctx.calls.map((c) => c.join(" "));
   const run = l.findIndex((c) => c.includes("-- hc run "));
-  const send = l.findIndex((c) => c.includes(" hc send "));
-  assert.ok(clones(ctx).length > 0 && run >= 0 && send > run, l.join("\n"));
-  assert.deepEqual(mirrors(ctx), []);
+  assert.ok(clones(ctx).length > 0 && run >= 0 && asked(ctx).length === 1, l.join("\n"));
+  assert.deepEqual([mirrors(ctx), typed(ctx)], [[], []]);
   assert.equal(JSON.parse(ctx.out_lines.at(-1)!).pilot, "started");
 });
 

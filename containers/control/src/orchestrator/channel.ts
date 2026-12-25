@@ -54,7 +54,9 @@ import {
   pilotOwes,
   pilotWithRank,
 } from "../../../../shared/src/ticket/preparation.ts";
+import { pilotPass, queueLines, resetAllAsks, resetAsks } from "./pilot-line.ts";
 import { pilotQueue, rankOf } from "../../../../shared/src/ticket/pilot-queue.ts";
+import { gaveUpOf } from "../../../../shared/src/ticket/pilot-asks.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
@@ -192,6 +194,10 @@ const HUMAN_VERBS: VerbSet = {
   replace: { need: ["id"], may: ["by"] },
   // Une passe du Studio maintenant (forge start) : aucun ticket visé.
   "studio-sync": { need: [] },
+  // T-161.2 : un passage tout de suite de la règle des lignes au Pilote (le geste de l'humain ne tape plus lui-même), et la relance
+  // du Pilote (`forge pilot --fresh`) : le compte des lignes sans dépôt repart de zéro. Aucun ticket visé, aucun texte.
+  "pilot-pass": { need: [] },
+  "pilot-relaunched": { need: [] },
   // Les gestes d'un écran sur un ticket qu'il prépare (spec du lot 4, §6). `by` :
   // le nom que l'écran donne, gardé où l'enregistrement a sa place (décision 91).
   prepare: { need: ["id"], may: ["by"] },
@@ -905,7 +911,7 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
           const subs = subsOf.get(t.id) ?? [];
           // L'étape et l'état (T-131) : le calcul de `shared/`, que le ticket entier de l'hôte appelle aussi ; la pause d'un exécuteur, que le contrôle ne voit pas, s'y ajoute côté hôte.
           const stageState = stageAndState({
-            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, changing: t.changing ?? null, requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
+            status: t.status, prep: p?.prep ?? null, held: more[i]!.held, parked: t.parked ?? null, changing: t.changing ?? null, pilotGaveUp: gaveUpOf(p?.prep ?? null, comments), requests: p === null ? open[i]! : askedByLive(subs, p.requests), revisions: p?.revisions ?? [],
             comments, refusedFixes: more[i]!.refusedFixes, problems: own(t.id), dependsOn, retained, subtasks: subs, paused: [],
             ready: more[i]!.subtasks.ready, working: working[i]!.length,
           });
@@ -1267,6 +1273,18 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       await tickets.setTicketStatus({ id, status: "qa" });
       d.log(`replace ${id}: back to QA on the human's request${warnings.length > 0 ? " (not behind its base)" : ""}`);
       return { ok: true, already: false, phase, wake: false, ...(warnings.length > 0 ? { warnings } : {}) };
+    }
+    case "pilot-pass": {
+      // Le même passage que celui du tour ; sans hôte, rien n'est tapé (la ligne attend le tour suivant).
+      if (d.host === undefined || d.host === null) return { ok: true, ticket: null, told: false };
+      const r = await pilotPass(tickets, d.host);
+      d.log(`pilot-pass: ${r.ticket ?? "empty queue"}${r.asked?.told ? ", line typed" : ""}${r.gaveUp ? `, ${r.gaveUp.ticket} given back (${r.gaveUp.code})` : ""}`);
+      return { ok: true, ticket: r.ticket, told: r.asked?.told === true, started: r.asked?.started === true, state: r.asked?.state ?? null };
+    }
+    case "pilot-relaunched": {
+      const reset = await resetAllAsks(tickets);
+      d.log(`pilot-relaunched: ${reset.length} ticket${reset.length === 1 ? "" : "s"} start again from zero`);
+      return { ok: true, reset };
     }
     case "studio-sync": {
       if (!d.studioSync) return { ok: true, configured: false, done: true, problems: [] };
@@ -2304,14 +2322,7 @@ async function preparedToDeposit(
 // La file du Pilote de tous les tickets (T-161.1) : le rang de chacun de ceux qui attendent un dépôt de lui. Un ticket fini
 // ou annulé, ou sans préparation ouverte ni changement ouvert, n'est pas lu.
 async function pilotRanks(tickets: Connector): Promise<Map<string, number>> {
-  const all = (await tickets.listTickets({})).tickets.filter((t) => t.status !== "done" && t.status !== "cancelled");
-  const lines = await Promise.all(all.map(async (t) => {
-    const prep = await tickets.getPreparation({ ticket: t.id });
-    if (prep === null || (prep.phase === "launched" && (t.changing === undefined || t.changing.file === "brief"))) return null;
-    const [requests, { comments }, revisions] = await Promise.all([tickets.listRequests({ ticket: t.id }), tickets.listComments({ ticket: t.id }), tickets.listRevisions({ ticket: t.id })]);
-    return { id: t.id, status: t.status, priority: t.priority, parked: t.parked, changing: t.changing ?? null, prep, requests, comments, revisions };
-  }));
-  return rankOf(pilotQueue(lines.flatMap((l) => (l === null ? [] : [l]))));
+  return rankOf(pilotQueue((await queueLines(tickets)).lines));
 }
 
 // La réponse d'un geste : rejoué ou non, la phase, et si le Pilote doit
@@ -2321,7 +2332,10 @@ async function gestureReply(tickets: Connector, id: string, extra: Record<string
   const prep = await tickets.getPreparation({ ticket: id });
   let wake = false;
   if (prep !== null) {
-    const [requests, { comments }] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
+    const [requests, listed] = await Promise.all([tickets.listRequests({ ticket: id }), tickets.listComments({ ticket: id })]);
+    let comments = listed.comments;
+    // L'humain agit de nouveau : le compte des lignes sans dépôt et la renonciation repartent de zéro (T-161.2).
+    if (await resetAsks(tickets, id, comments, prep.pilotWroteAt)) comments = (await tickets.listComments({ ticket: id })).comments;
     wake = pilotOwes(prep, questionsOf(requests), comments) !== null;
   }
   // `extra.wake` : un geste qui doit le Pilote même quand la préparation ne le dit pas (un changement après le départ, T-146).

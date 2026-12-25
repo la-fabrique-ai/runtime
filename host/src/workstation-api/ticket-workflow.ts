@@ -1,8 +1,8 @@
 // Les gestes d'un écran (le protocole, §4), déplacés de `forge team gesture` : une
 // requête au canal réservé ; pour `prepare`, les clones du Pilote mis à jour depuis les
 // miroirs, sans atteindre l'origine (décision 94) ; quand la réponse dit `wake`, la
-// session du Pilote lancée si elle est morte (ses clones d'abord), puis la ligne fixe
-// qui le réveille, le ticket seul (décision 90).
+// session du Pilote lancée si elle est morte (ses clones d'abord), puis un passage immédiat de la règle de l'orchestrateur
+// (T-161.2) : la ligne fixe, le ticket seul (décision 90), n'est tapée que si la session est au repos.
 import type { Context } from "../../../shared/src/system/context.ts";
 import { sessionState, typeNotice, type SessionState } from "../services/sessions/hc-session.ts";
 import { ensurePilot } from "../services/sessions/pilot.ts";
@@ -20,7 +20,6 @@ import { refreshPilotClones } from "./pilot.ts";
 export const GESTURE_OPS = ["prepare", "note", "answer", "tell", "spec-request", "request-change", "withdraw-change", "decide-brief", "resume-cancelled", "approve", "launch", "option", "new", "cancel", "cancel-subtask", "priority", "retry", "replace", "comment-ticket", "pause-ticket", "resume-ticket", "chain-ticket", "pass-ticket", "merge-ticket", "depends-add", "depends-remove"] as const;
 export type GestureOp = (typeof GESTURE_OPS)[number];
 
-export const wakeLine = (id: string) => `[forge] ${id}: the human acted; read it with forge-team inbox ${id}`;
 
 // Ce que le Pilote apprend de la pause d'un ticket et de sa reprise (T-145) : une ligne fixe, tapée dans sa session si elle tourne.
 // Le ticket seul y entre, jamais un texte d'agent ni de l'humain. Rien n'est lancé pour la dire : un Pilote arrêté la lit
@@ -93,8 +92,11 @@ export async function gesture<R = Result<"ticket.note">>(
     }
   }
   if (reply.wake === true) {
-    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais
-    // un échec du geste (le renvoyer répond `already` et réveille de nouveau).
+    // Le geste est appliqué : un réveil qui échoue est un avertissement, jamais un échec du geste (le renvoyer répond `already`
+    // et réveille de nouveau). Il ne tape plus rien lui-même (T-161.2) : une session absente est lancée ici, comme avant, puis
+    // l'orchestrateur applique la même règle que son tour : la ligne n'est tapée que si la session est au repos, pour un seul
+    // ticket, la tête de la file. Session au repos et file vide, elle part aussi vite qu'avant ; sinon elle attend son tour,
+    // sans que le geste attende.
     try {
       let started = false;
       if (PILOT_DOWN.includes(await sessionState(after, CONTROL))) {
@@ -102,8 +104,8 @@ export async function gesture<R = Result<"ticket.note">>(
         await ensurePilot(after);
         started = true;
       }
-      await typeNotice(after, CONTROL, wakeLine(id));
-      pilot = started ? "started" : "told";
+      const pass = await humanCall(after, { op: "pilot-pass" });
+      pilot = started ? "started" : pass.told === true ? "told" : null;
     } catch (e) {
       warnings.push({
         code: "pilot-not-told",

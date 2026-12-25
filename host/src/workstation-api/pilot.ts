@@ -21,7 +21,7 @@ import { pushedNote } from "../services/project/pushed.ts";
 import { cloneDir } from "../../../shared/src/config/project-config.ts";
 import { RpcError, type ErrorCode, type Warning } from "../../../shared/src/workstation-api/envelope.ts";
 import type { Params, Result } from "../../../shared/src/workstation-api/verbs.ts";
-import { refusalCode } from "./control.ts";
+import { humanCall, refusalCode } from "./control.ts";
 
 // Le code d'un refus du Pilote : son nom, `_` écrit `-`.
 const refusal = (code: PilotSendRefusal): ErrorCode => code.replaceAll("_", "-") as ErrorCode;
@@ -138,6 +138,8 @@ export async function openPilot(
     throw new RpcError(unconfirmed, `The Pilot session may have been replaced. Check its terminal before ${retry}. ${error.message}`);
   }
   if (session === "working") return { running: true, working: true };
+  // Un Pilote relancé repart de zéro : le compte des lignes sans dépôt de chaque ticket aussi (T-161.2). Au mieux : la file le dit seule.
+  if (session === "started") await humanCall(ctx, { op: "pilot-relaunched" }).catch(() => undefined);
   if (onlyStart && session === "running") return { running: true };
   const notice = o.id ? `[forge] ticket ${o.id}: the human opens it with you`
     : o.brief ? `[forge] brief ${o.brief}: the human wrote what they want to build; read it and start with them` : undefined;

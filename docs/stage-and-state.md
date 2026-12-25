@@ -57,6 +57,8 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 | `you` | `refused-review` | a review you deposited was refused: redeposit or discard it |
 | `you` | `paused` | you paused the ticket ([pause a ticket](tickets.md#pause-a-ticket)); this reason comes before every other, an open question included: answering does not make it start again. Its `stateSince` is the time of the pause |
 | `you` | `change` | you asked a change of the spec or the plan after the launch ([change after the launch](tickets.md#change-the-spec-or-the-plan-after-the-launch)); the ticket's transitions are held until you decide, no mission is stopped. It comes after `paused` and before every other reason. Its `stateSince` is the time of the request |
+| `you` | `pilot-silent` | the Pilot did not answer: forge typed its line three times (the first and two repeats) and no deposit came ([the Pilot's queue](reading.md#when-a-line-is-typed-to-the-pilot-t-1612)). Relaunch the Pilot (`forge pilot --fresh`) or do the gesture again: the ticket is back in the queue with a new count. It approves and launches nothing. Its `stateSince` is the time of the note |
+| `you` | `pilot-stuck` | the Pilot's session stayed blocked (it waits for you) or unreadable for 30 minutes while tickets waited, and this one was the head of the queue. No line was typed. Look at the Pilot's terminal, then relaunch it or do the gesture again |
 | `you` | `problem` | a problem that only a gesture of yours lifts ([the codes of a problem](reading.md#the-codes-of-a-problem)) |
 | `replacement` | `by-agent` | an agent replays the stack (`by-program` is in the vocabulary, not given) |
 | `waiting` | `ticket` + `id` | it waits for that ticket |
@@ -66,7 +68,7 @@ The reason is a code of a closed list, with at most one identifier (a ticket or 
 
 For `you`, the first eight reasons and `held` are the values of `awaits` (with `held` first); `paused` and `change` are not (see `parked` and `changing` in [reading](reading.md#forge-tickets---json-ticketslist)).
 
-Two reasons are what **you hold back**: `paused` and `launch`. The others are what forge asks of you (a question, an approval, the review, a problem). A reader tells the two groups by the code of the reason, with no field of its own, to put what is held back apart from what is asked. A ticket that is held back does not count in the time a ticket waits for you: its `waitingSince` is `null`, and the time of the pause is `stateSince`. A station shows a code it does not know as it is: a newer host may add some.
+Two reasons are what **you hold back**: `paused` and `launch`. The others are what forge asks of you (a question, an approval, the review, a problem). A reader tells the two groups by the code of the reason, with no field of its own, to put what is held back apart from what is asked. A ticket that is held back does not count in the time a ticket waits for you: its `waitingSince` is `null`, and the time of the pause is `stateSince`. A station shows a code it does not know as it is: a newer host may add some. An older station reads `pilot-silent` and `pilot-stuck` as any lowercase code: it does not refuse the reading, and shows them as they are.
 
 ## Since when
 

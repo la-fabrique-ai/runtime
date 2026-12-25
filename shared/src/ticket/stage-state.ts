@@ -20,7 +20,7 @@ export type State = (typeof STATES)[number];
 
 // Les raisons : une liste fermée, jamais un texte d'agent. Celles qui portent un identifiant le disent.
 export const REASONS = [
-  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", "paused", "change", // you
+  "question", "spec-request", "spec-approval", "split-approval", "launch", "answer", "review", "merge", "held", "refused-review", "problem", "paused", "change", "pilot-silent", "pilot-stuck", // you
   "by-program", "by-agent", // replacement
   "ticket", "mirror", "executor-free", "executor-paused", // waiting
 ] as const;
@@ -79,6 +79,9 @@ export type StateInput = StageInput & {
   parked?: { at: string } | null;
   // Le changement ouvert (`changing` de la lecture, T-146) : facultatif, absent ou null quand il n'y en a pas.
   changing?: { at: string } | null;
+  // Le Pilote n'a pas répondu à ses demandes (`silent`) ou sa session est restée bloquée ou illisible (`stuck`) : la note du
+  // ticket (T-161.2, `pilotAsks`) ; facultatif, absent ou null quand il n'y en a pas.
+  pilotGaveUp?: { code: "silent" | "stuck"; at: string } | null;
   refusedFixes: number;
   problems: { code: string }[];
   // Ce qu'il attend : les lignes de `waitLines`, et `retained` tel que la lecture le dit (miroir compris).
@@ -111,6 +114,8 @@ export function stageAndState(t: StateInput): StageState {
   // Une question qu'une recherche a rendue avec `done` (T-144) est une question, pas la demande d'un développeur en cours.
   if (!t.held && a.awaits === "answer" && t.requests.some((r) => r.answer === null && r.subtask !== null && isResearchQuestion(r))) return you("question", a.waitingSince);
   if (a.awaits !== null) return you(t.held ? "held" : a.awaits, a.waitingSince);
+  // Le Pilote n'a pas déposé : ce n'est pas un geste de l'humain, rien n'est approuvé ni lancé ; il relance le Pilote ou refait son geste.
+  if (t.pilotGaveUp != null) return you(t.pilotGaveUp.code === "stuck" ? "pilot-stuck" : "pilot-silent", isIsoDate(t.pilotGaveUp.at) ? t.pilotGaveUp.at : null);
   if (t.refusedFixes > 0) return you("refused-review");
   if (t.problems.some((p) => HUMAN_PROBLEMS.has(p.code))) return you("problem");
 

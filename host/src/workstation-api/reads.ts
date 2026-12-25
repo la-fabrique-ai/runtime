@@ -21,6 +21,7 @@ import { mergedOf } from "../../../shared/src/ticket/merged.ts";
 import { fixesWait, pendingReviews, refusedReviews } from "../../../shared/src/ticket/deposit.ts";
 import { optionsList } from "../../../shared/src/ticket/approval.ts";
 import { preparationReading } from "../../../shared/src/ticket/preparation.ts";
+import { gaveUpOf } from "../../../shared/src/ticket/pilot-asks.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
 import { recordOf } from "../../../shared/src/ticket/qa-record.ts";
@@ -329,7 +330,7 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
   const mine = members.flatMap((e) => e.mission?.ticket === id ? [e.mission.subtask] : []);
   const working = mine.length + reply.subtasks.filter((x) => x.status === "in-dev" && !mine.includes(x.id)).length;
   const stageState = stageAndState({
-    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null, changing: tk.changing ?? null,
+    status: tk.status, prep, held, requests: [...reply.requests, ...questions], revisions, comments, parked: tk.parked ?? null, changing: tk.changing ?? null, pilotGaveUp: gaveUpOf(prep, comments),
     refusedFixes: pendingWait === "closed" ? 0 : refusedReviews(comments).length,
     problems: (reply.problems ?? []).flatMap((x) => x.code === undefined ? [] : [{ code: x.code }]), dependsOn: reply.dependsOn ?? [], retained: reply.retained === true,
     subtasks: reply.subtasks, paused: pauseLines(members).get(id) ?? [], ready: reply.subtasks.filter((x) => x.status === "ready").length, working,
