@@ -96,6 +96,8 @@ export const ticketReadResult = z.looseObject({
   tourState: loose.nullable().optional(),
   // T-148, absent d'un hôte d'avant : le relevé cumulé de ce que la QA a vérifié (lignes avec commit et marque, et « à revérifier »), ou null.
   record: loose.nullable().optional(),
+  // T-173, absent d'un hôte d'avant : ce que reproche le dernier tour de QA d'un ticket retenu, les tours d'avant à part ; null sinon.
+  lastRound: loose.nullable().optional(),
   // Spec T-24, absents d'un hôte d'avant : le compte rendu de relecture et les propositions de PR.
   reviewReport: z.looseObject({ id: str, at: str, text: str }).nullable().optional(),
   prProposals: z.array(z.looseObject({ subtask: str, title: str, body: str, comment: str, at: str })).optional(),

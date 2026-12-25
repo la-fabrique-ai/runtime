@@ -59,6 +59,7 @@ import { pilotQueue, rankOf } from "../../../../shared/src/ticket/pilot-queue.ts
 import { gaveUpOf } from "../../../../shared/src/ticket/pilot-asks.ts";
 import { fixesWait, receivedText, refusedText, discardedText, refusedReviews, discardedReviews, discardedLine, FIXES_MAX, reviewBoundsError, reviewsOf, pendingFixCount, pendingReviews, REVIEW_AUTHOR } from "../../../../shared/src/ticket/deposit.ts";
 import { REPORT_AUTHOR, reviewOf, withAttention } from "../../../../shared/src/ticket/review.ts";
+import { lastRound, lastRoundLines } from "../../../../shared/src/ticket/last-round.ts";
 import { heldCause, heldForHuman, heldReason, lastVerdict, qaPasses, reviewSeen, VERDICT_AUTHOR } from "../../../../shared/src/ticket/verdicts.ts";
 import { RELAUNCH_CLOSE, RELAUNCH_MAX, RELAUNCH_OPEN, relaunchesOf, relaunchNote } from "../../../../shared/src/ticket/relaunch.ts";
 import { fixesOf } from "./fix-groups.ts";
@@ -974,7 +975,9 @@ async function run(d: ChannelDeps, op: string, req: Obj): Promise<ChannelReply> 
       // Retenu : ce que le tick décide (`stackedOn`) ; un ticket posé sur la pile attendue n'est plus retenu.
       const mirrorWait = ticket.status === "dev" && !begun ? (d.mirrorWaits?.().get(id) ?? null) : null;
       const retained = (await stackedOn(tickets, ticket, begun)) === null && (isRetained(ticket, waits, begun) || mirrorWait !== null);
-      return { ok: true, ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
+      // T-173 : ce que reproche le dernier tour d'un ticket retenu (texte d'agent nettoyé et borné), ou null ; lignes prêtes pour forge-team.
+      const round = lastRound(ticket, comments.comments, subtasks);
+      return { ok: true, lastRound: round, lastRoundLines: round === null ? [] : lastRoundLines(round), ticket, subtasks, requests: askedByLive(subtasks, requests).filter(fromDeveloper), comments: comments.comments, runs, briefs, problems: stuck, preparation,
         questions: questionsOf(requests), revisions, dependsOn: waits, retained, mirrorWait,
         resumes: await resumeLine(tickets, ticket), resumedBy: (await tickets.listTickets({})).tickets.filter((x) => x.resumes === id).map((x) => x.id),
         // Sa place dans la file du Pilote (T-161.1), ou null quand il n'attend pas de dépôt de lui.

@@ -26,6 +26,7 @@ import { gaveUpOf } from "../../../shared/src/ticket/pilot-asks.ts";
 import { stackOf } from "../../../shared/src/ticket/model.ts";
 import { followUpOf } from "../../../shared/src/ticket/follow-up.ts";
 import { recordOf } from "../../../shared/src/ticket/qa-record.ts";
+import { lastRound } from "../../../shared/src/ticket/last-round.ts";
 import { recordReading } from "../../../shared/src/ticket/qa-record-reading.ts";
 import { tourReading } from "../../../shared/src/container-api/qa-tour.ts";
 import { tourOf, tourStateOf } from "../../../shared/src/ticket/tour.ts";
@@ -401,6 +402,8 @@ export async function readTicket(ctx: Context, p: ProjectConfig, params: Params<
     problems: reply.problems ?? [],
     // Chaque passage de QA, relu des verdicts de l'orchestrateur (#240).
     qa: qaPasses(comments),
+    // T-173 : ce que reproche le dernier tour d'un ticket retenu, et les tours d'avant à part ; null d'un ticket pas retenu ; absent d'un hôte d'avant.
+    lastRound: lastRound(tk, comments, reply.subtasks),
     // Le compte rendu de relecture de la dernière entrée en human-review, et la proposition de titre et de corps
     // de la PR de chaque sous-tâche (spec T-24) ; null et [] pour un ticket qui n'en a pas : le texte mécanique.
     reviewReport: ((r) => (r === null ? null : { ...r, text: withCurrentFollowUp(r.text, proposal) }))(reviewOf(comments)),

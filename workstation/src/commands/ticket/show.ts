@@ -11,6 +11,7 @@ import { selectHost } from "../../services/host/state.ts";
 import { priorityWord } from "../../../../shared/src/ticket/priority-words.ts";
 import { effectiveNote, shownEffective, type EffectivePriority } from "../../../../shared/src/ticket/effective-priority.ts";
 import { isTicketId } from "../../../../shared/src/ticket/model.ts";
+import { lastRoundLines } from "../../../../shared/src/ticket/last-round.ts";
 import { recordLinesText } from "../../../../shared/src/ticket/qa-record-reading.ts";
 import { ticketText } from "../../../../shared/src/ticket/dossier-text.ts";
 import { itemFateLine, summaryLines } from "../../../../shared/src/ticket/plan-summary.ts";
@@ -112,6 +113,11 @@ export function printTicket(ctx: Context, reply: TicketWhole, effective?: Effect
   if (stored !== null) {
     ctx.out("");
     for (const l of p(stored).replace(/\n$/, "").split("\n")) ctx.out(l);
+  }
+  // T-173: a held ticket says first what the last QA round reproaches; the earlier rounds come apart, with the one fate the program knows.
+  if (reply.lastRound != null) {
+    ctx.out("");
+    for (const l of lastRoundLines(reply.lastRound)) ctx.out(p(l));
   }
   // T-148: what the QA verified, line by line, when the stored review report (which carries it) is not shown.
   if (stored === null && reply.record != null) {
