@@ -2931,6 +2931,19 @@ export function planScrollFor(part: string | undefined): ScrollHandle | null {
   return drawsPage(part) && typeof ScrollHandle.new === "function" ? ScrollHandle.new() : null;
 }
 
+/**
+ * T-170: what the new console asked for before it switched to this one (`next.openOld`): a closed list, a page, or a ticket by its host and key.
+ * Anything else (a stale value, a text) comes to nothing.
+ */
+export function nextTargetGesture(value: unknown): NavGesture | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const pages: Record<string, NavGesture> = { pilot: { kind: "pilot" }, issues: { kind: "show", page: "issues" }, team: { kind: "show", page: "development" }, notebook: { kind: "show", page: "notebook" }, briefs: { kind: "show", page: "briefs" }, project: { kind: "show", page: "settings" } };
+  if (Object.keys(v).length === 1 && typeof v.page === "string") return Object.hasOwn(pages, v.page) ? pages[v.page]! : null;
+  if (Object.keys(v).length === 2 && typeof v.host === "string" && typeof v.ticket === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(v.host) && /^T-\d{1,6}$/.test(v.ticket)) return { kind: "open", key: v.ticket, host: v.host };
+  return null;
+}
+
 /** A page pinned as a tab of the strip: its label there, and the menu's gesture that shows it. */
 export type Pin = { label: string; go: NavGesture };
 
@@ -4022,6 +4035,7 @@ export default class Console extends View {
     cx.timer.every(3000, (cx) => {
       this.openPilotAtStart(cx);
       this.takeCommand(cx); // a gesture of the side menu sent while this copy was hidden (Pilot's page is set right there too)
+      this.takeNextTarget(cx);
       if (this.page === "request" && this.detail?.development) cx.notify(); // the time spent goes on
       this.readTurn(cx);
     });
@@ -5657,7 +5671,9 @@ export default class Console extends View {
         // Suivi: the work under way on every forge, team by team (it takes the place of Issues and Development).
         .child(item("development", "follow", "Suivi : le travail en cours, par forge"))
         // The project's settings, the preview's launch list and the agents' models: the menu has no line of a project's own for them.
-        .child(item("settings", "settings", "Paramètres : la prévisualisation et les modèles du projet")))
+        .child(item("settings", "settings", "Paramètres : la prévisualisation et les modèles du projet"))
+        // T-170: the new console, a second screen on the same engine (its layout `console-next`, installed with this one).
+        .child(this.tool("nav-next", false, "models", "Nouvelle console : le second écran, sur le même moteur").cursor_pointer().on_click(() => run("layout.switch", { name: "console-next" }))))
       .child(h_flex().flex_none().items_center().gap(8).pt(4).pb(8).px(6).text_size(14).font_semibold().text_color("#F4F6F8").child(icon("projects", "#C0C6CF", 16)).child(div().child("Projets")))
       // The engine's saved aliases (`stale`), or those this screen knew before the inventory failed this time.
       .when(this.projectsStale || (this.projectsError !== "" && state === "list"), (el) => el.child(div().mx(10).mb(6).text_size(11).text_color("#9AA2AD").child(projectsNote(true))))
@@ -5736,6 +5752,15 @@ export default class Console extends View {
     // The console's page comes in front at once, unless the line is one this menu itself knows gone (the page decides for the others).
     if (command.kind !== "pilot" && !((command.kind === "project" || command.kind === "open") && !this.within(command.host || undefined))) this.showConsoleTab();
     run("console.sync");
+  }
+
+  /** T-170: the target the new console left at its switch: read once, erased at once; a target off the closed list is ignored. */
+  takeNextTarget(cx: Context) {
+    const value = shared("next.openOld");
+    if (value === undefined || value === null) return;
+    setShared("next.openOld", null);
+    const gesture = nextTargetGesture(value);
+    if (gesture !== null) this.carryOut(gesture, cx);
   }
 
   takeCommand(cx: Context) {

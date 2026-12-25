@@ -99,9 +99,8 @@ The new console is **one block** of its layout (no fixed width), so the width of
 left to right: the **rail of the hosts** (a mark, one item per host with its initials, a pastille with what waits for
 you on it, its name, the one shown lit, and the **Hôtes** button at the bottom, which opens the old console); the
 **project's menu** (À vous with its count, Tickets, Équipe, Carnet, Briefs, Pilote, Projet); the page column (the
-shared header, the page, a band for messages). Only « À vous » will be a page of the new console: the page itself is
-not there yet (the shell says so), and **every other entry opens its page of the old console**, marked by a small
-arrow (the same closed list as the switch: the key `next.openOld`, which the old console does not read yet).
+shared header, the page, a band for messages). Only « À vous » is a page of the new console (below), and **every other entry opens its page of the old console**, marked by a small
+arrow (the same closed list as the switch: the key `next.openOld`, which the old console reads: see « The target left for the old console » below).
 
 - **What the counts are.** The count of a host, of « À vous » and of the header is the number of tickets whose
   computed state is « à vous » (`ticketState`), read with `issues.list` for each host; the header also says how
@@ -118,6 +117,57 @@ arrow (the same closed list as the switch: the key `next.openOld`, which the old
 - **The band of messages** (T-167 puts « console ancienne » and « Pilote à relancer » there): a band of fixed height
   at the bottom of the page column, always there. A message is set with `store.setMessage(id, text)` and removed with
   `store.clearMessage(id)`; the band shows the first one set. The only message today is « code older than the clone's ».
+
+### « À vous » in the new console
+
+The page answers « what is waiting for me? ». It has a list on the left and « Pendant ce temps » on the right (below the list
+under 1200 px, where a row's gestures also go below its text).
+
+- **The rows.** One per ticket whose computed state is « à vous » (`ticketState`), in two groups: **what the forge asks** and
+  **what you hold back** (the reasons `paused` and `launch`, as `shared`'s `HELD_BY_HUMAN` says). The oldest first the
+  first time they are shown (`stateSince`; a ticket with no date after the dated ones, « depuis : inconnu »); afterwards the
+  order shown holds and a row that arrives is added after the others of its group, so a button under the cursor never moves.
+  A wait of three days or more is in red.
+- **What is asked comes from the reason.** A table of the known reasons (`screen-next/you/reasons.ts`) gives, for a reason
+  code of the host, the verb in words, a colour of meaning, an icon, the group and the gestures it may carry. A reason the
+  table does not know gives a generic row that only opens the ticket. A title or a context sentence is shown as a datum:
+  it decides no wording, no colour, no gesture (`tests/console-next-you-boundary.test.ts`).
+- **The sentence of context** is read per ticket « à vous »: the engine's `issues.show` of the **12 oldest** of the shown
+  host (a bound), each read again when its reason or date changes or after 60 s, two at a time. It is the first open
+  question or the version note, or numbers (the version, the number of sub-tasks, of open pull requests). Its place is
+  reserved at two lines, grey while the detail is read, empty at the same height when the detail says nothing. The
+  tickets beyond the bound have a row with no sentence and only the gestures that open.
+- **The gestures** are the ones the host offers for the ticket (the `offers` of the detail read): one it does not offer is
+  not shown. **Done here: « Donner le départ »** (`plan.start`) **and « Reprendre »** (`tickets.resume`), each naming the ticket
+  and the plan version the row shows; the ticket is read again right before, and nothing goes if it no longer offers the gesture
+  or if the version is no longer the one shown. One gesture at a time; an outcome not known is read back before the next. As
+  in the old console, the launch has no confirmation question. **The others open the ticket or the Pilot in the old console**
+  (« Lire et valider », « Répondre », « Relire », « Ouvrir les pull requests », « Demander un changement », « Voir tourner »,
+  « En parler au Pilote »). Approving a spec or a plan is not done here.
+- **The header** says the count and the oldest wait, and carries **« Déposer un brief »**: the system's folder picker, then
+  `briefs.push` with the folder as given. A folder name the host refuses gives a step of naming; the deposit goes through
+  the ledger of writes (one at a time, an unknown outcome read back before the next); a deposit whose notice to the Pilot did
+  not go says « Pilote non prévenu ».
+- **« Pendant ce temps »** (reads): the **executors** with their mission (`team.list`, every 15 s), the **queue of missions**
+  (no count: the lists give the sub-tasks that are `ready`, which holds those that wait for an executor and those held by
+  the sub-task below, so a number drawn from it would be false), the **Pilot** (« Libre » at rest or done, « au travail », any
+  other state said as it is), the **notebook** (observations waiting). Each block opens its page of the old console. The
+  block of the Pilot writes a line: the conversation is named by `pilot.messages` right before, `pilot.send` carries it; one
+  send at a time; an unknown outcome is read back first; a text typed for an earlier conversation waits for the human's
+  consent; the closed refusals are told. Without a Pilot that takes a message, the block offers the Pilot of the old console.
+- **States.** Nothing waiting says so; reading shows grey rows of the size of a row; a host that cannot be read is told on
+  its page and leaves the rail, the other hosts and the column as they are; no host sends to the old console (the first
+  launch is made there).
+
+### The target left for the old console
+
+Before it switches to the old console, the new one may write the shared key `next.openOld`: **a page** (`pilot`, `issues`,
+`team`, `notebook`, `briefs`, `project`) **or a ticket** (`{host, ticket}`: a host alias and a key `T-<n>`), never a text of an
+agent. The old console reads the key **once**, in the tick of its page, **erases it as it reads it**, and opens that page or
+that ticket; a value off the list, or a stale one, is ignored (and erased). The new console clears the key when it starts, so
+a switch that did not happen leaves nothing for a later one. These are the **two only changes of the old console** (`screen/main.ts`):
+an entry « Nouvelle console » in its tools line (it runs `layout.switch` to `console-next`), and the reading of this key
+(`nextTargetGesture`, `takeNextTarget`).
 
 ## Settings and hosts
 
