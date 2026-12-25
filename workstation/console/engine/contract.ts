@@ -81,6 +81,10 @@ export interface IssueSummary extends OnHost {
   pilot?: { state: "working" | "waiting"; on: string | null; since: string; queued?: true; rank?: number };
   /** Its status as forge says it (`todo`, `spec`, `dev`, `qa`, `human-review`, `pr-review`…). */
   phase?: string;
+  /** T-171: the brief files it comes from, `<set>/<file>` (the host's `briefs`, checked paths only); absent from an older host, which is not the same as no brief. */
+  briefs?: string[];
+  /** T-171: the highest sensitivity of the ticket's walkthrough, in the host's own word (T-156), cleaned and bounded; absent without a QA ok and from an older host. */
+  sensitivity?: string;
 }
 
 export interface Working { subtask: string; executor: string | null; kind: "dev" | "rebase" | "qa" | "recheck" }
@@ -192,6 +196,11 @@ export interface Spec {
   /** The Pilot deposited this version during the review (T-162): it is not an answer to a gesture, and nothing approved it. */
   depositedInReview?: boolean;
 }
+
+/** How a version was approved (the host's `approval`, T-133): by a gesture of a person, or by the option of the ticket (`by` is then the host's reserved name). `by` and `at` are the host's texts, cleaned. */
+export interface VersionApproval { kind: "gesture" | "automatic"; by: string | null; at: string }
+/** The last version of the spec or the plan as the host numbers it (T-171), with how it was approved; read for a ticket prepared on a screen, launched or not. */
+export interface LastVersion { version: number; approval?: VersionApproval }
 
 export type Tool = "claude" | "codex" | "opencode";
 
@@ -426,6 +435,16 @@ export interface MissionDetail extends Mission {
    * host's `ticket.plan-fates` capability, without a pending version, or when the version says no fate: the page is then as before.
    */
   planChange?: PlanChange;
+  /**
+   * T-171: every gesture the host offers now on the ticket, whatever its step and launched or not (`actions` of ticket.read), relayed as the host
+   * says it: a key is there only when the host listed the verb. The screen offers nothing else; `ticketOffers` and `offers` stay for the old console.
+   */
+  gestures?: TicketGestures;
+  /**
+   * T-171: the versions the host numbers (the revisions of the preparation), launched ticket or not; absent for a ticket with no preparation and
+   * from an older host. `Spec.version` is then a fixed 1 that the screen never names: it names a version only from here.
+   */
+  versions?: { spec?: LastVersion; plan?: LastVersion };
   /** What the host offers now on the ticket, whatever its step (`actions` of ticket.read): pause it, resume it, comment it. Absent keys: not offered (an older host offers none). */
   ticketOffers?: { pause?: true; resume?: true; comment?: true; /** The sub-tasks the host offers to cancel (ticket.cancel-subtask), whatever the ticket's phase. */ cancelSubtasks?: string[] };
   /** The thread of the ticket, oldest first: the words of the human and of peers, as texts (data, never read as markup). */
@@ -436,6 +455,29 @@ export interface MissionDetail extends Mission {
   options?: { option: TicketOption; by: string; at: string }[];
   /** The "chain" option (T-134): who set it and when. Shown only: no verb of the protocol sets it from a screen. */
   chain?: { by: string; at: string };
+}
+
+/** One sub-task the host offers to cancel, with what it says of the consequences (`confirm`: the sub-tasks stacked on it, its pull request and its partial work are named). */
+export interface CancellableSubtask { subtask: string; confirm?: true; stacked?: string[]; pr?: string; partial?: string[] }
+/** The gestures of a ticket the host lists in `actions` (T-171). The versions are the ones the host names: a gesture on a spec or a plan goes with that version. */
+export interface TicketGestures {
+  approve?: Partial<Record<PreparedFile, number>>;
+  change?: Partial<Record<PreparedFile, number>>;
+  withdrawChange?: true;
+  decideBrief?: true;
+  answer?: true;
+  retry?: true;
+  replace?: true;
+  cancel?: true;
+  cancelSubtasks?: CancellableSubtask[];
+  pause?: true;
+  resume?: true;
+  comment?: true;
+  /** `on`: what the verb would set (true: set it now, false: lift it). */
+  chain?: { on: boolean };
+  pass?: { on: boolean };
+  merged?: true;
+  launch?: true;
 }
 
 /** What the host answers to chain, pass and close (T-160): the ticket, whether it was done (`confirmed`) or only read, and whether there was nothing to do (`already`). The host's own words (`effect`, `price`) are texts: shown, never obeyed. */
@@ -624,6 +666,12 @@ export interface Payloads {
   "tickets.cancel": OfMission;
   /** Put a ticket in review back on the QA path (ticket.replace): its stack is replaced on its base, then the QA runs again. */
   "tickets.replace": OfMission;
+  /** Withdraw the change asked on a launched ticket (ticket.withdraw-change); only on the host's offer. */
+  "tickets.withdrawChange": OfMission;
+  /** Decide a changed brief (ticket.decide-brief): `continue` only, the one decision the host lists; only on the host's offer. */
+  "tickets.decideBrief": OfMission & { decision: "continue" };
+  /** An earlier version of the spec or the plan, read only (ticket.revision): its text, cleaned by the engine. */
+  "tickets.revision": OfMission & { file: PreparedFile; revision: number };
   /** Put a ticket on hold (ticket.pause), confirmed on the screen: its missions are stopped with their delay, their work kept. Only on the host's offer. */
   "tickets.pause": OfMission;
   /** Lift the pause of a ticket (ticket.resume): it starts nothing. Only on the host's offer. */
@@ -760,6 +808,10 @@ export interface Results {
   /** forge cancelled the ticket. Its new status is read again. */
   "tickets.cancel": null;
   /** The ticket as the host has it after the pause, the resume or the comment (a refusal of the host carries its own sentence). */
+  "tickets.withdrawChange": null;
+  "tickets.decideBrief": null;
+  /** `file` as the host names it (`spec` or `split`); `text` is null when the host keeps none for that version. */
+  "tickets.revision": { issueKey: string; file: PreparedFile; revision: number; text: string | null; note: string; at: string };
   "tickets.pause": MissionDetail;
   "tickets.resume": MissionDetail;
   "tickets.comment": MissionDetail;
