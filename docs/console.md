@@ -419,6 +419,8 @@ On the page of a ticket that waits for another, the chip says `Part de T-3` (it 
 
 A ticket held back by another is not shown as « en file » (that word is for a ticket nothing holds, which only waits for a free executor). Its pill, in the list and on the ticket's page, reads `Bloqué par T-3 · <subject>` (every unmet dependency is named, in order; the subject is taken from the list, and the number alone when the list no longer has it). The pill is a clickable badge: a click opens the ticket that holds it back (the first one named). The console reads nothing more for this: it uses `dependsOn` and `retained` from the ticket line.
 
+**A held ticket's Test tab.** For a ticket held for the human after failed QA rounds, the top of the Test tab (above the passes in order) says what the last round reproaches: a `DERNIER TOUR` block with its defects, each with its sub-task and the commit the QA tested (`commit non noté` for an older verdict, security defects first), then the defects of the earlier rounds of the count apart, each marked only with `un correctif a été livré : T-x.y` when a fix created for it is done (never « corrigé »). A defect the last round repeats word for word is listed only at the head. The banner `Retenu` is unchanged. The engine copies the optional `lastRound` field of `ticket.read` (cleaned and bounded there) and the screen recomputes nothing; from a host that does not send the field, the block says `non lu` and the page keeps today's display.
+
 The board counts finished sub-tasks from their runtime status. Validation
 lists pull requests for implementations. Each fix names the implementation
 it corrects.

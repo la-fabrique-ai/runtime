@@ -7,7 +7,7 @@ import { View, div, svg, type Context, type NativeElement } from "gpui-kit";
 import { v_flex, h_flex, TextView, InputState, Input, TextareaState, Textarea, ScrollHandle, Popover, Scrollbar } from "gpui-base";
 import { appHome, closeOverlay, exec, checking, hc, home, layout, pickFolder, nextCommand, notify, openOverlay, props, readTextFile, run, setShared, settings, shared, terminals, window as appWindow, writeTextFile } from "herdr";
 import type { StackReplacement, Waits } from "../../../shared/src/ticket/replacement.ts";
-import type { Action, TicketOption, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, Mission, MissionDetail, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Results, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
+import type { Action, TicketOption, BriefEntryView, BriefFolder, BriefTicket, AgentEffort, AgentProfile, AgentRole, AgentsView, HostSize, IssueDetail, LaunchList, PreviewEnv, Project, IssueSummary, LastRoundView, Mission, MissionDetail, NotebookConsolidationView, NotebookEntryView, NotebookSetAsideView, NotebookSubjectView, Payloads, Plan, PlanTicket, PreparedFile, PullRequestState, QaRun, Question, Reply, Request, Results, Stage, SubtaskCounts, TeamMember, TicketRun, TicketStep, Working } from "../engine/contract.ts";
 
 type Page = "inbox" | "issues" | "request" | "development" | "briefs" | "notebook" | "settings";
 /** The tabs of the Paramètres page: the preview's launch list, then the agents' models. */
@@ -72,6 +72,27 @@ export function qaStatus(stage: Stage, runs: readonly QaRun[], waiting = false):
   if (stage === "test") return { state: waiting ? "waiting" : "running", pass: last && last.verdict === undefined ? runs.length : runs.length + 1 };
   if (!last) return { state: "none", pass: 0 };
   return { state: last.verdict ?? "running", pass: runs.length };
+}
+
+/** One line of the last-round block (T-173): the view model the Test tab draws as it is. It reads the engine's field and recomputes nothing. */
+export type RoundRow = { kind: "title" | "defect" | "note"; text: string; small?: string; security?: boolean };
+export type LastRoundBlock = { state: "unread" } | { state: "shown"; last: RoundRow[]; earlier: RoundRow[] };
+
+/** The block at the head of the Test tab of a held ticket: the last round first, the earlier rounds apart with the one fate the program knows. Null: nothing to show. */
+export function lastRoundBlock(detail: Pick<MissionDetail, "delivery" | "lastRound">): LastRoundBlock | null {
+  if (detail.delivery !== "held" || detail.lastRound === undefined) return null;
+  if (detail.lastRound === "unread") return { state: "unread" };
+  const commit = (c: string | null) => (c === null ? "commit non noté" : `commit ${c.slice(0, 12)}`);
+  const defects = (r: LastRoundView["last"], none: string): RoundRow[] => [
+    ...(r.defects.length === 0 ? [{ kind: "note" as const, text: none }] : []),
+    ...r.defects.map((d): RoundRow => ({ kind: "defect", text: d.text, security: d.security === true,
+      small: [d.subtask ?? "transverse", d.fixDelivered?.length ? `un correctif a été livré : ${d.fixDelivered.join(", ")}` : ""].filter(Boolean).join(" · ") })),
+    ...(r.omitted > 0 ? [{ kind: "note" as const, text: `… ${r.omitted} de plus, non montrés` }] : []),
+  ];
+  const { last, earlier } = detail.lastRound;
+  return { state: "shown",
+    last: [{ kind: "title", text: `DERNIER TOUR · ${commit(last.commit)}` }, ...defects(last, "Aucun défaut n’est nommé dans ce tour.")],
+    earlier: earlier.flatMap((e) => [{ kind: "title" as const, text: `TOURS D’AVANT · ${commit(e.commit)}` }, ...defects(e, "Rien qui ne soit répété au dernier tour.")]) };
 }
 
 /** "1er", "2e". */
@@ -11138,10 +11159,19 @@ export default class Console extends View {
     ];
     // The passes, then the fixes: the runtime does not say which pass asked for which fix, so the page does not either.
     const fixes = fixesOf(tickets);
+    const lastBlock = lastRoundBlock(detail);
+    const lastRoundRows = (): NativeElement[] => {
+      if (lastBlock === null) return [];
+      if (lastBlock.state === "unread") return [this.label("DERNIER TOUR"), this.line("?", "non lu", "l’hôte ne donne pas encore le dernier tour")];
+      return [...lastBlock.last, ...lastBlock.earlier].map((row) => row.kind === "title" ? this.label(row.text)
+        : row.kind === "note" ? div().px(10).py(4).text_size(13).text_color("#9AA2AD").child(row.text)
+        : this.line(row.security ? "!" : "✗", row.text, row.small ?? "", row.security ? "fixed" : "todo"));
+    };
     const testColumn = () => this.column("TEST", "test-side", [
       div().px(10).text_size(20).font_semibold().text_color("#ffffff").child(qa.state === "waiting" ? "Le test attend votre réponse" : qa.state === "running" ? `${ordinal(qa.pass)} passage en cours`
         : qa.state === "ok" ? "Test réussi" : qa.state === "ko" ? "Test en échec" : "Pas encore de test"),
       div().px(10).mt(6).mb(8).text_size(13.5).text_color("#9AA2AD").child("Le runtime teste le haut de la pile, passage après passage."),
+      ...lastRoundRows(),
       ...runs.flatMap((pass, index) => [
         this.label(`${ordinal(index + 1).toUpperCase()} PASSAGE · ${pass.verdict === "ok" ? "RÉUSSI" : pass.verdict === "ko" ? "ÉCHEC" : "VERDICT ATTENDU"} · ${hour(pass.at)}`),
         ...(pass.report ? verbatim("CE QUE LA QA A ÉCRIT", pass.report) : []),
