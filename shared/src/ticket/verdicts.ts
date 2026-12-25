@@ -97,6 +97,8 @@ const NO_DEFECT = "The QA said ko without naming a defect: no fix was created, t
 export type QaPass = {
   verdict: "ok" | "ko"; event: number; outcome: Outcome; at: string; subtask: string | null;
   ran: string[]; defects: { subtask: string | null; text: string; reason?: DefectReason; security?: true }[]; fixes: string[]; reportId: string | null;
+  // Le commit que la QA a testé (ligne « Commit » du verdict, T-173) ; null pour un verdict d'avant cette ligne.
+  commit: string | null;
 };
 
 // Le préfixe des tickets se règle (project.tickets.prefix) : isSubtaskId.
@@ -123,6 +125,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
     const tested = header.map((l) => /^Tested: (.+)\.$/.exec(l)?.[1]).find((x) => isSubtaskId(x)) ?? null;
     const fixesLine = header.map((l) => /^Fixes: (.+)\.$/.exec(l)?.[1]).find((x) => x !== undefined);
     const fixes = fixesLine === undefined ? [] : fixesLine.split(", ").filter((x) => isSubtaskId(x));
+    const commit = header.map((l) => /^Commit: ([0-9a-f]{40}|[0-9a-f]{64})\.$/.exec(l)?.[1]).find((x) => x !== undefined) ?? null;
     const named = header.map((l) => /^Report: (.+)\.$/.exec(l)?.[1]).find((x) => isCommentId(x));
     const reportId = named ?? lastReport;
     lastReport = null;
@@ -150,7 +153,7 @@ export function qaPasses(comments: Comment[]): QaPass[] {
       }
       else if (l.startsWith("  ") && defects.length > 0) defects[defects.length - 1].text += `\n${l.slice(2)}`;
     }
-    out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes, reportId });
+    out.push({ verdict: m[1] as "ok" | "ko", event: Number(m[2]), outcome: m[3] as Outcome, at: c.at, subtask: tested, ran, defects, fixes, reportId, commit });
   }
   return out;
 }

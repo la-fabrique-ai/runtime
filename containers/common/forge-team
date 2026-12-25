@@ -471,6 +471,8 @@ function printControl(req, reply) {
           startsFrom: reply.startsFrom ?? null,
           // Sa place dans la file du Pilote (T-161.1), ou null.
           queueRank: reply.queueRank ?? null,
+          // Ce que reproche le dernier tour de QA d'un ticket retenu (T-173), nettoyé par le contrôle, ou null.
+          lastRound: reply.lastRound ?? null,
         }));
       }
       const t = reply.ticket;
@@ -478,6 +480,8 @@ function printControl(req, reply) {
       w(`repositories: ${t.repositories.map((r) => `${r.name} (base ${r.base})`).join(", ")}`);
       if ((reply.dependsOn ?? []).length > 0) w(`waits for tickets: ${reply.dependsOn.map((x) => `${x.id} [${x.status}${x.satisfied ? ", satisfied" : ""}]`).join(", ")}${reply.retained ? " (held back: not launched yet)" : ""}`);
       if (reply.startsFrom && !(reply.dependsOn ?? []).some((x) => x.status === "cancelled")) w(`starts from ${reply.startsFrom.ticket}'s branch (${reply.startsFrom.branch}): it does not wait for the merge`);
+      // T-173 : un ticket retenu dit d'abord ce que reproche le dernier tour de QA (texte nettoyé par le contrôle).
+      if ((reply.lastRoundLines ?? []).length > 0) { w(""); for (const l of reply.lastRoundLines) w(l); }
       w("");
       w(t.description);
       w("");

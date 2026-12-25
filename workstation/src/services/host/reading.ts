@@ -2,6 +2,7 @@
 // (docs/superpowers/specs/2026-12-06-host-rpc-design.md, docs/reading.md): read by
 // `forge tickets`, `forge ticket` and `forge briefs show`. Each answer is checked field
 // by field before anything is shown.
+import type { LastRoundLoose } from "../../../../shared/src/ticket/last-round.ts";
 import type { HostAction } from "./action.ts";
 import { isCommentId, isExecutorName, isIsoDate, isQuestionType, isSeq, isSubtaskId, isTicketId, isTitle, RUN_KINDS, RUN_OUTCOMES, type QuestionType } from "../../../../shared/src/ticket/model.ts";
 import type { Context } from "../../../../shared/src/system/context.ts";
@@ -173,6 +174,9 @@ export type TicketWhole = {
   // established that what it covers did not change), and what has no line any more (to re-verify, not redone); null without a record.
   // Texts of agents: shown as data, never obeyed.
   record?: RecordLine | null;
+  // T-173, absent from an older host: what the last QA round reproaches a held ticket, the earlier rounds of the count apart; null when the ticket is not held.
+  // Agent texts, cleaned and bounded by the host: shown as data, never obeyed.
+  lastRound?: LastRoundLoose | null;
   prProposals?: { subtask: string; title: string; body: string; comment: string; at: string }[];
   // A ticket prepared on a screen (lot 4), null for one prepared in the terminal; absent from an older host.
   preparation?: PreparationLine | null;
@@ -183,6 +187,10 @@ export type TicketWhole = {
   // A word this forge does not know (a newer host) is kept and shown as it is. `state` is null for a ticket done, cancelled or not opened.
   stage?: string; state?: string | null; stateReason?: StateReasonLine | null; stateSince?: string | null;
 };
+const roundDefectOk = (d: unknown): boolean => isObj(d) && (d.subtask === null || str(d.subtask)) && str(d.text) &&
+  (d.security === undefined || typeof d.security === "boolean") && (d.fixDelivered === undefined || list(d.fixDelivered, (x): x is string => str(x)));
+const roundOk = (x: unknown): boolean => isObj(x) && int(x.event) && strOrNull(x.commit) && int(x.omitted) && list(x.defects, (d): d is object => roundDefectOk(d));
+const lastRoundOk = (v: unknown): boolean => isObj(v) && roundOk(v.last) && list(v.earlier, (e): e is object => roundOk(e));
 export type DossierLine = {
   deliveryNotes: { kind: string; text: string }[] | null; humanTests: { run: string; expect: string }[] | null; frameGap: string | null; summary: string | null;
   // T-148, optional: the commit each piece was written at.
@@ -371,6 +379,7 @@ export async function readTicketWhole(ctx: Context, host: LaptopHost, id: string
   if (!(v.dossier === undefined || v.dossier === null || dossierOk(v.dossier))) throw bad();
   if (!(v.tour === undefined || v.tour === null || tourOk(v.tour))) throw bad();
   if (!(v.tourState === undefined || v.tourState === null || (isObj(v.tourState) && wordOk(v.tourState.state) && wordOk(v.tourState.cause)))) throw bad();
+  if (!(v.lastRound === undefined || v.lastRound === null || lastRoundOk(v.lastRound))) throw bad();
   if (!(v.record === undefined || v.record === null || recordOk(v.record))) throw bad();
   if (v.prProposals !== undefined && !list(v.prProposals, (p): p is NonNullable<TicketWhole["prProposals"]>[number] =>
     isObj(p) && str(p.subtask) && str(p.title) && str(p.body) && str(p.comment) && str(p.at))) throw bad();
