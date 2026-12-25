@@ -91,7 +91,6 @@ test("a ticket opened from the Pilot's terminal has a preparation, and the Pilot
   // La question est gardée sur le ticket ; l'humain y répond par son geste ; la spec et le plan sont des versions ; rien d'écrit par le Pilote.
   assert.equal((await human(d, { op: "answer", id: "T-1", request: "1", accept: true, revision: 0 })).ok, true);
   assert.equal((await pilot(d, { op: "end-interview", id: "T-1" })).ok, true);
-  assert.equal((await human(d, { op: "spec-request", id: "T-1" })).ok, true);
   assert.equal((await pilot(d, { op: "propose-spec", id: "T-1", text: "# Spec\n", note: "n" })).ok, true);
   assert.equal(((await pilot(d, { op: "mission", id: "T-1" })).mission as { spec: string | null }).spec, null, "the spec is not a file before it is approved");
   assert.equal(((await pilot(d, { op: "mission", id: "T-1" })).mission as { split: string | null }).split, null);

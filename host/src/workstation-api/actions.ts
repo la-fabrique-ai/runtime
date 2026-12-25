@@ -33,12 +33,11 @@ export function actionsOf(t: Reading): Action[] {
   // 1. Une demande d'un développeur sans réponse.
   for (const r of t.requests) if (r.answer === null) out.push({ verb: "request.answer", params: { request: Number(r.id) } });
   if (prep !== null) {
-    // 2. L'entretien : chaque question ouverte, à sa révision ; fini, sans question
-    // ouverte, la spec se demande.
+    // 2. L'entretien : chaque question ouverte, à sa révision. Plus de geste pour demander la spec (T-165) : tout répondu,
+    // le Pilote continue seul ; `ticket.spec-request` reste reçu pour un poste ancien, mais n'est plus offert.
     if (prep.phase === "interview") {
       const open = prep.questions.filter((q) => q.answer === null);
       for (const q of open) out.push({ verb: "request.answer", params: { request: Number(q.id), revision: q.revision } });
-      if (prep.interviewEnded && open.length === 0) out.push({ verb: "ticket.spec-request", params: {} });
     }
     // 3. Une version en relecture s'approuve ou se renvoie, à sa dernière révision.
     // Le canal accepte aussi un changement de la spec pendant le découpage et sa

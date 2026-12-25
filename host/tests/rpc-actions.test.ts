@@ -20,12 +20,11 @@ test("a developer's request without an answer can be answered", () => {
   assert.deepEqual(actionsOf(t)[0], { verb: "request.answer", params: { request: 2 } });
   assert.equal(actionsOf(t).filter((a) => a.verb === "request.answer").length, 1);
 });
-test("in the interview, an open question is answered at its revision; once ended with none open, the spec is asked for", () => {
+test("in the interview, an open question is answered at its revision; once ended with none open, nothing is offered (T-165)", () => {
   const open = reading({ status: "spec", preparation: prep("interview", { questions: [{ id: "3", answer: null, revision: 0 }] }) });
   assert.deepEqual(actionsOf(open)[0], { verb: "request.answer", params: { request: 3, revision: 0 } });
-  assert.ok(!verbs(open).includes("ticket.spec-request"));
   const ended = reading({ status: "spec", preparation: prep("interview", { interviewEnded: true, questions: [{ id: "3", answer: "x", revision: 1 }] }) });
-  assert.ok(verbs(ended).includes("ticket.spec-request"));
+  assert.ok(!verbs(ended).includes("ticket.spec-request"), "the retired verb is never offered");
 });
 test("a spec in review can be approved or sent back, at its last revision", () => {
   const t = reading({ status: "spec", preparation: prep("spec-review", { spec: { revisions: [{ revision: 1 }, { revision: 2 }] } }) });

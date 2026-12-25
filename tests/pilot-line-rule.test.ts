@@ -243,8 +243,6 @@ test("the 23 December bug: two specs approved one after the other, two splits de
     advance(w, 5);
     await pilot(w, { op: "end-interview", id });
     advance(w, 5);
-    await human(w, { op: "spec-request", id });
-    advance(w, 5);
     await pilot(w, { op: "propose-spec", id, text: "# Spec\n", note: "n" });
   }
   w.typed.length = 0;
