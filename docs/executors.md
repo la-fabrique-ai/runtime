@@ -429,6 +429,25 @@ its fingerprint and its date. The Pilot's instructions do not change (the Pilot 
 **An older workstation or host.** The state is optional in the reads: an older workstation reads an executor out of service as it
 reads one that is out of reach (session unknown, no mission), and keeps the script on the host when it writes the settings.
 
+## Looking at the console from a VM executor (T-168)
+
+An executor can run Herdr App on a virtual display and take a capture of the
+console on sample data (`workstation/console/shot.sh`, [the console page](console.md)).
+The VM image does not carry it, and the project's `packages` setting installs apt
+packages only. What the trial in a VM executor (x86_64, Ubuntu) needed:
+
+- one apt package, `xvfb` (as root: `sudo apt-get install -y xvfb`; with its
+  dependencies about 30 MB); the Mesa Vulkan drivers (lavapipe) and the GPU node
+  are already in the image;
+- Herdr App itself, as the agent, no root: `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`
+  (Apache-2.0; about 99 MB under `~/.local/share/herdr-app`, a link in
+  `~/.local/bin`), then `~/.local/bin` in the `PATH`. It reaches `herdr.dev` and
+  `releases.herdr.dev` over HTTPS, which a VM's open egress allows (not strict mode).
+
+Neither is installed by the repository: arriving in the executors is the work of
+[the preparation script](#the-preparation-script-t-169) of a project. Without them the capture command
+says `non prise` and takes nothing.
+
 ## The CI check (T-127)
 
 A repository with a [`ci` setting](project.md) can have its CI command run by the program, with no agent, on the tip of

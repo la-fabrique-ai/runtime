@@ -7,7 +7,7 @@ import { closeOverlay, props } from "herdr";
 
 export default class TerminalBar extends View {
   render() {
-    const { title, overlay } = props() as { title?: string; overlay?: string };
+    const { title, overlay } = (props() ?? {}) as { title?: string; overlay?: string }; // no props while `herdr-app check` renders it once
     return h_flex().id("terminal-bar").size_full().items_center().gap(12).px(14).bg("#161920").border_b_1().border_color("#262A33")
       .text_size(13).text_color("#C0C6CF")
       .child(div().flex_none().w(7).h(7).rounded_full().bg("#4DD4AE"))

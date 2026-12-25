@@ -46,9 +46,11 @@ export function installScreenFolder(source: string, mod: string): void {
  * `reload` (T-167, the console's "Relancer la console"): the screens only, for the running app to reload them. The layout the app
  * opens on and `console.start` are left as they are: the app is open, and a started app writes shared.json over what is written here.
  * `source`: a screen folder other than the clone's own (the module check's tests); the layout and the stamp stay the clone's.
+ * `engine`: the script the layout names as the engine (the `engine` property of each part); the test console gives sample/sample.sh.
  */
-export function installScreens(home: string, options: { reload?: boolean; source?: string } = {}): void {
+export function installScreens(home: string, options: { reload?: boolean; source?: string; engine?: string } = {}): void {
   const source = options.source ?? join(import.meta.dirname, "screen");
+  const engine = options.engine ?? join(import.meta.dirname, "engine.sh");
   if (!isConsoleHome(home)) throw new Error(`${home} holds no ${MARKER} file: it is not the console's separate installation`);
   const mod = join(home, "mods", "console");
   mkdirSync(mod, { recursive: true });
@@ -66,7 +68,6 @@ export function installScreens(home: string, options: { reload?: boolean; source
   // console's page, and Pilot's terminal, added by the console itself when the operator opens Pilot's tab. Keep these
   // ids and props as `consoleLayout()` in screen/main.ts builds them: a copy whose props change starts over.
   if (options.reload === true) return; // the running app keeps its layout; only the screens above were rewritten
-  const engine = join(import.meta.dirname, "engine.sh");
   const block = (id: string, part: string, size?: number) => ({ id, type: "block", ...(size ? { size: { px: size } } : {}), content: { mod: "console", props: { engine, part } } });
   const layout = {
     id: "root", type: "row", theme: CONSOLE_THEME, background: "#0F1115", resizable: false, terminal_padding: [8, 8], children: [
