@@ -2,7 +2,7 @@
 // block in its layout, so the width of the window decides everything. This first piece is the empty shell that says its name and
 // switches back to the old console; the shell, then « À vous », come with the next pieces. Rules: workstation/console/CLAUDE.md.
 import { View, type Context } from "gpui-kit";
-import { checking } from "herdr";
+import { checking, props } from "herdr";
 import { openEngine } from "./engine/session.ts";
 import { emptyShell } from "./shell/empty-shell.ts";
 import { switchToOld } from "./switch/to-old.ts";
@@ -15,7 +15,9 @@ export default class NextConsole extends View {
 
   init(_props: unknown, cx: Pick<Context, "timer" | "notify">) {
     if (checking()) return; // `herdr-app check` runs init() for real: nothing starts then (and no field initialiser has an effect either)
-    const link = openEngine(cx, true);
+    // Only the copy that draws the page asks the engine to start: the layout has one block of this module, with no `part`.
+    const { part } = (props() ?? {}) as { part?: string };
+    const link = openEngine(cx, part === undefined || part === "page");
     const watch = () => {
       void link.codeStatus().then((verdict) => {
         const older = verdict !== null && verdict !== "current";
